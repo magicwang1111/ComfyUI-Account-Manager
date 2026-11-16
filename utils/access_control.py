@@ -45,6 +45,7 @@ class AccessControl:
         self.worker_resource_class = str(worker_resource_class or "default")
         self.cloud_archive = cloud_archive
         self.asset_access = None
+        self.agent_workflow = None
         self._worker_heartbeat = None
 
         self._current_user = contextvars.ContextVar("user_id", default=None)
@@ -383,6 +384,8 @@ class AccessControl:
             started = time.monotonic()
             while True:
                 try:
+                    if self.agent_workflow is not None:
+                        self.agent_workflow.reconcile()
                     wrapped_item = self.scheduler.claim(
                         self.instance_port,
                         os.getpid(),
@@ -443,6 +446,16 @@ class AccessControl:
             wrapped_prompt = self.__prompt_queue.currently_running.pop(item_id)
             prompt = self._unwrap_queue_item(wrapped_prompt)
             user_id = self._queue_item_user_id(wrapped_prompt)
+
+            if self.agent_workflow is not None:
+                succeeded = status is None or status.status_str == 'success'
+                waiting = status is not None and any(event == 'execution_waiting' for event, _ in status.messages)
+                if succeeded and waiting and self.agent_workflow.suspend(prompt[1], self.instance_port):
+                    clear_current_job(prompt[1])
+                    self.server.queue_updated()
+                    return
+                if not succeeded:
+                    self.agent_workflow.cancel_staged(prompt[1])
 
             if len(self.__prompt_queue.history) >= MAXIMUM_HISTORY_SIZE:
                 self.__prompt_queue.history.pop(next(iter(self.__prompt_queue.history)))

@@ -18,7 +18,7 @@ class AgentTaskRoutes:
         self.server = server
         self.history = history
 
-    def create_from_node(self, prompt_id, node_id, job):
+    def create_from_node(self, prompt_id, node_id, job, *, staged=False):
         owner = self.sessions._local_owner(prompt_id)
         if not owner or not self.scheduler:
             raise ValueError('独立 Agent 需要启用 Account Manager 分布式队列并取得当前任务账号。')
@@ -26,7 +26,7 @@ class AgentTaskRoutes:
         if not user:
             raise ValueError('当前任务账号不存在。')
         job['identity'] = {'external_user_id': owner, 'external_username': user['username']}
-        task = self.store.create(owner, f'{prompt_id}:{node_id}', job)
+        task = self.store.create(owner, f'{prompt_id}:{node_id}', job, staged=staged)
         return task['id']
 
     def token(self, task):

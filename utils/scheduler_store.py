@@ -9,6 +9,7 @@ from typing import Callable, Optional
 
 QUEUED = "queued"
 RUNNING = "running"
+WAITING = "waiting"
 COMPLETED = "completed"
 FAILED = "failed"
 CANCELLED = "cancelled"
@@ -528,7 +529,7 @@ class SchedulerStore:
                 updated = connection.execute(
                     """
                     UPDATE scheduler_jobs
-                    SET status = ?, worker_port = ?, started_at = ?, heartbeat_at = ?,
+                    SET status = ?, worker_port = ?, started_at = COALESCE(started_at, ?), heartbeat_at = ?,
                         log_file = ?, log_start_offset = ?, log_end_offset = NULL,
                         log_start_line = ?, log_end_line = NULL
                     WHERE prompt_id = ? AND status = ?
@@ -721,7 +722,7 @@ class SchedulerStore:
                 ).fetchone()
                 if (
                     not row
-                    or row["status"] != QUEUED
+                    or row["status"] not in (QUEUED, WAITING)
                     or (not admin and row["owner_id"] != (owner_id or ""))
                 ):
                     connection.execute("COMMIT")
@@ -732,7 +733,7 @@ class SchedulerStore:
                     SET status = ?, finished_at = ?
                     WHERE prompt_id = ? AND status = ?
                     """,
-                    (CANCELLED, time.time(), prompt_id, QUEUED),
+                    (CANCELLED, time.time(), prompt_id, row["status"]),
                 )
                 connection.execute("COMMIT")
                 return True
@@ -748,24 +749,24 @@ class SchedulerStore:
                     """
                     UPDATE scheduler_jobs
                     SET status = ?, finished_at = ?
-                    WHERE status = ?
+                    WHERE status IN (?, ?)
                     """,
-                    (CANCELLED, now, QUEUED),
+                    (CANCELLED, now, QUEUED, WAITING),
                 )
             else:
                 result = connection.execute(
                     """
                     UPDATE scheduler_jobs
                     SET status = ?, finished_at = ?
-                    WHERE status = ? AND owner_id = ?
+                    WHERE status IN (?, ?) AND owner_id = ?
                     """,
-                    (CANCELLED, now, QUEUED, owner_id or ""),
+                    (CANCELLED, now, QUEUED, WAITING, owner_id or ""),
                 )
         return result.rowcount
 
     def visible_items(self, owner_id: str = None, admin: bool = False) -> tuple[list, list]:
-        where = "status IN (?, ?)"
-        params: list = [RUNNING, QUEUED]
+        where = "status IN (?, ?, ?)"
+        params: list = [RUNNING, QUEUED, WAITING]
         if not admin:
             where += " AND owner_id = ?"
             params.append(owner_id or "")
@@ -793,8 +794,8 @@ class SchedulerStore:
         admin: bool,
     ) -> bool:
         with closing(self._connect()) as connection:
-            query = "SELECT prompt_id, payload, owner_id FROM scheduler_jobs WHERE status = ?"
-            params: list = [QUEUED]
+            query = "SELECT prompt_id, payload, owner_id FROM scheduler_jobs WHERE status IN (?, ?)"
+            params: list = [QUEUED, WAITING]
             if not admin:
                 query += " AND owner_id = ?"
                 params.append(owner_id or "")
@@ -812,6 +813,33 @@ class SchedulerStore:
                 "SELECT * FROM scheduler_jobs WHERE prompt_id = ?", (prompt_id,)
             ).fetchone()
         return dict(row) if row else None
+
+    def suspend(self, prompt_id: str, port: int) -> None:
+        with closing(self._connect()) as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            try:
+                changed = connection.execute(
+                    "UPDATE scheduler_jobs SET status=?,worker_port=NULL,heartbeat_at=NULL "
+                    "WHERE prompt_id=? AND status=? AND worker_port=?",
+                    (WAITING, prompt_id, RUNNING, port),
+                ).rowcount
+                if not changed:
+                    raise ValueError('Cannot suspend a workflow that is not running on this worker')
+                connection.execute(
+                    'UPDATE scheduler_workers SET active_prompt_id=NULL WHERE port=? AND active_prompt_id=?',
+                    (port, prompt_id),
+                )
+                connection.execute('COMMIT')
+            except Exception:
+                connection.execute('ROLLBACK')
+                raise
+
+    def resume(self, prompt_id: str) -> bool:
+        with closing(self._connect()) as connection:
+            return bool(connection.execute(
+                'UPDATE scheduler_jobs SET status=? WHERE prompt_id=? AND status=?',
+                (QUEUED, prompt_id, WAITING),
+            ).rowcount)
 
     def running_jobs(self, owner_id: str = None, admin: bool = False) -> list[dict]:
         query = "SELECT * FROM scheduler_jobs WHERE status = ?"

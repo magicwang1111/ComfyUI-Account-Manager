@@ -17,6 +17,8 @@ from .utils.history_store import HistoryStore
 from .utils.task_sessions import TaskSessions
 from .utils.agent_tasks import AgentTaskStore
 from .utils.agent_task_routes import AgentTaskRoutes
+from .utils.agent_workflow import AgentWorkflow
+from comfy_execution.checkpoint import register_checkpoint_factory
 
 instance = PromptServer.instance
 app = instance.app
@@ -119,6 +121,10 @@ if scheduler:
         return agent_routes.create_from_node(context.prompt_id, node_id, job)
 
     instance.account_manager_submit_agent = submit_agent_task
+    agent_workflow = AgentWorkflow(agent_routes, os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'))
+    instance.account_manager_agent_workflow = agent_workflow
+    access_control.agent_workflow = agent_workflow
+    register_checkpoint_factory(agent_workflow.checkpoint)
 access_control.sync_comfy_users()
 
 api_recovery = None

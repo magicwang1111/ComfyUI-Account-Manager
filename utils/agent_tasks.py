@@ -52,7 +52,7 @@ class AgentTaskStore:
             result[key] = json.loads(result[key]) if result[key] else None
         return result
 
-    def create(self, owner, submission_key, job):
+    def create(self, owner, submission_key, job, *, staged=False):
         now = time.time()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -66,12 +66,34 @@ class AgentTaskStore:
                 raise ValueError("独立 Agent 待处理任务已达账户上限，请等待已有任务完成。")
             task_id = uuid4().hex
             db.execute("INSERT INTO agent_tasks(id,owner,submission_key,job,state,created,updated) "
-                       "VALUES(?,?,?,?,'queued',?,?)", (task_id, owner, submission_key, json.dumps(job), now, now))
+                       "VALUES(?,?,?,?,?,?,?)", (task_id, owner, submission_key, json.dumps(job),
+                                                 'staged' if staged else 'queued', now, now))
             return self.decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
 
     def get(self, task_id):
         with closing(self.connect()) as db:
             return self.decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (task_id,)).fetchone())
+
+    def workflow_tasks(self, prompt_id=None):
+        with closing(self.connect()) as db:
+            query = "SELECT * FROM agent_tasks WHERE json_extract(job, '$.workflow_prompt_id') IS NOT NULL"
+            args = ()
+            if prompt_id is not None:
+                query += " AND json_extract(job, '$.workflow_prompt_id')=?"
+                args = (prompt_id,)
+            else:
+                query += " AND COALESCE(json_extract(job, '$.workflow_finished'), 0)=0"
+            return [self.decode(row) for row in db.execute(query, args)]
+
+    def activate_workflow(self, prompt_id):
+        with closing(self.connect()) as db, db:
+            db.execute("UPDATE agent_tasks SET state='queued',updated=? WHERE state='staged' "
+                       "AND json_extract(job, '$.workflow_prompt_id')=?", (time.time(), prompt_id))
+
+    def finish_workflow(self, prompt_id):
+        with closing(self.connect()) as db, db:
+            db.execute("UPDATE agent_tasks SET job=json_set(job, '$.workflow_finished', 1) "
+                       "WHERE json_extract(job, '$.workflow_prompt_id')=?", (prompt_id,))
 
     def list(self, owner):
         with closing(self.connect()) as db:
@@ -128,9 +150,9 @@ class AgentTaskStore:
 
     def cancel(self, task_id, owner):
         with closing(self.connect()) as db, db:
-            db.execute("UPDATE agent_tasks SET state=CASE WHEN state='queued' THEN 'cancelled' "
+            db.execute("UPDATE agent_tasks SET state=CASE WHEN state IN ('staged','queued') THEN 'cancelled' "
                        "ELSE 'cancel_requested' END,updated=? WHERE id=? AND owner=? "
-                       "AND state IN ('queued','running','delivering')", (time.time(), task_id, owner))
+                       "AND state IN ('staged','queued','running','delivering')", (time.time(), task_id, owner))
 
     def recover(self, task_id, owner):
         with closing(self.connect()) as db, db:
