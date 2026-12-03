@@ -33,16 +33,37 @@ def db():
 
 
 def template_payload():
-    """Copy the graph a real job already ran, so the shape is not invented."""
+    """Copy a real graph whose media still exists on disk.
+
+    Older payloads reference inputs that have since been cleaned up, and the
+    prompt endpoint rejects those before anything runs.
+    """
+    available = set()
+    for root, _, files in os.walk(os.path.join(WAN_ROOT, "input")):
+        for name in files:
+            available.add(name)
+
     with db() as connection:
-        row = connection.execute(
+        rows = connection.execute(
             "select payload from scheduler_jobs where payload like ? "
-            "order by sequence desc limit 1",
+            "order by sequence desc limit 60",
             ("%Wan 3.0 API Reference To Video%",),
-        ).fetchone()
-    if not row:
-        raise SystemExit("no real Wan payload found in the scheduler database")
-    return json.loads(row["payload"])
+        ).fetchall()
+
+    for row in rows:
+        payload = json.loads(row["payload"])
+        graph = payload[2]
+        wanted = []
+        for node in graph.values():
+            kind = node.get("class_type")
+            if kind == "LoadImage":
+                wanted.append(node["inputs"].get("image", ""))
+            elif kind == "LoadVideo":
+                wanted.append(node["inputs"].get("file", ""))
+        if wanted and all(os.path.basename(name) in available for name in wanted):
+            return payload
+
+    raise SystemExit("no real Wan payload has all of its media still on disk")
 
 
 def yenan_token():
