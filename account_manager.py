@@ -159,7 +159,7 @@ if scheduler:
                 interval=float(config.get('wan_poll_interval', 5)),
                 on_round=_after_round,
             )
-            logging.getLogger(__name__).info('Wan submit/collect enabled on port %s', instance.port)
+            logging.getLogger(__name__).info('Wan submit/collect enabled on port %s', INSTANCE_PORT)
         except Exception as error:
             logging.getLogger(__name__).warning('Wan submit/collect disabled: %s', error)
             wan_workflow = None
