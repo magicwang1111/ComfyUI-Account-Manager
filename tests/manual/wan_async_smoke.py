@@ -10,6 +10,7 @@ paid for. Run on the server:
 import json
 import os
 import shutil
+import ssl
 import sys
 import tempfile
 import threading
@@ -48,16 +49,51 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         STATE["queries"] += 1
         status = "RUNNING" if STATE["mode"] == "running" else "SUCCEEDED"
-        output = {} if status == "RUNNING" else {"video_url": "http://127.0.0.1:%d/v.mp4" % PORT}
+        output = {} if status == "RUNNING" else {
+            "video_url": "https://127.0.0.1:%d/v.mp4" % PORT
+        }
         self._json({"data": {"task_id": "fake-task-001", "task_status": status, "output": output}})
 
 
-def make_plugin_copy(root):
+def make_cert(directory):
+    """Self-signed cert: the plugin refuses anything that is not an HTTPS origin."""
+    cert = os.path.join(directory, "cert.pem")
+    key = os.path.join(directory, "key.pem")
+    os.system(
+        "openssl req -x509 -newkey rsa:2048 -keyout %s -out %s -days 1 -nodes "
+        "-subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 >/dev/null 2>&1"
+        % (key, cert)
+    )
+    if not (os.path.isfile(cert) and os.path.isfile(key)):
+        raise SystemExit("FAIL: could not create a test certificate")
+    return cert, key
+
+
+def trust_only_this_run():
+    """Accept the throwaway certificate without weakening anything else."""
+    import requests
+
+    original = requests.Session.request
+
+    def patched(self, *args, **kwargs):
+        kwargs["verify"] = False
+        return original(self, *args, **kwargs)
+
+    requests.Session.request = patched
+    try:
+        import urllib3
+
+        urllib3.disable_warnings()
+    except Exception:
+        pass
+
+
+def make_plugin_copy(root, base_url):
     target = os.path.join(root, "ComfyUI-Wan3.0-API-Test")
     shutil.copytree(REAL_PLUGIN, target, ignore=shutil.ignore_patterns("__pycache__", "*.log"))
     config_path = os.path.join(target, "config.local.json")
     config = json.load(open(config_path, encoding="utf-8"))
-    config["opc_base_url"] = "http://127.0.0.1:%d" % PORT
+    config["opc_base_url"] = base_url
     config["opc_api_key"] = "test-key"
     config["opc_poll_interval"] = 1
     config["opc_max_wait_seconds"] = 60
@@ -99,11 +135,17 @@ def main():
         raise SystemExit("FAIL: cannot find the reference images this prompt needs")
 
     workdir = tempfile.mkdtemp(prefix="wan-async-")
-    plugin_dir = make_plugin_copy(workdir)
+    cert, key = make_cert(workdir)
+    base_url = "https://127.0.0.1:%d" % PORT
+    plugin_dir = make_plugin_copy(workdir, base_url)
+    trust_only_this_run()
     ledger = cloud_calls.CloudCallStore(os.path.join(workdir, "cloud.sqlite3"))
     adapter = wan_adapter.WanAdapter(ledger, plugin_dir=plugin_dir)
 
     server = HTTPServer(("127.0.0.1", PORT), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
