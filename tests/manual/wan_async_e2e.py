@@ -32,16 +32,32 @@ def db():
     return connection
 
 
-def template_payload():
-    """Copy a real graph whose media still exists on disk.
+def own_images(username):
+    """Images sitting in the submitting user's own input directory.
 
-    Older payloads reference inputs that have since been cleaned up, and the
-    prompt endpoint rejects those before anything runs.
+    Input names resolve inside the submitter's folder, so a template copied from
+    another account would fail validation before anything runs.
     """
-    available = set()
-    for root, _, files in os.walk(os.path.join(WAN_ROOT, "input")):
-        for name in files:
-            available.add(name)
+    directory = os.path.join(WAN_ROOT, "input", username)
+    if not os.path.isdir(directory):
+        raise SystemExit("no input directory for %s" % username)
+    names = sorted(
+        name for name in os.listdir(directory)
+        if name.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+    )
+    if not names:
+        raise SystemExit("%s has no images to submit" % username)
+    return names
+
+
+def template_payload(username=USERNAME):
+    """Take a real Wan graph and point its image inputs at our own files.
+
+    The graph shape — node ids, resize chain, Wan inputs — stays exactly as
+    production produced it; only the file names are swapped, so the run still
+    exercises the real path without borrowing anyone else's account.
+    """
+    images = own_images(username)
 
     with db() as connection:
         rows = connection.execute(
@@ -53,17 +69,18 @@ def template_payload():
     for row in rows:
         payload = json.loads(row["payload"])
         graph = payload[2]
-        wanted = []
-        for node in graph.values():
-            kind = node.get("class_type")
-            if kind == "LoadImage":
-                wanted.append(node["inputs"].get("image", ""))
-            elif kind == "LoadVideo":
-                wanted.append(node["inputs"].get("file", ""))
-        if wanted and all(os.path.basename(name) in available for name in wanted):
-            return payload
+        kinds = [node.get("class_type") for node in graph.values()]
+        if "LoadVideo" in kinds:
+            # A reference video cannot be swapped for an image without rewiring.
+            continue
+        loaders = [node for node in graph.values() if node.get("class_type") == "LoadImage"]
+        if not loaders:
+            continue
+        for index, loader in enumerate(loaders):
+            loader["inputs"]["image"] = images[index % len(images)]
+        return payload
 
-    raise SystemExit("no real Wan payload has all of its media still on disk")
+    raise SystemExit("no Wan payload without a reference video to base this on")
 
 
 def yenan_token():
