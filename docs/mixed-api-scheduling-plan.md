@@ -153,8 +153,8 @@
 1. **`scheduler_api_logs` 没有保留策略。** 这是当前磁盘最大的单一风险，也是备份无法整库拷贝的直接原因。需要确定按天/按条数裁剪，并决定裁剪前是否先导出一份到 OSS。**尚未动手，因为这会删生产诊断数据，需要你确认保留期。**
 2. **`test_sparkvsr_subgraph_runs_only_on_gpu_workers` 在服务器上失败**，用改动前的 `3ad7a3c` 跑基线同样失败，属既有问题，与本次改动无关。原因是测试用 `api` worker 认领了一张含 `SparkVSR_SM_*` 节点的图，而本机 `config.json` 的 `gpu_node_types` 与仓库默认值不同。
 3. **本机 `config.json` 相对仓库是脏的**（`max_concurrent_jobs_per_user: 2`、`resource_concurrency_limits.api: 2`），已备份到 OSS `db-migrations/` 下。这些值属于部署配置，不随代码走。
-4. **`--cpu` 的 8 个实例对 `gpu` 类任务是否安全？** 近 7 天 1611 个任务全部被分类为 `api`，暂时没有 `gpu` 任务在 CPU 机上排队的问题，但如果以后有人提交本地采样图，`gpu_node_types` 里的节点会把它归为 `gpu`，而没有任何 `gpu` worker 能认领它——它会永久排队。建议下次改配置时把 `gpu_node_types` 置空或按实际部署调整。
-5. **tiktok-ops 的 14 份历史快照**正在上传到 `oss://goumee-coze/server-data-backup/tiktok-ops/archive/`，传完后删除本地副本以回收 2.1 GB。
+4. **`--cpu` 的 8 个实例对 `gpu` 类任务是否安全？** 近 7 天 1611 个任务全部被分类为 `api`。**本机定位就是 API-only，不承担本地采样**——所以正确的做法不是清空 `gpu_node_types`（那会把 GPU 图赶进 CPU worker，跑几小时、吃满内存或直接失败），而是保留准确的分类规则，并让它**在缺少兼容 worker 时可见**：没有已注册的 `gpu` worker 时，任务列表直接显示「缺少 GPU 执行实例」，而不是无声地永久排队。此项目前未实现，也不阻塞 Wan 试点。
+5. **tiktok-ops 的 14 份历史快照**已全部上传到 `oss://goumee-coze/server-data-backup/tiktok-ops/archive/`，逐个核对文件名与大小一致后已删除本地副本，回收 2.1 GB。systemd 单元已改为 `--oss-uri`，本地不再落盘。
 
 ### 7.4 下一步
 
