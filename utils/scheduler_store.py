@@ -47,6 +47,7 @@ class SchedulerStore:
             str(node_type) for node_type in (gpu_node_types or []) if node_type
         }
         self.busy_timeout_ms = max(1000, int(busy_timeout_ms))
+        self.disk_budget = None
         self._log_line_cache: dict[str, tuple[int, int]] = {}
         self._log_line_cache_lock = threading.Lock()
         os.makedirs(os.path.dirname(os.path.abspath(self.database)), exist_ok=True)
@@ -163,6 +164,7 @@ class SchedulerStore:
                     "TEXT NOT NULL DEFAULT 'default'",
                 )
                 self._ensure_column(connection, "scheduler_jobs", "log_file", "TEXT")
+                self._ensure_column(connection, "scheduler_jobs", "disk_wait", "TEXT")
                 self._ensure_column(
                     connection, "scheduler_jobs", "log_start_offset", "INTEGER"
                 )
@@ -551,7 +553,7 @@ class SchedulerStore:
                         connection.execute("COMMIT")
                         return None
 
-                row = connection.execute(
+                candidates = connection.execute(
                     """
                     WITH candidate AS (
                         SELECT job.*,
@@ -577,10 +579,15 @@ class SchedulerStore:
                     ORDER BY candidate.owner_active ASC,
                              candidate.priority ASC,
                              candidate.sequence ASC
-                    LIMIT 1
+                    LIMIT 100
                     """,
                     (RUNNING, QUEUED, resource_class, resource_class),
-                ).fetchone()
+                ).fetchall()
+                row = None
+                for candidate in candidates:
+                    if self.disk_budget is None or self.disk_budget.admit(connection, candidate['prompt_id']):
+                        row = candidate
+                        break
                 if not row:
                     connection.execute(
                         """
@@ -844,7 +851,7 @@ class SchedulerStore:
         with closing(self._connect()) as connection:
             rows = connection.execute(
                 f"""
-                SELECT payload, owner_id, status
+                SELECT payload, owner_id, status, disk_wait
                 FROM scheduler_jobs
                 WHERE {where}
                 ORDER BY priority ASC, sequence ASC
@@ -855,6 +862,8 @@ class SchedulerStore:
         queued = []
         for row in rows:
             item = self._decode_item(row["payload"])
+            if row['disk_wait']:
+                item[3]['disk_wait'] = row['disk_wait']
             (running if row["status"] == RUNNING else queued).append(item)
         return running, queued
 

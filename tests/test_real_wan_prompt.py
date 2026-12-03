@@ -120,6 +120,8 @@ class RealPromptTests(unittest.TestCase):
 
 
 class _RunningJobs:
+    disk_budget = None
+
     def get_job(self, prompt_id):
         return {"prompt_id": prompt_id, "status": "running"}
 

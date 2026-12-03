@@ -4,6 +4,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
@@ -19,6 +20,7 @@ class FakeBlocker:
 
 class FakeCheckpoint:
     def __init__(self, prompt_id):
+        self.storage = None
         self.prompt_id = prompt_id
         self.waiting = False
         self.blocked_nodes = set()
@@ -156,6 +158,7 @@ class FakeAdapter:
 
 class FakeScheduler:
     def __init__(self):
+        self.disk_budget = None
         self.jobs = {}
         self.suspended = []
         self.resumed = []
@@ -210,6 +213,15 @@ class WanWorkflowTests(unittest.TestCase):
 
     def prompt(self, class_type="Wan 3.0 API Reference To Video"):
         return {"22": {"class_type": class_type}}
+
+    def test_low_disk_never_submits_or_creates_a_paid_call(self):
+        checkpoint = self.enter()
+        checkpoint.storage = Mock()
+        checkpoint.storage.before_submit.return_value = False
+        self.workflow.submit(object())
+        self.assertTrue(checkpoint.waiting)
+        self.assertEqual(self.adapter.submitted, [])
+        self.assertEqual(self.ledger.by_prompt('p1'), [])
 
     def test_a_prompt_without_a_wan_node_gets_no_checkpoint(self):
         other = {"10": {"class_type": "LoadImage"}}

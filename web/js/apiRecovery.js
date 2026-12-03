@@ -54,11 +54,23 @@ app.registerExtension({
         `;
         document.head.append(style);
         const recovered = new Set();
+        const diskWaiting = new Map();
         let frame;
         const updateCards = () => {
             frame = undefined;
             for (const card of document.querySelectorAll("[data-job-id]")) {
                 const promptId = card.dataset.jobId;
+                let diskLabel = card.querySelector('.am-disk-wait');
+                const reason = diskWaiting.get(promptId);
+                if (reason && !diskLabel) {
+                    diskLabel = document.createElement('span');
+                    diskLabel.className = 'am-disk-wait';
+                    diskLabel.style.cssText = 'display:block;color:#e9ae51;font-size:12px;padding:4px';
+                    diskLabel.textContent = reason;
+                    card.append(diskLabel);
+                } else if (!reason) {
+                    diskLabel?.remove();
+                }
                 const existing = card.querySelector(".am-recovered-video-button");
                 if (!recovered.has(promptId)) {
                     existing?.remove();
@@ -91,6 +103,8 @@ app.registerExtension({
             if (response.ok && /^\/(?:api\/)?jobs(?:\?|$)/.test(route)) {
                 response.clone().json().then(({ jobs }) => {
                     for (const job of jobs) {
+                        if (job.disk_wait) diskWaiting.set(job.id, job.disk_wait);
+                        else diskWaiting.delete(job.id);
                         const available = job.api_result_recovered || (
                             job.preview_output?.nodeId?.startsWith("api_recovery_") && job.preview_output.mediaType === "video"
                         );

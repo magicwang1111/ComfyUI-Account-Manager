@@ -1,5 +1,4 @@
 import time
-import logging
 from collections import defaultdict
 from pathlib import Path
 
@@ -25,7 +24,8 @@ class AgentWorkflow:
         job = self.scheduler.get_job(prompt_id)
         if not job or job['status'] != 'running':
             return None
-        return WorkflowCheckpoint(self.root, prompt_id, resuming=bool(self.store.workflow_tasks(prompt_id)))
+        return WorkflowCheckpoint(self.root, prompt_id, resuming=bool(self.store.workflow_tasks(prompt_id)),
+                                  storage=self.scheduler.disk_budget)
 
     def context(self):
         context = get_executing_context()
@@ -80,11 +80,6 @@ class AgentWorkflow:
                     for child in self.store.children(task['id']):
                         self.scheduler.cancel(child['prompt_id'], owner_id=task['owner'])
                 if all(task['state'] in TERMINAL for task in tasks):
-                    if job and job['status'] == 'completed':
-                        try:
-                            WorkflowCheckpoint.discard(self.root, prompt_id)
-                        except OSError:
-                            logging.getLogger(__name__).warning('Could not clean workflow checkpoint %s', prompt_id)
                     self.store.finish_workflow(prompt_id)
                 continue
             if job['status'] == 'waiting':

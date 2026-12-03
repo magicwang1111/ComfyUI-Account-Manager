@@ -90,6 +90,12 @@ class JobsTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.queue = SimpleNamespace(get_current_queue_volatile=lambda: ([], []))
 
+    async def test_disk_wait_reason_is_visible_on_queued_job(self):
+        self.queue.get_current_queue_volatile = lambda: ([], [(0, 'waiting', {}, {'disk_wait': 'low disk'}, [])])
+        middleware = frontend.create_jobs_middleware(self.queue, lambda: {})
+        response = await middleware(make_mocked_request('GET', '/api/jobs'), AsyncMock())
+        self.assertEqual(json.loads(response.text)['jobs'][0]['disk_wait'], 'low disk')
+
     @staticmethod
     def history(user="user-a"):
         return {str(n): {

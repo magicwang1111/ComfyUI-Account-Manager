@@ -261,7 +261,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.scheduler.get_job('parent')['status'], 'waiting')
         self.assertIsNotNone(self.store.claim())
 
-    def test_completed_workflow_cleans_private_snapshots_and_stops_polling_it(self):
+    def test_completed_workflow_leaves_cleanup_to_reference_checked_collector(self):
         self.enqueue()
         self.execute()
         self.workflow.suspend('parent', 8180)
@@ -272,7 +272,7 @@ class WorkflowTests(unittest.TestCase):
         self.workflow.last_reconcile = 0
         self.workflow.reconcile()
         self.assertEqual(self.store.workflow_tasks(), [])
-        self.assertEqual(list((self.root / 'checkpoints').iterdir()), [])
+        self.assertTrue(list((self.root / 'checkpoints').iterdir()))
         self.assertTrue((self.root / 'result.png').exists())
         self.assertTrue((self.root / 'result.mp4').exists())
 
@@ -338,7 +338,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(SideEffect.calls, 1)
         self.assertEqual(second.history_result['outputs']['side']['text'], ['saved once'])
 
-    def test_interrupted_agent_waits_for_explicit_existing_task_recovery(self):
+    def test_interrupted_agent_resumes_to_surface_failure_without_resubmitting(self):
         self.enqueue()
         self.execute()
         self.workflow.suspend('parent', 8180)
@@ -346,14 +346,11 @@ class WorkflowTests(unittest.TestCase):
         self.store.update(task['id'], task['lease'], state='recovery_required', error='service lost',
                           checkpoint={'text': 'saved delivery'})
         self.workflow.reconcile()
-        self.assertEqual(self.scheduler.get_job('parent')['status'], 'waiting')
-        self.assertIsNone(self.scheduler.claim(8180, 8180))
-        self.store.recover(task['id'], 'alice')
-        recovered = self.complete_agent()
-        self.assertEqual(recovered['id'], task['id'])
+        self.assertEqual(self.scheduler.get_job('parent')['status'], 'queued')
         second = self.execute()
-        self.assertTrue(second.success, second.status_messages)
+        self.assertFalse(second.success)
         self.assertEqual(Source.calls, 1)
+        self.assertEqual(len(self.store.workflow_tasks('parent')), 1)
 
     def test_activation_recovers_after_exit_between_suspend_and_activate(self):
         self.enqueue()
@@ -379,6 +376,23 @@ class WorkflowTests(unittest.TestCase):
         checkpoint = Checkpoint(self.root / 'checkpoints', 'parent')
         checkpoint.save('blocked', execution.CacheEntry(None, [[ExecutionBlocker(None)]]))
         self.assertIsNone(checkpoint.load('blocked'))
+
+    def test_enospc_preserves_previous_tensor_and_manifest(self):
+        checkpoint = Checkpoint(self.root / 'checkpoints', 'atomic')
+        checkpoint.save('source', execution.CacheEntry(None, [[torch.ones(2)]]))
+        original_write = Path.write_text
+
+        def write(path, *args, **kwargs):
+            if path.name == 'manifest.tmp':
+                raise OSError(28, 'No space left on device')
+            return original_write(path, *args, **kwargs)
+
+        with patch.object(Path, 'write_text', write):
+            with self.assertRaises(OSError):
+                checkpoint.save('source', execution.CacheEntry(None, [[torch.zeros(2)]]))
+        restored = Checkpoint(self.root / 'checkpoints', 'atomic', resuming=True)
+        self.assertTrue(torch.equal(restored.load('source').outputs[0][0], torch.ones(2)))
+        self.assertEqual(len(list(checkpoint.directory.glob('*.pt'))), 1)
 
 
 if __name__ == '__main__':

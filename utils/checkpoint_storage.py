@@ -1,0 +1,260 @@
+"""Shared disk reservations and reference-checked checkpoint collection."""
+
+import hashlib
+import json
+import logging
+import shutil
+import threading
+import time
+from contextlib import closing
+from pathlib import Path
+
+GIB = 1024 ** 3
+LOG = logging.getLogger(__name__)
+DISK_WAIT = '磁盘空间不足，等待释放空间（保留 10 GiB）。'
+
+
+class CheckpointStorage:
+    def __init__(self, scheduler, root, agent_database, history_database, output_dir,
+                 *, reserve_bytes=10 * GIB, job_bytes=6 * GIB, delivery_bytes=2 * GIB):
+        self.scheduler = scheduler
+        self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.agent_database = str(agent_database)
+        self.history_database = str(history_database)
+        self.output_dir = Path(output_dir).resolve()
+        self.reserve_bytes = max(10 * GIB, int(reserve_bytes))
+        self.delivery_bytes = max(1, int(delivery_bytes))
+        self.job_bytes = max(self.delivery_bytes, int(job_bytes))
+        self.wake = threading.Event()
+        self.stop_event = threading.Event()
+        with closing(scheduler._connect()) as db:
+            db.executescript('''
+                CREATE TABLE IF NOT EXISTS scheduler_disk_reservations (
+                    prompt_id TEXT PRIMARY KEY, remaining INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS scheduler_checkpoint_gc (
+                    prompt_id TEXT PRIMARY KEY, reason TEXT NOT NULL,
+                    reclaimed_bytes INTEGER NOT NULL DEFAULT 0, checked_at REAL NOT NULL);
+            ''')
+            # Adopt work that predates the rollout before allowing new claims.
+            db.execute("INSERT OR IGNORE INTO scheduler_disk_reservations SELECT prompt_id,? "
+                       "FROM scheduler_jobs WHERE status IN ('running','waiting')", (self.job_bytes,))
+
+    def reserve(self, db, prompt_id, minimum=None):
+        """Called inside the scheduler's BEGIN IMMEDIATE, including job claim."""
+        old = db.execute('SELECT remaining FROM scheduler_disk_reservations WHERE prompt_id=?',
+                         (prompt_id,)).fetchone()
+        remaining = old[0] if old else 0
+        minimum = (max(remaining, self.delivery_bytes) if old else self.job_bytes) if minimum is None else int(minimum)
+        extra = max(0, minimum - remaining)
+        total = db.execute('SELECT COALESCE(SUM(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
+        free = shutil.disk_usage(self.root).free
+        if free - total - extra < self.reserve_bytes:
+            db.execute('UPDATE scheduler_jobs SET disk_wait=? WHERE prompt_id=?', (DISK_WAIT, prompt_id))
+            return False
+        db.execute('INSERT INTO scheduler_disk_reservations VALUES (?,?) '
+                   'ON CONFLICT(prompt_id) DO UPDATE SET remaining=excluded.remaining',
+                   (prompt_id, remaining + extra))
+        db.execute('UPDATE scheduler_jobs SET disk_wait=NULL WHERE prompt_id=?', (prompt_id,))
+        return True
+
+    def admit(self, db, prompt_id):
+        row = db.execute('SELECT remaining FROM scheduler_disk_reservations WHERE prompt_id=?',
+                         (prompt_id,)).fetchone()
+        if row and shutil.disk_usage(self.root).free - row[0] >= self.reserve_bytes:
+            # Existing delivery keeps its allocation when new work is blocked.
+            return True
+        return self.reserve(db, prompt_id)
+
+    def before_submit(self, prompt_id):
+        with closing(self.scheduler._connect()) as db:
+            db.execute('BEGIN IMMEDIATE')
+            try:
+                ok = self.reserve(db, prompt_id, self.delivery_bytes)
+                db.execute('COMMIT')
+                return ok
+            except Exception:
+                db.execute('ROLLBACK')
+                raise
+
+    def before_write(self, prompt_id, size):
+        with closing(self.scheduler._connect()) as db:
+            db.execute('BEGIN IMMEDIATE')
+            try:
+                # Delivery already paid for can use its reservation even when new
+                # admissions are blocked. Only growth needs additional free space.
+                row = db.execute('SELECT remaining FROM scheduler_disk_reservations WHERE prompt_id=?',
+                                 (prompt_id,)).fetchone()
+                minimum = int(size) + self.delivery_bytes
+                available = shutil.disk_usage(self.root).free
+                ok = bool(row and row[0] >= minimum and available - size >= self.reserve_bytes)
+                if not ok:
+                    ok = self.reserve(db, prompt_id, minimum)
+                db.execute('COMMIT')
+                if not ok:
+                    raise OSError(DISK_WAIT + ' 检查点未覆盖；请勿重新提交已付费任务。')
+            except Exception:
+                if db.in_transaction:
+                    db.execute('ROLLBACK')
+                raise
+
+    def written(self, prompt_id, net_bytes):
+        with closing(self.scheduler._connect()) as db:
+            db.execute('UPDATE scheduler_disk_reservations SET remaining=MAX(0,remaining-?) '
+                       'WHERE prompt_id=?', (int(net_bytes), prompt_id))
+
+    def _connect_collection(self):
+        db = self.scheduler._connect()
+        try:
+            db.execute('ATTACH DATABASE ? AS agents', (self.agent_database,))
+            db.execute('ATTACH DATABASE ? AS histories', (self.history_database,))
+            return db
+        except Exception:
+            db.close()
+            raise
+
+    def _delivery_reason(self, db, prompt_id):
+        row = db.execute('SELECT data FROM histories.history WHERE prompt_id=?', (prompt_id,)).fetchone()
+        if not row:
+            return 'history_missing'
+        item = json.loads(row[0])
+        if (item.get('status') or {}).get('status_str') != 'success':
+            return 'history_not_success'
+        outputs = item.get('outputs')
+        if not isinstance(outputs, dict):
+            return 'delivery_unconfirmed'
+
+        def verify(value):
+            if isinstance(value, dict):
+                if value.get('filename'):
+                    if value.get('type') != 'output':
+                        return False
+                    path = (self.output_dir / value.get('subfolder', '') / value['filename']).resolve()
+                    if not path.is_relative_to(self.output_dir) or not path.is_file():
+                        return False
+                for key in ('file_path', 'fullpath'):
+                    if value.get(key):
+                        path = Path(value[key]).resolve()
+                        if not path.is_relative_to(self.output_dir) or not path.is_file():
+                            return False
+                return all(verify(child) for child in value.values())
+            if isinstance(value, list):
+                return all(verify(child) for child in value)
+            return True
+
+        return '' if verify(outputs) else 'output_missing_or_temporary'
+
+    def _reason(self, db, prompt_id, now):
+        job = db.execute('SELECT * FROM scheduler_jobs WHERE prompt_id=?', (prompt_id,)).fetchone()
+        if not job:
+            return 'unknown_owner'
+        if job['status'] not in ('completed', 'cancelled', 'failed'):
+            return 'job_' + job['status']
+        if db.execute('SELECT 1 FROM scheduler_workers WHERE active_prompt_id=?', (prompt_id,)).fetchone():
+            return 'worker_reference'
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'scheduler_cloud_calls' in tables and db.execute(
+                "SELECT 1 FROM scheduler_cloud_calls WHERE prompt_id=? "
+                "AND state NOT IN ('succeeded','failed','cancelled')", (prompt_id,)).fetchone():
+            return 'cloud_reference'
+        if 'scheduler_api_recovery' in tables and db.execute(
+                "SELECT 1 FROM scheduler_api_recovery WHERE prompt_id=? AND state='pending'",
+                (prompt_id,)).fetchone():
+            return 'recovery_reference'
+        if db.execute("SELECT 1 FROM agents.agent_tasks WHERE json_extract(job,'$.workflow_prompt_id')=? "
+                      "AND state NOT IN ('completed','failed','cancelled')", (prompt_id,)).fetchone():
+            return 'agent_reference'
+        if db.execute("SELECT 1 FROM agents.agent_children c JOIN agents.agent_tasks t ON t.id=c.task_id "
+                      "LEFT JOIN scheduler_jobs j ON j.prompt_id=c.prompt_id "
+                      "WHERE json_extract(t.job,'$.workflow_prompt_id')=? "
+                      "AND (j.status IS NULL OR j.status NOT IN ('completed','failed','cancelled'))",
+                      (prompt_id,)).fetchone():
+            return 'child_reference'
+        if job['status'] == 'completed':
+            return self._delivery_reason(db, prompt_id)
+        if job['status'] == 'failed' and (not job['finished_at'] or now - job['finished_at'] < 86400):
+            return 'failed_retention_24h'
+        return ''
+
+    def collect_one(self, prompt_id, *, dry_run=False):
+        directory = self.root / hashlib.sha256(prompt_id.encode()).hexdigest()
+        reclaimed = 0
+        now = time.time()
+        # BEGIN IMMEDIATE also locks the attached Agent/history databases. A
+        # resumer, collector, child submission or recovery cannot race this check.
+        with closing(self._connect_collection()) as db:
+            db.execute('BEGIN IMMEDIATE')
+            try:
+                reason = self._reason(db, prompt_id, now)
+                if reason == 'failed_retention_24h' and not dry_run:
+                    db.execute('DELETE FROM scheduler_disk_reservations WHERE prompt_id=?', (prompt_id,))
+                files = []
+                if directory.exists() or directory.is_symlink():
+                    if directory.is_symlink() or directory.resolve().parent != self.root:
+                        reason = 'unsafe_directory'
+                    else:
+                        files = list(directory.iterdir())
+                        if any(p.is_symlink() or not p.is_file() or p.suffix not in ('.pt', '.json', '.tmp')
+                               for p in files):
+                            reason = 'unknown_file'
+                size = sum(p.stat().st_size for p in files if p.is_file() and not p.is_symlink())
+                if not reason and not dry_run:
+                    for path in files:
+                        count = path.stat().st_size
+                        path.unlink()
+                        reclaimed += count
+                    if directory.exists():
+                        directory.rmdir()
+                    db.execute('DELETE FROM scheduler_disk_reservations WHERE prompt_id=?', (prompt_id,))
+                if not dry_run:
+                    db.execute('INSERT INTO scheduler_checkpoint_gc VALUES (?,?,?,?) '
+                               'ON CONFLICT(prompt_id) DO UPDATE SET reason=excluded.reason, '
+                               'reclaimed_bytes=reclaimed_bytes+excluded.reclaimed_bytes, checked_at=excluded.checked_at',
+                               (prompt_id, reason or 'collected', reclaimed, now))
+                db.execute('COMMIT')
+                return dict(prompt_id=prompt_id, reason=reason or 'eligible', bytes=size, reclaimed=reclaimed)
+            except Exception:
+                db.execute('ROLLBACK')
+                raise
+
+    def sweep(self, *, dry_run=False):
+        with closing(self.scheduler._connect()) as db:
+            ids = [r[0] for r in db.execute('SELECT prompt_id FROM scheduler_jobs')]
+            reserved = {r[0] for r in db.execute('SELECT prompt_id FROM scheduler_disk_reservations')}
+        owners = {hashlib.sha256(p.encode()).hexdigest(): p for p in ids}
+        candidates = set(reserved)
+        report = []
+        for directory in self.root.iterdir():
+            prompt_id = owners.get(directory.name)
+            if prompt_id:
+                candidates.add(prompt_id)
+            else:
+                report.append(dict(directory=directory.name, reason='unknown_owner', bytes=0, reclaimed=0))
+        for prompt_id in sorted(candidates):
+            try:
+                report.append(self.collect_one(prompt_id, dry_run=dry_run))
+            except (OSError, ValueError) as error:
+                LOG.warning('Checkpoint collection deferred for %s: %s', prompt_id, error)
+                report.append(dict(prompt_id=prompt_id, reason='collection_error', bytes=0, reclaimed=0))
+        return report
+
+    def notify(self):
+        self.wake.set()
+
+    def start(self):
+        def run():
+            while not self.stop_event.is_set():
+                self.wake.clear()
+                try:
+                    report = self.sweep()
+                    reclaimed = sum(row['reclaimed'] for row in report)
+                    if reclaimed:
+                        LOG.info('Checkpoint collection released %.3f GiB', reclaimed / GIB)
+                except Exception:
+                    LOG.exception('Checkpoint sweep failed; will retry')
+                self.wake.wait(600)
+        threading.Thread(target=run, name='checkpoint-gc', daemon=True).start()
+
+    def stop(self):
+        self.stop_event.set()
+        self.wake.set()

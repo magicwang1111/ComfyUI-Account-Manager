@@ -34,6 +34,7 @@ def install_origin_middleware(app, is_loopback):
 def create_jobs_middleware(prompt_queue, get_history):
     def load_page(options):
         running, queued = prompt_queue.get_current_queue_volatile()
+        disk_wait = {item[1]: item[3]['disk_wait'] for item in queued if item[3].get('disk_wait')}
         history = get_history()
         jobs, total = get_all_jobs(
             [item[:5] for item in running],
@@ -42,6 +43,8 @@ def create_jobs_middleware(prompt_queue, get_history):
             **options,
         )
         for job in jobs:
+            if job['id'] in disk_wait:
+                job['disk_wait'] = disk_wait[job['id']]
             recovery = history.get(job["id"], {}).get("api_recovery", {})
             if any(task.get("state") == "recovered" for task in recovery.values()):
                 job["api_result_recovered"] = True

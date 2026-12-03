@@ -520,6 +520,8 @@ class AccessControl:
                     "Failed to enqueue cloud archive for %s",
                     cloud_completion["prompt_id"],
                 )
+        if self.scheduler and self.scheduler.disk_budget is not None:
+            self.scheduler.disk_budget.notify()
 
     def _index_history_assets(self, prompt_id: str, user_id: str) -> None:
         if not self.scheduler:

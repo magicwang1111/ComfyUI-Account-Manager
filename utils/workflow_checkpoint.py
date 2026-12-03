@@ -82,8 +82,9 @@ def decode(value, tensors):
 
 
 class WorkflowCheckpoint:
-    def __init__(self, root, prompt_id, *, resuming=False):
+    def __init__(self, root, prompt_id, *, resuming=False, storage=None):
         self.prompt_id = prompt_id
+        self.storage = storage
         self.directory = Path(root) / hashlib.sha256(prompt_id.encode()).hexdigest()
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.waiting = False
@@ -114,19 +115,43 @@ class WorkflowCheckpoint:
         tensors = {}
         value = encode({'ui': entry.ui, 'outputs': entry.outputs}, tensors)
         tensor_name = uuid4().hex + '.pt' if tensors else None
-        if tensors:
-            torch.save(tensors, self.directory / tensor_name)
         path = self.path(node_id)
         previous = json.loads(path.read_text('utf-8')) if path.exists() else None
         temporary = path.with_suffix('.tmp')
-        temporary.write_text(json.dumps({'node_id': node_id, 'tensors': tensor_name, 'value': value}), 'utf-8')
-        temporary.replace(path)
-        self.manifest().add(str(node_id))
+        payload = json.dumps({'node_id': node_id, 'tensors': tensor_name, 'value': value})
+        nodes = self.manifest() | {str(node_id)}
+        manifest_payload = json.dumps(sorted(nodes))
         manifest_temp = self.manifest_path.with_suffix('.tmp')
-        manifest_temp.write_text(json.dumps(sorted(self.nodes)), 'utf-8')
-        manifest_temp.replace(self.manifest_path)
-        if previous and previous['tensors']:
-            (self.directory / previous['tensors']).unlink(missing_ok=True)
+        estimate = sum(t.numel() * t.element_size() + 4096 for t in tensors.values())
+        estimate += len(payload.encode('utf-8')) + len(manifest_payload.encode('utf-8')) + 65536
+        if self.storage is not None:
+            self.storage.before_write(self.prompt_id, estimate)
+        old_size = sum(p.stat().st_size for p in self.directory.iterdir() if p.is_file())
+        published = False
+        tensor_path = self.directory / tensor_name if tensor_name else None
+        try:
+            if tensors:
+                torch.save(tensors, tensor_path)
+            temporary.write_text(payload, 'utf-8')
+            manifest_temp.write_text(manifest_payload, 'utf-8')
+            # Finish every allocating write before publishing either pointer.
+            temporary.replace(path)
+            published = True
+            manifest_temp.replace(self.manifest_path)
+            self.nodes = nodes
+            if previous and previous['tensors']:
+                old_tensor = self.directory / previous['tensors']
+                if old_tensor.resolve().parent != self.directory.resolve():
+                    raise ValueError('Invalid checkpoint tensor path')
+                old_tensor.unlink(missing_ok=True)
+        finally:
+            temporary.unlink(missing_ok=True)
+            manifest_temp.unlink(missing_ok=True)
+            if tensor_path is not None and not published:
+                tensor_path.unlink(missing_ok=True)
+            if self.storage is not None:
+                size = sum(p.stat().st_size for p in self.directory.iterdir() if p.is_file())
+                self.storage.written(self.prompt_id, size - old_size)
 
     def load(self, node_id):
         path = self.path(node_id)

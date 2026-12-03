@@ -22,6 +22,7 @@ from .utils.cloud_calls import CloudCallStore
 from .utils.cloud_poller import start_thread as start_cloud_poller
 from .utils.wan_adapter import WanAdapter
 from .utils.wan_workflow import WanWorkflow, WorkflowDispatcher
+from .utils.checkpoint_storage import CheckpointStorage, GIB
 from comfy_execution.checkpoint import register_checkpoint_factory
 
 instance = PromptServer.instance
@@ -117,6 +118,23 @@ if scheduler:
                                   HistoryStore(HISTORY_FILE))
     agent_routes.install(routes)
     jwt_auth.agent_tasks = agent_routes
+
+    checkpoint_storage = CheckpointStorage(
+        scheduler, os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'),
+        agent_store.path, HISTORY_FILE, folder_paths.get_output_directory(),
+        job_bytes=int(config.get('disk_job_budget_gib', 6) * GIB),
+        delivery_bytes=int(config.get('disk_delivery_budget_gib', 2) * GIB),
+    )
+    scheduler.disk_budget = checkpoint_storage
+
+    async def start_checkpoint_storage(app):
+        checkpoint_storage.start()
+
+    async def stop_checkpoint_storage(app):
+        checkpoint_storage.stop()
+
+    app.on_startup.append(start_checkpoint_storage)
+    app.on_cleanup.append(stop_checkpoint_storage)
 
     def submit_agent_task(node_id, job):
         context = get_executing_context()

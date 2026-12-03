@@ -18,7 +18,6 @@ synchronous behaviour untouched.
 
 import hashlib
 import json
-import logging
 from contextlib import closing
 from pathlib import Path
 
@@ -89,7 +88,9 @@ class WanWorkflow:
         # task the provider had already billed — the paid video exists, yet the
         # prompt fails. Without a manifest, re-run upstream; the paid call is
         # answered from the ledger anyway.
-        return WorkflowCheckpoint(self.root, prompt_id, resuming=has_manifest)
+        checkpoint = WorkflowCheckpoint(self.root, prompt_id, resuming=has_manifest)
+        checkpoint.storage = self.scheduler.disk_budget
+        return checkpoint
 
     def _context(self):
         context = get_executing_context()
@@ -136,6 +137,10 @@ class WanWorkflow:
         if call is not None:
             return self._answer(call, checkpoint)
 
+        if checkpoint.storage is not None and not checkpoint.storage.before_submit(prompt_id):
+            checkpoint.waiting = True
+            return self.adapter.result_pending()
+
         owner = self.sessions._local_owner(prompt_id)
         if not owner:
             raise ValueError("无法取得当前视频任务所属账号。")
@@ -175,7 +180,8 @@ class WanWorkflow:
         return bool(self.enabled and self.ledger.by_prompt(prompt_id))
 
     def suspend(self, prompt_id, port):
-        if not self.has_prompt(prompt_id):
+        job = self.scheduler.get_job(prompt_id)
+        if not self.has_prompt(prompt_id) and not (job and job.get('disk_wait')):
             return False
         self.scheduler.suspend(prompt_id, port)
         return True
@@ -200,15 +206,14 @@ class WanWorkflow:
             job = self.scheduler.get_job(prompt_id)
             if job and job["status"] == "waiting" and self.scheduler.resume(prompt_id):
                 resumed += 1
+        if self.scheduler.disk_budget is not None:
+            with closing(self.scheduler._connect()) as db:
+                waiting = db.execute("SELECT prompt_id FROM scheduler_jobs WHERE status='waiting' "
+                                     "AND disk_wait IS NOT NULL").fetchall()
+            for row in waiting:
+                if self.scheduler.disk_budget.before_submit(row[0]) and self.scheduler.resume(row[0]):
+                    resumed += 1
         return resumed
-
-    def discard(self, prompt_id):
-        try:
-            WorkflowCheckpoint.discard(self.root, prompt_id)
-        except OSError:
-            logging.getLogger(__name__).warning(
-                "Could not clean workflow checkpoint %s", prompt_id
-            )
 
 
 def _media_keys(call):
