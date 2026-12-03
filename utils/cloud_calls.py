@@ -371,6 +371,7 @@ class CloudCallStore:
                     SET next_poll_at = ?, poll_attempts = poll_attempts + 1,
                         provider_state = CASE WHEN ? = '' THEN provider_state ELSE ? END,
                         error = CASE WHEN ? = '' THEN NULL ELSE ? END,
+                        lease_owner = NULL, lease_expires_at = NULL,
                         updated_at = ?
                     WHERE call_id = ? AND state IN (?, ?)
                     """,
