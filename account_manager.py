@@ -133,7 +133,7 @@ if scheduler:
     wan_workflow = None
     wan_ports = config.get('wan_async_ports')
     wan_allowed = config.get('wan_async_schedule', False) and (
-        not wan_ports or instance.port in {int(p) for p in wan_ports}
+        not wan_ports or INSTANCE_PORT in {int(p) for p in wan_ports}
     )
     if wan_allowed:
         try:
