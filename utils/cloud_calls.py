@@ -1,0 +1,418 @@
+"""Ledger for paid cloud calls whose waiting must not occupy a worker.
+
+A video generation holds its ComfyUI worker for minutes while the provider is
+busy. The point of this ledger is to let the worker go as soon as the provider
+has accepted the task, without ever paying twice for the same logical call.
+
+The rule the whole design rests on: write the submission intent to disk before
+the POST, and record the provider id as soon as the response arrives. If the
+process dies in between, the call is *unknown*, not *retryable*. Reclaiming an
+expired lease is allowed to resume polling and downloading; it is never allowed
+to send another paid request on its own.
+"""
+
+import json
+import os
+import sqlite3
+import time
+import uuid
+from contextlib import closing
+from typing import Optional
+
+STAGED = "staged"
+READY = "ready"
+SUBMITTING = "submitting"
+POLLING = "polling"
+RECEIVING = "receiving"
+SUCCEEDED = "succeeded"
+FAILED = "failed"
+SUBMISSION_UNKNOWN = "submission_unknown"
+CANCEL_REQUESTED = "cancel_requested"
+CANCELLED = "cancelled"
+
+TERMINAL_STATES = (SUCCEEDED, FAILED, CANCELLED)
+SUBMITTED_STATES = (POLLING, RECEIVING, SUCCEEDED, FAILED, CANCEL_REQUESTED, CANCELLED)
+
+
+class CloudCallConflict(RuntimeError):
+    """The same logical call was staged with a different request fingerprint."""
+
+
+class CloudCallStore:
+    """Durable state of every paid call, keyed by its position in the graph."""
+
+    def __init__(self, database: str, busy_timeout_ms: int = 15000, lease_seconds: int = 1800):
+        self.database = os.fspath(database)
+        self.busy_timeout_ms = max(1000, int(busy_timeout_ms))
+        self.lease_seconds = max(30, int(lease_seconds))
+        os.makedirs(os.path.dirname(os.path.abspath(self.database)), exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            self.database,
+            timeout=self.busy_timeout_ms / 1000,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
+        return connection
+
+    def _initialize(self) -> None:
+        with closing(self._connect()) as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS scheduler_cloud_calls (
+                    call_id TEXT PRIMARY KEY,
+                    prompt_id TEXT NOT NULL,
+                    owner_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    list_index INTEGER NOT NULL,
+                    operation_index INTEGER NOT NULL,
+                    provider TEXT NOT NULL,
+                    adapter_version TEXT NOT NULL,
+                    request_fingerprint TEXT NOT NULL,
+                    input_refs TEXT,
+                    state TEXT NOT NULL,
+                    provider_state TEXT,
+                    provider_task_id TEXT,
+                    result_refs TEXT,
+                    error TEXT,
+                    reconcile_reason TEXT,
+                    lease_owner TEXT,
+                    lease_expires_at REAL,
+                    generation INTEGER NOT NULL DEFAULT 0,
+                    next_poll_at REAL,
+                    poll_attempts INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    UNIQUE (prompt_id, node_id, list_index, operation_index)
+                );
+                CREATE INDEX IF NOT EXISTS scheduler_cloud_calls_state
+                    ON scheduler_cloud_calls(state, next_poll_at);
+                CREATE INDEX IF NOT EXISTS scheduler_cloud_calls_owner
+                    ON scheduler_cloud_calls(owner_id, state);
+                """
+            )
+
+    # -- staging ---------------------------------------------------------
+
+    def stage(
+        self,
+        prompt_id: str,
+        owner_id: str,
+        node_id: str,
+        list_index: int,
+        operation_index: int,
+        provider: str,
+        adapter_version: str,
+        request_fingerprint: str,
+        input_refs: Optional[dict] = None,
+    ) -> dict:
+        """Record a call before anything is sent, returning the existing row if known.
+
+        Re-staging the same position is normal (a retried prompt, a resume).
+        Re-staging it with a different fingerprint means the inputs changed
+        underneath a paid call, which must stop and be looked at rather than
+        silently submitted again.
+        """
+        now = time.time()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = connection.execute(
+                    """
+                    SELECT * FROM scheduler_cloud_calls
+                    WHERE prompt_id = ? AND node_id = ? AND list_index = ? AND operation_index = ?
+                    """,
+                    (prompt_id, node_id, int(list_index), int(operation_index)),
+                ).fetchone()
+                if existing:
+                    if existing["request_fingerprint"] != request_fingerprint:
+                        connection.execute("ROLLBACK")
+                        raise CloudCallConflict(
+                            "同一调用位置出现了不同的输入指纹，已停止自动提交"
+                        )
+                    connection.execute("COMMIT")
+                    return dict(existing)
+                call_id = uuid.uuid4().hex
+                connection.execute(
+                    """
+                    INSERT INTO scheduler_cloud_calls (
+                        call_id, prompt_id, owner_id, node_id, list_index, operation_index,
+                        provider, adapter_version, request_fingerprint, input_refs,
+                        state, generation, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                    """,
+                    (
+                        call_id,
+                        prompt_id,
+                        owner_id or "",
+                        str(node_id),
+                        int(list_index),
+                        int(operation_index),
+                        str(provider),
+                        str(adapter_version),
+                        str(request_fingerprint),
+                        json.dumps(input_refs or {}, ensure_ascii=False),
+                        STAGED,
+                        now,
+                        now,
+                    ),
+                )
+                connection.execute("COMMIT")
+                return self.get(call_id)
+            except CloudCallConflict:
+                raise
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+
+    def get(self, call_id: str) -> Optional[dict]:
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT * FROM scheduler_cloud_calls WHERE call_id = ?", (call_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def by_prompt(self, prompt_id: str) -> list[dict]:
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT * FROM scheduler_cloud_calls WHERE prompt_id = ? ORDER BY node_id, list_index",
+                (prompt_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    # -- submission ------------------------------------------------------
+
+    def begin_submission(self, call_id: str, lease_owner: str) -> dict:
+        """Write the intent to POST, bump the generation, and take the lease.
+
+        Must complete before the request leaves the machine. A call that is
+        already in an unknown or submitted state refuses to start over.
+        """
+        now = time.time()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT state FROM scheduler_cloud_calls WHERE call_id = ?", (call_id,)
+                ).fetchone()
+                if not row:
+                    raise KeyError(f"unknown cloud call {call_id}")
+                if row["state"] in SUBMITTED_STATES or row["state"] == SUBMISSION_UNKNOWN:
+                    raise ValueError(
+                        f"调用已进入 {row['state']}，不允许重新提交付费请求"
+                    )
+                connection.execute(
+                    """
+                    UPDATE scheduler_cloud_calls
+                    SET state = ?, lease_owner = ?, lease_expires_at = ?,
+                        generation = generation + 1, error = NULL, updated_at = ?
+                    WHERE call_id = ?
+                    """,
+                    (SUBMITTING, str(lease_owner), now + self.lease_seconds, now, call_id),
+                )
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+        return self.get(call_id)
+
+    def record_submitted(self, call_id: str, provider_task_id: str) -> dict:
+        now = time.time()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                changed = connection.execute(
+                    """
+                    UPDATE scheduler_cloud_calls
+                    SET state = ?, provider_task_id = ?, next_poll_at = ?,
+                        lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
+                    WHERE call_id = ? AND state = ?
+                    """,
+                    (POLLING, str(provider_task_id), now, now, call_id, SUBMITTING),
+                ).rowcount
+                if not changed:
+                    connection.execute("ROLLBACK")
+                    raise ValueError("只有正在提交的调用才能登记任务号")
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+        return self.get(call_id)
+
+    def record_submission_unknown(self, call_id: str, reason: str) -> dict:
+        """The request may have reached the provider but no id came back."""
+        now = time.time()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                changed = connection.execute(
+                    """
+                    UPDATE scheduler_cloud_calls
+                    SET state = ?, reconcile_reason = ?, lease_owner = NULL,
+                        lease_expires_at = NULL, updated_at = ?
+                    WHERE call_id = ? AND state IN (?, ?)
+                    """,
+                    (SUBMISSION_UNKNOWN, reason or "提交结果未知", now, call_id, SUBMITTING, STAGED),
+                ).rowcount
+                if not changed:
+                    connection.execute("ROLLBACK")
+                    raise ValueError("调用不在可标记为待核对的状态")
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+        return self.get(call_id)
+
+    # -- waiting ---------------------------------------------------------
+
+    def pollable(self, now: Optional[float] = None, limit: int = 100) -> list[dict]:
+        """Calls whose next poll is due and whose lease is free or expired."""
+        now = time.time() if now is None else now
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM scheduler_cloud_calls
+                WHERE state IN (?, ?)
+                  AND (next_poll_at IS NULL OR next_poll_at <= ?)
+                  AND (lease_expires_at IS NULL OR lease_expires_at <= ?)
+                ORDER BY next_poll_at ASC
+                LIMIT ?
+                """,
+                (POLLING, RECEIVING, now, now, int(limit)),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def take_lease(self, call_id: str, lease_owner: str, state: str) -> Optional[dict]:
+        """Take over polling or receiving; refuses to touch submitted-unknown rows."""
+        now = time.time()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                changed = connection.execute(
+                    """
+                    UPDATE scheduler_cloud_calls
+                    SET lease_owner = ?, lease_expires_at = ?, state = ?, updated_at = ?
+                    WHERE call_id = ?
+                      AND state IN (?, ?, ?)
+                      AND (lease_expires_at IS NULL OR lease_expires_at <= ?)
+                    """,
+                    (
+                        str(lease_owner),
+                        now + self.lease_seconds,
+                        state,
+                        now,
+                        call_id,
+                        POLLING,
+                        RECEIVING,
+                        state,
+                        now,
+                    ),
+                ).rowcount
+                if not changed:
+                    connection.execute("ROLLBACK")
+                    return None
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+        return self.get(call_id)
+
+    def record_poll(
+        self,
+        call_id: str,
+        next_poll_at: float,
+        provider_state: str = "",
+        error: str = "",
+    ) -> dict:
+        now = time.time()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    """
+                    UPDATE scheduler_cloud_calls
+                    SET next_poll_at = ?, poll_attempts = poll_attempts + 1,
+                        provider_state = CASE WHEN ? = '' THEN provider_state ELSE ? END,
+                        error = CASE WHEN ? = '' THEN NULL ELSE ? END,
+                        updated_at = ?
+                    WHERE call_id = ? AND state IN (?, ?)
+                    """,
+                    (
+                        float(next_poll_at),
+                        provider_state,
+                        provider_state,
+                        error,
+                        error,
+                        now,
+                        call_id,
+                        POLLING,
+                        RECEIVING,
+                    ),
+                )
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+        return self.get(call_id)
+
+    # -- completion ------------------------------------------------------
+
+    def finish(
+        self,
+        call_id: str,
+        succeeded: bool,
+        result_refs: Optional[dict] = None,
+        error: str = "",
+    ) -> dict:
+        now = time.time()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                changed = connection.execute(
+                    """
+                    UPDATE scheduler_cloud_calls
+                    SET state = ?, result_refs = ?, error = ?, lease_owner = NULL,
+                        lease_expires_at = NULL, next_poll_at = NULL, updated_at = ?
+                    WHERE call_id = ? AND state IN (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        SUCCEEDED if succeeded else FAILED,
+                        json.dumps(result_refs or {}, ensure_ascii=False) if succeeded else None,
+                        error or None,
+                        now,
+                        call_id,
+                        POLLING,
+                        RECEIVING,
+                        SUBMITTING,
+                        SUBMISSION_UNKNOWN,
+                        STAGED,
+                    ),
+                ).rowcount
+                if not changed:
+                    connection.execute("ROLLBACK")
+                    raise ValueError("调用已是终态，不能再次结束")
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+        return self.get(call_id)
+
+    def needs_reconcile(self) -> list[dict]:
+        """Calls that must be checked by hand before anything else happens."""
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT * FROM scheduler_cloud_calls WHERE state = ? ORDER BY created_at",
+                (SUBMISSION_UNKNOWN,),
+            ).fetchall()
+        return [dict(row) for row in rows]
