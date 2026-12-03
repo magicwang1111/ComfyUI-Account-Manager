@@ -175,6 +175,53 @@ class SchedulerStoreTests(unittest.TestCase):
                 f"users should alternate, got {owners}",
             )
 
+    def test_orphaned_running_job_is_reaped_and_frees_the_owner_slot(self):
+        self.store.register_worker(8180, 100, resource_class="api")
+        self.store.enqueue(queue_item(0, "orphan"), "user-a", 8180)
+        self.assertIsNotNone(self.store.claim(8180, 100, resource_class="api"))
+
+        # Simulate the leftover of an older process: RUNNING and long started,
+        # but no worker points at it any more.
+        with closing(self.store._connect()) as connection:
+            connection.execute(
+                "UPDATE scheduler_workers SET active_prompt_id = NULL WHERE port = 8180"
+            )
+            connection.execute(
+                "UPDATE scheduler_jobs SET started_at = ? WHERE prompt_id = 'orphan'",
+                (time.time() - 30 * 86400,),
+            )
+
+        lost = self.store.heartbeat(8180, 100, stale_seconds=60, resource_class="api")
+
+        self.assertIn("orphan", lost)
+        self.assertEqual(WORKER_LOST, self.store.get_job("orphan")["status"])
+        self.store.enqueue(queue_item(1, "fresh"), "user-a", 8180)
+        self.assertEqual("fresh", self.store.claim(8180, 100, resource_class="api")[1])
+
+    def test_live_job_is_not_reaped(self):
+        self.store.register_worker(8180, 100, resource_class="api")
+        self.store.enqueue(queue_item(0, "live"), "user-a", 8180)
+        self.assertIsNotNone(self.store.claim(8180, 100, resource_class="api"))
+
+        lost = self.store.heartbeat(8180, 100, stale_seconds=60, resource_class="api")
+
+        self.assertEqual([], lost)
+        self.assertEqual("running", self.store.get_job("live")["status"])
+
+    def test_recently_started_orphan_gets_a_grace_period(self):
+        self.store.register_worker(8180, 100, resource_class="api")
+        self.store.enqueue(queue_item(0, "young"), "user-a", 8180)
+        self.assertIsNotNone(self.store.claim(8180, 100, resource_class="api"))
+        with closing(self.store._connect()) as connection:
+            connection.execute(
+                "UPDATE scheduler_workers SET active_prompt_id = NULL WHERE port = 8180"
+            )
+
+        lost = self.store.heartbeat(8180, 100, stale_seconds=60, resource_class="api")
+
+        self.assertEqual([], lost)
+        self.assertEqual("running", self.store.get_job("young")["status"])
+
     def test_cancel_only_affects_visible_queued_job(self):
         self.store.enqueue(queue_item(1, "a"), "user-a", 8180)
         self.assertFalse(self.store.cancel("a", "user-b", admin=False))

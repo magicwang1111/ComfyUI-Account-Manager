@@ -419,11 +419,60 @@ class SchedulerStore:
                         "UPDATE scheduler_workers SET active_prompt_id = NULL WHERE port = ?",
                         (worker["port"],),
                     )
+                lost.extend(self._reap_orphaned_jobs(connection, now))
                 connection.execute("COMMIT")
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
         return lost
+
+    def _reap_orphaned_jobs(self, connection, now: float, grace_seconds: float = 600) -> list[str]:
+        """Close RUNNING jobs that no worker claims any more.
+
+        A job is written as RUNNING and attached to its worker in one
+        transaction, so a RUNNING job with no worker pointing at it can only
+        be a leftover from an older process or a crashed instance. Those rows
+        still count against the owner's concurrency limit, which would leave
+        that user one slot short until the end of time.
+        """
+        rows = connection.execute(
+            """
+            SELECT job.prompt_id, job.log_file
+            FROM scheduler_jobs AS job
+            WHERE job.status = ?
+              AND job.started_at IS NOT NULL
+              AND job.started_at < ?
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM scheduler_workers AS worker
+                  WHERE worker.active_prompt_id = job.prompt_id
+              )
+            """,
+            (RUNNING, now - max(0, float(grace_seconds))),
+        ).fetchall()
+        reaped = []
+        for row in rows:
+            _, log_end_offset, log_end_line = self._log_position(row["log_file"])
+            updated = connection.execute(
+                """
+                UPDATE scheduler_jobs
+                SET status = ?, finished_at = ?, error = ?,
+                    log_end_offset = ?, log_end_line = ?
+                WHERE prompt_id = ? AND status = ?
+                """,
+                (
+                    WORKER_LOST,
+                    now,
+                    "No worker reported this job as active",
+                    log_end_offset,
+                    log_end_line,
+                    row["prompt_id"],
+                    RUNNING,
+                ),
+            ).rowcount
+            if updated:
+                reaped.append(row["prompt_id"])
+        return reaped
 
     def _line_at_offset(self, path: str, offset: int) -> int:
         with self._log_line_cache_lock:
