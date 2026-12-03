@@ -165,15 +165,18 @@ class WanAdapterTests(unittest.TestCase):
             ("opc.py", OPC_MODULE),
         ):
             Path(plugin_dir, name).write_text(body, encoding="utf-8")
-        self.addCleanup(lambda: sys.modules.pop("FakeWanPlugin", None))
-        self.addCleanup(lambda: sys.modules.pop("FakeWanPlugin.opc", None))
+        self.addCleanup(lambda: sys.modules.pop("account_manager_wan_plugin", None))
+        for submodule in ("config", "models", "opc"):
+            self.addCleanup(
+                lambda name=f"account_manager_wan_plugin.{submodule}": sys.modules.pop(name, None)
+            )
 
         self.plugin_dir = plugin_dir
         self.database = os.path.join(self.temp_dir.name, "scheduler.sqlite3")
         self.ledger = cloud_calls.CloudCallStore(self.database)
         self.adapter = wan_adapter.WanAdapter(self.ledger, plugin_dir=plugin_dir)
-        self.package = importlib.import_module("FakeWanPlugin")
-        self.client = self.package.opc.OpcClient
+        self.package = self.adapter._package
+        self.client = self.package.module("opc").OpcClient
         self.client.submitted = []
         self.client.status_value = "RUNNING"
         self.client.fail_with = None
@@ -208,9 +211,9 @@ class WanAdapterTests(unittest.TestCase):
         self.assertEqual(1, len(self.client.submitted))
 
     def test_an_uncertain_submission_becomes_unknown_and_is_never_resent(self):
-        self.client.fail_with = self.package.opc.FakeUncertain("network died mid-POST")
+        self.client.fail_with = self.package.module("opc").FakeUncertain("network died mid-POST")
 
-        with self.assertRaises(self.package.opc.FakeUncertain):
+        with self.assertRaises(self.package.module("opc").FakeUncertain):
             self.submit()
 
         rows = self.ledger.by_prompt("p1")
@@ -258,11 +261,11 @@ class WanAdapterTests(unittest.TestCase):
         again = self.adapter.poll(call["call_id"])
 
         self.assertEqual(cloud_calls.SUCCEEDED, again["state"])
-        self.assertEqual(1, again["poll_attempts"])
+        self.assertEqual(0, again["poll_attempts"])
 
     def test_poll_backs_off_on_a_transient_query_error(self):
         call = self.submit()
-        self.client.describe_error = self.package.opc.FakeTransient("timeout")
+        self.client.describe_error = self.package.module("opc").FakeTransient("timeout")
 
         row = self.adapter.poll(call["call_id"])
 

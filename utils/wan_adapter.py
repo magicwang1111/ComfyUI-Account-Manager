@@ -13,6 +13,7 @@ same thing as a forgotten paid request.
 import importlib
 import os
 import sys
+import types
 
 PLUGIN_DIR = os.getenv(
     "ACCOUNT_MANAGER_WAN_PLUGIN_DIR",
@@ -44,19 +45,45 @@ class WanNotSplittable(WanAdapterError):
     """This request cannot be split safely and must run the original path."""
 
 
+class _Plugin:
+    """A ComfyUI custom node loaded without running its __init__.py.
+
+    The directory name (``ComfyUI-Wan3.0-API``) is not a valid module name and
+    its ``__init__.py`` pulls in ComfyUI itself, so register a package
+    namespace that only exposes the submodules we need.
+    """
+
+    def __init__(self, directory, name):
+        self.directory = directory
+        self.name = name
+
+    def module(self, submodule):
+        return importlib.import_module(f"{self.name}.{submodule}")
+
+    @property
+    def config(self):
+        return self.module("config")
+
+    @property
+    def models(self):
+        return self.module("models")
+
+
 def _load(plugin_dir=None):
     directory = os.path.abspath(plugin_dir or PLUGIN_DIR)
     if not os.path.isdir(directory):
         raise WanNotSplittable(f"Wan 插件目录不存在：{directory}")
-    # The package name is the directory name, so its parent must be importable.
-    parent = os.path.dirname(directory)
-    if parent not in sys.path:
-        sys.path.insert(0, parent)
-    package = os.path.basename(directory)
+    name = "account_manager_wan_plugin"
+    if name not in sys.modules:
+        package = types.ModuleType(name)
+        package.__path__ = [directory]
+        sys.modules[name] = package
+    plugin = _Plugin(directory, name)
     try:
-        return importlib.import_module(package)
+        plugin.config.load_json_config()
     except Exception as error:  # pragma: no cover - depends on the deployment
-        raise WanAdapterError(f"无法加载 Wan 插件 {package}：{error}") from error
+        raise WanAdapterError(f"无法加载 Wan 插件 {directory}：{error}") from error
+    return plugin
 
 
 class WanAdapter:
@@ -78,7 +105,7 @@ class WanAdapter:
         if provider not in PROVIDERS:
             raise WanNotSplittable(f"供应商 {provider} 不支持任务号型拆分")
         name = PROVIDERS[provider][0]
-        return importlib.import_module(f"{self._package.__name__}.{name}")
+        return self._package.module(name)
 
     def _client(self, provider):
         _, client_name, loader, _ = PROVIDERS[provider]
