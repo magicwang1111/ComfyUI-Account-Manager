@@ -156,7 +156,54 @@
 4. **`--cpu` 的 8 个实例对 `gpu` 类任务是否安全？** 近 7 天 1611 个任务全部被分类为 `api`。**本机定位就是 API-only，不承担本地采样**——所以正确的做法不是清空 `gpu_node_types`（那会把 GPU 图赶进 CPU worker，跑几小时、吃满内存或直接失败），而是保留准确的分类规则，并让它**在缺少兼容 worker 时可见**：没有已注册的 `gpu` worker 时，任务列表直接显示「缺少 GPU 执行实例」，而不是无声地永久排队。此项目前未实现，也不阻塞 Wan 试点。
 5. **tiktok-ops 的 14 份历史快照**已全部上传到 `oss://goumee-coze/server-data-backup/tiktok-ops/archive/`，逐个核对文件名与大小一致后已删除本地副本，回收 2.1 GB。systemd 单元已改为 `--oss-uri`，本地不再落盘。
 
-### 7.4 下一步
+### 7.4 Wan Submit/Collect 试点（2026-12-03 落地）
+
+云端等待已经从 worker 里搬出来了。实现走的是 ComfyUI 已有的 checkpoint 挂起/恢复路径（与 Agent 节点同一条），不是另起一套。
+
+| 交付物 | 落点 | 说明 |
+|---|---|---|
+| 调用台账 | `utils/cloud_calls.py` | 状态机、幂等键、租约、`submission_unknown` |
+| Wan 适配器 | `utils/wan_adapter.py` | 复用插件自己的 `create_video` / `describe_task` / `video_result`，素材上传走插件自己的 OSS 客户端 |
+| 轮询服务 | `utils/cloud_poller.py` | 单轮失败不影响其他调用 |
+| 挂起接线 | `utils/wan_workflow.py` | `replay()` 在读取素材前回答；`submit()` 在请求构造后接管 |
+| 插件钩子 | `ComfyUI-Wan3.0-API/nodes.py` `2a2d5d9` | 可选钩子，钩子缺失时保持原同步行为 |
+| 配置 | `wan_async_schedule` / `wan_async_ports` / `wan_plugin_dir` / `wan_poll_interval` | 默认关闭；`wan_async_ports` 可只对单实例开放 |
+
+**为什么是节点内挂起，而不是两份 JSON。** 真实工作流用的是 `Wan 3.0 API Reference To Video`（参考图生视频），不是纯文本模式。把图拆成 Submit/Collect 两份 JSON 会改动用户的原图；节点内挂起则让用户 JSON 一个字都不用改。代价是依赖核心的 checkpoint 能力，且动态子图仍有已知限制（见 7.3 第 2 条）。
+
+**节点被询问两次，顺序是刻意的。** `replay()` 在任何素材被读取之前调用，所以恢复时不会重新上传 10 张参考图只为得知视频早就生成好了；`submit()` 在 `WanVideoRequest` 和素材就绪之后调用。
+
+#### 真实付费实测（2026-12-03，OPC）
+
+用生产配置、真实供应商端点、以及一条从 `scheduler.sqlite3` 导出的真实 prompt 所用的 4 张参考图，完成一次完整的提交 → 轮询 → 取回 → 清理。
+
+| 指标 | 数值 |
+|---|---|
+| provider / task_id | opc / `qwen_9ac14012-c0a8-4beb-ac0f-8aa5ca3664a8` |
+| **提交耗时（worker 被占用时间）** | **1.0 秒** |
+| 任务总时长 | 111 秒 |
+| **worker 占用占比** | **0.9%** |
+| 轮询次数 | 22（5 秒间隔） |
+| 素材上传 | 4 张，912 KB，全部清理 |
+| 结果 | 真实视频 URL，已生成 |
+
+**`275 秒 → 30 秒` 的假设现在有了实测：111 秒的任务里，worker 只被占 1 秒。** 按同比例外推，原先平均 275 秒的占用会降到个位数秒。这不等于端到端吞吐已经变好，但「等待不在 worker 里」这一条已经被证实。
+
+#### 实测发现并修复的三个缺陷
+
+1. **`record_poll` 不释放租约。** 第一次轮询后调用锁死，永远停在 `polling`，没有任何进程能接手。假供应商测试卡在这里，是真实端点才暴露的。
+2. **`prompt_required` 被写死为 `True`。** 参考图模式真实传的是 `False`，不改的话请求到供应商必被校验拒绝。
+3. **插件目录名不是合法模块名**（`ComfyUI-Wan3.0-API` 含连字符与点），且其 `__init__.py` 会引入 ComfyUI 本体，轮询器根本 import 不到客户端。改为注册包命名空间、只加载所需子模块。
+
+#### 尚未验证的部分
+
+- **端到端队列路径未跑过。** 上述实测是直接调用适配器，绕过了 ComfyUI 执行队列。`checkpoint` 挂起→恢复在真实 prompt 中是否工作，尚未验证。
+- **开关仍为关闭**，除试点实例外线上没有任何流程使用这套逻辑。
+- 「8 个视频在云端时，第 9 个任务能否立刻开始」这个指标还没测。
+
+**一个实际约束：** 返回的 `video_url` 带 `Expires` 参数，实测有效期约 26 小时。Collect 阶段必须在这之前下载完成，否则链接失效。
+
+### 7.5 下一步
 
 按投入产出排序，**下一步只有一件事：完成第 5 节第 1 步的固定 Wan 图 Submit/Collect 纵切**，其余都排在它后面。
 
