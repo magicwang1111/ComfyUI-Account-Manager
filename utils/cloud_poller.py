@@ -1,0 +1,60 @@
+"""Poll handed-off cloud calls so a released worker is not a forgotten task.
+
+This is deliberately thin: the adapter already takes a lease, checks the
+provider once, and closes the call. The poller only decides which calls are
+due and keeps one bad call from stopping the rest.
+"""
+
+import threading
+import time
+
+
+class CloudPoller:
+    def __init__(self, ledger, adapter, interval=5.0, batch=50):
+        self.ledger = ledger
+        self.adapter = adapter
+        self.interval = max(1.0, float(interval))
+        self.batch = max(1, int(batch))
+
+    def run_once(self, now=None):
+        """Poll everything that is due and report what happened."""
+        counts = {"due": 0, "finished": 0, "waiting": 0, "errors": 0}
+        for call in self.ledger.pollable(now=now, limit=self.batch):
+            counts["due"] += 1
+            try:
+                row = self.adapter.poll(call["call_id"])
+            except Exception:
+                # One broken call must not stall the queue; the lease expires
+                # and the next round tries again.
+                counts["errors"] += 1
+                continue
+            state = (row or {}).get("state")
+            if state in ("succeeded", "failed"):
+                counts["finished"] += 1
+            else:
+                counts["waiting"] += 1
+        return counts
+
+    def serve(self, stop_event=None, on_round=None):
+        """Loop until the event is set, yielding after every round."""
+        stop = stop_event or threading.Event()
+        while not stop.is_set():
+            counts = self.run_once()
+            if on_round is not None:
+                on_round(counts)
+            stop.wait(self.interval)
+        return True
+
+
+def start_thread(ledger, adapter, interval=5.0, name="cloud-poller"):
+    """Run the poller in a daemon thread and return (thread, stop_event)."""
+    poller = CloudPoller(ledger, adapter, interval=interval)
+    stop = threading.Event()
+    thread = threading.Thread(
+        target=poller.serve,
+        kwargs={"stop_event": stop},
+        name=name,
+        daemon=True,
+    )
+    thread.start()
+    return thread, stop
