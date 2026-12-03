@@ -16,6 +16,7 @@ Both return ``None`` when the prompt is not managed, leaving the node's original
 synchronous behaviour untouched.
 """
 
+import hashlib
 import json
 import logging
 from contextlib import closing
@@ -78,8 +79,17 @@ class WanWorkflow:
         job = self.scheduler.get_job(prompt_id)
         if not job or job["status"] != "running":
             return None
-        calls = self.ledger.by_prompt(prompt_id)
-        return WorkflowCheckpoint(self.root, prompt_id, resuming=bool(calls))
+
+        directory = Path(self.root) / hashlib.sha256(prompt_id.encode()).hexdigest()
+        has_manifest = (directory / "manifest.json").exists()
+
+        # Only treat this as a resume when a checkpoint was actually written.
+        # A prompt whose upstream nodes all came from the in-process cache never
+        # writes one, and resuming it would raise "checkpoint lost" and kill a
+        # task the provider had already billed — the paid video exists, yet the
+        # prompt fails. Without a manifest, re-run upstream; the paid call is
+        # answered from the ledger anyway.
+        return WorkflowCheckpoint(self.root, prompt_id, resuming=has_manifest)
 
     def _context(self):
         context = get_executing_context()

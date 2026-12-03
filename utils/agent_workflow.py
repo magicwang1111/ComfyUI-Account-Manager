@@ -89,7 +89,12 @@ class AgentWorkflow:
                 continue
             if job['status'] == 'waiting':
                 self.store.activate_workflow(prompt_id)
-                if all(task['state'] in {'completed', 'failed', 'cancelled'} for task in tasks):
+                # A task that needs recovery will never finish on its own. Waiting
+                # for it leaves the prompt parked forever, holding one of its
+                # owner's slots; resume the workflow so the failure surfaces in
+                # the UI and the user can decide what to do.
+                if all(task['state'] in {'completed', 'failed', 'cancelled', 'recovery_required'}
+                       for task in tasks):
                     self.scheduler.resume(prompt_id)
 
     def cancel_staged(self, prompt_id):
