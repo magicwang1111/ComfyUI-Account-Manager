@@ -68,6 +68,10 @@ class _Plugin:
     def models(self):
         return self.module("models")
 
+    @property
+    def nodes(self):
+        return self.module("nodes")
+
 
 def _load(plugin_dir=None):
     directory = os.path.abspath(plugin_dir or PLUGIN_DIR)
@@ -137,6 +141,78 @@ class WanAdapter:
     def split_mode(self, media_count):
         return TEXT_ONLY if media_count == 0 else WITH_MEDIA
 
+    # -- node-facing results ---------------------------------------------
+
+    def result_pending(self):
+        """A VideoResult whose fields are blockers, so the node signals 'waiting'.
+
+        The nodes do ``result.video_url, ... = _generate(...)`` and return that
+        tuple; core turns each ExecutionBlocker into a blocked output.
+        """
+        from comfy_execution.graph import ExecutionBlocker
+
+        models = self._package.models
+        blocked = ExecutionBlocker(None)
+        return models.VideoResult(
+            video_url=blocked,
+            video_id=blocked,
+            task_id=blocked,
+            request_id="",
+            status="WAITING",
+            raw={},
+        )
+
+    def result_ok(self, refs):
+        models = self._package.models
+        return models.VideoResult(
+            video_url=refs["video_url"],
+            video_id=refs.get("video_id", ""),
+            task_id=refs.get("task_id", ""),
+            request_id=refs.get("request_id", ""),
+            status=refs.get("status", "SUCCEEDED"),
+            raw={},
+        )
+
+    def _upload_media(self, request, media):
+        """Upload reference media and return the object keys the provider will fetch.
+
+        The keys are recorded so the collect step can delete them once the
+        provider has finished; nothing may be cleaned up before that, because
+        the provider pulls the signed URLs after we have released the worker.
+        """
+        oss = self._package.config.load_oss_config(self._package.config.load_json_config())
+        uploaded_keys = []
+        oss_client = self._package.module("oss_client")
+        keys_module = self._package.nodes
+        with oss_client.OssClient(oss) as client:
+            for blob, category, usage in media:
+                object_key = keys_module._object_key(oss.prefix, request.session_id, blob.extension)
+                try:
+                    result = client.upload(object_key, blob, timeout=120)
+                except Exception as error:
+                    raise WanAdapterError(f"OSS 素材上传失败：{error}") from error
+                uploaded_keys.append(result.object_key)
+                request.file_infos.append(keys_module._file_info(result.url, category, usage))
+        return uploaded_keys
+
+    def cleanup_media(self, object_keys):
+        """Delete uploaded reference media after the call is finished."""
+        if not object_keys:
+            return 0
+        oss = self._package.config.load_oss_config(self._package.config.load_json_config())
+        removed = 0
+        try:
+            with self._package.module("oss_client").OssClient(oss) as client:
+                for key in object_keys:
+                    try:
+                        client.delete(key)
+                        removed += 1
+                    except Exception:
+                        pass
+        except Exception:
+            return removed
+        return removed
+
     # -- submit -----------------------------------------------------------
 
     def submit(
@@ -161,10 +237,6 @@ class WanAdapter:
             raise WanNotSplittable(f"供应商 {provider} 不支持任务号型拆分")
         media = list(media or [])
         self._validate(provider, request, len(media))
-        if media:
-            # Uploading is the plugin's job and it needs the OSS client; keep
-            # this path out of the first version rather than half-support it.
-            raise WanNotSplittable("带素材的提交暂未拆分，先走原节点")
 
         fingerprint = self._fingerprint(request, media)
         call = self.ledger.stage(
@@ -176,14 +248,20 @@ class WanAdapter:
             provider=provider,
             adapter_version=adapter_version,
             request_fingerprint=fingerprint,
-            input_refs={"mode": self.split_mode(len(media)), "media": len(media)},
+            input_refs={"mode": self.split_mode(len(media)), "media": len(media), "oss_keys": []},
         )
         if call["state"] != "staged":
             return call
 
         self.ledger.begin_submission(call["call_id"], self.lease_owner)
-        module = self._module(provider)
+        object_keys = []
         try:
+            if media:
+                # Upload after the intent is written, so a crash mid-upload is
+                # still attributable to a known call rather than orphaned files.
+                object_keys = self._upload_media(request, media)
+                if object_keys:
+                    self.ledger.record_media(call["call_id"], object_keys)
             with self._client(provider)[0] as client:
                 submission = client.create_video(request, prompt_required=True)
         except Exception as error:
@@ -199,8 +277,9 @@ class WanAdapter:
                 self.ledger.finish(call["call_id"], False, error=f"{name}: {error}")
             except ValueError:
                 pass
+            # A definite refusal means the provider never saw the media.
+            self.cleanup_media(object_keys)
             raise
-        del module
         return self.ledger.record_submitted(call["call_id"], submission.task_id)
 
     # -- poll -------------------------------------------------------------

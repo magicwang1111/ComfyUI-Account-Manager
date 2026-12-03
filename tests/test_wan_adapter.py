@@ -38,6 +38,7 @@ class FakeConfig:
 
 class OssConfig:
     signed_url_expires = 86400
+    prefix = "GouMEE-Comfyui-tmp"
 
 
 def load_json_config():
@@ -81,6 +82,7 @@ class Request:
         self.seed = None
         self.super_resolution = "Disabled"
         self.audio_generation = "Enabled"
+        self.session_id = "wan3-test"
         self.file_infos = []
 
 
@@ -151,6 +153,45 @@ def video_result(detail, submission):
 from . import models as _models
 '''
 
+OSS_MODULE = '''
+class OssClient:
+    deleted = []
+
+    def __init__(self, config):
+        self.config = config
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def upload(self, object_key, blob, timeout=120):
+        class Uploaded:
+            def __init__(self):
+                self.object_key = "k1"
+                self.url = "https://oss.example/signed"
+        return Uploaded()
+
+    def delete(self, object_key):
+        OssClient.deleted.append(object_key)
+'''
+
+NODES_MODULE = '''
+def _object_key(prefix, session_id, extension):
+    return "obj-key"
+
+
+def _file_info(url, category, usage):
+    return {"Type": "Url", "Category": category, "Url": url, "Usage": usage}
+'''
+
+
+class FakeBlob:
+    extension = "png"
+    content_type = "image/png"
+    data = b""
+
 
 class WanAdapterTests(unittest.TestCase):
     def setUp(self):
@@ -163,10 +204,12 @@ class WanAdapterTests(unittest.TestCase):
             ("config.py", CONFIG_MODULE),
             ("models.py", MODELS_MODULE),
             ("opc.py", OPC_MODULE),
+            ("oss_client.py", OSS_MODULE),
+            ("nodes.py", NODES_MODULE),
         ):
             Path(plugin_dir, name).write_text(body, encoding="utf-8")
         self.addCleanup(lambda: sys.modules.pop("account_manager_wan_plugin", None))
-        for submodule in ("config", "models", "opc"):
+        for submodule in ("config", "models", "opc", "oss_client", "nodes"):
             self.addCleanup(
                 lambda name=f"account_manager_wan_plugin.{submodule}": sys.modules.pop(name, None)
             )
@@ -231,9 +274,19 @@ class WanAdapterTests(unittest.TestCase):
         rows = self.ledger.by_prompt("p1")
         self.assertEqual(cloud_calls.FAILED, rows[0]["state"])
 
-    def test_media_is_refused_rather_than_half_supported(self):
-        with self.assertRaises(wan_adapter.WanNotSplittable):
-            self.submit(media=[object()])
+    def test_media_is_uploaded_and_remembered_for_cleanup(self):
+        call = self.submit(media=[(FakeBlob(), "Image", "Reference")])
+
+        self.assertEqual(cloud_calls.POLLING, call["state"])
+        self.assertIn("k1", call["input_refs"])
+
+    def test_a_refused_submission_cleans_up_its_uploads(self):
+        self.client.fail_with = ValueError("provider rejected the request")
+
+        with self.assertRaises(ValueError):
+            self.submit(media=[(FakeBlob(), "Image", "Reference")])
+
+        self.assertEqual(["k1"], self.package.module("oss_client").OssClient.deleted)
 
     def test_poll_keeps_waiting_while_the_provider_is_running(self):
         call = self.submit()

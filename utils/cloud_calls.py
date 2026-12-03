@@ -222,6 +222,34 @@ class CloudCallStore:
                 raise
         return self.get(call_id)
 
+    def record_media(self, call_id: str, object_keys: list) -> dict:
+        """Remember the uploaded reference objects so the collect step can delete them.
+
+        Nothing may be deleted before the provider has finished: it fetches the
+        signed URLs after the worker was released.
+        """
+        now = time.time()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT input_refs FROM scheduler_cloud_calls WHERE call_id = ?", (call_id,)
+                ).fetchone()
+                if not row:
+                    raise KeyError(call_id)
+                refs = json.loads(row["input_refs"] or "{}")
+                refs["oss_keys"] = list(object_keys or [])
+                connection.execute(
+                    "UPDATE scheduler_cloud_calls SET input_refs = ?, updated_at = ? WHERE call_id = ?",
+                    (json.dumps(refs, ensure_ascii=False), now, call_id),
+                )
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+        return self.get(call_id)
+
     def record_submitted(self, call_id: str, provider_task_id: str) -> dict:
         now = time.time()
         with closing(self._connect()) as connection:
@@ -416,3 +444,35 @@ class CloudCallStore:
                 (SUBMISSION_UNKNOWN,),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def prompts_ready_to_resume(self) -> list[str]:
+        """Prompts whose every call has settled, so their workflow may wake up.
+
+        A prompt stays suspended while any of its calls is still being waited on.
+        This query is the single source for that decision, so a resumed prompt
+        and the poller can never disagree about whether it is finished.
+        """
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                """
+                SELECT prompt_id
+                FROM scheduler_cloud_calls
+                GROUP BY prompt_id
+                HAVING SUM(CASE WHEN state IN (?, ?, ?) THEN 0 ELSE 1 END) = 0
+                """,
+                TERMINAL_STATES,
+            ).fetchall()
+        return [row["prompt_id"] for row in rows]
+
+    def unresolved_prompt_ids(self) -> list[str]:
+        """Prompts that still have at least one call in flight."""
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                """
+                SELECT DISTINCT prompt_id
+                FROM scheduler_cloud_calls
+                WHERE state NOT IN (?, ?, ?)
+                """,
+                TERMINAL_STATES,
+            ).fetchall()
+        return [row["prompt_id"] for row in rows]

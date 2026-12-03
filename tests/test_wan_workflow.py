@@ -1,0 +1,333 @@
+import importlib.util
+import os
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).parents[1]
+
+
+class FakeBlocker:
+    def __init__(self, reason=None):
+        self.reason = reason
+
+    def __repr__(self):
+        return "ExecutionBlocker"
+
+
+class FakeCheckpoint:
+    def __init__(self, prompt_id):
+        self.prompt_id = prompt_id
+        self.waiting = False
+        self.blocked_nodes = set()
+
+    def mark_blocked(self, node_id):
+        self.blocked_nodes.add(node_id)
+
+
+class FakeContext:
+    def __init__(self, prompt_id, node_id):
+        self.prompt_id = prompt_id
+        self.node_id = node_id
+
+
+def install_comfy_stubs():
+    graph = types.ModuleType("comfy_execution.graph")
+    graph.ExecutionBlocker = FakeBlocker
+    checkpoint = types.ModuleType("comfy_execution.checkpoint")
+    checkpoint.current_checkpoint = lambda: _state["checkpoint"]
+    utils = types.ModuleType("comfy_execution.utils")
+    utils.get_executing_context = lambda: _state["context"]
+    package = types.ModuleType("comfy_execution")
+    package.graph = graph
+    package.checkpoint = checkpoint
+    package.utils = utils
+    for name, module in (
+        ("comfy_execution", package),
+        ("comfy_execution.graph", graph),
+        ("comfy_execution.checkpoint", checkpoint),
+        ("comfy_execution.utils", utils),
+    ):
+        sys.modules[name] = module
+
+
+_state = {"checkpoint": None, "context": None}
+install_comfy_stubs()
+
+# workflow_checkpoint imports torch and the ComfyUI video API; stub the module so
+# this test exercises the suspend logic, not the storage format.
+workflow_checkpoint = types.ModuleType("workflow_checkpoint_stub")
+
+
+class FakeWorkflowCheckpoint:
+    discarded = []
+
+    def __init__(self, root, prompt_id, resuming=False):
+        self.root = root
+        self.prompt_id = prompt_id
+        self.resuming = resuming
+        self.waiting = False
+        self.blocked_nodes = set()
+
+    def mark_blocked(self, node_id):
+        self.blocked_nodes.add(node_id)
+
+    @staticmethod
+    def discard(root, prompt_id):
+        FakeWorkflowCheckpoint.discarded.append(prompt_id)
+
+
+workflow_checkpoint.WorkflowCheckpoint = FakeWorkflowCheckpoint
+sys.modules["workflow_checkpoint_stub"] = workflow_checkpoint
+
+
+def load(name, path, package=None):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    if package:
+        sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+cloud_calls = load("cloud_calls", ROOT / "utils" / "cloud_calls.py")
+
+# wan_workflow does "from .workflow_checkpoint import WorkflowCheckpoint", so give
+# it a package-like namespace.
+pkg = types.ModuleType("wan_pkg")
+pkg.__path__ = [str(ROOT / "utils")]
+sys.modules["wan_pkg"] = pkg
+sys.modules["wan_pkg.workflow_checkpoint"] = workflow_checkpoint
+wan_workflow = importlib.import_module("wan_pkg.wan_workflow")
+
+
+class FakeResult:
+    def __init__(self, video_url, video_id, task_id, request_id="", status="SUCCEEDED"):
+        self.video_url = video_url
+        self.video_id = video_id
+        self.task_id = task_id
+        self.request_id = request_id
+        self.status = status
+
+
+class FakeAdapter:
+    def __init__(self, ledger, submit_state="polling", media=0):
+        self.ledger = ledger
+        self.submit_state = submit_state
+        self.media = media
+        self.submitted = []
+        self.cleaned = []
+
+    def submit(self, prompt_id, owner_id, node_id, list_index, operation_index, request, media=()):
+        call = self.ledger.stage(
+            prompt_id=prompt_id, owner_id=owner_id, node_id=str(node_id),
+            list_index=list_index, operation_index=operation_index,
+            provider="opc", adapter_version="1", request_fingerprint=f"fp-{node_id}",
+        )
+        if call["state"] != "staged":
+            return call
+        self.ledger.begin_submission(call["call_id"], "adapter")
+        self.submitted.append(node_id)
+        if self.submit_state == "polling":
+            return self.ledger.record_submitted(call["call_id"], f"task-{node_id}")
+        if self.submit_state == "succeeded":
+            self.ledger.record_submitted(call["call_id"], f"task-{node_id}")
+            return self.ledger.finish(call["call_id"], True, {
+                "video_url": "https://cdn/v.mp4", "video_id": "vid", "task_id": f"task-{node_id}"
+            })
+        if self.submit_state == "unknown":
+            return self.ledger.record_submission_unknown(call["call_id"], "lost")
+        raise AssertionError(self.submit_state)
+
+    def result_pending(self):
+        return FakeResult(FakeBlocker(), FakeBlocker(), FakeBlocker(), status="WAITING")
+
+    def result_ok(self, refs):
+        return FakeResult(refs["video_url"], refs.get("video_id", ""), refs.get("task_id", ""))
+
+    def cleanup_media(self, keys):
+        self.cleaned.append(list(keys))
+        return len(keys)
+
+
+class FakeScheduler:
+    def __init__(self):
+        self.jobs = {}
+        self.suspended = []
+        self.resumed = []
+
+    def get_job(self, prompt_id):
+        return self.jobs.get(prompt_id)
+
+    def suspend(self, prompt_id, port):
+        self.suspended.append((prompt_id, port))
+        self.jobs[prompt_id] = {"prompt_id": prompt_id, "status": "waiting"}
+
+    def resume(self, prompt_id):
+        self.resumed.append(prompt_id)
+        job = self.jobs.get(prompt_id)
+        if job and job["status"] == "waiting":
+            job["status"] = "queued"
+            return True
+        return False
+
+
+class FakeSessions:
+    def _local_owner(self, prompt_id):
+        return "user-a"
+
+
+class FakeRoutes:
+    def __init__(self, ledger):
+        self.scheduler = FakeScheduler()
+        self.sessions = FakeSessions()
+        self.cloud_calls = ledger
+
+
+class WanWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.ledger = cloud_calls.CloudCallStore(os.path.join(self.temp_dir.name, "s.sqlite3"))
+        self.routes = FakeRoutes(self.ledger)
+        self.adapter = FakeAdapter(self.ledger)
+        self.workflow = wan_workflow.WanWorkflow(
+            self.routes, self.temp_dir.name, adapter=self.adapter
+        )
+        _state["context"] = None
+        _state["checkpoint"] = None
+
+    def enter(self, prompt_id="p1", node_id="22"):
+        checkpoint = FakeCheckpoint(prompt_id)
+        _state["context"] = FakeContext(prompt_id, node_id)
+        _state["checkpoint"] = checkpoint
+        self.routes.scheduler.jobs[prompt_id] = {"prompt_id": prompt_id, "status": "running"}
+        return checkpoint
+
+    def prompt(self, class_type="Wan 3.0 API Reference To Video"):
+        return {"22": {"class_type": class_type}}
+
+    def test_a_prompt_without_a_wan_node_gets_no_checkpoint(self):
+        other = {"10": {"class_type": "LoadImage"}}
+        self.assertIsNone(self.workflow.checkpoint("p1", other))
+
+    def test_a_wan_prompt_gets_a_checkpoint(self):
+        self.routes.scheduler.jobs["p1"] = {"prompt_id": "p1", "status": "running"}
+        self.assertIsNotNone(self.workflow.checkpoint("p1", self.prompt()))
+
+    def test_a_wan_prompt_that_is_not_running_gets_no_checkpoint(self):
+        self.routes.scheduler.jobs["p1"] = {"prompt_id": "p1", "status": "waiting"}
+        self.assertIsNone(self.workflow.checkpoint("p1", self.prompt()))
+
+    def test_disabled_workflow_never_interferes(self):
+        workflow = wan_workflow.WanWorkflow(self.routes, self.temp_dir.name, adapter=None)
+        self.assertIsNone(workflow.checkpoint("p1", self.prompt()))
+        self.assertIsNone(workflow.replay())
+
+    def test_submit_holds_the_prompt_and_marks_it_waiting(self):
+        checkpoint = self.enter()
+
+        result = self.workflow.submit(object())
+
+        self.assertTrue(checkpoint.waiting)
+        self.assertEqual(["22"], self.adapter.submitted)
+        self.assertEqual("WAITING", result.status)
+        self.assertEqual(cloud_calls.POLLING, self.ledger.by_prompt("p1")[0]["state"])
+
+    def test_replay_answers_before_any_media_is_read(self):
+        checkpoint = self.enter()
+        self.workflow.submit(object())
+        self.adapter.submitted.clear()
+        call = self.ledger.by_prompt("p1")[0]
+        self.ledger.record_poll(call["call_id"], 0, provider_state="RUNNING")
+        self.adapter.ledger.finish(call["call_id"], True, {
+            "video_url": "https://cdn/done.mp4", "video_id": "vid", "task_id": "task-22"
+        })
+
+        replayed = self.workflow.replay()
+
+        self.assertEqual("https://cdn/done.mp4", replayed.video_url)
+        self.assertEqual([], self.adapter.submitted, "a resume must not resubmit")
+
+    def test_replay_returns_nothing_before_the_first_submit(self):
+        self.enter()
+        self.assertIsNone(self.workflow.replay())
+
+    def test_a_finished_media_call_cleans_up_its_uploads(self):
+        checkpoint = self.enter()
+        call = self.ledger.stage(
+            prompt_id="p1", owner_id="user-a", node_id="22", list_index=0,
+            operation_index=0, provider="opc", adapter_version="1", request_fingerprint="fp",
+        )
+        self.ledger.begin_submission(call["call_id"], "a")
+        self.ledger.record_media(call["call_id"], ["k1", "k2"])
+        self.ledger.record_submitted(call["call_id"], "task-22")
+        self.ledger.finish(call["call_id"], True, {
+            "video_url": "https://cdn/v.mp4", "video_id": "v", "task_id": "task-22"
+        })
+
+        self.workflow.replay()
+
+        self.assertEqual([["k1", "k2"]], self.adapter.cleaned)
+
+    def test_a_failed_call_raises_instead_of_waiting(self):
+        self.enter()
+        call = self.ledger.stage(
+            prompt_id="p1", owner_id="user-a", node_id="22", list_index=0,
+            operation_index=0, provider="opc", adapter_version="1", request_fingerprint="fp",
+        )
+        self.ledger.begin_submission(call["call_id"], "a")
+        self.ledger.record_submitted(call["call_id"], "t")
+        self.ledger.finish(call["call_id"], False, error="provider said no")
+
+        with self.assertRaises(ValueError) as raised:
+            self.workflow.replay()
+        self.assertIn("provider said no", str(raised.exception))
+
+    def test_an_unknown_submission_tells_the_user_instead_of_retrying(self):
+        self.enter()
+        call = self.ledger.stage(
+            prompt_id="p1", owner_id="user-a", node_id="22", list_index=0,
+            operation_index=0, provider="opc", adapter_version="1", request_fingerprint="fp",
+        )
+        self.ledger.begin_submission(call["call_id"], "a")
+        self.ledger.record_submission_unknown(call["call_id"], "crash")
+
+        with self.assertRaises(ValueError) as raised:
+            self.workflow.replay()
+        self.assertIn("未知", str(raised.exception))
+
+    def test_resume_only_when_every_call_settled(self):
+        self.enter()
+        first = self.ledger.stage(
+            prompt_id="p1", owner_id="u", node_id="19", list_index=0, operation_index=0,
+            provider="opc", adapter_version="1", request_fingerprint="a",
+        )
+        second = self.ledger.stage(
+            prompt_id="p1", owner_id="u", node_id="22", list_index=0, operation_index=0,
+            provider="opc", adapter_version="1", request_fingerprint="b",
+        )
+        for call in (first, second):
+            self.ledger.begin_submission(call["call_id"], "x")
+            self.ledger.record_submitted(call["call_id"], "t")
+        self.routes.scheduler.jobs["p1"] = {"prompt_id": "p1", "status": "waiting"}
+
+        self.ledger.finish(first["call_id"], True, {"video_url": "https://cdn/1.mp4"})
+        self.assertEqual(0, self.workflow.resume_ready(), "one call is still running")
+
+        self.ledger.finish(second["call_id"], True, {"video_url": "https://cdn/2.mp4"})
+        self.assertEqual(1, self.workflow.resume_ready())
+        self.assertEqual(["p1"], self.routes.scheduler.resumed)
+
+    def test_suspend_only_for_prompts_this_module_owns(self):
+        self.enter()
+        self.assertFalse(self.workflow.suspend("p1", 8180))
+        self.workflow.submit(object())
+        self.assertTrue(self.workflow.suspend("p1", 8180))
+        self.assertEqual([("p1", 8180)], self.routes.scheduler.suspended)
+
+
+if __name__ == "__main__":
+    unittest.main()
