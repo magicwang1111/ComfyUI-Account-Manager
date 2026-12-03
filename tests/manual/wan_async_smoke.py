@@ -84,6 +84,8 @@ def resolve_images(prompt):
 
 def main():
     sys.path.insert(0, os.path.join(REPO, "utils"))
+    # The plugin imports folder_paths, which only resolves inside ComfyUI.
+    sys.path.insert(0, os.path.dirname(os.path.dirname(REAL_PLUGIN)))
     import cloud_calls
     import wan_adapter
 
