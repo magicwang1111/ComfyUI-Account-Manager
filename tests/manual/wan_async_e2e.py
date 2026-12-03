@@ -83,9 +83,16 @@ def yenan_token():
 
 
 def submit(payload, token):
+    """POST the graph the way the UI does: a prompt object, not a queue item."""
+    queue_item = payload
+    graph = queue_item[2]
+    extra_data = queue_item[3] if len(queue_item) > 3 and isinstance(queue_item[3], dict) else {}
+    body = {"prompt": graph}
+    if extra_data.get("client_id"):
+        body["client_id"] = extra_data["client_id"]
     request = urllib.request.Request(
         "http://127.0.0.1:%d/prompt" % PORT,
-        data=json.dumps(payload).encode(),
+        data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
         method="POST",
     )
