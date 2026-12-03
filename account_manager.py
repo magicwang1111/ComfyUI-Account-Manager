@@ -145,13 +145,18 @@ if scheduler:
             wan_workflow = WanWorkflow(
                 agent_routes,
                 os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'),
+                ledger=cloud_calls_store,
                 adapter=wan_adapter_instance,
             )
             instance.account_manager_wan_workflow = wan_workflow
 
             def _after_round(counts, workflow=wan_workflow):
                 # A finished call does not resume its prompt by itself.
-                workflow.resume_ready()
+                try:
+                    workflow.resume_ready()
+                except Exception:
+                    # The poller loop must survive; the next round retries.
+                    logging.getLogger(__name__).exception('Wan resume pass failed')
 
             start_cloud_poller(
                 cloud_calls_store,

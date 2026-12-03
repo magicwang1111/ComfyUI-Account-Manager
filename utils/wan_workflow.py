@@ -55,11 +55,12 @@ def _refs(call):
 
 
 class WanWorkflow:
-    def __init__(self, routes, root, adapter=None, enabled=True):
+    def __init__(self, routes, root, ledger=None, adapter=None, enabled=True):
         self.routes = routes
         self.scheduler = routes.scheduler
         self.sessions = routes.sessions
-        self.ledger = getattr(routes, "cloud_calls", None)
+        # The ledger is passed in: the routes object owns Agent tasks, not this.
+        self.ledger = ledger if ledger is not None else getattr(routes, "cloud_calls", None)
         self.adapter = adapter
         self.root = Path(root)
         self.enabled = bool(enabled and self.ledger is not None and adapter is not None)
