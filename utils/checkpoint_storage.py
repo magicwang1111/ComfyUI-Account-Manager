@@ -77,7 +77,7 @@ class CheckpointStorage:
                 db.execute('ROLLBACK')
                 raise
 
-    def before_write(self, prompt_id, size):
+    def before_write(self, prompt_id, size, *, delivery=False):
         with closing(self.scheduler._connect()) as db:
             db.execute('BEGIN IMMEDIATE')
             try:
@@ -85,7 +85,7 @@ class CheckpointStorage:
                 # admissions are blocked. Only growth needs additional free space.
                 row = db.execute('SELECT remaining FROM scheduler_disk_reservations WHERE prompt_id=?',
                                  (prompt_id,)).fetchone()
-                minimum = int(size) + self.delivery_bytes
+                minimum = int(size) + (0 if delivery else self.delivery_bytes)
                 available = shutil.disk_usage(self.root).free
                 ok = bool(row and row[0] >= minimum and available - size >= self.reserve_bytes)
                 if not ok:

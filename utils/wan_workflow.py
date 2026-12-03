@@ -176,6 +176,16 @@ class WanWorkflow:
 
     # -- queue side -------------------------------------------------------
 
+    def before_download(self, size):
+        context = self._context()
+        if context is not None and context[2].storage is not None:
+            context[2].storage.before_write(context[0], size, delivery=True)
+
+    def downloaded(self, size):
+        context = self._context()
+        if context is not None and context[2].storage is not None:
+            context[2].storage.written(context[0], size)
+
     def has_prompt(self, prompt_id):
         return bool(self.enabled and self.ledger.by_prompt(prompt_id))
 

@@ -160,6 +160,20 @@ class StorageTests(unittest.TestCase):
             results = list(pool.map(lambda _: self.storage.collect_one('p'), range(8)))
         self.assertEqual(sum(r['reclaimed'] for r in results), 1024)
 
+    def test_reserved_delivery_continues_when_new_admissions_stop(self):
+        self.job('paid', 'queued')
+        self.reserve('paid')
+        self.storage.written('paid', 4 * GIB)
+        self.job('other', 'waiting')
+        self.reserve('other')
+        self.disk.return_value.free = 13 * GIB
+        self.assertFalse(self.storage.before_submit('paid'))
+        self.assertIsNotNone(self.scheduler.claim(8180, 123))
+        self.storage.before_write('paid', GIB, delivery=True)
+        self.storage.written('paid', GIB)
+        with self.assertRaises(OSError):
+            self.storage.before_write('paid', 4 * GIB, delivery=True)
+
     def test_failed_retention_releases_unused_budget_but_not_files(self):
         directory = self.job('p', 'failed')
         self.reserve('p')
