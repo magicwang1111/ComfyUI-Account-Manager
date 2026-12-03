@@ -209,7 +209,12 @@ def _media_keys(call):
 
 
 class WorkflowDispatcher:
-    """One checkpoint factory that lets each provider claim its own prompts."""
+    """One checkpoint factory that lets each provider claim its own prompts.
+
+    Access control holds a single object and calls checkpoint / suspend /
+    cancel_staged / reconcile on it, so this stands in for AgentWorkflow rather
+    than sitting beside it. Anything a provider does not implement is a no-op.
+    """
 
     def __init__(self, providers):
         self.providers = [p for p in providers if p is not None]
@@ -232,3 +237,9 @@ class WorkflowDispatcher:
             cancel = getattr(provider, "cancel_staged", None)
             if cancel is not None:
                 cancel(prompt_id)
+
+    def reconcile(self):
+        for provider in self.providers:
+            reconcile = getattr(provider, "reconcile", None)
+            if reconcile is not None:
+                reconcile()

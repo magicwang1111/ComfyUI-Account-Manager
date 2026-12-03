@@ -46,13 +46,13 @@ class CloudPoller:
         return True
 
 
-def start_thread(ledger, adapter, interval=5.0, name="cloud-poller"):
+def start_thread(ledger, adapter, interval=5.0, name="cloud-poller", on_round=None):
     """Run the poller in a daemon thread and return (thread, stop_event)."""
     poller = CloudPoller(ledger, adapter, interval=interval)
     stop = threading.Event()
     thread = threading.Thread(
         target=poller.serve,
-        kwargs={"stop_event": stop},
+        kwargs={"stop_event": stop, "on_round": on_round},
         name=name,
         daemon=True,
     )

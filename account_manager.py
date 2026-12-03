@@ -18,6 +18,10 @@ from .utils.task_sessions import TaskSessions
 from .utils.agent_tasks import AgentTaskStore
 from .utils.agent_task_routes import AgentTaskRoutes
 from .utils.agent_workflow import AgentWorkflow
+from .utils.cloud_calls import CloudCallStore
+from .utils.cloud_poller import start_thread as start_cloud_poller
+from .utils.wan_adapter import WanAdapter
+from .utils.wan_workflow import WanWorkflow, WorkflowDispatcher
 from comfy_execution.checkpoint import register_checkpoint_factory
 
 instance = PromptServer.instance
@@ -123,8 +127,44 @@ if scheduler:
     instance.account_manager_submit_agent = submit_agent_task
     agent_workflow = AgentWorkflow(agent_routes, os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'))
     instance.account_manager_agent_workflow = agent_workflow
-    access_control.agent_workflow = agent_workflow
-    register_checkpoint_factory(agent_workflow.checkpoint)
+
+    # Wan submit/collect: off unless this deployment turns it on. When off, the
+    # node keeps blocking in wait_for_task exactly as before.
+    wan_workflow = None
+    if config.get('wan_async_schedule', False):
+        try:
+            cloud_calls_store = CloudCallStore(SCHEDULER_FILE)
+            wan_adapter_instance = WanAdapter(
+                cloud_calls_store,
+                plugin_dir=config.get('wan_plugin_dir', '/mnt/ComfyUI/custom_nodes/ComfyUI-Wan3.0-API'),
+            )
+            wan_workflow = WanWorkflow(
+                agent_routes,
+                os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'),
+                adapter=wan_adapter_instance,
+            )
+            instance.account_manager_wan_workflow = wan_workflow
+
+            def _after_round(counts, workflow=wan_workflow):
+                # A finished call does not resume its prompt by itself.
+                workflow.resume_ready()
+
+            start_cloud_poller(
+                cloud_calls_store,
+                wan_adapter_instance,
+                interval=float(config.get('wan_poll_interval', 5)),
+                on_round=_after_round,
+            )
+            logging.getLogger(__name__).info('Wan submit/collect enabled on port %s', instance.port)
+        except Exception as error:
+            logging.getLogger(__name__).warning('Wan submit/collect disabled: %s', error)
+            wan_workflow = None
+
+    # Access control and the queue hold one object, so both providers sit
+    # behind a single dispatcher instead of racing two checkpoint factories.
+    dispatcher = WorkflowDispatcher([agent_workflow, wan_workflow])
+    access_control.agent_workflow = dispatcher
+    register_checkpoint_factory(dispatcher.checkpoint)
 access_control.sync_comfy_users()
 
 api_recovery = None
