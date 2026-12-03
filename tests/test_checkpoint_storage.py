@@ -174,6 +174,17 @@ class StorageTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.storage.before_write('paid', 4 * GIB, delivery=True)
 
+    def test_concurrent_writes_cannot_cross_reserve_after_external_disk_growth(self):
+        for name in ('one', 'two'):
+            self.job(name, 'running')
+            self.reserve(name)
+        self.disk.return_value.free = 11 * GIB
+        self.storage.before_write('one', GIB, delivery=True)
+        with self.assertRaises(OSError):
+            self.storage.before_write('two', GIB, delivery=True)
+        self.storage.written('one', 0)
+        self.storage.before_write('two', GIB, delivery=True)
+
     def test_failed_retention_releases_unused_budget_but_not_files(self):
         directory = self.job('p', 'failed')
         self.reserve('p')

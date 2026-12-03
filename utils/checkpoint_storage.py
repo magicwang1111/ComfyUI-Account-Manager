@@ -31,13 +31,15 @@ class CheckpointStorage:
         with closing(scheduler._connect()) as db:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS scheduler_disk_reservations (
-                    prompt_id TEXT PRIMARY KEY, remaining INTEGER NOT NULL);
+                    prompt_id TEXT PRIMARY KEY, remaining INTEGER NOT NULL,
+                    inflight INTEGER NOT NULL DEFAULT 0);
                 CREATE TABLE IF NOT EXISTS scheduler_checkpoint_gc (
                     prompt_id TEXT PRIMARY KEY, reason TEXT NOT NULL,
                     reclaimed_bytes INTEGER NOT NULL DEFAULT 0, checked_at REAL NOT NULL);
             ''')
+            scheduler._ensure_column(db, 'scheduler_disk_reservations', 'inflight', 'INTEGER NOT NULL DEFAULT 0')
             # Adopt work that predates the rollout before allowing new claims.
-            db.execute("INSERT OR IGNORE INTO scheduler_disk_reservations SELECT prompt_id,? "
+            db.execute("INSERT OR IGNORE INTO scheduler_disk_reservations(prompt_id,remaining) SELECT prompt_id,? "
                        "FROM scheduler_jobs WHERE status IN ('running','waiting')", (self.job_bytes,))
 
     def reserve(self, db, prompt_id, minimum=None):
@@ -52,7 +54,7 @@ class CheckpointStorage:
         if free - total - extra < self.reserve_bytes:
             db.execute('UPDATE scheduler_jobs SET disk_wait=? WHERE prompt_id=?', (DISK_WAIT, prompt_id))
             return False
-        db.execute('INSERT INTO scheduler_disk_reservations VALUES (?,?) '
+        db.execute('INSERT INTO scheduler_disk_reservations(prompt_id,remaining) VALUES (?,?) '
                    'ON CONFLICT(prompt_id) DO UPDATE SET remaining=excluded.remaining',
                    (prompt_id, remaining + extra))
         db.execute('UPDATE scheduler_jobs SET disk_wait=NULL WHERE prompt_id=?', (prompt_id,))
@@ -87,9 +89,15 @@ class CheckpointStorage:
                                  (prompt_id,)).fetchone()
                 minimum = int(size) + (0 if delivery else self.delivery_bytes)
                 available = shutil.disk_usage(self.root).free
-                ok = bool(row and row[0] >= minimum and available - size >= self.reserve_bytes)
+                inflight = db.execute('SELECT COALESCE(SUM(inflight),0) FROM scheduler_disk_reservations '
+                                      'WHERE prompt_id<>?', (prompt_id,)).fetchone()[0]
+                room = available - inflight - size >= self.reserve_bytes
+                ok = bool(row and row[0] >= minimum and room)
                 if not ok:
-                    ok = self.reserve(db, prompt_id, minimum)
+                    ok = room and self.reserve(db, prompt_id, minimum)
+                if ok:
+                    db.execute('UPDATE scheduler_disk_reservations SET inflight=? WHERE prompt_id=?',
+                               (int(size), prompt_id))
                 db.execute('COMMIT')
                 if not ok:
                     raise OSError(DISK_WAIT + ' 检查点未覆盖；请勿重新提交已付费任务。')
@@ -100,7 +108,7 @@ class CheckpointStorage:
 
     def written(self, prompt_id, net_bytes):
         with closing(self.scheduler._connect()) as db:
-            db.execute('UPDATE scheduler_disk_reservations SET remaining=MAX(0,remaining-?) '
+            db.execute('UPDATE scheduler_disk_reservations SET remaining=MAX(0,remaining-?),inflight=0 '
                        'WHERE prompt_id=?', (int(net_bytes), prompt_id))
 
     def _connect_collection(self):
