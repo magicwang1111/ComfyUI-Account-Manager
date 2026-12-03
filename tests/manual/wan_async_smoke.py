@@ -66,19 +66,20 @@ def make_plugin_copy(root):
 
 
 def resolve_images(prompt):
-    """Walk the fixture's image links down to the files that really exist."""
-    names = []
+    """Walk the fixture's image links down to the files that really exist.
+
+    ComfyUI input names live in per-user subdirectories, so the lookup has to
+    search the whole tree rather than the top level.
+    """
+    wanted = []
     for node in prompt.values():
         if node.get("class_type") == "LoadImage":
-            names.append(node["inputs"]["image"])
-    found = []
-    for name in names:
-        for candidate in (os.path.join(INPUT_DIR, name),
-                          os.path.join(INPUT_DIR, "maiya", os.path.basename(name))):
-            if os.path.isfile(candidate):
-                found.append(candidate)
-                break
-    return found
+            wanted.append(os.path.basename(str(node["inputs"]["image"])))
+    index = {}
+    for root_dir, _, filenames in os.walk(INPUT_DIR):
+        for name in filenames:
+            index.setdefault(name, os.path.join(root_dir, name))
+    return [index[name] for name in wanted if name in index]
 
 
 def main():
