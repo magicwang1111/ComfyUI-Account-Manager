@@ -38,6 +38,8 @@ Scheduler = importlib.import_module('workflow_am_tests.scheduler_store').Schedul
 Routes = importlib.import_module('workflow_am_tests.agent_task_routes').AgentTaskRoutes
 Workflow = importlib.import_module('workflow_am_tests.agent_workflow').AgentWorkflow
 Checkpoint = importlib.import_module('workflow_am_tests.workflow_checkpoint').WorkflowCheckpoint
+Storage = importlib.import_module('workflow_am_tests.checkpoint_storage').CheckpointStorage
+History = importlib.import_module('workflow_am_tests.history_store').HistoryStore
 llm = importlib.import_module('workflow_llm_tests.nodes')
 
 
@@ -275,6 +277,25 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(list((self.root / 'checkpoints').iterdir()))
         self.assertTrue((self.root / 'result.png').exists())
         self.assertTrue((self.root / 'result.mp4').exists())
+
+    def test_budgeted_checkpoint_resumes_then_collects_after_delivery_history(self):
+        history = History(self.root / 'history.sqlite3')
+        storage = Storage(self.scheduler, self.root / 'checkpoints', self.store.path, history.database, self.root)
+        self.scheduler.disk_budget = storage
+        self.enqueue()
+        self.execute()
+        self.workflow.suspend('parent', 8180)
+        self.assertEqual(storage.collect_one('parent')['reason'], 'job_waiting')
+        self.complete_agent()
+        resumed = self.execute(port=8181)
+        self.assertTrue(resumed.success)
+        self.assertEqual(Source.calls, 1)
+        self.scheduler.complete('parent', 8181, succeeded=True)
+        self.assertEqual(storage.collect_one('parent')['reason'], 'history_missing')
+        history.save('parent', dict(resumed.history_result, status={'status_str': 'success'}), 100)
+        self.assertGreater(storage.collect_one('parent')['reclaimed'], 0)
+        self.assertEqual(list(storage.root.iterdir()), [])
+        self.assertTrue((self.root / 'result.mp4').is_file())
 
     def test_lost_checkpoint_fails_without_repeating_source_or_agent(self):
         self.enqueue()
