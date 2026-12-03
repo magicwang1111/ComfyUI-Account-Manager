@@ -6,6 +6,7 @@ import logging
 import shutil
 import threading
 import time
+from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
@@ -241,7 +242,10 @@ class CheckpointStorage:
             if prompt_id:
                 candidates.add(prompt_id)
             else:
-                report.append(dict(directory=directory.name, reason='unknown_owner', bytes=0, reclaimed=0))
+                size = 0
+                if directory.is_dir() and not directory.is_symlink():
+                    size = sum(p.stat().st_size for p in directory.iterdir() if p.is_file() and not p.is_symlink())
+                report.append(dict(directory=directory.name, reason='unknown_owner', bytes=size, reclaimed=0))
         for prompt_id in sorted(candidates):
             try:
                 report.append(self.collect_one(prompt_id, dry_run=dry_run))
@@ -255,16 +259,22 @@ class CheckpointStorage:
 
     def start(self):
         def run():
+            next_sweep = 0
             while not self.stop_event.is_set():
+                collect = self.wake.is_set() or time.monotonic() >= next_sweep
                 self.wake.clear()
                 try:
-                    report = self.sweep()
+                    report = self.sweep(dry_run=not collect)
+                    if collect:
+                        next_sweep = time.monotonic() + 600
                     reclaimed = sum(row['reclaimed'] for row in report)
-                    if reclaimed:
-                        LOG.info('Checkpoint collection released %.3f GiB', reclaimed / GIB)
+                    retained = sum(row['bytes'] - row['reclaimed'] for row in report)
+                    LOG.info('Checkpoint disk: free=%.3f GiB retained=%.3f GiB reclaimed=%.3f GiB reasons=%s',
+                             shutil.disk_usage(self.root).free / GIB, retained / GIB, reclaimed / GIB,
+                             dict(Counter(row['reason'] for row in report)))
                 except Exception:
                     LOG.exception('Checkpoint sweep failed; will retry')
-                self.wake.wait(600)
+                self.wake.wait(300)
         threading.Thread(target=run, name='checkpoint-gc', daemon=True).start()
 
     def stop(self):
