@@ -136,6 +136,7 @@ class WanWorkflow:
             operation_index=operation_index,
             request=request,
             media=media or (),
+            prompt_required=prompt_required,
         )
         return self._answer(call, checkpoint)
 

@@ -120,7 +120,9 @@ class FakeAdapter:
         self.submitted = []
         self.cleaned = []
 
-    def submit(self, prompt_id, owner_id, node_id, list_index, operation_index, request, media=()):
+    def submit(self, prompt_id, owner_id, node_id, list_index, operation_index, request,
+               media=(), prompt_required=False):
+        self.last_prompt_required = prompt_required
         call = self.ledger.stage(
             prompt_id=prompt_id, owner_id=owner_id, node_id=str(node_id),
             list_index=list_index, operation_index=operation_index,

@@ -225,6 +225,7 @@ class WanAdapter:
         request,
         media=(),
         adapter_version="1",
+        prompt_required=False,
     ):
         """Hand the task to the provider and return the ledger row.
 
@@ -263,7 +264,7 @@ class WanAdapter:
                 if object_keys:
                     self.ledger.record_media(call["call_id"], object_keys)
             with self._client(provider)[0] as client:
-                submission = client.create_video(request, prompt_required=True)
+                submission = client.create_video(request, prompt_required=prompt_required)
         except Exception as error:
             # The request may have reached the provider; only an explicit
             # pre-flight refusal is safe to treat as a clean failure. An
