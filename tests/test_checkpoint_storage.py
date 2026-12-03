@@ -173,6 +173,10 @@ class StorageTests(unittest.TestCase):
         self.assertIsNotNone(self.scheduler.claim(8180, 123))
         self.storage.before_write('paid', GIB, delivery=True)
         self.storage.written('paid', GIB)
+        # Saving the delivered file reference must use the remaining allocation,
+        # not demand another complete delivery buffer after the video is saved.
+        self.storage.before_write('paid', 65536)
+        self.storage.written('paid', 65536)
         with self.assertRaises(OSError):
             self.storage.before_write('paid', 4 * GIB, delivery=True)
 

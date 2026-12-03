@@ -93,7 +93,7 @@ class CheckpointStorage:
                 inflight = db.execute('SELECT COALESCE(SUM(inflight),0) FROM scheduler_disk_reservations '
                                       'WHERE prompt_id<>?', (prompt_id,)).fetchone()[0]
                 room = available - inflight - size >= self.reserve_bytes
-                ok = bool(row and row[0] >= minimum and room)
+                ok = bool(row and row[0] >= int(size) and room)
                 if not ok:
                     ok = room and self.reserve(db, prompt_id, minimum)
                 if ok:
