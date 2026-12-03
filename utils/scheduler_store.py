@@ -379,6 +379,19 @@ class SchedulerStore:
                     """,
                     (int(port), int(pid), now, resource_class),
                 )
+                connection.execute(
+                    """
+                    UPDATE scheduler_jobs
+                    SET heartbeat_at = ?
+                    WHERE status = ?
+                      AND prompt_id = (
+                          SELECT active_prompt_id
+                          FROM scheduler_workers
+                          WHERE port = ?
+                      )
+                    """,
+                    (now, RUNNING, int(port)),
+                )
                 stale = connection.execute(
                     """
                     SELECT port, active_prompt_id
@@ -434,14 +447,18 @@ class SchedulerStore:
         be a leftover from an older process or a crashed instance. Those rows
         still count against the owner's concurrency limit, which would leave
         that user one slot short until the end of time.
+
+        The grace period starts from the last time a worker confirmed the job
+        was alive, never from when the job started: a video generation may
+        legitimately run for half an hour, and ``started_at`` says nothing
+        about whether it is still going.
         """
         rows = connection.execute(
             """
             SELECT job.prompt_id, job.log_file
             FROM scheduler_jobs AS job
             WHERE job.status = ?
-              AND job.started_at IS NOT NULL
-              AND job.started_at < ?
+              AND COALESCE(job.heartbeat_at, job.started_at) < ?
               AND NOT EXISTS (
                   SELECT 1
                   FROM scheduler_workers AS worker

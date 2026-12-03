@@ -175,6 +175,53 @@ class SchedulerStoreTests(unittest.TestCase):
                 f"users should alternate, got {owners}",
             )
 
+    def test_long_running_live_job_is_not_reaped(self):
+        self.store.register_worker(8180, 100, resource_class="api")
+        self.store.enqueue(queue_item(0, "slow"), "user-a", 8180)
+        self.assertIsNotNone(self.store.claim(8180, 100, resource_class="api"))
+        # A video generation can legitimately run for half an hour.
+        with closing(self.store._connect()) as connection:
+            connection.execute(
+                "UPDATE scheduler_jobs SET started_at = ?, heartbeat_at = ? WHERE prompt_id = 'slow'",
+                (time.time() - 45 * 60, time.time()),
+            )
+
+        lost = self.store.heartbeat(8180, 100, stale_seconds=60, resource_class="api")
+
+        self.assertEqual([], lost)
+        self.assertEqual("running", self.store.get_job("slow")["status"])
+
+    def test_long_running_job_is_reaped_once_its_worker_stops_beating(self):
+        self.store.register_worker(8180, 100, resource_class="api")
+        self.store.enqueue(queue_item(0, "abandoned"), "user-a", 8180)
+        self.assertIsNotNone(self.store.claim(8180, 100, resource_class="api"))
+        # Started long ago and last confirmed alive well past the grace period:
+        # the attribution vanished, so the grace period has already elapsed.
+        with closing(self.store._connect()) as connection:
+            connection.execute(
+                "UPDATE scheduler_jobs SET started_at = ?, heartbeat_at = ? WHERE prompt_id = 'abandoned'",
+                (time.time() - 45 * 60, time.time() - 15 * 60),
+            )
+            connection.execute(
+                "UPDATE scheduler_workers SET active_prompt_id = NULL WHERE port = 8180"
+            )
+
+        lost = self.store.heartbeat(8181, 101, stale_seconds=60, resource_class="api")
+
+        self.assertIn("abandoned", lost)
+        self.assertEqual(WORKER_LOST, self.store.get_job("abandoned")["status"])
+
+    def test_heartbeat_refreshes_the_running_job(self):
+        self.store.register_worker(8180, 100, resource_class="api")
+        self.store.enqueue(queue_item(0, "beating"), "user-a", 8180)
+        self.assertIsNotNone(self.store.claim(8180, 100, resource_class="api"))
+        claimed_at = self.store.get_job("beating")["heartbeat_at"]
+
+        time.sleep(0.01)
+        self.store.heartbeat(8180, 100, stale_seconds=60, resource_class="api")
+
+        self.assertGreater(self.store.get_job("beating")["heartbeat_at"], claimed_at)
+
     def test_orphaned_running_job_is_reaped_and_frees_the_owner_slot(self):
         self.store.register_worker(8180, 100, resource_class="api")
         self.store.enqueue(queue_item(0, "orphan"), "user-a", 8180)
@@ -187,8 +234,8 @@ class SchedulerStoreTests(unittest.TestCase):
                 "UPDATE scheduler_workers SET active_prompt_id = NULL WHERE port = 8180"
             )
             connection.execute(
-                "UPDATE scheduler_jobs SET started_at = ? WHERE prompt_id = 'orphan'",
-                (time.time() - 30 * 86400,),
+                "UPDATE scheduler_jobs SET started_at = ?, heartbeat_at = ? WHERE prompt_id = 'orphan'",
+                (time.time() - 30 * 86400, time.time() - 30 * 86400),
             )
 
         lost = self.store.heartbeat(8180, 100, stale_seconds=60, resource_class="api")
