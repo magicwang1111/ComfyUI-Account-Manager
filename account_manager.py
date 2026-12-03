@@ -131,7 +131,11 @@ if scheduler:
     # Wan submit/collect: off unless this deployment turns it on. When off, the
     # node keeps blocking in wait_for_task exactly as before.
     wan_workflow = None
-    if config.get('wan_async_schedule', False):
+    wan_ports = config.get('wan_async_ports')
+    wan_allowed = config.get('wan_async_schedule', False) and (
+        not wan_ports or instance.port in {int(p) for p in wan_ports}
+    )
+    if wan_allowed:
         try:
             cloud_calls_store = CloudCallStore(SCHEDULER_FILE)
             wan_adapter_instance = WanAdapter(
