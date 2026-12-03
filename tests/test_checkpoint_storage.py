@@ -107,7 +107,9 @@ class StorageTests(unittest.TestCase):
     def test_delivery_must_be_persistent_and_present(self):
         directory = self.job('p')
         reference = {'filename': 'result.mp4', 'subfolder': '', 'type': 'output'}
-        self.history.save('p', {'status': {'status_str': 'success'}, 'outputs': {'images': [reference]}}, 100)
+        source = {'filename': 'reference.mp4', 'subfolder': '', 'type': 'input'}
+        self.history.save('p', {'status': {'status_str': 'success'},
+                                'outputs': {'images': [reference], 'source': [source]}}, 100)
         self.assertEqual(self.storage.collect_one('p')['reason'], 'output_missing_or_temporary')
         self.storage.output_dir.mkdir()
         output = self.storage.output_dir / 'result.mp4'

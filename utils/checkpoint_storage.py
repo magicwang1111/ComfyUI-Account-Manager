@@ -135,6 +135,10 @@ class CheckpointStorage:
         def verify(value):
             if isinstance(value, dict):
                 if value.get('filename'):
+                    # Input previews describe source media, not the delivered
+                    # result. Collection never touches the input directory.
+                    if value.get('type') == 'input':
+                        return True
                     if value.get('type') != 'output':
                         return False
                     path = (self.output_dir / value.get('subfolder', '') / value['filename']).resolve()
