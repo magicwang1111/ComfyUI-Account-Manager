@@ -11,6 +11,22 @@ from contextlib import closing
 from pathlib import Path
 
 
+def drain_workers(database, ports, enabled):
+    with closing(sqlite3.connect(database, timeout=15)) as db, db:
+        db.executescript('''
+            CREATE TABLE IF NOT EXISTS scheduler_draining_workers (port INTEGER PRIMARY KEY);
+            CREATE TRIGGER IF NOT EXISTS scheduler_drain_claim
+            BEFORE UPDATE OF status ON scheduler_jobs
+            WHEN OLD.status='queued' AND NEW.status='running'
+              AND NEW.worker_port IN (SELECT port FROM scheduler_draining_workers)
+            BEGIN SELECT RAISE(IGNORE); END;
+        ''')
+        if enabled:
+            db.executemany('INSERT OR IGNORE INTO scheduler_draining_workers VALUES (?)', [(p,) for p in ports])
+        else:
+            db.executemany('DELETE FROM scheduler_draining_workers WHERE port=?', [(p,) for p in ports])
+
+
 def stop_idle(database, port):
     with closing(sqlite3.connect(database, timeout=15, isolation_level=None)) as db:
         db.execute('BEGIN IMMEDIATE')
@@ -71,6 +87,7 @@ def main():
     database = args.root / 'scheduler.sqlite3'
     deadline = time.monotonic() + args.timeout
     pending = list(args.ports)
+    drain_workers(database, pending, True)
     while pending and time.monotonic() < deadline:
         for port in list(pending):
             since = time.time()
@@ -84,11 +101,13 @@ def main():
                     raise RuntimeError(f'Worker {port} did not become ready')
                 time.sleep(2)
             print(f'{port}: ready, both plugins loaded', flush=True)
+            drain_workers(database, [port], False)
             pending.remove(port)
         if pending:
             print(f'Waiting for running jobs on {pending}', flush=True)
             time.sleep(5)
     if pending:
+        drain_workers(database, pending, False)
         raise RuntimeError(f'Timed out without interrupting active jobs: {pending}')
 
 
