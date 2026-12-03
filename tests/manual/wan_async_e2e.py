@@ -46,13 +46,28 @@ def template_payload():
 
 
 def yenan_token():
-    from utils.config import SECRET_KEY
-    from utils.users_db import UsersDB
+    """Mint the same kind of token the login endpoint issues.
 
-    users = UsersDB(os.path.join(PLUGIN, "users_db.json"))
-    user_id, user = users.get_user(username=USERNAME)
-    if not user_id:
+    Reads the key and users file directly: importing the plugin's packages here
+    would drag in ComfyUI itself.
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "am_config", os.path.join(PLUGIN, "utils", "config.py")
+    )
+    config = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(config)
+
+    with open(os.path.join(PLUGIN, "users_db.json"), encoding="utf-8") as handle:
+        data = json.load(handle)
+    users = data.get("users", data)
+    for user_id, user in users.items():
+        if isinstance(user, dict) and user.get("username") == USERNAME:
+            break
+    else:
         raise SystemExit("user %s not found" % USERNAME)
+
     import jwt
     from datetime import datetime, timedelta, timezone
 
@@ -62,7 +77,7 @@ def yenan_token():
             "username": user["username"],
             "exp": datetime.now(timezone.utc) + timedelta(minutes=30),
         },
-        SECRET_KEY,
+        config.SECRET_KEY,
         algorithm="HS256",
     )
 
