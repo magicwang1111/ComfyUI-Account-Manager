@@ -487,28 +487,33 @@ class SchedulerStore:
 
                 row = connection.execute(
                     """
-                    SELECT candidate.*
-                    FROM scheduler_jobs AS candidate
-                    WHERE candidate.status = ?
-                      AND (
-                        ? = 'default'
-                        OR candidate.resource_class = 'default'
-                        OR candidate.resource_class = ?
-                      )
-                      AND (
-                        candidate.concurrency_limit = 0
-                        OR (
-                            SELECT COUNT(*)
-                            FROM scheduler_jobs AS active
-                            WHERE active.owner_id = candidate.owner_id
-                              AND active.status = ?
-                              AND active.resource_class = candidate.resource_class
-                        ) < candidate.concurrency_limit
-                      )
-                    ORDER BY candidate.priority ASC, candidate.sequence ASC
+                    WITH candidate AS (
+                        SELECT job.*,
+                               (
+                                   SELECT COUNT(*)
+                                   FROM scheduler_jobs AS active
+                                   WHERE active.owner_id = job.owner_id
+                                     AND active.status = ?
+                                     AND active.resource_class = job.resource_class
+                               ) AS owner_active
+                        FROM scheduler_jobs AS job
+                        WHERE job.status = ?
+                          AND (
+                            ? = 'default'
+                            OR job.resource_class = 'default'
+                            OR job.resource_class = ?
+                          )
+                    )
+                    SELECT *
+                    FROM candidate
+                    WHERE candidate.concurrency_limit = 0
+                       OR candidate.owner_active < candidate.concurrency_limit
+                    ORDER BY candidate.owner_active ASC,
+                             candidate.priority ASC,
+                             candidate.sequence ASC
                     LIMIT 1
                     """,
-                    (QUEUED, resource_class, resource_class, RUNNING),
+                    (RUNNING, QUEUED, resource_class, resource_class),
                 ).fetchone()
                 if not row:
                     connection.execute(

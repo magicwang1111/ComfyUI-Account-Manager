@@ -116,10 +116,13 @@ class SchedulerStoreTests(unittest.TestCase):
         self.store.enqueue(queue_item(100, "b-0"), "user-b", 8180)
         for index in range(7):
             self.store.register_worker(8180 + index, 300 + index)
-        for index in range(6):
-            self.assertIsNotNone(self.store.claim(8180 + index, 300 + index))
-        claimed = self.store.claim(8186, 306)
-        self.assertEqual("b-0", claimed[1])
+        claimed = [self.store.claim(8180 + i, 300 + i) for i in range(7)]
+        self.assertTrue(all(claimed))
+        owners = [item[-1] for item in claimed]
+        # user-b is served while user-a still has a backlog...
+        self.assertIn("b-0", [item[1] for item in claimed])
+        # ...and user-a still never exceeds its own limit.
+        self.assertEqual(6, owners.count("user-a"))
 
     def test_five_users_can_fill_thirty_workers(self):
         for user_index in range(5):
@@ -137,6 +140,40 @@ class SchedulerStoreTests(unittest.TestCase):
             claimed.append(self.store.claim(port, 500 + worker_index))
         self.assertTrue(all(claimed))
         self.assertEqual(30, len({item[1] for item in claimed}))
+
+    def test_new_user_is_not_starved_by_an_older_backlog(self):
+        for index in range(6):
+            self.store.enqueue(queue_item(index, f"a-{index}"), "user-a", 8180)
+        for index in range(6):
+            self.store.register_worker(8180 + index, 100 + index)
+        for index in range(6):
+            self.assertIsNotNone(self.store.claim(8180 + index, 100 + index))
+
+        for index in range(6, 16):
+            self.store.enqueue(queue_item(index, f"a-{index}"), "user-a", 8180)
+        self.store.enqueue(queue_item(100, "b-0"), "user-b", 8180)
+
+        self.store.complete("a-0", 8180, succeeded=True)
+        claimed = self.store.claim(8180, 100)
+        self.assertEqual("b-0", claimed[1])
+
+    def test_users_rotate_when_everyone_has_a_backlog(self):
+        for user in ("user-a", "user-b"):
+            for index in range(4):
+                # Identical priority so only the scheduler's fairness decides the order.
+                self.store.enqueue(queue_item(0, f"{user}-{index}"), user, 8180)
+        for index in range(8):
+            self.store.register_worker(8180 + index, 300 + index)
+
+        claimed = [self.store.claim(8180 + i, 300 + i) for i in range(8)]
+        self.assertTrue(all(claimed))
+        owners = [item[-1] for item in claimed]
+        for window in range(0, 8, 2):
+            self.assertEqual(
+                {"user-a", "user-b"},
+                set(owners[window:window + 2]),
+                f"users should alternate, got {owners}",
+            )
 
     def test_cancel_only_affects_visible_queued_job(self):
         self.store.enqueue(queue_item(1, "a"), "user-a", 8180)
