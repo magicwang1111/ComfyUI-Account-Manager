@@ -68,6 +68,33 @@ require_cmd() {
   command -v "$1" >/dev/null 2>&1 || die "missing required command: $1"
 }
 
+# A new revision makes every open browser tab save its workflows and reload.
+# Only change it when front-end files changed: plugin web/js folders and the
+# frontend package pin. A restart for backend code keeps the old revision.
+frontend_fingerprint() {
+  {
+    find "${APP_DIR}/custom_nodes" -mindepth 2 -maxdepth 2 -type d \( -name web -o -name js \) -print0 2>/dev/null \
+      | xargs -0 -r -I{} find {} -type f -printf '%P %s %T@\n' 2>/dev/null
+    cat "${APP_DIR}/requirements.txt" 2>/dev/null
+  } | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+}
+
+frontend_revision() {
+  local state="${ACCOUNT_MANAGER_DIR}/.frontend-revision"
+  local fingerprint saved_fingerprint saved_revision
+  fingerprint="$(frontend_fingerprint)"
+  if [[ -f "${state}" ]]; then
+    read -r saved_fingerprint saved_revision < "${state}" || true
+    if [[ "${saved_fingerprint}" == "${fingerprint}" && "${saved_revision}" =~ ^[0-9]+$ ]]; then
+      printf '%s\n' "${saved_revision}"
+      return
+    fi
+  fi
+  saved_revision="$(date -u +%s%N)"
+  printf '%s %s\n' "${fingerprint}" "${saved_revision}" > "${state}.tmp" && mv -f "${state}.tmp" "${state}"
+  printf '%s\n' "${saved_revision}"
+}
+
 detect_conda_sh() {
   if [[ -n "${CONDA_SH:-}" && -f "${CONDA_SH}" ]]; then
     echo "${CONDA_SH}"
@@ -468,7 +495,7 @@ main() {
       mapfile -t targets < <(expand_targets "$@")
 
       if [[ "${action}" == "start" || "${action}" == "restart" ]]; then
-        ACCOUNT_MANAGER_FRONTEND_REVISION="${ACCOUNT_MANAGER_FRONTEND_REVISION:-$(date -u +%s%N)}"
+        ACCOUNT_MANAGER_FRONTEND_REVISION="${ACCOUNT_MANAGER_FRONTEND_REVISION:-$(frontend_revision)}"
         [[ "${ACCOUNT_MANAGER_FRONTEND_REVISION}" =~ ^[0-9]+$ ]] || die "ACCOUNT_MANAGER_FRONTEND_REVISION must be numeric"
       fi
 

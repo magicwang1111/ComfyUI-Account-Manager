@@ -15,3 +15,4 @@ scheduler_secret.txt
 *.lock
 cloud_staging/
 cloud_upload_checkpoints/
+.frontend-revision
