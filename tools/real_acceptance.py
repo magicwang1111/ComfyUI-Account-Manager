@@ -26,19 +26,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 AGENT_INSTRUCTION = (
-    "参考图是空白占位图，请忽略。只输出一句不超过40字的中文视频画面描述，不要任何其他内容：一只橘猫在洒满阳光的窗台上伸懒腰。"
+    "一句话需求：故事题材：职场日常\n剧情设定：现实向\n人物关系：同事\n"
+    "时长：5秒（与下游视频节点一致）\n画幅：16:9\n成片语言：中文\n"
+    "【素材说明】图1：服装商品图（上衣）。\n"
+    "请创作 1 条完整的 AI 视频提示词，控制在 300 字以内，直接输出可复制的提示词正文，不要输出素材清单或额外说明。"
 )
+
+# A product photo already on the server, in the acceptance account's input folder.
+PRODUCT_IMAGE = "yenan/B250246350DY_松烁沙1.png"
 
 
 def build_prompt():
     return {
+        "4": {"class_type": "LoadImage", "inputs": {"image": PRODUCT_IMAGE}},
+        "5": {"class_type": "ImageResizeKJv2", "inputs": {
+            "width": 512, "height": 512, "upscale_method": "lanczos", "keep_proportion": "pad",
+            "pad_color": "255, 255, 255", "crop_position": "center", "divisible_by": 8, "device": "cpu",
+            "image": ["4", 0]}},
         "1": {"class_type": "ComfyUI-LLM Agent SDK", "inputs": {
-            "prompt": AGENT_INSTRUCTION, "agent_model": "gpt-6-astra", "skill_override": "自动选择",
+            "prompt": AGENT_INSTRUCTION, "agent_model": "gpt-6-astra", "skill_override": "短剧原创剧本",
             "image_model": "gpt-image-2", "thinking_level": "low", "output_dir": "ComfyUI-LLM-Agent",
-            "max_agent_turns": 3, "publish_to_oss": False, "input_path": "",
-            # The node requires one reference image; a small blank one costs nothing.
-            "reference_images.image0": ["4", 0]}},
-        "4": {"class_type": "EmptyImage", "inputs": {"width": 64, "height": 64, "batch_size": 1, "color": 16777215}},
+            "max_agent_turns": 6, "publish_to_oss": False, "input_path": "",
+            "reference_images.image0": ["5", 0]}},
         "2": {"class_type": "Wan 3.0 API Text To Video", "inputs": {
             "model_version": "3.0", "prompt": ["1", 1], "resolution": "480P", "aspect_ratio": "16:9",
             "duration": 5, "negative_prompt": "", "enhance_prompt": "Disabled", "seed": -1,
@@ -53,7 +62,8 @@ def token_for(username):
     import jwt
 
     config = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-    secret = os.getenv(config.get("secret_key_env", "SECRET_KEY")) or         (ROOT / config.get("secret_key_file", "secret_key.txt")).read_text(encoding="utf-8").strip()
+    secret = os.getenv(config.get("secret_key_env", "SECRET_KEY")) or \
+        (ROOT / config.get("secret_key_file", "secret_key.txt")).read_text(encoding="utf-8").strip()
 
     users = json.loads((ROOT / "users_db.json").read_text(encoding="utf-8"))
     user_id = next(uid for uid, record in users.items() if isinstance(record, dict) and record.get("username") == username)
