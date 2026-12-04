@@ -48,8 +48,31 @@ class CloudCallConflict(RuntimeError):
     """The same logical call was staged with a different request fingerprint."""
 
 
+class StaleLease(ValueError):
+    """The writer's lease was taken over; its late write was refused.
+
+    A ValueError so existing "the call moved on" handlers keep working.
+    """
+
+
+def _lease_clause(lease):
+    """SQL guard that a write still comes from the current lease holder.
+
+    ``lease`` is ``(lease_owner, generation)`` as returned when the lease was
+    taken; None keeps the older state-only guard for callers that own the call
+    by other means (a failing prompt, an operator).
+    """
+    if lease is None:
+        return "", ()
+    owner, generation = lease
+    return " AND lease_owner = ? AND generation = ?", (str(owner), int(generation))
+
+
 class CloudCallStore:
     """Durable state of every paid call, keyed by its position in the graph."""
+
+    # Exposed so callers can catch it without importing this module by name.
+    StaleLease = StaleLease
 
     def __init__(self, database: str, busy_timeout_ms: int = 15000, lease_seconds: int = 1800):
         self.database = os.fspath(database)
@@ -253,7 +276,7 @@ class CloudCallStore:
                 raise
         return self.get(call_id)
 
-    def mark_posting(self, call_id: str, lease_owner: str) -> dict:
+    def mark_posting(self, call_id: str, lease_owner: str, generation: Optional[int] = None) -> dict:
         """Record that the paid request is about to leave, renewing the lease.
 
         From here on an interruption can no longer be proven harmless: the
@@ -263,17 +286,20 @@ class CloudCallStore:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                guard = "" if generation is None else " AND generation = ?"
+                params = () if generation is None else (int(generation),)
                 changed = connection.execute(
                     """
                     UPDATE scheduler_cloud_calls
                     SET submit_phase = ?, lease_expires_at = ?, updated_at = ?
                     WHERE call_id = ? AND state = ? AND lease_owner = ?
-                    """,
-                    (PHASE_POSTING, now + self.lease_seconds, now, call_id, SUBMITTING, str(lease_owner)),
+                    """ + guard,
+                    (PHASE_POSTING, now + self.lease_seconds, now, call_id, SUBMITTING, str(lease_owner))
+                    + params,
                 ).rowcount
                 if not changed:
                     connection.execute("ROLLBACK")
-                    raise ValueError("调用已不由本进程提交，停止发送付费请求")
+                    raise StaleLease("调用已不由本进程提交，停止发送付费请求")
                 connection.execute("COMMIT")
             except Exception:
                 if connection.in_transaction:
@@ -362,8 +388,16 @@ class CloudCallStore:
                 raise
         return self.get(call_id)
 
-    def record_submitted(self, call_id: str, provider_task_id: str) -> dict:
+    def record_submitted(self, call_id: str, provider_task_id: str, lease=None) -> dict:
+        """Record the provider's task id; refuses a writer whose lease was taken.
+
+        A refused late write still leaves the task id on the row as
+        reconciliation evidence, without changing its state: the provider did
+        accept a task, and whoever settles the row by hand needs that id.
+        """
         now = time.time()
+        guard, params = _lease_clause(lease)
+        task_id = str(provider_task_id)
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -373,12 +407,22 @@ class CloudCallStore:
                     SET state = ?, provider_task_id = ?, next_poll_at = ?, submit_phase = ?,
                         lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
                     WHERE call_id = ? AND state = ?
-                    """,
-                    (POLLING, str(provider_task_id), now, PHASE_POSTED, now, call_id, SUBMITTING),
+                    """ + guard,
+                    (POLLING, task_id, now, PHASE_POSTED, now, call_id, SUBMITTING) + params,
                 ).rowcount
                 if not changed:
-                    connection.execute("ROLLBACK")
-                    raise ValueError("只有正在提交的调用才能登记任务号")
+                    connection.execute(
+                        """
+                        UPDATE scheduler_cloud_calls
+                        SET provider_task_id = ?,
+                            reconcile_reason = COALESCE(reconcile_reason || '；', '') || ?,
+                            updated_at = ?
+                        WHERE call_id = ? AND provider_task_id IS NULL
+                        """,
+                        (task_id, f"迟到的提交结果返回了任务号 {task_id}，未自动接管", now, call_id),
+                    )
+                    connection.execute("COMMIT")
+                    raise StaleLease("调用已被接管或不在提交中，任务号仅作为对账证据保留")
                 connection.execute("COMMIT")
             except Exception:
                 if connection.in_transaction:
@@ -386,9 +430,10 @@ class CloudCallStore:
                 raise
         return self.get(call_id)
 
-    def record_submission_unknown(self, call_id: str, reason: str) -> dict:
+    def record_submission_unknown(self, call_id: str, reason: str, lease=None) -> dict:
         """The request may have reached the provider but no id came back."""
         now = time.time()
+        guard, params = _lease_clause(lease)
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -398,12 +443,12 @@ class CloudCallStore:
                     SET state = ?, reconcile_reason = ?, lease_owner = NULL,
                         lease_expires_at = NULL, updated_at = ?
                     WHERE call_id = ? AND state IN (?, ?)
-                    """,
-                    (SUBMISSION_UNKNOWN, reason or "提交结果未知", now, call_id, SUBMITTING, STAGED),
+                    """ + guard,
+                    (SUBMISSION_UNKNOWN, reason or "提交结果未知", now, call_id, SUBMITTING, STAGED) + params,
                 ).rowcount
                 if not changed:
                     connection.execute("ROLLBACK")
-                    raise ValueError("调用不在可标记为待核对的状态")
+                    raise StaleLease("调用不在可标记为待核对的状态")
                 connection.execute("COMMIT")
             except Exception:
                 if connection.in_transaction:
@@ -439,7 +484,8 @@ class CloudCallStore:
                 changed = connection.execute(
                     """
                     UPDATE scheduler_cloud_calls
-                    SET lease_owner = ?, lease_expires_at = ?, state = ?, updated_at = ?
+                    SET lease_owner = ?, lease_expires_at = ?, state = ?, updated_at = ?,
+                        generation = generation + 1
                     WHERE call_id = ?
                       AND state IN (?, ?, ?)
                       AND (lease_expires_at IS NULL OR lease_expires_at <= ?)
@@ -472,12 +518,14 @@ class CloudCallStore:
         next_poll_at: float,
         provider_state: str = "",
         error: str = "",
+        lease=None,
     ) -> dict:
         now = time.time()
+        guard, params = _lease_clause(lease)
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                connection.execute(
+                changed = connection.execute(
                     """
                     UPDATE scheduler_cloud_calls
                     SET next_poll_at = ?, poll_attempts = poll_attempts + 1,
@@ -486,7 +534,7 @@ class CloudCallStore:
                         lease_owner = NULL, lease_expires_at = NULL,
                         updated_at = ?
                     WHERE call_id = ? AND state IN (?, ?)
-                    """,
+                    """ + guard,
                     (
                         float(next_poll_at),
                         provider_state,
@@ -497,8 +545,11 @@ class CloudCallStore:
                         call_id,
                         POLLING,
                         RECEIVING,
-                    ),
-                )
+                    ) + params,
+                ).rowcount
+                if lease is not None and not changed:
+                    connection.execute("ROLLBACK")
+                    raise StaleLease("查询租约已被接管，丢弃迟到的查询结果")
                 connection.execute("COMMIT")
             except Exception:
                 if connection.in_transaction:
@@ -514,8 +565,10 @@ class CloudCallStore:
         succeeded: bool,
         result_refs: Optional[dict] = None,
         error: str = "",
+        lease=None,
     ) -> dict:
         now = time.time()
+        guard, params = _lease_clause(lease)
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -525,7 +578,7 @@ class CloudCallStore:
                     SET state = ?, result_refs = ?, error = ?, lease_owner = NULL,
                         lease_expires_at = NULL, next_poll_at = NULL, updated_at = ?
                     WHERE call_id = ? AND state IN (?, ?, ?, ?, ?)
-                    """,
+                    """ + guard,
                     (
                         SUCCEEDED if succeeded else FAILED,
                         json.dumps(result_refs or {}, ensure_ascii=False) if succeeded else None,
@@ -537,10 +590,12 @@ class CloudCallStore:
                         SUBMITTING,
                         SUBMISSION_UNKNOWN,
                         STAGED,
-                    ),
+                    ) + params,
                 ).rowcount
                 if not changed:
                     connection.execute("ROLLBACK")
+                    if lease is not None:
+                        raise StaleLease("租约已被接管或调用已结束，拒绝迟到的结果写回")
                     raise ValueError("调用已是终态，不能再次结束")
                 connection.execute("COMMIT")
             except Exception:

@@ -305,7 +305,8 @@ class WanAdapter:
             return call
 
         call_id = call["call_id"]
-        self.ledger.begin_submission(call_id, self.lease_owner)
+        started = self.ledger.begin_submission(call_id, self.lease_owner)
+        lease = (self.lease_owner, started["generation"])
         object_keys = []
         try:
             if media:
@@ -317,10 +318,10 @@ class WanAdapter:
             client_context = self._client(provider)[0]
         except Exception as error:
             # Nothing has been sent to the provider yet.
-            self._fail_cleanly(call_id, error, object_keys, WanSubmissionNotSent, "preparing")
+            self._fail_cleanly(call_id, error, object_keys, WanSubmissionNotSent, "preparing", lease)
 
         # Refuses if another process took the call over meanwhile.
-        self.ledger.mark_posting(call_id, self.lease_owner)
+        self.ledger.mark_posting(call_id, self.lease_owner, lease[1])
         try:
             with client_context as client:
                 submission = client.create_video(request, prompt_required=prompt_required)
@@ -331,21 +332,24 @@ class WanAdapter:
             kind = self._classify(provider, error)
             if kind is WanSubmissionUnknown:
                 detail = f"{type(error).__name__}: {error}"
-                self.ledger.record_submission_unknown(call_id, detail)
+                try:
+                    self.ledger.record_submission_unknown(call_id, detail, lease=lease)
+                except ValueError:
+                    pass  # already settled by whoever took the lease over
                 # Uploaded media stays: the provider may still fetch it.
                 failure = WanSubmissionUnknown(
                     f"视频任务提交结果未知，已停止自动重试以免重复扣费：{detail}"
                 )
                 failure.phase = "posting"
                 raise failure from error
-            self._fail_cleanly(call_id, error, object_keys, kind, "posting")
+            self._fail_cleanly(call_id, error, object_keys, kind, "posting", lease)
         try:
-            return self.ledger.record_submitted(call_id, task_id)
+            return self.ledger.record_submitted(call_id, task_id, lease=lease)
         except Exception as error:
             # The provider has the task; keep its id as reconciliation evidence.
             detail = f"任务号 {task_id} 已返回但登记失败：{type(error).__name__}: {error}"
             try:
-                self.ledger.record_submission_unknown(call_id, detail)
+                self.ledger.record_submission_unknown(call_id, detail, lease=lease)
             except Exception:
                 pass
             failure = WanSubmissionUnknown(f"视频任务已提交但未能登记，已停止自动重试：{detail}")
@@ -373,12 +377,13 @@ class WanAdapter:
             return WanSubmissionNotSent
         return WanSubmissionUnknown
 
-    def _fail_cleanly(self, call_id, error, object_keys, kind, phase):
+    def _fail_cleanly(self, call_id, error, object_keys, kind, phase, lease=None):
         detail = f"{type(error).__name__}: {error}"
         try:
-            self.ledger.finish(call_id, False, error=detail)
+            self.ledger.finish(call_id, False, error=detail, lease=lease)
         except ValueError:
-            pass
+            # Taken over: the new holder decides about the media.
+            object_keys = []
         # A definite failure means the provider never kept the media.
         self.cleanup_media(object_keys)
         failure = kind(detail)
@@ -405,6 +410,22 @@ class WanAdapter:
         claimed = self.ledger.take_lease(call_id, self.lease_owner, "polling")
         if claimed is None:
             return call
+        lease = (self.lease_owner, claimed["generation"])
+        try:
+            return self._poll_held(claimed, lease)
+        except ValueError as error:
+            # Another poller took over while this one was waiting on the
+            # provider; its answer wins and ours is dropped.
+            if not isinstance(error, self._stale_lease):
+                raise
+            return self.ledger.get(call_id)
+
+    @property
+    def _stale_lease(self):
+        return getattr(self.ledger, "StaleLease", None) or ()
+
+    def _poll_held(self, call, lease):
+        call_id = call["call_id"]
 
         provider = call["provider"]
         recorded = _input_refs(call).get("account_ref")
@@ -417,6 +438,7 @@ class WanAdapter:
                 time.time() + ACCOUNT_MISMATCH_RETRY_SECONDS,
                 provider_state=call.get("provider_state") or "",
                 error="供应商账号配置已变更，待恢复提交时的账号配置后继续查询",
+                lease=lease,
             )
         module = self._module(provider)
         _, _, _, parser_name = PROVIDERS[provider]
@@ -434,17 +456,18 @@ class WanAdapter:
                     self._next_poll(call),
                     provider_state=call.get("provider_state") or "",
                     error=f"{type(error).__name__}: {error}",
+                    lease=lease,
                 )
-            return self.ledger.finish(call_id, False, error=f"{type(error).__name__}: {error}")
+            return self.ledger.finish(call_id, False, error=f"{type(error).__name__}: {error}", lease=lease)
 
         if status != "SUCCEEDED":
-            return self.ledger.record_poll(call_id, self._next_poll(call), provider_state=status)
+            return self.ledger.record_poll(call_id, self._next_poll(call), provider_state=status, lease=lease)
 
         submission = self._package.models.TaskSubmission(task_id, call.get("provider_task_id") or "")
         try:
             result = parser(detail, submission)
         except Exception as error:
-            return self.ledger.finish(call_id, False, error=f"{type(error).__name__}: {error}")
+            return self.ledger.finish(call_id, False, error=f"{type(error).__name__}: {error}", lease=lease)
         return self.ledger.finish(
             call_id,
             True,
@@ -454,6 +477,7 @@ class WanAdapter:
                 "task_id": result.task_id,
                 "request_id": result.request_id,
             },
+            lease=lease,
         )
 
     # -- helpers ----------------------------------------------------------

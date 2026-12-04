@@ -149,6 +149,26 @@ class SubmissionFaultTests(unittest.TestCase):
         self.assertEqual(cloud_calls.FAILED, again["state"])
         self.assertEqual(1, self.provider.posts)
 
+    def test_a_late_task_id_after_takeover_is_kept_as_evidence_only(self):
+        # A posts and hangs; its lease expires and the row is settled as
+        # unknown; then the provider answers A with a task id.
+        self.provider.mode = "hang"
+        process = self.child()
+        self.assertTrue(self.provider.post_received.wait(30), "child never posted")
+        self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, self.expire_leases()[0]["state"])
+
+        self.provider.release.set()
+        code, outcome = self.finish(process)
+
+        self.assertEqual(0, code)
+        self.assertEqual("WanSubmissionUnknown", outcome["error"], outcome)
+        row = self.row()
+        self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, row["state"], "a late write must not revive the call")
+        self.assertEqual("task-1", row["provider_task_id"])
+        self.assertIn("task-1", row["reconcile_reason"])
+        self.assertEqual(1, self.provider.posts)
+        self.assert_never_pays_again()
+
     def test_process_killed_before_the_post_fails_cleanly(self):
         # Intent written, POST never sent: simulate by starting a submission
         # in this process and abandoning it, as a killed worker would.

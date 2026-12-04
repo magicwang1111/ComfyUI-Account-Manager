@@ -44,9 +44,10 @@ def main():
     )
     adapter.provider = lambda: "opc"
     adapter._client = lambda provider: (opc.OpcClient(settings), settings)
+    adapter._account_ref = lambda provider: "fault-account"
 
     if mode == "die-after-task-id":
-        def die(call_id, task_id):
+        def die(call_id, task_id, **kwargs):
             os._exit(9)
         ledger.record_submitted = die
 

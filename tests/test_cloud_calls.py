@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 module_path = Path(__file__).parents[1] / "utils" / "cloud_calls.py"
@@ -111,6 +112,70 @@ class CloudCallStoreTests(unittest.TestCase):
         self.store.record_submission_unknown(call["call_id"], "lost response")
 
         self.assertEqual(["p1"], self.store.prompts_ready_to_resume())
+
+    # -- P0-C: lease generations ---------------------------------------------
+
+    def polling_call(self):
+        call = self.stage()
+        self.store.begin_submission(call["call_id"], "submitter")
+        return self.store.record_submitted(call["call_id"], "task-1")
+
+    def take_over(self, call_id):
+        """A takes the lease, it expires, B takes it."""
+        a = self.store.take_lease(call_id, "A", "polling")
+        with closing(self.store._connect()) as db:
+            db.execute("UPDATE scheduler_cloud_calls SET lease_expires_at = 1 WHERE call_id = ?", (call_id,))
+        b = self.store.take_lease(call_id, "B", "polling")
+        return ("A", a["generation"]), ("B", b["generation"])
+
+    def test_taking_a_lease_starts_a_new_generation(self):
+        call = self.polling_call()
+        a, b = self.take_over(call["call_id"])
+        self.assertGreater(b[1], a[1])
+
+    def test_an_expired_holder_cannot_finish_over_the_new_holder(self):
+        call = self.polling_call()
+        a, b = self.take_over(call["call_id"])
+
+        with self.assertRaises(cloud_calls.StaleLease):
+            self.store.finish(call["call_id"], False, error="late timeout", lease=a)
+        self.assertEqual(cloud_calls.POLLING, self.store.get(call["call_id"])["state"])
+
+        done = self.store.finish(call["call_id"], True, {"video_url": "https://cdn/v.mp4"}, lease=b)
+        self.assertEqual(cloud_calls.SUCCEEDED, done["state"])
+
+    def test_an_expired_holder_cannot_overwrite_poll_state(self):
+        call = self.polling_call()
+        a, b = self.take_over(call["call_id"])
+
+        with self.assertRaises(cloud_calls.StaleLease):
+            self.store.record_poll(call["call_id"], 0, provider_state="FAILED", lease=a)
+        row = self.store.get(call["call_id"])
+        self.assertEqual("B", row["lease_owner"], "the new holder keeps its lease")
+        self.assertEqual(0, row["poll_attempts"])
+
+    def test_a_late_task_id_is_kept_without_reviving_the_call(self):
+        call = self.stage()
+        started = self.store.begin_submission(call["call_id"], "A")
+        self.store.mark_posting(call["call_id"], "A", started["generation"])
+        self.store.reconcile_interrupted(now=time.time() + 10**6)
+
+        with self.assertRaises(cloud_calls.StaleLease):
+            self.store.record_submitted(call["call_id"], "task-late", lease=("A", started["generation"]))
+
+        row = self.store.get(call["call_id"])
+        self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, row["state"])
+        self.assertEqual("task-late", row["provider_task_id"])
+        self.assertIn("task-late", row["reconcile_reason"])
+
+    def test_a_late_task_id_never_replaces_a_known_one(self):
+        call = self.polling_call()
+        with self.assertRaises(cloud_calls.StaleLease):
+            self.store.record_submitted(call["call_id"], "other", lease=("A", 0))
+        self.assertEqual("task-1", self.store.get(call["call_id"])["provider_task_id"])
+
+    def test_stale_lease_is_a_value_error_for_older_handlers(self):
+        self.assertTrue(issubclass(cloud_calls.StaleLease, ValueError))
 
     def test_staging_twice_at_the_same_position_returns_the_same_call(self):
         first = self.stage()

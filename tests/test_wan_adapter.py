@@ -143,6 +143,8 @@ class OpcClient:
         return _models.TaskSubmission("task-123", "req-1")
 
     def describe_task(self, task_id):
+        if OpcClient.on_describe:
+            OpcClient.on_describe()
         if OpcClient.describe_error:
             error = OpcClient.describe_error
             OpcClient.describe_error = None
@@ -154,6 +156,7 @@ class OpcClient:
 
 
 OpcClient.describe_error = None
+OpcClient.on_describe = None
 
 
 def video_result(detail, submission):
@@ -461,6 +464,29 @@ class WanAdapterTests(unittest.TestCase):
         with closing(self.ledger._connect()) as db:
             db.execute("UPDATE scheduler_cloud_calls SET next_poll_at = 0")
         self.assertEqual(cloud_calls.SUCCEEDED, self.adapter.poll(call["call_id"])["state"])
+
+    # -- P0-C -----------------------------------------------------------------
+
+    def test_a_poller_whose_lease_was_taken_over_drops_its_late_answer(self):
+        call = self.submit()
+        other = wan_adapter.WanAdapter(self.ledger, plugin_dir=self.plugin_dir, lease_owner="poller-b")
+
+        def takeover():
+            # While A waits on the provider, its lease expires and B takes over.
+            with closing(self.ledger._connect()) as db:
+                db.execute("UPDATE scheduler_cloud_calls SET lease_expires_at = 1")
+            self.assertIsNotNone(self.ledger.take_lease(call["call_id"], "poller-b", "polling"))
+
+        self.client.on_describe = takeover
+        self.client.status_value = "FAILED"
+        self.client.check_task = lambda client, detail, task_id: (_ for _ in ()).throw(
+            RuntimeError("provider says FAILED"))
+
+        row = self.adapter.poll(call["call_id"])
+
+        self.assertEqual(cloud_calls.POLLING, row["state"], "A's late failure must not win")
+        self.assertEqual("poller-b", row["lease_owner"])
+        self.assertIsNotNone(other)
 
     def test_all_submission_failures_are_submission_errors(self):
         for kind in (wan_adapter.WanSubmissionNotSent, wan_adapter.WanSubmissionRejected,
