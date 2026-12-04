@@ -158,5 +158,116 @@ class PreflightTests(unittest.TestCase):
             self.assertTrue((ROOT / 'tests' / f'{module}.py').is_file(), module)
 
 
+class OperatingRuleTests(unittest.TestCase):
+    def at(self, hour):
+        return tool.datetime.datetime(2026, 12, 4, hour, 30, tzinfo=tool.BEIJING)
+
+    def test_the_maintenance_window_is_beijing_23_to_07(self):
+        self.assertTrue(tool.in_window(self.at(23)))
+        self.assertTrue(tool.in_window(self.at(3)))
+        self.assertTrue(tool.in_window(self.at(6)))
+        self.assertFalse(tool.in_window(self.at(7)))
+        self.assertFalse(tool.in_window(self.at(15)))
+        utc_afternoon = tool.datetime.datetime(2026, 12, 4, 9, 50, tzinfo=tool.datetime.timezone.utc)
+        self.assertFalse(tool.in_window(utc_afternoon), "17:50 Beijing is business hours")
+
+    def limits(self):
+        return {"min_mem_available": 6 * 2**30, "max_load_per_cpu": 0.85, "max_io_pressure": 30}
+
+    def test_machine_pressure_stops_the_rollout(self):
+        healthy = {"mem_available": 20 * 2**30, "load_per_cpu": 0.3, "io_pressure_avg10": 2.0}
+        tool.check_pressure(self.limits(), read=lambda: healthy)
+        for change in ({"mem_available": 2 * 2**30}, {"load_per_cpu": 1.4}, {"io_pressure_avg10": 60.0}):
+            with self.subTest(change=change):
+                with self.assertRaises(tool.UnsafeToContinue):
+                    tool.check_pressure(self.limits(), read=lambda: dict(healthy, **change))
+
+    def test_pressure_is_read_from_proc(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc = Path(root)
+            (proc / "pressure").mkdir()
+            (proc / "meminfo").write_text("MemTotal: 1 kB\nMemAvailable:   2048 kB\n")
+            (proc / "loadavg").write_text("4.00 3.00 2.00 1/100 1\n")
+            (proc / "pressure" / "io").write_text("some avg10=12.50 avg60=1.00 avg300=0.10 total=1\n")
+            pressure = tool.read_pressure(proc)
+        self.assertEqual(2048 * 1024, pressure["mem_available"])
+        self.assertEqual(12.5, pressure["io_pressure_avg10"])
+
+    def test_health_needs_login_and_an_authenticated_api_answer(self):
+        class Context:
+            def __init__(self, status):
+                self.status = status
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def make(answers):
+            def open_(url, timeout):
+                status = answers[url.split(":8180", 1)[1]]
+                if status >= 400:
+                    raise tool.urllib.error.HTTPError(url, status, "x", {}, None)
+                return Context(status)
+            return open_
+
+        self.assertTrue(tool.http_health(8180, opener=make({"/login": 200, "/api/jobs?limit=1": 401}))[0])
+        self.assertFalse(tool.http_health(8180, opener=make({"/login": 200, "/api/jobs?limit=1": 502}))[0])
+        self.assertFalse(tool.http_health(8180, opener=make({"/login": 503, "/api/jobs?limit=1": 401}))[0])
+
+    def test_loopback_connections_do_not_count_as_users(self):
+        output = ("0 0 172.16.4.220:8180 172.100.62.224:5000\n"
+                  "0 0 172.16.4.220:8180 127.0.0.1:41000\n"
+                  "0 0 172.16.4.220:8180 172.100.19.80:6000\n")
+        run = lambda *a, **k: types.SimpleNamespace(stdout=output)
+        self.assertEqual(2, tool.established_connections(8180, run=run))
+
+    def test_connections_get_a_grace_period_to_drain(self):
+        counts = iter([5, 3, 0])
+        clock = iter(range(0, 1000, 5))
+        left = tool.wait_for_connections(8180, 60, count=lambda port: next(counts),
+                                         sleep=lambda s: None, clock=lambda: next(clock))
+        self.assertEqual(0, left)
+        stuck = tool.wait_for_connections(8180, 10, count=lambda port: 4,
+                                          sleep=lambda s: None, clock=iter(range(0, 1000, 5)).__next__)
+        self.assertEqual(4, stuck, "long-lived websockets do not block forever")
+
+    def test_a_restarted_instance_that_degrades_stops_the_rollout(self):
+        database = tempfile.mkdtemp() + '/s.sqlite3'
+        store = Scheduler(database)
+        store.register_worker(8180, 1)
+        answers = iter([(True, "ok"), (False, "/api/jobs?limit=1: HTTP 502")])
+        clock = iter(range(0, 1000, 10))
+        with self.assertRaisesRegex(tool.UnsafeToContinue, "unhealthy after restart"):
+            tool.stabilise(database, 8180, 60, health=lambda port: next(answers),
+                           sleep=lambda s: None, clock=lambda: next(clock))
+
+    def test_another_unhealthy_instance_stops_the_rollout(self):
+        database = tempfile.mkdtemp() + '/s.sqlite3'
+        store = Scheduler(database)
+        for port in (8181, 8182):
+            store.register_worker(port, 1)
+        health = lambda port: (port != 8182, "timeout")
+        with self.assertRaisesRegex(tool.UnsafeToContinue, "8182"):
+            tool.check_others(database, [8181, 8182], health=health)
+
+    def test_the_command_refuses_without_approval_or_outside_the_window(self):
+        script = str(ROOT / 'tools' / 'rolling_restart_idle.py')
+        with tempfile.TemporaryDirectory() as root:
+            Scheduler(str(Path(root) / 'scheduler.sqlite3'))
+            import subprocess
+            import sys
+            missing = subprocess.run([sys.executable, script, '8180', '--root', root],
+                                     capture_output=True, text=True)
+            self.assertNotEqual(0, missing.returncode)
+            self.assertIn('--approved-by', missing.stderr)
+            if not tool.in_window():
+                outside = subprocess.run([sys.executable, script, '8180', '--root', root, '--approved-by', 'x'],
+                                         capture_output=True, text=True)
+                self.assertNotEqual(0, outside.returncode)
+                self.assertIn('maintenance window', outside.stderr + outside.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

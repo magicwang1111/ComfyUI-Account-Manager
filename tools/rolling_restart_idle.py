@@ -1,4 +1,14 @@
-"""Restart CPU workers one at a time, each only once it owns no running job.
+"""Restart production CPU workers one at a time, under the operating rules.
+
+Rules (docs/production-operations.md):
+- only inside the maintenance window, Beijing 23:00-07:00, and only with
+  ``--approved-by`` naming who approved this run;
+- one instance at a time: pause it, wait until it has no running job and its
+  user connections have drained (or a grace period passed), restart it, check
+  real health, keep watching it for a stabilisation period, then move on;
+- before every instance, and while one is restarting, check machine pressure
+  (MemAvailable, load, I/O wait) and the health of every other port; on any
+  problem stop and leave the rest untouched.
 
 Only the port being restarted stops claiming jobs; the others keep serving.
 A pause this run set is released on every exit path, and one left by a
@@ -6,7 +16,11 @@ killed run is released at the next start (or with --recover).
 """
 
 import argparse
+import datetime
+import json
 import os
+import urllib.error
+import urllib.request
 import signal
 import socket
 import sqlite3
@@ -183,7 +197,8 @@ def next_port(database, pending):
     return pending[0]
 
 
-def restart_one(database, port, root, deadline, pid, restart=None, is_ready=None):
+def restart_one(database, port, root, deadline, pid, restart=None, is_ready=None,
+                connection_grace=0, wait_connections=None):
     """Pause one port, wait for it to go idle, restart it, then release it.
 
     Every other port keeps claiming jobs throughout. The pause is released on
@@ -203,6 +218,11 @@ def restart_one(database, port, root, deadline, pid, restart=None, is_ready=None
                 raise RuntimeError(f'Timed out waiting for the running job on {port}; nothing was interrupted')
             print(f'{port}: waiting for its running job', flush=True)
             time.sleep(5)
+        if connection_grace:
+            left = (wait_connections or wait_for_connections)(port, connection_grace)
+            print(f'{port}: user connections still open after {connection_grace}s grace: {left}', flush=True)
+            if stop_idle(database, port) is False:
+                raise RuntimeError(f'{port} picked up a job while draining connections')
         print(f'{port}: idle worker stopped; starting committed code', flush=True)
         restart()
         ready_deadline = time.monotonic() + 180
@@ -255,6 +275,127 @@ def run_preflight(root, python=sys.executable, modules=PREFLIGHT_MODULES, run=su
         print(f'preflight {module}: {summary}', flush=True)
 
 
+# -- operating rules ---------------------------------------------------------------
+
+BEIJING = datetime.timezone(datetime.timedelta(hours=8))
+WINDOW = (23, 7)  # Beijing hours: from 23:00 to 07:00
+
+
+class UnsafeToContinue(RuntimeError):
+    """Stop restarting: the machine or the service is not healthy enough."""
+
+
+def in_window(now=None, window=WINDOW):
+    hour = (now or datetime.datetime.now(BEIJING)).astimezone(BEIJING).hour
+    start, end = window
+    return hour >= start or hour < end
+
+
+def read_pressure(proc=Path("/proc")):
+    """MemAvailable (bytes), 1-minute load per CPU, and I/O wait share since boot sample."""
+    meminfo = (proc / "meminfo").read_text()
+    available = int(next(l for l in meminfo.splitlines() if l.startswith("MemAvailable:")).split()[1]) * 1024
+    load = float((proc / "loadavg").read_text().split()[0]) / max(1, os.cpu_count() or 1)
+    iowait = None
+    try:
+        some = (proc / "pressure" / "io").read_text().splitlines()[0]
+        iowait = float(some.split("avg10=")[1].split()[0])  # % of time some task waited on I/O
+    except (OSError, IndexError, ValueError):
+        pass
+    return {"mem_available": available, "load_per_cpu": load, "io_pressure_avg10": iowait}
+
+
+def check_pressure(limits, read=read_pressure):
+    pressure = read()
+    problems = []
+    if pressure["mem_available"] < limits["min_mem_available"]:
+        problems.append(f"MemAvailable {pressure['mem_available'] / 2**30:.1f} GiB")
+    if pressure["load_per_cpu"] > limits["max_load_per_cpu"]:
+        problems.append(f"load per CPU {pressure['load_per_cpu']:.2f}")
+    if pressure["io_pressure_avg10"] is not None and pressure["io_pressure_avg10"] > limits["max_io_pressure"]:
+        problems.append(f"I/O pressure {pressure['io_pressure_avg10']:.0f}%")
+    if problems:
+        raise UnsafeToContinue("machine under pressure: " + ", ".join(problems))
+    return pressure
+
+
+def http_health(port, timeout=5, opener=urllib.request.urlopen):
+    """The instance answers its login page and the queue API within ``timeout``.
+
+    /login needs no session; /api/jobs must answer 401 (auth works) or 200,
+    never 5xx or a timeout, which is what users see as "service down".
+    """
+    started = time.monotonic()
+    for path, ok in (("/login", (200,)), ("/api/jobs?limit=1", (200, 401))):
+        try:
+            with opener(f"http://127.0.0.1:{port}{path}", timeout=timeout) as response:
+                status = response.status
+        except urllib.error.HTTPError as error:
+            status = error.code
+        except OSError as error:
+            return False, f"{path}: {type(error).__name__}"
+        if status not in ok:
+            return False, f"{path}: HTTP {status}"
+    elapsed = time.monotonic() - started
+    if elapsed > timeout:
+        return False, f"slow: {elapsed:.1f}s"
+    return True, f"{elapsed:.2f}s"
+
+
+def heartbeat_fresh(database, port, max_age=30):
+    with closing(sqlite3.connect(database, timeout=15)) as db:
+        row = db.execute("SELECT last_heartbeat FROM scheduler_workers WHERE port=?", (port,)).fetchone()
+    return bool(row and time.time() - row[0] <= max_age)
+
+
+def established_connections(port, run=subprocess.run):
+    """Established TCP connections to the instance port, excluding loopback."""
+    try:
+        result = run(["ss", "-Htn", "state", "established", f"( sport = :{port} )"],
+                     capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    peers = [line.split()[-1] for line in result.stdout.splitlines() if line.strip()]
+    return sum(1 for peer in peers if not peer.startswith(("127.", "[::1]")))
+
+
+def wait_for_connections(port, grace, count=established_connections, sleep=time.sleep, clock=time.monotonic):
+    """Let user connections to a paused port drain, up to ``grace`` seconds.
+
+    New jobs already go elsewhere; this gives open pages time to finish an
+    upload or download before the process exits. Returns the count left.
+    """
+    end = clock() + grace
+    left = count(port)
+    while left and clock() < end:
+        sleep(5)
+        left = count(port)
+    return left
+
+
+def check_others(database, ports, health=http_health):
+    """Every other instance must stay healthy while one restarts."""
+    bad = []
+    for port in ports:
+        ok, detail = health(port)
+        if not ok or not heartbeat_fresh(database, port):
+            bad.append(f"{port} ({detail if not ok else 'stale heartbeat'})")
+    if bad:
+        raise UnsafeToContinue("other instances unhealthy: " + ", ".join(bad))
+
+
+def stabilise(database, port, seconds, health=http_health, sleep=time.sleep, clock=time.monotonic):
+    """Watch the restarted instance; any failed check stops the rollout."""
+    end = clock() + seconds
+    while clock() < end:
+        ok, detail = health(port)
+        if not ok:
+            raise UnsafeToContinue(f"{port} unhealthy after restart: {detail}")
+        if not heartbeat_fresh(database, port):
+            raise UnsafeToContinue(f"{port} stopped heartbeating after restart")
+        sleep(10)
+
+
 def _raise_on_signal(signum, frame):
     raise SystemExit(f'Stopped by signal {signum}; releasing the pause this run set')
 
@@ -268,6 +409,15 @@ def main():
     parser.add_argument('--recover', action='store_true', help='only release pauses left by a killed run')
     parser.add_argument('--skip-preflight', action='store_true',
                         help='restart without running the critical tests first (emergencies only)')
+    parser.add_argument('--approved-by', help='who approved this production restart (required)')
+    parser.add_argument('--outside-window', action='store_true',
+                        help='allow a restart outside Beijing 23:00-07:00; needs --approved-by as well')
+    parser.add_argument('--stabilise-seconds', type=int, default=300)
+    parser.add_argument('--connection-grace', type=int, default=120)
+    parser.add_argument('--min-mem-gib', type=float, default=6.0)
+    parser.add_argument('--max-load-per-cpu', type=float, default=0.85)
+    parser.add_argument('--max-io-pressure', type=float, default=30.0)
+    parser.add_argument('--report', type=Path, help='append one JSON line per step here')
     args = parser.parse_args()
     if any(port not in range(8180, 8188) for port in args.ports):
         parser.error('CPU worker ports must be 8180..8187')
@@ -279,6 +429,10 @@ def main():
         print(f'Released pauses left by a killed run: {released}', flush=True)
     if args.recover:
         return
+    if not args.approved_by:
+        parser.error('production restarts need --approved-by <name> (see docs/production-operations.md)')
+    if not in_window() and not args.outside_window:
+        raise SystemExit('Outside the maintenance window (Beijing 23:00-07:00); nothing was paused or restarted')
     if args.expect_commit:
         print(f'Deploying {check_commit(args.root, args.expect_commit)[:12]}', flush=True)
     if args.skip_preflight:
@@ -290,10 +444,37 @@ def main():
     deadline = time.monotonic() + args.timeout
     pending = list(args.ports)
     pid = os.getpid()
-    while pending:
-        port = next_port(database, pending)
-        restart_one(database, port, args.root, deadline, pid)
-        pending.remove(port)
+    limits = {"min_mem_available": args.min_mem_gib * 2**30, "max_load_per_cpu": args.max_load_per_cpu,
+              "max_io_pressure": args.max_io_pressure}
+    every = list(range(8180, 8188))
+
+    def report(**event):
+        event["at"] = time.time()
+        print(json.dumps(event, ensure_ascii=False), flush=True)
+        if args.report:
+            with open(args.report, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+    report(step="start", ports=pending, approved_by=args.approved_by, in_window=in_window())
+    try:
+        while pending:
+            if not in_window() and not args.outside_window:
+                raise UnsafeToContinue("maintenance window ended")
+            port = next_port(database, pending)
+            others = [p for p in every if p != port]
+            report(step="precheck", port=port, pressure=check_pressure(limits),
+                   connections=established_connections(port))
+            check_others(database, others)
+            restart_one(database, port, args.root, deadline, pid, connection_grace=args.connection_grace)
+            check_pressure(limits)
+            stabilise(database, port, args.stabilise_seconds)
+            check_others(database, others)
+            report(step="done", port=port)
+            pending.remove(port)
+    except UnsafeToContinue as error:
+        report(step="stopped", reason=str(error), not_restarted=pending)
+        raise SystemExit(f"Stopped: {error}. Not restarted: {pending}")
+    report(step="finished")
 
 
 if __name__ == '__main__':
