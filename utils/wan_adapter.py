@@ -10,9 +10,12 @@ records every step in the cloud call ledger, so a released worker is never the
 same thing as a forgotten paid request.
 """
 
+import hashlib
 import importlib
+import json
 import os
 import sys
+import time
 import types
 
 PLUGIN_DIR = os.getenv(
@@ -35,6 +38,10 @@ TASK_ID_PROVIDERS = tuple(PROVIDERS)
 # so releasing the worker cannot race an expiring upload.
 TEXT_ONLY = "text_only"
 WITH_MEDIA = "with_media"
+
+
+# How long a call waits before re-checking whether its account is back.
+ACCOUNT_MISMATCH_RETRY_SECONDS = 300
 
 
 class WanAdapterError(RuntimeError):
@@ -277,6 +284,7 @@ class WanAdapter:
         self._validate(provider, request, len(media))
 
         fingerprint = self._fingerprint(request, media)
+        account_ref = self._account_ref(provider)
         call = self.ledger.stage(
             prompt_id=prompt_id,
             owner_id=owner_id,
@@ -286,7 +294,12 @@ class WanAdapter:
             provider=provider,
             adapter_version=adapter_version,
             request_fingerprint=fingerprint,
-            input_refs={"mode": self.split_mode(len(media)), "media": len(media), "oss_keys": []},
+            input_refs={
+                "mode": self.split_mode(len(media)),
+                "media": len(media),
+                "oss_keys": [],
+                "account_ref": account_ref,
+            },
         )
         if call["state"] != "staged":
             return call
@@ -394,6 +407,17 @@ class WanAdapter:
             return call
 
         provider = call["provider"]
+        recorded = _input_refs(call).get("account_ref")
+        if recorded and recorded != self._account_ref(provider):
+            # The task belongs to the account it was submitted with. Querying
+            # it with other credentials would read "not found" as a failure;
+            # keep it open until the original account configuration is back.
+            return self.ledger.record_poll(
+                call_id,
+                time.time() + ACCOUNT_MISMATCH_RETRY_SECONDS,
+                provider_state=call.get("provider_state") or "",
+                error="供应商账号配置已变更，待恢复提交时的账号配置后继续查询",
+            )
         module = self._module(provider)
         _, _, _, parser_name = PROVIDERS[provider]
         parser = getattr(module, parser_name)
@@ -435,8 +459,6 @@ class WanAdapter:
     # -- helpers ----------------------------------------------------------
 
     def _next_poll(self, call):
-        import time
-
         attempts = int(call.get("poll_attempts") or 0)
         base = self._package.config.load_json_config()
         _, _, loader, _ = PROVIDERS[call["provider"]]
@@ -444,11 +466,19 @@ class WanAdapter:
         interval = float(config.poll_interval)
         return time.time() + min(interval * 2 ** min(attempts, 5), 60.0)
 
+    def _account_ref(self, provider):
+        """A stable, non-secret reference to the account a call is billed to."""
+        _, _, loader, _ = PROVIDERS[provider]
+        config = getattr(self._package.config, loader)(self._package.config.load_json_config())
+        identity = "|".join((
+            provider,
+            str(getattr(config, "base_url", "") or ""),
+            str(getattr(config, "api_key", "") or ""),
+        ))
+        return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+
     @staticmethod
     def _fingerprint(request, media):
-        import hashlib
-        import json
-
         payload = {
             "model": request.model_version,
             "prompt": request.prompt,
@@ -461,17 +491,29 @@ class WanAdapter:
             "super_resolution": request.super_resolution,
             "audio": request.audio_generation,
             "media": len(media),
+            # Same count with different images is a different paid request.
+            "media_digests": [
+                [
+                    hashlib.sha256(bytes(getattr(blob, "data", b"") or b"")).hexdigest(),
+                    str(category),
+                    str(usage),
+                ]
+                for blob, category, usage in media
+            ],
+            "file_infos": list(getattr(request, "file_infos", None) or []),
         }
-        encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
 
-def _oss_keys(call):
-    import json
-
+def _input_refs(call):
     try:
         refs = json.loads(call.get("input_refs") or "{}")
     except (TypeError, ValueError):
-        return []
-    keys = refs.get("oss_keys") or []
+        return {}
+    return refs if isinstance(refs, dict) else {}
+
+
+def _oss_keys(call):
+    keys = _input_refs(call).get("oss_keys") or []
     return keys if isinstance(keys, list) else []

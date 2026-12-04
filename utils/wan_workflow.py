@@ -98,13 +98,38 @@ class WanWorkflow:
         checkpoint = current_checkpoint()
         if context is None or checkpoint is None or checkpoint.prompt_id != context.prompt_id:
             return None
-        return context.prompt_id, str(context.node_id), checkpoint
+        list_index = int(getattr(context, "list_index", None) or 0)
+        return context.prompt_id, str(context.node_id), list_index, checkpoint
 
-    def _call_for(self, prompt_id, node_id):
-        for call in self.ledger.by_prompt(prompt_id):
-            if call["node_id"] == node_id:
-                return call
-        return None
+    @staticmethod
+    def _operation(checkpoint, node_id, list_index, claim):
+        """Number the paid calls one node item makes within one execution.
+
+        A node may call the provider more than once per list item, so the node
+        id alone does not identify a call. The checkpoint object lives for one
+        execution of the prompt, so counting on it restarts at 0 on every
+        resume and replays the same numbers in the same order.
+
+        ``replay()`` allocates the next number and leaves it pending; the
+        ``submit()`` that follows for the same request uses that number
+        instead of allocating another.
+        """
+        counters = getattr(checkpoint, "_wan_operations", None)
+        if counters is None:
+            counters = {}
+            setattr(checkpoint, "_wan_operations", counters)
+        pending = getattr(checkpoint, "_wan_pending", None)
+        if pending is None:
+            pending = {}
+            setattr(checkpoint, "_wan_pending", pending)
+        key = (node_id, list_index)
+        if not claim and key in pending:
+            return pending.pop(key)
+        index = counters.get(key, -1) + 1
+        counters[key] = index
+        if claim:
+            pending[key] = index
+        return index
 
     # -- node entry -------------------------------------------------------
 
@@ -119,22 +144,25 @@ class WanWorkflow:
         context = self._context()
         if context is None:
             return None
-        prompt_id, node_id, checkpoint = context
-        call = self._call_for(prompt_id, node_id)
+        prompt_id, node_id, list_index, checkpoint = context
+        operation_index = self._operation(checkpoint, node_id, list_index, claim=True)
+        call = self.ledger.find(prompt_id, node_id, list_index, operation_index)
         if call is None:
             return None
+        self._operation(checkpoint, node_id, list_index, claim=False)
         return self._answer(call, checkpoint)
 
-    def submit(self, request, media=None, prompt_required=False, list_index=0, operation_index=0):
+    def submit(self, request, media=None, prompt_required=False):
         """Hand the call to the provider, then hold the prompt."""
         if not self.enabled:
             return None
         context = self._context()
         if context is None:
             return None
-        prompt_id, node_id, checkpoint = context
+        prompt_id, node_id, list_index, checkpoint = context
+        operation_index = self._operation(checkpoint, node_id, list_index, claim=False)
 
-        call = self._call_for(prompt_id, node_id)
+        call = self.ledger.find(prompt_id, node_id, list_index, operation_index)
         if call is not None:
             return self._answer(call, checkpoint)
 

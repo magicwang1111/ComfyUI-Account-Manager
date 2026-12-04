@@ -3,6 +3,8 @@ import importlib.util
 import os
 import sys
 import tempfile
+import json
+import time
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -367,7 +369,9 @@ class WanAdapterTests(unittest.TestCase):
         self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, row["state"])
         self.assertEqual(cloud_calls.PHASE_POSTING, row["submit_phase"])
         self.assertEqual([], self.oss.deleted)
-        again = self.submit(media=[(FakeBlob(), "Image", "Reference")])
+        # A resume builds a fresh request; the old one carries uploaded URLs.
+        again = self.submit(request=self.package.models.Request(),
+                            media=[(FakeBlob(), "Image", "Reference")])
         self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, again["state"])
         self.assertEqual(0, len(self.client.submitted))
 
@@ -419,6 +423,44 @@ class WanAdapterTests(unittest.TestCase):
         row = self.ledger.by_prompt("p1")[0]
         self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, row["state"])
         self.assertIn("task-123", row["reconcile_reason"])
+
+    # -- P0-B -----------------------------------------------------------------
+
+    def test_same_media_count_with_different_images_conflicts(self):
+        first = FakeBlob()
+        first.data = b"image-a"
+        second = FakeBlob()
+        second.data = b"image-b"
+        self.submit(media=[(first, "Image", "Reference")])
+
+        with self.assertRaises(cloud_calls.CloudCallConflict):
+            self.submit(request=self.package.models.Request(), media=[(second, "Image", "Reference")])
+        self.assertEqual(1, len(self.client.submitted))
+
+    def test_the_billed_account_is_recorded_without_its_secret(self):
+        call = self.submit()
+
+        refs = json.loads(call["input_refs"])
+        self.assertEqual(16, len(refs["account_ref"]))
+        self.assertNotIn("api_key", call["input_refs"])
+
+    def test_a_task_is_not_queried_with_another_accounts_credentials(self):
+        call = self.submit()
+        config = self.package.config.FakeConfig
+        config.api_key = "other-account"  # module is reloaded for every test
+        self.client.status_value = "FAILED"
+
+        row = self.adapter.poll(call["call_id"])
+
+        self.assertEqual(cloud_calls.POLLING, row["state"])
+        self.assertIn("账号配置已变更", row["error"])
+        self.assertGreater(row["next_poll_at"], time.time() + 60)
+
+        del config.api_key
+        self.client.status_value = "SUCCEEDED"
+        with closing(self.ledger._connect()) as db:
+            db.execute("UPDATE scheduler_cloud_calls SET next_poll_at = 0")
+        self.assertEqual(cloud_calls.SUCCEEDED, self.adapter.poll(call["call_id"])["state"])
 
     def test_all_submission_failures_are_submission_errors(self):
         for kind in (wan_adapter.WanSubmissionNotSent, wan_adapter.WanSubmissionRejected,

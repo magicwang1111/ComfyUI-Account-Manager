@@ -195,10 +195,23 @@ class CloudCallStore:
             ).fetchone()
         return dict(row) if row else None
 
+    def find(self, prompt_id: str, node_id: str, list_index: int, operation_index: int) -> Optional[dict]:
+        """The call at one exact position: prompt, node, list item, operation."""
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                """
+                SELECT * FROM scheduler_cloud_calls
+                WHERE prompt_id = ? AND node_id = ? AND list_index = ? AND operation_index = ?
+                """,
+                (prompt_id, str(node_id), int(list_index), int(operation_index)),
+            ).fetchone()
+        return dict(row) if row else None
+
     def by_prompt(self, prompt_id: str) -> list[dict]:
         with closing(self._connect()) as connection:
             rows = connection.execute(
-                "SELECT * FROM scheduler_cloud_calls WHERE prompt_id = ? ORDER BY node_id, list_index",
+                "SELECT * FROM scheduler_cloud_calls WHERE prompt_id = ? "
+                "ORDER BY node_id, list_index, operation_index",
                 (prompt_id,),
             ).fetchall()
         return [dict(row) for row in rows]

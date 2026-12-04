@@ -30,9 +30,10 @@ class FakeCheckpoint:
 
 
 class FakeContext:
-    def __init__(self, prompt_id, node_id):
+    def __init__(self, prompt_id, node_id, list_index=None):
         self.prompt_id = prompt_id
         self.node_id = node_id
+        self.list_index = list_index
 
 
 def install_comfy_stubs():
@@ -204,9 +205,9 @@ class WanWorkflowTests(unittest.TestCase):
         _state["context"] = None
         _state["checkpoint"] = None
 
-    def enter(self, prompt_id="p1", node_id="22"):
+    def enter(self, prompt_id="p1", node_id="22", list_index=None):
         checkpoint = FakeCheckpoint(prompt_id)
-        _state["context"] = FakeContext(prompt_id, node_id)
+        _state["context"] = FakeContext(prompt_id, node_id, list_index)
         _state["checkpoint"] = checkpoint
         self.routes.scheduler.jobs[prompt_id] = {"prompt_id": prompt_id, "status": "running"}
         return checkpoint
@@ -260,6 +261,7 @@ class WanWorkflowTests(unittest.TestCase):
             "video_url": "https://cdn/done.mp4", "video_id": "vid", "task_id": "task-22"
         })
 
+        self.enter()  # the resumed execution gets a fresh checkpoint
         replayed = self.workflow.replay()
 
         self.assertEqual("https://cdn/done.mp4", replayed.video_url)
@@ -391,6 +393,64 @@ class WanWorkflowTests(unittest.TestCase):
         self.assertEqual(cloud_calls.FAILED, state("19"))
         self.assertEqual(cloud_calls.FAILED, state("22"))
         self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, state("25"))
+
+    # -- P0-B: full call key ----------------------------------------------
+
+    def run_node(self, list_index=None, operations=1, checkpoint=None):
+        """One execution of a node item: replay then submit, per operation."""
+        if checkpoint is None:
+            checkpoint = self.enter(list_index=list_index)
+        else:
+            _state["context"] = FakeContext("p1", "22", list_index)
+        results = []
+        for _ in range(operations):
+            answer = self.workflow.replay()
+            if answer is None:
+                answer = self.workflow.submit(object())
+            results.append(answer)
+        return checkpoint, results
+
+    def test_each_list_item_of_one_node_is_its_own_call(self):
+        checkpoint = self.enter(list_index=0)
+        self.run_node(list_index=0, checkpoint=checkpoint)
+        self.run_node(list_index=1, checkpoint=checkpoint)
+
+        calls = self.ledger.by_prompt("p1")
+        self.assertEqual([(0, 0), (1, 0)], [(c["list_index"], c["operation_index"]) for c in calls])
+        self.assertEqual(2, len(self.adapter.submitted))
+
+    def test_repeated_operations_in_one_execution_are_separate_calls(self):
+        self.run_node(operations=2)
+
+        calls = self.ledger.by_prompt("p1")
+        self.assertEqual([0, 1], [c["operation_index"] for c in calls])
+
+    def test_a_resume_reads_each_result_back_at_its_own_position(self):
+        self.run_node(operations=2)
+        for call in self.ledger.by_prompt("p1"):
+            self.ledger.finish(call["call_id"], True, {
+                "video_url": f"https://cdn/{call['operation_index']}.mp4", "task_id": "t",
+            })
+        self.adapter.submitted.clear()
+
+        _, results = self.run_node(operations=2)
+
+        self.assertEqual(["https://cdn/0.mp4", "https://cdn/1.mp4"], [r.video_url for r in results])
+        self.assertEqual([], self.adapter.submitted, "a resume must not resubmit")
+
+    def test_a_resume_does_not_confuse_list_items(self):
+        checkpoint = self.enter(list_index=0)
+        self.run_node(list_index=0, checkpoint=checkpoint)
+        self.run_node(list_index=1, checkpoint=checkpoint)
+        for call in self.ledger.by_prompt("p1"):
+            self.ledger.finish(call["call_id"], True, {
+                "video_url": f"https://cdn/item{call['list_index']}.mp4", "task_id": "t",
+            })
+
+        resumed = self.enter(list_index=1)
+        _, results = self.run_node(list_index=1, checkpoint=resumed)
+
+        self.assertEqual("https://cdn/item1.mp4", results[0].video_url)
 
     def test_suspend_only_for_prompts_this_module_owns(self):
         self.enter()
