@@ -26,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 AGENT_INSTRUCTION = (
-    "只输出一句不超过40字的中文视频画面描述，不要任何其他内容：一只橘猫在洒满阳光的窗台上伸懒腰。"
+    "参考图是空白占位图，请忽略。只输出一句不超过40字的中文视频画面描述，不要任何其他内容：一只橘猫在洒满阳光的窗台上伸懒腰。"
 )
 
 
@@ -35,7 +35,10 @@ def build_prompt():
         "1": {"class_type": "ComfyUI-LLM Agent SDK", "inputs": {
             "prompt": AGENT_INSTRUCTION, "agent_model": "gpt-6-astra", "skill_override": "自动选择",
             "image_model": "gpt-image-2", "thinking_level": "low", "output_dir": "ComfyUI-LLM-Agent",
-            "max_agent_turns": 3, "publish_to_oss": False, "input_path": ""}},
+            "max_agent_turns": 3, "publish_to_oss": False, "input_path": "",
+            # The node requires one reference image; a small blank one costs nothing.
+            "reference_images.image0": ["4", 0]}},
+        "4": {"class_type": "EmptyImage", "inputs": {"width": 64, "height": 64, "batch_size": 1, "color": 16777215}},
         "2": {"class_type": "Wan 3.0 API Text To Video", "inputs": {
             "model_version": "3.0", "prompt": ["1", 1], "resolution": "480P", "aspect_ratio": "16:9",
             "duration": 5, "negative_prompt": "", "enhance_prompt": "Disabled", "seed": -1,
