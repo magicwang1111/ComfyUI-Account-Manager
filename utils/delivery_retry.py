@@ -199,3 +199,28 @@ class DeliveryRetry:
                     db.execute("ROLLBACK")
                 raise
         return self.get(prompt_id)
+
+
+def make_retry_handler(retry, is_admin, notify=None):
+    """aiohttp handler for POST /account_manager/delivery-retry/{prompt_id}.
+
+    ``request["user_id"]`` is set by the JWT middleware. Only the owner or an
+    admin may retry; anyone else gets 404, as if the task did not exist.
+    """
+    from aiohttp import web
+
+    async def retry_delivery(request):
+        user_id = request.get("user_id")
+        if not user_id:
+            raise web.HTTPUnauthorized()
+        try:
+            row = retry.retry(request.match_info["prompt_id"], user_id, admin=bool(is_admin(user_id)))
+        except KeyError:
+            raise web.HTTPNotFound()
+        except RetryRefused as error:
+            return web.json_response({"error": str(error)}, status=409)
+        if notify is not None:
+            notify()
+        return web.json_response({"prompt_id": row["prompt_id"], "state": row["state"], "retries": row["retries"]})
+
+    return retry_delivery

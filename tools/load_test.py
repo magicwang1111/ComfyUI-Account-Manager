@@ -99,6 +99,8 @@ class SimProvider:
                     provider._advance()
                     task = provider.tasks.get(task_id)
                     status = "SUCCEEDED" if task and task["done"] else ("RUNNING" if task and task["started"] else "PENDING")
+                    if task and task["done"] and "fail=1" in task["text"]:
+                        status = "FAILED"
                 body = {"task_id": task_id, "status": status}
                 if status == "SUCCEEDED":
                     body["output"] = {"video_url": f"{provider.base_url}/media/{task_id}.mp4"}
@@ -195,6 +197,7 @@ def worker_main(root, port, provider_url, stale_seconds):
     Storage = imp("load_am.checkpoint_storage").CheckpointStorage
     storage_module = sys.modules["load_am.checkpoint_storage"]
     Registry = imp("load_am.checkpoint_registry").CheckpointRegistry
+    History = imp("load_am.history_store").HistoryStore
     llm = imp("load_llm.nodes")
     spec = importlib.util.spec_from_file_location("wan3_load", WAN_DIR / "__init__.py",
                                                   submodule_search_locations=[str(WAN_DIR)])
@@ -238,6 +241,7 @@ def worker_main(root, port, provider_url, stale_seconds):
     storage = Storage(scheduler, checkpoints, agents.path, str(root / "history.sqlite3"), root / "output")
     scheduler.disk_budget = storage
     registry = Registry(database)
+    history = History(str(root / "history.sqlite3"))
     ledger = CloudCallStore(database, lease_seconds=30)
     adapter = WanAdapter(ledger, plugin_dir=str(WAN_DIR), lease_owner=f"load-{port}")
     opc = adapter._package.module("opc")
@@ -318,6 +322,10 @@ def worker_main(root, port, provider_url, stale_seconds):
         else:
             if not executor.success:
                 dispatcher.cancel_staged(prompt_id)
+            # Same order as the queue: history (with delivered outputs) first.
+            history.save(prompt_id, dict(executor.history_result or {"outputs": {}, "meta": {}},
+                                         status={"status_str": "success" if executor.success else "error"},
+                                         user_id=(scheduler.get_job(prompt_id) or {}).get("owner_id", "")), 1000)
             scheduler.complete(prompt_id, port, executor.success,
                                error=json.dumps(executor.status_messages[-1:], default=str)[:2000])
             outcome = "completed" if executor.success else "failed"
@@ -775,7 +783,94 @@ def scenario_faults(run):
     return results
 
 
-SCENARIOS = ("light", "levels", "users20", "dual", "agent", "faults")
+SCENARIOS = ("light", "levels", "users20", "dual", "agent", "faults", "gc")
+
+
+def scenario_checkpoint_gc(run, rounds=3, per_round=12):
+    """Three rounds of fixed mixed load, each followed by a collection sweep (P1-D).
+
+    Each round has successful single and dual Wan prompts, Agent + Wan prompts
+    (cross-worker resume), a provider-side failure and a cancelled prompt.
+    A long-running prompt from another user stays active through every sweep.
+    """
+    import importlib.util as util
+
+    def load(name):
+        spec = util.spec_from_file_location(f"gc_{name}", AM_ROOT / "utils" / f"{name}.py")
+        module = util.module_from_spec(spec)
+        sys.modules[f"gc_{name}"] = module
+        spec.loader.exec_module(module)
+        return module
+
+    storage = load("checkpoint_storage").CheckpointStorage(
+        run.scheduler, run.root / "checkpoints", run.agents.path, str(run.root / "history.sqlite3"), run.root / "output")
+    import hashlib
+
+    def directory(prompt_id):
+        return run.root / "checkpoints" / hashlib.sha256(prompt_id.encode()).hexdigest()
+
+    active = run.submit(*tagged_pair(wan_prompt(600), owner(70)), owner(70), "gc-active")
+    report = {"rounds": []}
+    all_prompts = []
+    for number in range(rounds):
+        started = time.time()
+        prompts = []
+        for index in range(per_round):
+            who = owner(71 + index % 6)
+            if index % 4 == 0:
+                pair = dual_prompt(6, 3)
+            elif index % 4 == 1:
+                pair = agent_wan_prompt(run.root, 4)
+            else:
+                pair = wan_prompt(5)
+            prompts.append(run.submit(*tagged_pair(pair, who), who, f"gc{number}"))
+        failing, _ = wan_prompt(3, "fail=1")
+        prompts.append(run.submit(*tagged_pair((failing, ["preview"]), owner(77)), owner(77), f"gc{number}-fail"))
+        cancelled = run.submit(*tagged_pair(wan_prompt(3), owner(78)), owner(78), f"gc{number}-cancel")
+        run.scheduler.cancel(cancelled, admin=True)
+        prompts.append(cancelled)
+        states = run.wait_finished(prompts, 600, on_tick=run.complete_agents)
+        before = {p: directory(p).exists() for p in prompts + [active]}
+        sizes = sum(f.stat().st_size for f in (run.root / "checkpoints").rglob("*") if f.is_file())
+        sweep = storage.sweep()
+        reasons = {}
+        for row in sweep:
+            reasons[row["reason"]] = reasons.get(row["reason"], 0) + 1
+        after = {p: directory(p).exists() for p in prompts + [active]}
+        completed = [p for p in prompts if states[p] and states[p][0] == "completed"]
+        failed = [p for p in prompts if states[p] and states[p][0] == "failed"]
+        histories_ok = 0
+        with closing(sqlite3.connect(run.root / "history.sqlite3")) as db:
+            for prompt_id in completed:
+                data = db.execute("SELECT data FROM history WHERE prompt_id=?", (prompt_id,)).fetchone()
+                files = re.findall(r'"filename":\s*"([^"]+\.mp4)",\s*"subfolder":\s*"([^"]*)"', data[0] if data else "")
+                if files and all((run.root / "output" / sub / name).is_file() for name, sub in files):
+                    histories_ok += 1
+        report["rounds"].append({
+            "round": number + 1,
+            "statuses": {status: sum(1 for s in states.values() if s and s[0] == status)
+                         for status in {s[0] for s in states.values() if s}},
+            "checkpoint_bytes_before_sweep": sizes,
+            "reclaimed_bytes": sum(row.get("reclaimed", 0) for row in sweep),
+            "sweep_reasons": reasons,
+            "completed_dirs_left": sum(1 for p in completed if after[p]),
+            "failed_dirs_kept_24h": sum(1 for p in failed if after[p]),
+            "active_prompt_dir_kept": after[active] if before[active] else "no checkpoint yet",
+            "completed_histories_with_files": f"{histories_ok}/{len(completed)}",
+            "seconds": round(time.time() - started, 1),
+        })
+        all_prompts += prompts
+    # Age the failed prompts past the 24 h retention, then sweep again.
+    with closing(sqlite3.connect(run.root / "scheduler.sqlite3")) as db:
+        db.execute("UPDATE scheduler_jobs SET finished_at = finished_at - 90000 WHERE status='failed'")
+        db.commit()
+    storage.sweep()
+    report["failed_dirs_after_retention"] = sum(
+        1 for p in all_prompts if run.jobs([p])[p][0] == "failed" and directory(p).exists())
+    report["active_prompt_status"] = run.jobs([active])[active][0]
+    report["active_prompt_dir_after_all_sweeps"] = directory(active).exists()
+    run.scheduler.cancel(active, admin=True)
+    return report
 
 
 def run_all(out, workers=8, levels=(6, 16, 24, 32, 40), root=None, only=SCENARIOS):
@@ -807,6 +902,7 @@ def run_all(out, workers=8, levels=(6, 16, 24, 32, 40), root=None, only=SCENARIO
             "dual": ("dual_reverse", lambda: scenario_dual_reverse(run)),
             "agent": ("agent_mixed", lambda: scenario_agent_mixed(run)),
             "faults": ("faults", lambda: scenario_faults(run)),
+            "gc": ("checkpoint_gc", lambda: scenario_checkpoint_gc(run)),
         }
         for name in only:
             key, step = steps[name]

@@ -21,7 +21,7 @@ from .utils.agent_task_routes import AgentTaskRoutes
 from .utils.agent_workflow import AgentWorkflow
 from .utils.cloud_calls import CloudCallStore
 from .utils.checkpoint_registry import CheckpointRegistry, DEFAULT_SIDE_EFFECT_PATTERNS
-from .utils.delivery_retry import DeliveryRetry, RetryRefused
+from .utils.delivery_retry import DeliveryRetry, make_retry_handler
 from .utils.cloud_poller import start_thread as start_cloud_poller
 from .utils.wan_adapter import WanAdapter
 from .utils.wan_workflow import WanWorkflow, WorkflowDispatcher
@@ -209,21 +209,8 @@ if scheduler:
         )
         access_control.delivery_retry = delivery_retry
 
-        @routes.post('/account_manager/delivery-retry/{prompt_id}')
-        async def retry_delivery(request):
-            user_id = request.get('user_id')
-            if not user_id:
-                raise web.HTTPUnauthorized()
-            try:
-                row = delivery_retry.retry(request.match_info['prompt_id'], user_id,
-                                           admin=access_control.is_admin_user(user_id))
-            except KeyError:
-                raise web.HTTPNotFound()
-            except RetryRefused as error:
-                return web.json_response({'error': str(error)}, status=409)
-            instance.queue_updated()
-            return web.json_response({'prompt_id': row['prompt_id'], 'state': row['state'],
-                                      'retries': row['retries']})
+        routes.post('/account_manager/delivery-retry/{prompt_id}')(make_retry_handler(
+            delivery_retry, access_control.is_admin_user, instance.queue_updated))
     register_checkpoint_factory(dispatcher.checkpoint)
 access_control.sync_comfy_users()
 
