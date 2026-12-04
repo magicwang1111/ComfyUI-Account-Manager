@@ -101,6 +101,30 @@ class ApiAuditTests(unittest.TestCase):
         self.assertEqual(api_audit.hashlib.sha256(video).hexdigest(), reference["sha256"])
         self.assertLess(len(records[0]["response_body"]), 300)
 
+    def test_gemini_inline_data_and_image_b64_json_are_replaced(self):
+        media = "QUJD" * (api_audit.LARGE_MEDIA_STRING_BYTES // 4 + 1)
+        gemini = {"contents": [{"parts": [{"text": "describe"},
+                                          {"inline_data": {"mime_type": "image/png", "data": media}}]}]}
+        images = {"data": [{"b64_json": media, "revised_prompt": "a cat"}]}
+        unnamed = {"result": media}
+
+        stored = [json.loads(api_audit._audit_body(json.dumps(body).encode(), {"Content-Type": "application/json"}))
+                  for body in (gemini, images, unnamed)]
+
+        self.assertEqual("describe", stored[0]["contents"][0]["parts"][0]["text"])
+        self.assertIn("$account_manager_media_ref", stored[0]["contents"][0]["parts"][1]["inline_data"]["data"])
+        self.assertEqual("a cat", stored[1]["data"][0]["revised_prompt"])
+        self.assertIn("$account_manager_media_ref", stored[1]["data"][0]["b64_json"])
+        self.assertEqual("embedded_base64", stored[2]["result"]["$account_manager_media_ref"]["reason"])
+        for body in stored:
+            self.assertNotIn(media, json.dumps(body))
+
+    def test_long_prose_is_kept(self):
+        prose = "This is a long product description, with punctuation. " * 2000
+        stored = json.loads(api_audit._audit_body(json.dumps({"prompt": prose}).encode(),
+                                                  {"Content-Type": "application/json"}))
+        self.assertEqual(prose, stored["prompt"])
+
     def test_json_keeps_api_fields_but_removes_embedded_base64_media(self):
         records = []
         api_audit._recorder = lambda **record: records.append(record)

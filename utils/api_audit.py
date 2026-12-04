@@ -2,6 +2,7 @@ import contextvars
 import hashlib
 import json
 import logging
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -61,6 +62,9 @@ MEDIA_KEY_PARTS = (
     "first_frame",
     "last_frame",
     "mask",
+    "inline_data",
+    "inlinedata",
+    "b64",
 )
 LARGE_MEDIA_STRING_BYTES = 64 * 1024
 
@@ -194,10 +198,25 @@ def _media_string_reference(value: str, reason: str) -> dict:
     }
 
 
+_BASE64_TEXT = re.compile(r"[A-Za-z0-9+/=_\-\s]+")
+
+
+def _looks_base64(value: str) -> bool:
+    # Check the whole string: a long prose field could start like base64.
+    return bool(_BASE64_TEXT.fullmatch(value))
+
+
 def _strip_embedded_media(value, key: str = ""):
+    """Replace embedded media with a size and digest reference.
+
+    ``key`` is the path of keys leading here, so a field named ``data`` inside
+    ``inline_data`` (Gemini) or ``b64_json`` (image APIs) is recognised. Any
+    large string that is entirely base64 is treated as media too, whatever
+    its key: those bodies were most of the log table's size.
+    """
     if isinstance(value, dict):
         return {
-            item_key: _strip_embedded_media(item, str(item_key).lower())
+            item_key: _strip_embedded_media(item, f"{key}.{str(item_key).lower()}")
             for item_key, item in value.items()
         }
     if isinstance(value, list):
@@ -208,10 +227,11 @@ def _strip_embedded_media(value, key: str = ""):
     lowered = value[:64].lower()
     if lowered.startswith(("data:image/", "data:video/", "data:audio/")):
         return _media_string_reference(value, "embedded_media_data_uri")
-    if len(value.encode("utf-8")) >= LARGE_MEDIA_STRING_BYTES and any(
-        part in key for part in MEDIA_KEY_PARTS
-    ):
-        return _media_string_reference(value, "embedded_media_field")
+    if len(value) >= LARGE_MEDIA_STRING_BYTES:
+        if any(part in key for part in MEDIA_KEY_PARTS):
+            return _media_string_reference(value, "embedded_media_field")
+        if _looks_base64(value):
+            return _media_string_reference(value, "embedded_base64")
     return value
 
 
