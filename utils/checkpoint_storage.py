@@ -4,15 +4,25 @@ import hashlib
 import json
 import logging
 import shutil
+import sqlite3
 import threading
 import time
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
+
+from filelock import FileLock, Timeout
 
 GIB = 1024 ** 3
 LOG = logging.getLogger(__name__)
 DISK_WAIT = '磁盘空间不足，等待释放空间（保留 10 GiB）。'
+LOCK_WAIT_SECONDS = 120
+
+
+def _busy(error):
+    return isinstance(error, sqlite3.OperationalError) and (
+        getattr(error, 'sqlite_errorcode', 0) & 255
+    ) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
 
 class CheckpointStorage:
@@ -29,6 +39,7 @@ class CheckpointStorage:
         self.job_bytes = max(self.delivery_bytes, int(job_bytes))
         self.wake = threading.Event()
         self.stop_event = threading.Event()
+        self.collection_lock = FileLock(scheduler.database + '.checkpoint-gc.lock', timeout=0)
         with closing(scheduler._connect()) as db:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS scheduler_disk_reservations (
@@ -69,46 +80,59 @@ class CheckpointStorage:
             return True
         return self.reserve(db, prompt_id)
 
-    def before_submit(self, prompt_id):
+    @contextmanager
+    def _budget_transaction(self):
+        # Retry only lock acquisition, never a node, file write or paid request.
         with closing(self.scheduler._connect()) as db:
-            db.execute('BEGIN IMMEDIATE')
+            db.execute(f'PRAGMA busy_timeout={min(250, self.scheduler.busy_timeout_ms)}')
+            deadline = time.monotonic() + LOCK_WAIT_SECONDS
+            warned = False
+            while True:
+                try:
+                    db.execute('BEGIN IMMEDIATE')
+                    break
+                except sqlite3.OperationalError as error:
+                    if not _busy(error):
+                        raise
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('磁盘预算数据库持续繁忙，检查点已保留；未自动重跑节点或付费请求。') from error
+                    if not warned:
+                        LOG.warning('Disk budget waiting for SQLite writer; execution will retry the reservation only')
+                        warned = True
+                    time.sleep(0.1)
             try:
-                ok = self.reserve(db, prompt_id, self.delivery_bytes)
+                yield db
                 db.execute('COMMIT')
-                return ok
-            except Exception:
-                db.execute('ROLLBACK')
-                raise
-
-    def before_write(self, prompt_id, size, *, delivery=False):
-        with closing(self.scheduler._connect()) as db:
-            db.execute('BEGIN IMMEDIATE')
-            try:
-                # Delivery already paid for can use its reservation even when new
-                # admissions are blocked. Only growth needs additional free space.
-                row = db.execute('SELECT remaining FROM scheduler_disk_reservations WHERE prompt_id=?',
-                                 (prompt_id,)).fetchone()
-                minimum = int(size) + (0 if delivery else self.delivery_bytes)
-                available = shutil.disk_usage(self.root).free
-                inflight = db.execute('SELECT COALESCE(SUM(inflight),0) FROM scheduler_disk_reservations '
-                                      'WHERE prompt_id<>?', (prompt_id,)).fetchone()[0]
-                room = available - inflight - size >= self.reserve_bytes
-                ok = bool(row and row[0] >= int(size) and room)
-                if not ok:
-                    ok = room and self.reserve(db, prompt_id, minimum)
-                if ok:
-                    db.execute('UPDATE scheduler_disk_reservations SET inflight=? WHERE prompt_id=?',
-                               (int(size), prompt_id))
-                db.execute('COMMIT')
-                if not ok:
-                    raise OSError(DISK_WAIT + ' 检查点未覆盖；请勿重新提交已付费任务。')
-            except Exception:
+            finally:
                 if db.in_transaction:
                     db.execute('ROLLBACK')
-                raise
+
+    def before_submit(self, prompt_id):
+        with self._budget_transaction() as db:
+            return self.reserve(db, prompt_id, self.delivery_bytes)
+
+    def before_write(self, prompt_id, size, *, delivery=False):
+        with self._budget_transaction() as db:
+            # Delivery already paid for can use its reservation even when new
+            # admissions are blocked. Only growth needs additional free space.
+            row = db.execute('SELECT remaining FROM scheduler_disk_reservations WHERE prompt_id=?',
+                             (prompt_id,)).fetchone()
+            minimum = int(size) + (0 if delivery else self.delivery_bytes)
+            available = shutil.disk_usage(self.root).free
+            inflight = db.execute('SELECT COALESCE(SUM(inflight),0) FROM scheduler_disk_reservations '
+                                  'WHERE prompt_id<>?', (prompt_id,)).fetchone()[0]
+            room = available - inflight - size >= self.reserve_bytes
+            ok = bool(row and row[0] >= int(size) and room)
+            if not ok:
+                ok = room and self.reserve(db, prompt_id, minimum)
+            if ok:
+                db.execute('UPDATE scheduler_disk_reservations SET inflight=? WHERE prompt_id=?',
+                           (int(size), prompt_id))
+        if not ok:
+            raise OSError(DISK_WAIT + ' 检查点未覆盖；请勿重新提交已付费任务。')
 
     def written(self, prompt_id, net_bytes):
-        with closing(self.scheduler._connect()) as db:
+        with self._budget_transaction() as db:
             db.execute('UPDATE scheduler_disk_reservations SET remaining=MAX(0,remaining-?),inflight=0 '
                        'WHERE prompt_id=?', (int(net_bytes), prompt_id))
 
@@ -158,7 +182,7 @@ class CheckpointStorage:
         return '' if verify(outputs) else 'output_missing_or_temporary'
 
     def _reason(self, db, prompt_id, now):
-        job = db.execute('SELECT * FROM scheduler_jobs WHERE prompt_id=?', (prompt_id,)).fetchone()
+        job = db.execute('SELECT status,finished_at FROM scheduler_jobs WHERE prompt_id=?', (prompt_id,)).fetchone()
         if not job:
             return 'unknown_owner'
         if job['status'] not in ('completed', 'cancelled', 'failed'):
@@ -196,8 +220,11 @@ class CheckpointStorage:
         # BEGIN IMMEDIATE also locks the attached Agent/history databases. A
         # resumer, collector, child submission or recovery cannot race this check.
         with closing(self._connect_collection()) as db:
-            db.execute('BEGIN IMMEDIATE')
+            db.execute('PRAGMA busy_timeout=0')
             try:
+                # A collector must never hold the scheduler writer while waiting
+                # for a history/Agent writer. Preview needs no writer at all.
+                db.execute('BEGIN' if dry_run else 'BEGIN IMMEDIATE')
                 reason = self._reason(db, prompt_id, now)
                 if reason == 'failed_retention_24h' and not dry_run:
                     db.execute('DELETE FROM scheduler_disk_reservations WHERE prompt_id=?', (prompt_id,))
@@ -226,9 +253,13 @@ class CheckpointStorage:
                                (prompt_id, reason or 'collected', reclaimed, now))
                 db.execute('COMMIT')
                 return dict(prompt_id=prompt_id, reason=reason or 'eligible', bytes=size, reclaimed=reclaimed)
-            except Exception:
-                db.execute('ROLLBACK')
+            except sqlite3.OperationalError as error:
+                if _busy(error):
+                    return dict(prompt_id=prompt_id, reason='database_busy', bytes=0, reclaimed=reclaimed)
                 raise
+            finally:
+                if db.in_transaction:
+                    db.execute('ROLLBACK')
 
     def sweep(self, *, dry_run=False):
         with closing(self.scheduler._connect()) as db:
@@ -264,7 +295,8 @@ class CheckpointStorage:
                 collect = self.wake.is_set() or time.monotonic() >= next_sweep
                 self.wake.clear()
                 try:
-                    report = self.sweep(dry_run=not collect)
+                    with self.collection_lock:
+                        report = self.sweep(dry_run=not collect)
                     if collect:
                         next_sweep = time.monotonic() + 600
                     reclaimed = sum(row['reclaimed'] for row in report)
@@ -272,6 +304,8 @@ class CheckpointStorage:
                     LOG.info('Checkpoint disk: free=%.3f GiB retained=%.3f GiB reclaimed=%.3f GiB reasons=%s',
                              shutil.disk_usage(self.root).free / GIB, retained / GIB, reclaimed / GIB,
                              dict(Counter(row['reason'] for row in report)))
+                except Timeout:
+                    pass
                 except Exception:
                     LOG.exception('Checkpoint sweep failed; will retry')
                 self.wake.wait(300)

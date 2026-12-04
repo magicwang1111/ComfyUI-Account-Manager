@@ -199,6 +199,65 @@ class StorageTests(unittest.TestCase):
         with closing(self.scheduler._connect()) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM scheduler_disk_reservations').fetchone()[0], 0)
 
+    def test_budget_retries_lock_without_double_accounting(self):
+        self.job('p', 'running')
+        self.reserve('p')
+        self.scheduler.busy_timeout_ms = 25
+        for operation in (lambda: self.storage.before_submit('p'),
+                          lambda: self.storage.before_write('p', GIB),
+                          lambda: self.storage.written('p', GIB)):
+            with self.subTest(operation=operation), closing(self.scheduler._connect()) as blocker:
+                blocker.execute('BEGIN IMMEDIATE')
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    future = pool.submit(operation)
+                    try:
+                        time.sleep(0.25)
+                        self.assertFalse(future.done(), 'transient contention must wait rather than fail the node')
+                    finally:
+                        blocker.execute('ROLLBACK')
+                    future.result(timeout=3)
+        with closing(self.scheduler._connect()) as db:
+            row = db.execute('SELECT remaining,inflight FROM scheduler_disk_reservations').fetchone()
+            self.assertEqual(tuple(row), (5 * GIB, 0))
+
+    def test_budget_persistent_lock_fails_closed_at_deadline(self):
+        self.job('p', 'running')
+        self.reserve('p')
+        self.scheduler.busy_timeout_ms = 25
+        with closing(self.scheduler._connect()) as blocker, patch.object(storage, 'LOCK_WAIT_SECONDS', 0.1):
+            blocker.execute('BEGIN IMMEDIATE')
+            with self.assertRaises(TimeoutError):
+                self.storage.before_write('p', GIB)
+            blocker.execute('ROLLBACK')
+        with closing(self.scheduler._connect()) as db:
+            row = db.execute('SELECT remaining,inflight FROM scheduler_disk_reservations').fetchone()
+            self.assertEqual(tuple(row), (6 * GIB, 0))
+
+    def test_preview_does_not_acquire_writers_and_collector_yields_to_history_writer(self):
+        directory = self.job('p')
+        self.scheduler.busy_timeout_ms = 25
+        with closing(sqlite3.connect(self.history.database, isolation_level=None)) as history:
+            history.execute('BEGIN IMMEDIATE')
+            self.assertEqual(self.storage.collect_one('p', dry_run=True)['reason'], 'eligible')
+            self.assertEqual(self.storage.collect_one('p')['reason'], 'database_busy')
+            self.assertTrue(directory.exists())
+            # The failed multi-database BEGIN must release its partial lock.
+            with closing(self.scheduler._connect()) as scheduler:
+                scheduler.execute('BEGIN IMMEDIATE')
+                scheduler.execute('ROLLBACK')
+            history.execute('ROLLBACK')
+        self.assertEqual(self.storage.collect_one('p')['reclaimed'], 1024)
+
+    def test_budget_does_not_retry_non_contention_database_errors(self):
+        with patch.object(self.scheduler, '_connect') as connect:
+            db = connect.return_value
+            error = sqlite3.OperationalError('disk I/O error')
+            error.sqlite_errorcode = sqlite3.SQLITE_IOERR
+            db.execute.side_effect = [None, error]
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'disk I/O error'):
+                self.storage.before_submit('p')
+            self.assertEqual(db.execute.call_count, 2)
+
 
 if __name__ == '__main__':
     unittest.main()
