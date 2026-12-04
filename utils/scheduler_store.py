@@ -166,6 +166,9 @@ class SchedulerStore:
                 self._ensure_column(connection, "scheduler_jobs", "log_file", "TEXT")
                 self._ensure_column(connection, "scheduler_jobs", "disk_wait", "TEXT")
                 self._ensure_column(
+                    connection, "scheduler_jobs", "wait_round", "INTEGER NOT NULL DEFAULT 0"
+                )
+                self._ensure_column(
                     connection, "scheduler_jobs", "log_start_offset", "INTEGER"
                 )
                 self._ensure_column(
@@ -899,7 +902,8 @@ class SchedulerStore:
             connection.execute('BEGIN IMMEDIATE')
             try:
                 changed = connection.execute(
-                    "UPDATE scheduler_jobs SET status=?,worker_port=NULL,heartbeat_at=NULL "
+                    "UPDATE scheduler_jobs SET status=?,worker_port=NULL,heartbeat_at=NULL,"
+                    "wait_round=COALESCE(wait_round,0)+1 "
                     "WHERE prompt_id=? AND status=? AND worker_port=?",
                     (WAITING, prompt_id, RUNNING, port),
                 ).rowcount
@@ -914,12 +918,32 @@ class SchedulerStore:
                 connection.execute('ROLLBACK')
                 raise
 
-    def resume(self, prompt_id: str) -> bool:
+    def resume(self, prompt_id: str, expected_round: Optional[int] = None) -> bool:
+        """Move a waiting prompt back to the queue, at most once per wait round.
+
+        ``expected_round`` is the ``wait_round`` the caller judged ready. A
+        check that read round N and arrives after the prompt already resumed
+        and suspended again (round N+1) changes nothing.
+        """
+        query = 'UPDATE scheduler_jobs SET status=? WHERE prompt_id=? AND status=?'
+        params: tuple = (QUEUED, prompt_id, WAITING)
+        if expected_round is not None:
+            query += ' AND COALESCE(wait_round,0)=?'
+            params += (int(expected_round),)
         with closing(self._connect()) as connection:
-            return bool(connection.execute(
-                'UPDATE scheduler_jobs SET status=? WHERE prompt_id=? AND status=?',
-                (QUEUED, prompt_id, WAITING),
-            ).rowcount)
+            return bool(connection.execute(query, params).rowcount)
+
+    def waiting_jobs(self) -> list[dict]:
+        """Suspended prompts with the round they are waiting in."""
+        with closing(self._connect()) as connection:
+            return [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT prompt_id, owner_id, COALESCE(wait_round,0) AS wait_round, disk_wait "
+                    "FROM scheduler_jobs WHERE status=? ORDER BY sequence",
+                    (WAITING,),
+                ).fetchall()
+            ]
 
     def running_jobs(self, owner_id: str = None, admin: bool = False) -> list[dict]:
         query = "SELECT * FROM scheduler_jobs WHERE status = ?"

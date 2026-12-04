@@ -171,15 +171,26 @@ class FakeScheduler:
 
     def suspend(self, prompt_id, port):
         self.suspended.append((prompt_id, port))
-        self.jobs[prompt_id] = {"prompt_id": prompt_id, "status": "waiting"}
+        previous = self.jobs.get(prompt_id) or {}
+        self.jobs[prompt_id] = {"prompt_id": prompt_id, "status": "waiting",
+                                "wait_round": previous.get("wait_round", 0) + 1}
 
-    def resume(self, prompt_id):
-        self.resumed.append(prompt_id)
+    def waiting_jobs(self):
+        return [
+            {"prompt_id": job["prompt_id"], "wait_round": job.get("wait_round", 0),
+             "disk_wait": job.get("disk_wait")}
+            for job in list(self.jobs.values()) if job["status"] == "waiting"
+        ]
+
+    def resume(self, prompt_id, expected_round=None):
         job = self.jobs.get(prompt_id)
-        if job and job["status"] == "waiting":
-            job["status"] = "queued"
-            return True
-        return False
+        if not job or job["status"] != "waiting":
+            return False
+        if expected_round is not None and job.get("wait_round", 0) != expected_round:
+            return False
+        self.resumed.append(prompt_id)
+        job["status"] = "queued"
+        return True
 
 
 class FakeSessions:
@@ -533,6 +544,96 @@ class WanWorkflowTests(unittest.TestCase):
             "22": {"class_type": "Wan 3.0 API Reference To Video", "inputs": {"image": ["5", 0]}},
         }
         self.assertFalse(workflow.checkpoint("p1", prompt).resuming)
+
+    # -- P0-E: one coordinator for every provider -------------------------------
+
+    def waiting_prompt_with_call(self, state="polling"):
+        call = self.ledger.stage(
+            prompt_id="p1", owner_id="u", node_id="22", list_index=0, operation_index=0,
+            provider="opc", adapter_version="1", request_fingerprint="fp",
+        )
+        self.ledger.begin_submission(call["call_id"], "w")
+        self.ledger.record_submitted(call["call_id"], "task")
+        if state == "succeeded":
+            self.ledger.finish(call["call_id"], True, {"video_url": "https://cdn/v.mp4"})
+        self.routes.scheduler.jobs["p1"] = {"prompt_id": "p1", "status": "running"}
+        self.routes.scheduler.suspend("p1", 8180)
+        return call
+
+    def coordinator(self, *extra):
+        return wan_workflow.WorkflowDispatcher([self.workflow, *extra], resume_interval=0)
+
+    def test_wan_done_but_agent_running_keeps_waiting(self):
+        self.waiting_prompt_with_call("succeeded")
+        agent = Mock(wait_state=Mock(return_value="pending"), scheduler=self.routes.scheduler)
+
+        self.assertEqual(0, self.coordinator(agent).resume_ready())
+        self.assertEqual([], self.routes.scheduler.resumed)
+
+    def test_agent_done_but_wan_running_keeps_waiting(self):
+        self.waiting_prompt_with_call("polling")
+        agent = Mock(wait_state=Mock(return_value="ready"), scheduler=self.routes.scheduler)
+
+        self.assertEqual(0, self.coordinator(agent).resume_ready())
+
+    def test_all_ready_resumes_exactly_once(self):
+        self.waiting_prompt_with_call("succeeded")
+        agent = Mock(wait_state=Mock(return_value="ready"), scheduler=self.routes.scheduler)
+        coordinator = self.coordinator(agent)
+
+        self.assertEqual(1, coordinator.resume_ready())
+        self.assertEqual(0, coordinator.resume_ready())
+        self.assertEqual(["p1"], self.routes.scheduler.resumed)
+
+    def test_two_instances_checking_at_once_enqueue_once(self):
+        self.waiting_prompt_with_call("succeeded")
+        first, second = self.coordinator(), self.coordinator()
+        self.assertEqual(1, first.resume_ready() + second.resume_ready())
+
+    def test_a_late_check_from_an_old_round_cannot_wake_the_new_round(self):
+        self.waiting_prompt_with_call("succeeded")
+        scheduler = self.routes.scheduler
+        stale = scheduler.waiting_jobs()[0]  # a checker reads round 1 ...
+        self.assertTrue(scheduler.resume("p1", expected_round=stale["wait_round"]))
+        scheduler.jobs["p1"]["status"] = "running"  # ... the prompt ran ...
+        scheduler.suspend("p1", 8181)  # ... and waits again in round 2
+
+        self.assertFalse(scheduler.resume("p1", expected_round=stale["wait_round"]))
+        self.assertEqual("waiting", scheduler.jobs["p1"]["status"])
+
+    def test_a_prompt_no_provider_owns_is_left_alone(self):
+        self.routes.scheduler.jobs["p1"] = {"prompt_id": "p1", "status": "waiting"}
+        self.assertEqual(0, self.coordinator().resume_ready())
+
+    def test_a_cleared_disk_wait_resumes_when_no_call_is_pending(self):
+        self.routes.scheduler.jobs["p1"] = {"prompt_id": "p1", "status": "waiting", "disk_wait": "disk"}
+        self.routes.scheduler.disk_budget = Mock(before_submit=Mock(return_value=False))
+        self.assertEqual(0, self.coordinator().resume_ready())
+        self.routes.scheduler.disk_budget.before_submit.return_value = True
+        self.assertEqual(1, self.coordinator().resume_ready())
+
+    def test_a_failed_branch_waits_for_the_other_branch_of_the_round(self):
+        first = self.waiting_prompt_with_call("polling")
+        second = self.ledger.stage(
+            prompt_id="p1", owner_id="u", node_id="19", list_index=0, operation_index=0,
+            provider="opc", adapter_version="1", request_fingerprint="fp2",
+        )
+        self.ledger.begin_submission(second["call_id"], "w")
+        self.ledger.record_submitted(second["call_id"], "task2")
+        self.ledger.finish(second["call_id"], False, error="provider failed")
+
+        self.assertEqual(0, self.coordinator().resume_ready(), "the other branch is still running")
+        self.ledger.finish(first["call_id"], True, {"video_url": "https://cdn/v.mp4"})
+        self.assertEqual(1, self.coordinator().resume_ready())
+        self.assertEqual(cloud_calls.SUCCEEDED, self.ledger.get(first["call_id"])["state"])
+
+    def test_the_coordinator_is_throttled_for_the_claim_loop(self):
+        self.waiting_prompt_with_call("succeeded")
+        coordinator = wan_workflow.WorkflowDispatcher([self.workflow], resume_interval=3600)
+        self.assertEqual(1, coordinator.resume_ready())
+        self.routes.scheduler.jobs["p1"]["status"] = "running"
+        self.routes.scheduler.suspend("p1", 8180)
+        self.assertEqual(0, coordinator.resume_ready(), "second call within the interval is skipped")
 
     def test_suspend_only_for_prompts_this_module_owns(self):
         self.enter()

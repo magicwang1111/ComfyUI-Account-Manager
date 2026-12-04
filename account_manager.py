@@ -174,10 +174,12 @@ if scheduler:
             )
             instance.account_manager_wan_workflow = wan_workflow
 
-            def _after_round(counts, workflow=wan_workflow):
-                # A finished call does not resume its prompt by itself.
+            def _after_round(counts):
+                # A finished call does not resume its prompt by itself. The
+                # dispatcher decides, so a prompt that also waits for an Agent
+                # task is not woken while that task is still running.
                 try:
-                    workflow.resume_ready()
+                    access_control.agent_workflow.resume_ready()
                 except Exception:
                     # The poller loop must survive; the next round retries.
                     logging.getLogger(__name__).exception('Wan resume pass failed')

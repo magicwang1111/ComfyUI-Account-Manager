@@ -34,6 +34,23 @@ class SchedulerStoreTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_each_suspend_starts_a_wait_round_that_resume_must_match(self):
+        self.store.register_worker(8180, 100)
+        self.store.enqueue(queue_item(0, "p1"), "alice", 8180)
+        self.store.claim(8180, 100)
+        self.store.suspend("p1", 8180)
+        first = self.store.waiting_jobs()
+        self.assertEqual([("p1", 1)], [(job["prompt_id"], job["wait_round"]) for job in first])
+
+        self.assertTrue(self.store.resume("p1", expected_round=1))
+        self.store.claim(8180, 100)
+        self.store.suspend("p1", 8180)
+
+        self.assertFalse(self.store.resume("p1", expected_round=1), "a stale round must not wake round 2")
+        self.assertEqual("waiting", self.store.get_job("p1")["status"])
+        self.assertTrue(self.store.resume("p1", expected_round=2))
+        self.assertFalse(self.store.resume("p1", expected_round=2), "resume happens once")
+
     def test_only_transient_sqlite_contention_is_retryable(self):
         self.assertTrue(is_sqlite_busy(sqlite3.OperationalError("database is locked")))
         self.assertTrue(is_sqlite_busy(sqlite3.OperationalError("database is busy")))

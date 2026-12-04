@@ -37,6 +37,7 @@ Store = importlib.import_module('workflow_am_tests.agent_tasks').AgentTaskStore
 Scheduler = importlib.import_module('workflow_am_tests.scheduler_store').SchedulerStore
 Routes = importlib.import_module('workflow_am_tests.agent_task_routes').AgentTaskRoutes
 Workflow = importlib.import_module('workflow_am_tests.agent_workflow').AgentWorkflow
+Dispatcher = importlib.import_module('workflow_am_tests.wan_workflow').WorkflowDispatcher
 Checkpoint = importlib.import_module('workflow_am_tests.workflow_checkpoint').WorkflowCheckpoint
 Storage = importlib.import_module('workflow_am_tests.checkpoint_storage').CheckpointStorage
 History = importlib.import_module('workflow_am_tests.history_store').HistoryStore
@@ -111,6 +112,8 @@ class WorkflowTests(unittest.TestCase):
         self.server = Server()
         self.routes = Routes(self.store, sessions, None, self.scheduler, self.server)
         self.workflow = Workflow(self.routes, self.root / 'checkpoints')
+        # Production resumes through the dispatcher, which asks every provider.
+        self.coordinator = Dispatcher([self.workflow], resume_interval=0)
         self.addCleanup(patch.stopall)
         patch.object(checkpoint_api, '_factory', self.workflow.checkpoint).start()
         patch.object(llm, '_agent_workflow', return_value=self.workflow).start()
@@ -165,7 +168,7 @@ class WorkflowTests(unittest.TestCase):
         ]}
         self.store.update(task['id'], task['lease'], state='completed', result=result)
         self.workflow.last_reconcile = 0
-        self.workflow.reconcile()
+        self.coordinator.reconcile()
         return task
 
     def test_single_worker_releases_capacity_and_resumes_on_another_worker(self):
@@ -272,7 +275,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(second.success)
         self.scheduler.complete('parent', 8180, succeeded=True)
         self.workflow.last_reconcile = 0
-        self.workflow.reconcile()
+        self.coordinator.reconcile()
         self.assertEqual(self.store.workflow_tasks(), [])
         self.assertTrue(list((self.root / 'checkpoints').iterdir()))
         self.assertTrue((self.root / 'result.png').exists())
@@ -316,7 +319,7 @@ class WorkflowTests(unittest.TestCase):
         self.workflow.suspend('parent', 8180)
         self.assertFalse(self.scheduler.cancel('parent', owner_id='bob'))
         self.assertTrue(self.scheduler.cancel('parent', owner_id='alice'))
-        self.workflow.reconcile()
+        self.coordinator.reconcile()
         self.assertIsNone(self.store.claim())
         self.assertFalse(self.scheduler.resume('parent'))
         self.assertEqual(self.store.workflow_tasks('parent')[0]['state'], 'cancelled')
@@ -327,7 +330,7 @@ class WorkflowTests(unittest.TestCase):
         task = self.store.workflow_tasks('parent')[0]
         self.store.cancel(task['id'], 'alice')
         self.assertTrue(self.workflow.suspend('parent', 8180))
-        self.workflow.reconcile()
+        self.coordinator.reconcile()
         with self.assertLogs(level='ERROR'):
             second = self.execute()
         self.assertFalse(second.success)
@@ -340,7 +343,7 @@ class WorkflowTests(unittest.TestCase):
         self.workflow.suspend('parent', 8180)
         task = self.store.claim()
         self.store.update(task['id'], task['lease'], state='failed', error='provider failed')
-        self.workflow.reconcile()
+        self.coordinator.reconcile()
         second = self.execute()
         self.assertFalse(second.success)
         self.assertIn('provider failed', str(second.status_messages))
@@ -366,7 +369,7 @@ class WorkflowTests(unittest.TestCase):
         task = self.store.claim()
         self.store.update(task['id'], task['lease'], state='recovery_required', error='service lost',
                           checkpoint={'text': 'saved delivery'})
-        self.workflow.reconcile()
+        self.coordinator.reconcile()
         self.assertEqual(self.scheduler.get_job('parent')['status'], 'queued')
         second = self.execute()
         self.assertFalse(second.success)
@@ -378,7 +381,7 @@ class WorkflowTests(unittest.TestCase):
         self.execute()
         self.scheduler.suspend('parent', 8180)
         self.assertIsNone(self.store.claim())
-        self.workflow.reconcile()
+        self.coordinator.reconcile()
         self.assertIsNotNone(self.store.claim())
 
     def test_disk_checkpoint_preserves_video_trim_and_crop(self):

@@ -86,14 +86,23 @@ class AgentWorkflow:
                     self.store.finish_workflow(prompt_id)
                 continue
             if job['status'] == 'waiting':
+                # Activation repairs a process exit between suspend and
+                # activate. Whether the prompt resumes is decided by the
+                # workflow coordinator, which also asks the other providers.
                 self.store.activate_workflow(prompt_id)
-                # A task that needs recovery will never finish on its own. Waiting
-                # for it leaves the prompt parked forever, holding one of its
-                # owner's slots; resume the workflow so the failure surfaces in
-                # the UI and the user can decide what to do.
-                if all(task['state'] in {'completed', 'failed', 'cancelled', 'recovery_required'}
-                       for task in tasks):
-                    self.scheduler.resume(prompt_id)
+
+    def wait_state(self, prompt_id):
+        """None if this prompt has no Agent tasks, else 'pending' or 'ready'.
+
+        A task that needs recovery will never finish on its own. Waiting for
+        it would park the prompt forever, holding one of its owner's slots, so
+        it counts as settled and the failure surfaces in the UI.
+        """
+        tasks = self.store.workflow_tasks(prompt_id)
+        if not tasks:
+            return None
+        settled = {'completed', 'failed', 'cancelled', 'recovery_required'}
+        return 'ready' if all(task['state'] in settled for task in tasks) else 'pending'
 
     def cancel_staged(self, prompt_id):
         for task in self.store.workflow_tasks(prompt_id):

@@ -18,7 +18,7 @@ synchronous behaviour untouched.
 
 import hashlib
 import json
-from contextlib import closing
+import time
 from pathlib import Path
 
 from comfy_execution.checkpoint import current_checkpoint
@@ -37,6 +37,42 @@ WAN_NODE_CLASSES = (
 
 TERMINAL = ("succeeded", "failed", "cancelled")
 PENDING = ("staged", "submitting", "polling", "receiving")
+SETTLED = TERMINAL + ("submission_unknown",)
+
+
+def resume_waiting(scheduler, providers):
+    """The single place that decides whether a waiting prompt resumes.
+
+    Every provider reports on the current wait of each suspended prompt:
+    None (not involved), 'pending' or 'ready'. The prompt resumes only when
+    no provider is pending, at least one is involved or a disk wait has
+    cleared, and only once per wait round: ``scheduler.resume`` moves
+    waiting -> queued for the round it was judged in, so a late check from a
+    previous round, or two instances checking at once, enqueue it once.
+
+    Policy for a failed branch: the prompt waits until every call of the
+    round has settled, then resumes once and the failed node reports its
+    error. Other accepted calls keep being polled and keep their results.
+    """
+    resumed = 0
+    budget = getattr(scheduler, "disk_budget", None)
+    for job in scheduler.waiting_jobs():
+        prompt_id = job["prompt_id"]
+        states = []
+        for provider in providers:
+            report = getattr(provider, "wait_state", None)
+            if report is not None:
+                states.append(report(prompt_id))
+        if "pending" in states:
+            continue
+        if job.get("disk_wait"):
+            if budget is None or not budget.before_submit(prompt_id):
+                continue
+        elif "ready" not in states:
+            continue  # no provider owns this wait
+        if scheduler.resume(prompt_id, expected_round=job.get("wait_round")):
+            resumed += 1
+    return resumed
 
 
 def pending_outputs(count=3):
@@ -289,21 +325,23 @@ class WanWorkflow:
                 pass
         return cancelled
 
+    def wait_state(self, prompt_id):
+        """None if this prompt has no Wan calls, else 'pending' or 'ready'.
+
+        Calls from earlier rounds are settled already, so they never hold a
+        later round back. An unknown submission is settled: nothing will move
+        it automatically, and the resumed node reports it to the user.
+        """
+        if not self.enabled:
+            return None
+        calls = self.ledger.by_prompt(prompt_id)
+        if not calls:
+            return None
+        return "ready" if all(call["state"] in SETTLED for call in calls) else "pending"
+
     def resume_ready(self):
-        """Resume every waiting prompt whose calls have all settled."""
-        resumed = 0
-        for prompt_id in self.ledger.prompts_ready_to_resume():
-            job = self.scheduler.get_job(prompt_id)
-            if job and job["status"] == "waiting" and self.scheduler.resume(prompt_id):
-                resumed += 1
-        if self.scheduler.disk_budget is not None:
-            with closing(self.scheduler._connect()) as db:
-                waiting = db.execute("SELECT prompt_id FROM scheduler_jobs WHERE status='waiting' "
-                                     "AND disk_wait IS NOT NULL").fetchall()
-            for row in waiting:
-                if self.scheduler.disk_budget.before_submit(row[0]) and self.scheduler.resume(row[0]):
-                    resumed += 1
-        return resumed
+        """Resume waiting prompts this provider alone is responsible for."""
+        return resume_waiting(self.scheduler, [self])
 
 
 def _media_keys(call):
@@ -323,8 +361,10 @@ class WorkflowDispatcher:
     than sitting beside it. Anything a provider does not implement is a no-op.
     """
 
-    def __init__(self, providers):
+    def __init__(self, providers, resume_interval=2.0):
         self.providers = [p for p in providers if p is not None]
+        self.resume_interval = float(resume_interval)
+        self._last_resume = float("-inf")
 
     def checkpoint(self, prompt_id, prompt):
         for provider in self.providers:
@@ -350,3 +390,20 @@ class WorkflowDispatcher:
             reconcile = getattr(provider, "reconcile", None)
             if reconcile is not None:
                 reconcile()
+        self.resume_ready()
+
+    def resume_ready(self):
+        """Resume prompts whose current wait no provider still holds.
+
+        Called from the claim loop and from the cloud poller; throttled so the
+        claim loop does not scan the queue on every attempt.
+        """
+        now = time.monotonic()
+        if now - self._last_resume < self.resume_interval:
+            return 0
+        self._last_resume = now
+        schedulers = [getattr(p, "scheduler", None) for p in self.providers]
+        scheduler = next((s for s in schedulers if s is not None), None)
+        if scheduler is None:
+            return 0
+        return resume_waiting(scheduler, self.providers)
