@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GENERATION_PATH = "/v1/videos/generations"
 TASK_PATH = "/v1/tasks/"
+VIDEO_PATH = "/media/"
 
 
 class FakeProvider:
@@ -23,6 +24,11 @@ class FakeProvider:
         self.delay = 0.0
         self.posts = 0
         self.queries = 0
+        self.downloads = 0
+        self.payloads = []
+        # Status the task query reports, and the bytes served at the video URL.
+        self.task_status = "SUCCEEDED"
+        self.video = b""
         self.accepted = []
         self.post_received = threading.Event()
         self.release = threading.Event()
@@ -45,7 +51,11 @@ class FakeProvider:
 
             def do_POST(self):
                 length = int(self.headers.get("Content-Length") or 0)
-                self.rfile.read(length)
+                body = self.rfile.read(length)
+                try:
+                    provider.payloads.append(json.loads(body or b"{}"))
+                except ValueError:
+                    provider.payloads.append(None)
                 if self.path != GENERATION_PATH:
                     return self._reply(404, {"error": "not found"})
                 with provider._lock:
@@ -72,16 +82,24 @@ class FakeProvider:
                     pass
 
             def do_GET(self):
+                if self.path.startswith(VIDEO_PATH):
+                    with provider._lock:
+                        provider.downloads += 1
+                    self.send_response(200)
+                    self.send_header("Content-Type", "video/mp4")
+                    self.send_header("Content-Length", str(len(provider.video)))
+                    self.end_headers()
+                    self.wfile.write(provider.video)
+                    return
                 if not self.path.startswith(TASK_PATH):
                     return self._reply(404, {"error": "not found"})
                 with provider._lock:
                     provider.queries += 1
+                    status = provider.task_status
                 task_id = self.path[len(TASK_PATH):]
-                self._reply(200, {
-                    "task_id": task_id,
-                    "status": "SUCCEEDED",
-                    "output": {"video_url": f"https://cdn.example/{task_id}.mp4"},
-                })
+                video_url = (f"{provider.base_url}{VIDEO_PATH}{task_id}.mp4" if provider.video
+                             else f"https://cdn.example/{task_id}.mp4")
+                self._reply(200, {"task_id": task_id, "status": status, "output": {"video_url": video_url}})
 
         class Server(ThreadingHTTPServer):
             daemon_threads = True

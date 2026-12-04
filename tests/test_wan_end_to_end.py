@@ -1,0 +1,397 @@
+"""End-to-end Wan delivery through the real executor, plugin and hook.
+
+Run with the ComfyUI Python environment. Nothing is billed: the real Wan
+plugin client talks to a local fake provider that also serves a real MP4.
+
+The chain under test is the one the download-hook incident broke:
+
+    real Wan generation node -> real Account Manager hook (WanWorkflow)
+    -> real checkpoint and disk budget -> fake provider
+    -> real Wan download node -> MP4 on disk -> history outputs
+
+Agent tasks are completed through the task store, as in test_agent_workflow,
+so mixed Agent + Wan prompts resume through the real coordinator.
+"""
+
+import copy
+import importlib
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+import types
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+TESTS = Path(__file__).resolve().parent
+AM_ROOT = TESTS.parent
+COMFY_ROOT = AM_ROOT.parents[1]
+WAN_DIR = Path(os.environ.get("ACCOUNT_MANAGER_WAN_PLUGIN_DIR") or AM_ROOT.parent / "ComfyUI-Wan3.0-API")
+sys.path.insert(0, str(COMFY_ROOT))
+sys.path.insert(0, str(TESTS))
+
+from comfy.cli_args import args  # noqa: E402
+
+args.cpu = True
+
+import av  # noqa: E402
+import execution  # noqa: E402
+import folder_paths  # noqa: E402
+import nodes as core_nodes  # noqa: E402
+import numpy as np  # noqa: E402
+import torch  # noqa: E402
+from comfy_execution import checkpoint as checkpoint_api  # noqa: E402
+
+from fault_provider import FakeProvider  # noqa: E402
+
+
+def package(name, path):
+    module = types.ModuleType(name)
+    module.__path__ = [str(path)]
+    sys.modules[name] = module
+
+
+package("e2e_am", AM_ROOT / "utils")
+package("e2e_llm", COMFY_ROOT / "custom_nodes" / "ComfyUI-LLM")
+Scheduler = importlib.import_module("e2e_am.scheduler_store").SchedulerStore
+AgentStore = importlib.import_module("e2e_am.agent_tasks").AgentTaskStore
+AgentRoutes = importlib.import_module("e2e_am.agent_task_routes").AgentTaskRoutes
+AgentWorkflow = importlib.import_module("e2e_am.agent_workflow").AgentWorkflow
+wan_workflow = importlib.import_module("e2e_am.wan_workflow")
+CloudCallStore = importlib.import_module("e2e_am.cloud_calls").CloudCallStore
+WanAdapter = importlib.import_module("e2e_am.wan_adapter").WanAdapter
+CloudPoller = importlib.import_module("e2e_am.cloud_poller").CloudPoller
+Storage = importlib.import_module("e2e_am.checkpoint_storage").CheckpointStorage
+Registry = importlib.import_module("e2e_am.checkpoint_registry").CheckpointRegistry
+llm = importlib.import_module("e2e_llm.nodes")
+
+spec = importlib.util.spec_from_file_location(
+    "wan3_e2e", WAN_DIR / "__init__.py", submodule_search_locations=[str(WAN_DIR)]
+)
+wan_package = importlib.util.module_from_spec(spec)
+sys.modules["wan3_e2e"] = wan_package
+spec.loader.exec_module(wan_package)
+wan_nodes = sys.modules["wan3_e2e.nodes"]
+
+GIB = 1024 ** 3
+
+
+def tiny_mp4():
+    buffer = io.BytesIO()
+    with av.open(buffer, mode="w", format="mp4") as container:
+        stream = container.add_stream("libx264" if "libx264" in av.codecs_available else "mpeg4", rate=8)
+        stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
+        for index in range(8):
+            frame = av.VideoFrame.from_ndarray(np.full((48, 64, 3), index * 30, dtype=np.uint8), format="rgb24")
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    return buffer.getvalue()
+
+
+VIDEO = tiny_mp4()
+
+
+class Source:
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "run"
+    calls = 0
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {}}
+
+    def run(self):
+        type(self).calls += 1
+        return (torch.ones((1, 6, 8, 3)),)
+
+
+class TextSink:
+    RETURN_TYPES = ()
+    FUNCTION = "run"
+    OUTPUT_NODE = True
+    values = []
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"text": ("STRING",)}}
+
+    def run(self, text):
+        type(self).values.append(text)
+        return {"ui": {"text": [text]}, "result": ()}
+
+
+class Server:
+    def __init__(self):
+        self.client_id = "test"
+        self.last_node_id = None
+        self.events = []
+
+    def send_sync(self, event, data, sid=None):
+        self.events.append((event, data))
+
+
+@unittest.skipUnless((WAN_DIR / "nodes.py").is_file(), "Wan plugin checkout not found")
+class WanEndToEndTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.output = self.root / "output"
+        self.output.mkdir()
+        database = str(self.root / "scheduler.sqlite3")
+        self.scheduler = Scheduler(database, max_concurrent_jobs_per_user=4)
+        self.agents = AgentStore(self.root / "agents.sqlite3")
+        sessions = types.SimpleNamespace(
+            _local_owner=lambda prompt_id: "alice",
+            users_db=types.SimpleNamespace(get_user=lambda **kw: ("alice", {"username": "alice"})),
+        )
+        self.server = Server()
+        routes = AgentRoutes(self.agents, sessions, None, self.scheduler, self.server)
+        checkpoints = self.root / "checkpoints"
+        self.storage = Storage(self.scheduler, checkpoints, self.agents.path,
+                               str(self.root / "history.sqlite3"), self.output)
+        self.scheduler.disk_budget = self.storage
+        registry = Registry(database)
+
+        self.provider = FakeProvider().__enter__()
+        self.addCleanup(self.provider.__exit__)
+        self.provider.video = VIDEO
+        self.ledger = CloudCallStore(database)
+        self.adapter = WanAdapter(self.ledger, plugin_dir=str(WAN_DIR), lease_owner="e2e-poller")
+        opc = self.adapter._package.module("opc")
+        settings = self.adapter._package.config.OpcConfig(
+            api_key="e2e", base_url=self.provider.base_url, poll_interval=1,
+            request_timeout=10, max_wait_seconds=3600,
+        )
+        self.adapter.provider = lambda: "opc"
+        self.adapter._client = lambda provider: (opc.OpcClient(settings), settings)
+        self.adapter._account_ref = lambda provider: "e2e-account"
+        self.adapter._next_poll = lambda call: 0
+        self.poller = CloudPoller(self.ledger, self.adapter)
+
+        self.agent_workflow = AgentWorkflow(routes, checkpoints)
+        self.agent_workflow.registry = registry
+        self.wan = wan_workflow.WanWorkflow(routes, checkpoints, ledger=self.ledger,
+                                            adapter=self.adapter, registry=registry)
+        self.dispatcher = wan_workflow.WorkflowDispatcher([self.agent_workflow, self.wan], resume_interval=0)
+
+        self.addCleanup(patch.stopall)
+        patch.object(checkpoint_api, "_factory", self.dispatcher.checkpoint).start()
+        patch.object(wan_nodes, "_workflow_hook", return_value=self.wan).start()
+        patch.object(wan_nodes, "load_json_config",
+                     return_value={"provider": "opc", "opc_api_key": "e2e"}).start()
+        patch.object(folder_paths, "get_output_directory", return_value=str(self.output)).start()
+        patch.object(llm, "_agent_workflow", return_value=self.agent_workflow).start()
+        patch.object(llm, "_send_agent_progress").start()
+        patch.object(llm, "load_config", return_value={"allowed_output_roots": [str(self.root)]}).start()
+        patch.object(llm, "resolve_runtime_config", return_value={"timeout": 10}).start()
+        patch.object(llm, "AgentWorkerClient").start()
+        patch.dict(core_nodes.NODE_CLASS_MAPPINGS, {
+            **wan_nodes.NODE_CLASS_MAPPINGS,
+            "E2ESource": Source, "E2ETextSink": TextSink,
+            "ComfyUI-LLM Agent SDK": llm.AgentSDKNode,
+        }).start()
+        Source.calls = 0
+        TextSink.values = []
+
+        self.written = []
+        original = self.storage.written
+        patch.object(self.storage, "written",
+                     side_effect=lambda prompt_id, size: (self.written.append((prompt_id, size)),
+                                                          original(prompt_id, size))[1]).start()
+
+    # -- helpers ------------------------------------------------------------
+
+    @staticmethod
+    def wan_nodes_for(prompt_text):
+        return {
+            "wan": {"class_type": "Wan 3.0 API Text To Video", "inputs": {
+                "model_version": "3.0", "prompt": prompt_text, "resolution": "480P",
+                "aspect_ratio": "16:9", "duration": 5,
+            }},
+            "preview": {"class_type": "Wan 3.0 API Preview Video", "inputs": {"video_url": ["wan", 0]}},
+        }
+
+    def agent_node(self):
+        return {"class_type": "ComfyUI-LLM Agent SDK", "inputs": {
+            "prompt": "write a prompt", "agent_model": "gpt-6-astra", "skill_override": "auto",
+            "image_model": "gpt-image-2", "thinking_level": "high", "output_dir": str(self.root),
+            "max_agent_turns": 12, "publish_to_oss": False, "images": ["source", 0],
+        }}
+
+    def enqueue(self, prompt, outputs, prompt_id="parent"):
+        self.prompt = prompt
+        self.scheduler.enqueue((0, prompt_id, prompt, {"client_id": "test"}, outputs, {}), "alice", 8180)
+
+    def run_round(self, port, prompt_id="parent"):
+        """Claim, execute, then do what the queue does with the outcome."""
+        item = self.scheduler.claim(port, port)
+        self.assertIsNotNone(item, "nothing to claim")
+        self.assertEqual(prompt_id, item[1])
+        executor = execution.PromptExecutor(self.server, cache_type=execution.CacheType.CLASSIC,
+                                            cache_args={"ram": 0, "ram_inactive": 0})
+        executor.execute(copy.deepcopy(item[2]), item[1], item[3], item[4])
+        waiting = any(event == "execution_waiting" for event, _ in executor.status_messages)
+        if executor.success and waiting:
+            self.assertTrue(self.dispatcher.suspend(prompt_id, port))
+        else:
+            self.scheduler.complete(prompt_id, port, executor.success)
+        return executor, waiting
+
+    def complete_agent(self, text="a cat on the moon"):
+        task = self.agents.claim()
+        self.assertIsNotNone(task)
+        self.agents.update(task["id"], task["lease"], state="completed",
+                           result={"text": text, "cost": "$0", "artifacts": []})
+        self.agent_workflow.last_reconcile = 0
+        self.agent_workflow.reconcile()
+
+    def delivered_file(self, executor):
+        images = executor.history_result["outputs"]["preview"]["images"]
+        self.assertEqual(1, len(images))
+        path = self.output / images[0]["subfolder"] / images[0]["filename"]
+        self.assertTrue(path.is_file(), path)
+        return path
+
+    def assert_valid_video(self, path):
+        self.assertEqual(VIDEO, path.read_bytes())
+        with av.open(str(path)) as container:
+            stream = container.streams.video[0]
+            self.assertEqual((64, 48), (stream.width, stream.height))
+            self.assertEqual(8, sum(1 for _ in container.decode(stream)))
+        self.assertEqual([], list(path.parent.glob("*.part")))
+
+    def assert_download_charged(self, prompt_id="parent"):
+        self.assertIn((prompt_id, len(VIDEO)), self.written)
+        with closing(self.ledger._connect()) as db:
+            inflight = db.execute("SELECT inflight FROM scheduler_disk_reservations WHERE prompt_id=?",
+                                  (prompt_id,)).fetchone()
+        self.assertEqual(0, inflight[0])
+
+    # -- scenarios ----------------------------------------------------------
+
+    def test_wan_video_is_submitted_once_waited_off_worker_and_delivered(self):
+        self.enqueue(self.wan_nodes_for("a cat"), ["preview"])
+
+        first, waiting = self.run_round(8180)
+        self.assertTrue(first.success, first.status_messages)
+        self.assertTrue(waiting, "the worker must be released while the provider works")
+        self.assertEqual("waiting", self.scheduler.get_job("parent")["status"])
+        self.assertEqual(1, self.provider.posts)
+
+        self.provider.task_status = "RUNNING"
+        self.poller.run_once()
+        self.assertEqual(0, self.dispatcher.resume_ready(), "still generating")
+        self.provider.task_status = "SUCCEEDED"
+        self.poller.run_once()
+        self.assertEqual(1, self.dispatcher.resume_ready())
+
+        second, waiting = self.run_round(8181)
+        self.assertTrue(second.success, second.status_messages)
+        self.assertFalse(waiting)
+        self.assertEqual(1, self.provider.posts, "resume and download must not pay again")
+        self.assertEqual(1, self.provider.downloads)
+        self.assert_valid_video(self.delivered_file(second))
+        self.assert_download_charged()
+        self.assertEqual("completed", self.scheduler.get_job("parent")["status"])
+
+    def test_a_second_list_item_downloads_through_the_same_hook(self):
+        # Non-zero list indexes are what the incident's wrong tuple index hit.
+        prompt = self.wan_nodes_for("a cat")
+        prompt["wan"]["inputs"]["prompt"] = ["texts", 0]
+        prompt["texts"] = {"class_type": "E2EList", "inputs": {}}
+
+        class TextList:
+            RETURN_TYPES = ("STRING",)
+            OUTPUT_IS_LIST = (True,)
+            FUNCTION = "run"
+
+            @classmethod
+            def INPUT_TYPES(cls):
+                return {"required": {}}
+
+            def run(self):
+                return (["first", "second"],)
+
+        patch.dict(core_nodes.NODE_CLASS_MAPPINGS, {"E2EList": TextList}).start()
+        self.enqueue(prompt, ["preview"])
+
+        self.assertTrue(self.run_round(8180)[1])
+        self.assertEqual(2, self.provider.posts)
+        calls = self.ledger.by_prompt("parent")
+        self.assertEqual([0, 1], [call["list_index"] for call in calls])
+        self.poller.run_once()
+        self.assertEqual(1, self.dispatcher.resume_ready())
+
+        second, _ = self.run_round(8181)
+        self.assertTrue(second.success, second.status_messages)
+        self.assertEqual(2, self.provider.posts)
+        images = second.history_result["outputs"]["preview"]["images"]
+        self.assertEqual(2, len(images))
+        for image in images:
+            self.assert_valid_video(self.output / image["subfolder"] / image["filename"])
+
+    def test_agent_then_wan_resumes_round_by_round_without_repeating_work(self):
+        prompt = {"source": {"class_type": "E2ESource", "inputs": {}}, "agent": self.agent_node()}
+        prompt.update(self.wan_nodes_for(["agent", 1]))
+        self.enqueue(prompt, ["preview"])
+
+        _, waiting = self.run_round(8180)
+        self.assertTrue(waiting)
+        self.assertEqual(0, self.provider.posts, "Wan depends on the Agent text")
+        self.assertEqual(0, self.dispatcher.resume_ready(), "Agent still running")
+        self.complete_agent("a cat on the moon")
+        self.assertEqual(1, self.dispatcher.resume_ready())
+
+        _, waiting = self.run_round(8181)
+        self.assertTrue(waiting, "second round waits for Wan")
+        self.assertEqual(1, self.provider.posts)
+        self.assertIn("a cat on the moon", json.dumps(self.provider.payloads[0], ensure_ascii=False))
+        self.assertEqual(2, self.scheduler.get_job("parent")["wait_round"])
+        self.assertEqual(0, self.dispatcher.resume_ready(), "the Agent being done must not wake round 2")
+        self.poller.run_once()
+        self.assertEqual(1, self.dispatcher.resume_ready())
+
+        final, waiting = self.run_round(8182)
+        self.assertTrue(final.success, final.status_messages)
+        self.assertFalse(waiting)
+        self.assertEqual(1, Source.calls, "upstream ran once across three rounds")
+        self.assertEqual(1, len(self.agents.workflow_tasks("parent")))
+        self.assertEqual(1, self.provider.posts)
+        self.assert_valid_video(self.delivered_file(final))
+
+    def test_parallel_agent_and_wan_wait_for_each_other_in_one_round(self):
+        prompt = {
+            "source": {"class_type": "E2ESource", "inputs": {}},
+            "agent": self.agent_node(),
+            "sink": {"class_type": "E2ETextSink", "inputs": {"text": ["agent", 1]}},
+        }
+        prompt.update(self.wan_nodes_for("a dog"))
+        self.enqueue(prompt, ["preview", "sink"])
+
+        _, waiting = self.run_round(8180)
+        self.assertTrue(waiting)
+        self.assertEqual(1, self.provider.posts, "independent Wan branch submits in the same round")
+
+        self.poller.run_once()
+        self.assertEqual(0, self.dispatcher.resume_ready(), "Wan done, Agent still running")
+        self.complete_agent("done")
+        self.assertEqual(1, self.dispatcher.resume_ready())
+        self.assertEqual(0, self.dispatcher.resume_ready(), "resumes once")
+
+        final, waiting = self.run_round(8181)
+        self.assertTrue(final.success, final.status_messages)
+        self.assertFalse(waiting)
+        self.assertEqual(["done"], TextSink.values)
+        self.assertEqual(1, self.provider.posts)
+        self.assert_valid_video(self.delivered_file(final))
+
+
+if __name__ == "__main__":
+    unittest.main()
