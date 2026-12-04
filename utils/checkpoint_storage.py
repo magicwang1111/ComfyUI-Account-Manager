@@ -27,7 +27,7 @@ def _busy(error):
 
 class CheckpointStorage:
     def __init__(self, scheduler, root, agent_database, history_database, output_dir,
-                 *, reserve_bytes=10 * GIB, job_bytes=6 * GIB, delivery_bytes=2 * GIB):
+                 *, reserve_bytes=10 * GIB, job_bytes=GIB, delivery_bytes=GIB):
         self.scheduler = scheduler
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)

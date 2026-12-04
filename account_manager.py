@@ -122,8 +122,8 @@ if scheduler:
     checkpoint_storage = CheckpointStorage(
         scheduler, os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'),
         agent_store.path, HISTORY_FILE, folder_paths.get_output_directory(),
-        job_bytes=int(config.get('disk_job_budget_gib', 6) * GIB),
-        delivery_bytes=int(config.get('disk_delivery_budget_gib', 2) * GIB),
+        job_bytes=int(config.get('disk_job_budget_gib', 1) * GIB),
+        delivery_bytes=int(config.get('disk_delivery_budget_gib', 1) * GIB),
     )
     scheduler.disk_budget = checkpoint_storage
 

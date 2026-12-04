@@ -39,7 +39,8 @@ class StorageTests(unittest.TestCase):
         self.history = History(self.root / 'history.db')
         self.calls = Calls(self.scheduler.database)
         self.storage = storage.CheckpointStorage(self.scheduler, self.root / 'checkpoints',
-                                                 self.agents.path, self.history.database, self.root / 'output')
+                                                 self.agents.path, self.history.database, self.root / 'output',
+                                                 job_bytes=6 * GIB, delivery_bytes=2 * GIB)
         self.scheduler.disk_budget = self.storage
         self.free = patch.object(storage.shutil, 'disk_usage', return_value=SimpleNamespace(free=100 * GIB))
         self.disk = self.free.start()
@@ -143,6 +144,33 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(self.scheduler.get_job('2')['disk_wait'])
         self.disk.return_value.free = 28 * GIB
         self.assertIsNotNone(self.scheduler.claim(8190, 99))
+
+    def test_one_gib_default_admits_eight_jobs_with_eighteen_gib_free(self):
+        self.scheduler.disk_budget = storage.CheckpointStorage(
+            self.scheduler, self.storage.root, self.agents.path, self.history.database, self.storage.output_dir)
+        self.disk.return_value.free = 18 * GIB
+        for index in range(9):
+            self.scheduler.enqueue((index, str(index), {}, {}, [], {}), str(index), 8180)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda i: self.scheduler.claim(8180 + i, i + 1), range(8)))
+        self.assertEqual(sum(r is not None for r in results), 8)
+        self.assertIsNone(self.scheduler.claim(8190, 99))
+
+    def test_one_gib_default_grows_for_large_write_and_keeps_floor(self):
+        self.storage = storage.CheckpointStorage(
+            self.scheduler, self.storage.root, self.agents.path, self.history.database, self.storage.output_dir)
+        self.scheduler.disk_budget = self.storage
+        self.job('p', 'running')
+        self.reserve('p')
+        self.disk.return_value.free = 13 * GIB
+        self.storage.before_write('p', 2 * GIB)
+        self.storage.written('p', 2 * GIB)
+        self.disk.return_value.free -= 2 * GIB
+        self.assertTrue(self.storage.before_submit('p'))
+        with closing(self.scheduler._connect()) as db:
+            self.assertEqual(db.execute('SELECT remaining FROM scheduler_disk_reservations').fetchone()[0], GIB)
+        with self.assertRaises(OSError):
+            self.storage.before_write('p', 2 * GIB)
 
     def test_write_growth_is_reserved_and_paid_submit_stops(self):
         self.job('p', 'running')
