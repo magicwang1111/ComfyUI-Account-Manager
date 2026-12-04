@@ -26,6 +26,8 @@ class FakeProvider:
         self.queries = 0
         self.downloads = 0
         self.payloads = []
+        # How many video downloads answer HTTP 500 before one succeeds.
+        self.video_failures = 0
         # Status the task query reports, and the bytes served at the video URL.
         self.task_status = "SUCCEEDED"
         self.video = b""
@@ -85,6 +87,10 @@ class FakeProvider:
                 if self.path.startswith(VIDEO_PATH):
                     with provider._lock:
                         provider.downloads += 1
+                        failing = provider.video_failures > 0
+                        provider.video_failures -= failing
+                    if failing:
+                        return self._reply(500, {"error": "storage unavailable"})
                     self.send_response(200)
                     self.send_header("Content-Type", "video/mp4")
                     self.send_header("Content-Length", str(len(provider.video)))

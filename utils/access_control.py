@@ -46,6 +46,8 @@ class AccessControl:
         self.cloud_archive = cloud_archive
         self.asset_access = None
         self.agent_workflow = None
+        # Records download failures of paid results so they can be retried.
+        self.delivery_retry = None
         self._worker_heartbeat = None
 
         self._current_user = contextvars.ContextVar("user_id", default=None)
@@ -499,6 +501,15 @@ class AccessControl:
                             )
                         else:
                             time.sleep(0.2 * (attempt + 1))
+                delivery_retry = getattr(self, "delivery_retry", None)
+                if delivery_retry is not None:
+                    try:
+                        if status_text == "success":
+                            delivery_retry.record_success(prompt[1])
+                        else:
+                            delivery_retry.record_failure(prompt[1], messages)
+                    except Exception:
+                        logger.exception("Failed to record delivery state for %s", prompt[1])
                 if self.cloud_archive:
                     cloud_completion = {
                         "prompt_id": prompt[1],

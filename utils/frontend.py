@@ -31,7 +31,7 @@ def install_origin_middleware(app, is_loopback):
             app.middlewares[index] = origin_only_middleware
 
 
-def create_jobs_middleware(prompt_queue, get_history):
+def create_jobs_middleware(prompt_queue, get_history, delivery_retry=None):
     def load_page(options):
         running, queued = prompt_queue.get_current_queue_volatile()
         disk_wait = {item[1]: item[3]['disk_wait'] for item in queued if item[3].get('disk_wait')}
@@ -48,6 +48,15 @@ def create_jobs_middleware(prompt_queue, get_history):
             recovery = history.get(job["id"], {}).get("api_recovery", {})
             if any(task.get("state") == "recovered" for task in recovery.values()):
                 job["api_result_recovered"] = True
+        if delivery_retry is not None:
+            try:
+                retryable = delivery_retry.retryable([job["id"] for job in jobs])
+            except Exception:
+                logging.exception("Could not read delivery retry state")
+                retryable = {}
+            for job in jobs:
+                if job["id"] in retryable:
+                    job["delivery_retry"] = retryable[job["id"]]
         return web.json_response({
             "jobs": jobs,
             "pagination": {

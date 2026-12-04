@@ -104,6 +104,22 @@ class JobsTests(unittest.IsolatedAsyncioTestCase):
             "status": {"status_str": "success", "completed": True, "messages": []},
         } for n in range(3)}
 
+    async def test_a_retryable_delivery_is_flagged_on_its_job(self):
+        retry = Mock()
+        retry.retryable.return_value = {"1": {"expires_at": 123.0, "retries": 0}}
+        middleware = frontend.create_jobs_middleware(self.queue, self.history, retry)
+        response = await middleware(make_mocked_request("GET", "/api/jobs?limit=10"), AsyncMock())
+        jobs = {job["id"]: job for job in json.loads(response.text)["jobs"]}
+        self.assertEqual({"expires_at": 123.0, "retries": 0}, jobs["1"]["delivery_retry"])
+        self.assertNotIn("delivery_retry", jobs["0"])
+
+    async def test_a_broken_retry_store_does_not_break_the_job_list(self):
+        retry = Mock()
+        retry.retryable.side_effect = RuntimeError("database is locked")
+        middleware = frontend.create_jobs_middleware(self.queue, self.history, retry)
+        response = await middleware(make_mocked_request("GET", "/api/jobs?limit=10"), AsyncMock())
+        self.assertEqual(200, response.status)
+
     async def test_filter_sort_and_pagination(self):
         middleware = frontend.create_jobs_middleware(self.queue, self.history)
         request = make_mocked_request("GET", "/api/jobs?status=completed&workflow_id=user-a&limit=1&offset=1")

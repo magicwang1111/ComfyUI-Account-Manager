@@ -67,6 +67,7 @@ WanAdapter = importlib.import_module("e2e_am.wan_adapter").WanAdapter
 CloudPoller = importlib.import_module("e2e_am.cloud_poller").CloudPoller
 Storage = importlib.import_module("e2e_am.checkpoint_storage").CheckpointStorage
 Registry = importlib.import_module("e2e_am.checkpoint_registry").CheckpointRegistry
+delivery = importlib.import_module("e2e_am.delivery_retry")
 llm = importlib.import_module("e2e_llm.nodes")
 
 spec = importlib.util.spec_from_file_location(
@@ -391,6 +392,39 @@ class WanEndToEndTests(unittest.TestCase):
         self.assertEqual(["done"], TextSink.values)
         self.assertEqual(1, self.provider.posts)
         self.assert_valid_video(self.delivered_file(final))
+
+
+class DeliveryRetryEndToEndTests(WanEndToEndTests):
+    def test_a_failed_download_is_retried_without_paying_again(self):
+        retry = delivery.DeliveryRetry(self.scheduler, self.ledger, self.root / "checkpoints")
+        self.enqueue(self.wan_nodes_for("a cat"), ["preview"])
+        self.assertTrue(self.run_round(8180)[1])
+        self.poller.run_once()
+        self.assertEqual(1, self.dispatcher.resume_ready())
+
+        self.provider.video_failures = 1
+        broken, _ = self.run_round(8181)
+        self.assertFalse(broken.success)
+        self.assertEqual("failed", self.scheduler.get_job("parent")["status"])
+        self.assertEqual([], list(self.output.rglob("*.mp4")), "no partial file is published")
+        row = retry.record_failure("parent", broken.status_messages)
+        self.assertEqual(delivery.RETRYABLE, row["state"], broken.status_messages)
+
+        retry.retry("parent", "alice")
+        fixed, _ = self.run_round(8182)
+
+        self.assertTrue(fixed.success, fixed.status_messages)
+        self.assertEqual(1, self.provider.posts, "retrying the download must not generate again")
+        self.assertEqual(2, self.provider.downloads)
+        self.assert_valid_video(self.delivered_file(fixed))
+        retry.record_success("parent")
+        self.assertEqual(delivery.DELIVERED, retry.get("parent")["state"])
+
+    # The inherited scenarios already ran in the parent class.
+    test_wan_video_is_submitted_once_waited_off_worker_and_delivered = None
+    test_a_second_list_item_downloads_through_the_same_hook = None
+    test_agent_then_wan_resumes_round_by_round_without_repeating_work = None
+    test_parallel_agent_and_wan_wait_for_each_other_in_one_round = None
 
 
 if __name__ == "__main__":

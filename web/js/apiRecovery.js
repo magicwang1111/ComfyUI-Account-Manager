@@ -55,6 +55,8 @@ app.registerExtension({
         document.head.append(style);
         const recovered = new Set();
         const diskWaiting = new Map();
+        // Paid results whose download failed; retrying re-runs only the download.
+        const deliveryRetry = new Map();
         let frame;
         const updateCards = () => {
             frame = undefined;
@@ -71,7 +73,35 @@ app.registerExtension({
                 } else if (!reason) {
                     diskLabel?.remove();
                 }
-                const existing = card.querySelector(".am-recovered-video-button");
+                let retryButton = card.querySelector(".am-delivery-retry-button");
+                if (deliveryRetry.has(promptId) && !retryButton) {
+                    card.style.position = "relative";
+                    retryButton = document.createElement("button");
+                    retryButton.className = "am-recovered-video-button am-delivery-retry-button";
+                    retryButton.textContent = "视频已生成，重新下载";
+                    retryButton.title = "只重新下载已生成的视频，不会再次生成或扣费";
+                    retryButton.addEventListener("click", async event => {
+                        event.stopPropagation();
+                        retryButton.disabled = true;
+                        try {
+                            const response = await api.fetchApi(
+                                "/account_manager/delivery-retry/" + encodeURIComponent(promptId), { method: "POST" });
+                            const body = await response.json().catch(() => ({}));
+                            if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+                            deliveryRetry.delete(promptId);
+                            retryButton.remove();
+                            app.extensionManager.toast.add({ severity: "success", summary: "已重新排队下载，不会再次生成", life: 5000 });
+                            api.getHistory().catch(() => {});
+                        } catch (error) {
+                            retryButton.disabled = false;
+                            app.extensionManager.toast.add({ severity: "warn", summary: "无法重新下载", detail: String(error.message || error), life: 8000 });
+                        }
+                    });
+                    card.append(retryButton);
+                } else if (!deliveryRetry.has(promptId)) {
+                    retryButton?.remove();
+                }
+                const existing = card.querySelector(".am-recovered-video-button:not(.am-delivery-retry-button)");
                 if (!recovered.has(promptId)) {
                     existing?.remove();
                     continue;
@@ -105,6 +135,8 @@ app.registerExtension({
                     for (const job of jobs) {
                         if (job.disk_wait) diskWaiting.set(job.id, job.disk_wait);
                         else diskWaiting.delete(job.id);
+                        if (job.delivery_retry) deliveryRetry.set(job.id, job.delivery_retry);
+                        else deliveryRetry.delete(job.id);
                         const available = job.api_result_recovered || (
                             job.preview_output?.nodeId?.startsWith("api_recovery_") && job.preview_output.mediaType === "video"
                         );

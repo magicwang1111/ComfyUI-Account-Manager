@@ -20,6 +20,7 @@ from .utils.agent_task_routes import AgentTaskRoutes
 from .utils.agent_workflow import AgentWorkflow
 from .utils.cloud_calls import CloudCallStore
 from .utils.checkpoint_registry import CheckpointRegistry, DEFAULT_SIDE_EFFECT_PATTERNS
+from .utils.delivery_retry import DeliveryRetry, RetryRefused
 from .utils.cloud_poller import start_thread as start_cloud_poller
 from .utils.wan_adapter import WanAdapter
 from .utils.wan_workflow import WanWorkflow, WorkflowDispatcher
@@ -199,6 +200,27 @@ if scheduler:
     # behind a single dispatcher instead of racing two checkpoint factories.
     dispatcher = WorkflowDispatcher([agent_workflow, wan_workflow])
     access_control.agent_workflow = dispatcher
+    if wan_workflow is not None:
+        delivery_retry = DeliveryRetry(
+            scheduler, wan_workflow.ledger, os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'),
+        )
+        access_control.delivery_retry = delivery_retry
+
+        @routes.post('/account_manager/delivery-retry/{prompt_id}')
+        async def retry_delivery(request):
+            user_id = request.get('user_id')
+            if not user_id:
+                raise web.HTTPUnauthorized()
+            try:
+                row = delivery_retry.retry(request.match_info['prompt_id'], user_id,
+                                           admin=access_control.is_admin_user(user_id))
+            except KeyError:
+                raise web.HTTPNotFound()
+            except RetryRefused as error:
+                return web.json_response({'error': str(error)}, status=409)
+            instance.queue_updated()
+            return web.json_response({'prompt_id': row['prompt_id'], 'state': row['state'],
+                                      'retries': row['retries']})
     register_checkpoint_factory(dispatcher.checkpoint)
 access_control.sync_comfy_users()
 
@@ -535,7 +557,8 @@ if SEPERATE_USERS:
 
     access_control.patch_folder_paths()
     access_control.patch_prompt_queue()
-    app.middlewares.append(create_jobs_middleware(instance.prompt_queue, access_control.user_job_history))
+    app.middlewares.append(create_jobs_middleware(instance.prompt_queue, access_control.user_job_history,
+                                                  getattr(access_control, 'delivery_retry', None)))
 
 if MANAGER_ADMIN_ONLY:
     app.middlewares.append(
