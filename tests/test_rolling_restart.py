@@ -2,6 +2,7 @@ import importlib.util
 import sqlite3
 import tempfile
 import time
+import types
 from contextlib import closing
 import unittest
 from pathlib import Path
@@ -131,6 +132,30 @@ class RollingRestartTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             tool.check_commit(ROOT, '0000000')
         self.assertEqual([], drained(self.database))
+
+
+class PreflightTests(unittest.TestCase):
+    def outcome(self, code, text):
+        return lambda *a, **k: types.SimpleNamespace(returncode=code, stdout='', stderr=text)
+
+    def test_passing_modules_allow_the_restart(self):
+        tool.run_preflight(ROOT, modules=('a', 'b'), run=self.outcome(0, 'Ran 3 tests in 1s\n\nOK\n'))
+
+    def test_a_failing_module_stops_before_anything_is_paused(self):
+        with self.assertRaisesRegex(SystemExit, 'Preflight a failed'):
+            tool.run_preflight(ROOT, modules=('a',), run=self.outcome(1, 'Ran 3 tests\n\nFAILED (errors=1)\n'))
+
+    def test_a_skipped_module_counts_as_a_failure(self):
+        with self.assertRaises(SystemExit):
+            tool.run_preflight(ROOT, modules=('a',), run=self.outcome(0, 'Ran 4 tests\n\nOK (skipped=4)\n'))
+
+    def test_a_module_that_ran_nothing_counts_as_a_failure(self):
+        with self.assertRaises(SystemExit):
+            tool.run_preflight(ROOT, modules=('a',), run=self.outcome(0, 'Ran 0 tests in 0s\n\nOK\n'))
+
+    def test_every_preflight_module_exists(self):
+        for module in tool.PREFLIGHT_MODULES:
+            self.assertTrue((ROOT / 'tests' / f'{module}.py').is_file(), module)
 
 
 if __name__ == '__main__':

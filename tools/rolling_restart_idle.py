@@ -11,6 +11,7 @@ import signal
 import socket
 import sqlite3
 import subprocess
+import sys
 import time
 from contextlib import closing
 from pathlib import Path
@@ -217,6 +218,40 @@ def restart_one(database, port, root, deadline, pid, restart=None, is_ready=None
             print(f'{port}: was already paused before this run; left paused', flush=True)
 
 
+# Paid-call and delivery paths that must pass on the target server before any
+# worker is paused. Each module runs in its own interpreter: several install
+# module stubs that would leak into the others.
+PREFLIGHT_MODULES = (
+    'test_wan_end_to_end',
+    'test_submission_faults',
+    'test_wan_workflow',
+    'test_wan_adapter',
+    'test_cloud_calls',
+    'test_delivery_retry',
+    'test_checkpoint_registry',
+    'test_checkpoint_storage',
+    'test_agent_workflow',
+    'test_rolling_restart',
+)
+
+
+def run_preflight(root, python=sys.executable, modules=PREFLIGHT_MODULES, run=subprocess.run):
+    """Run the critical tests against the checkout about to be started."""
+    for module in modules:
+        result = run([python, '-m', 'unittest', f'tests.{module}'], cwd=str(root),
+                     capture_output=True, text=True, timeout=900)
+        output = (result.stdout or '') + (result.stderr or '')
+        lines = [line for line in output.splitlines() if line.strip()]
+        summary = next((line for line in reversed(lines) if line.startswith('Ran ')), 'Ran 0 tests')
+        verdict = lines[-1] if lines else ''
+        # A skipped preflight test usually means a plugin or dependency is
+        # missing on this server, which is exactly what it exists to catch.
+        if result.returncode != 0 or summary.startswith('Ran 0 ') or 'skipped' in verdict:
+            tail = '\n'.join(output.splitlines()[-25:])
+            raise SystemExit(f'Preflight {module} failed; nothing was paused or restarted\n{tail}')
+        print(f'preflight {module}: {summary}', flush=True)
+
+
 def _raise_on_signal(signum, frame):
     raise SystemExit(f'Stopped by signal {signum}; releasing the pause this run set')
 
@@ -228,6 +263,8 @@ def main():
     parser.add_argument('--timeout', type=int, default=3600)
     parser.add_argument('--expect-commit', help='abort before pausing anything unless HEAD starts with this')
     parser.add_argument('--recover', action='store_true', help='only release pauses left by a killed run')
+    parser.add_argument('--skip-preflight', action='store_true',
+                        help='restart without running the critical tests first (emergencies only)')
     args = parser.parse_args()
     if any(port not in range(8180, 8188) for port in args.ports):
         parser.error('CPU worker ports must be 8180..8187')
@@ -241,6 +278,10 @@ def main():
         return
     if args.expect_commit:
         print(f'Deploying {check_commit(args.root, args.expect_commit)[:12]}', flush=True)
+    if args.skip_preflight:
+        print('Preflight skipped on request', flush=True)
+    else:
+        run_preflight(args.root)
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(signum, _raise_on_signal)
     deadline = time.monotonic() + args.timeout
