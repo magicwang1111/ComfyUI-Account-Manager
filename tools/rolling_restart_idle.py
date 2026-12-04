@@ -94,7 +94,7 @@ def main():
             if not stop_idle(database, port):
                 continue
             print(f'{port}: idle worker stopped; starting committed code', flush=True)
-            subprocess.run(['bash', str(args.root / 'deploy-cpu-manage.sh'), 'start', str(port)], check=True)
+            subprocess.run(['bash', str(args.root / 'deploy-cpu-manage.sh'), 'restart', str(port)], check=True)
             ready_deadline = time.monotonic() + 180
             while not ready(database, port, since, args.root / 'logs' / 'instances'):
                 if time.monotonic() >= ready_deadline:
