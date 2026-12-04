@@ -33,7 +33,7 @@ AGENT_INSTRUCTION = (
 )
 
 # A product photo already on the server, in the acceptance account's input folder.
-PRODUCT_IMAGE = "yenan/B250246350DY_松烁沙1.png"
+PRODUCT_IMAGE = "B250246350DY_松烁沙1.png"  # resolved inside the user's own input folder
 
 
 def build_prompt():
