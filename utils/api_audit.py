@@ -65,6 +65,21 @@ MEDIA_KEY_PARTS = (
 LARGE_MEDIA_STRING_BYTES = 64 * 1024
 
 
+@contextmanager
+def attribute_to(prompt_id: str):
+    """Attribute requests made in this thread to ``prompt_id`` only.
+
+    Background threads (the cloud poller) otherwise fall back to the job the
+    worker is executing, so their requests would be logged under the wrong
+    prompt. Unlike set_current_job this leaves that fallback untouched.
+    """
+    token = _current_prompt_id.set(str(prompt_id or "") or None)
+    try:
+        yield
+    finally:
+        _current_prompt_id.reset(token)
+
+
 def set_current_job(prompt_id: str) -> None:
     global _fallback_prompt_id
     prompt_id = str(prompt_id or "") or None

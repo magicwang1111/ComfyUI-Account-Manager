@@ -10,9 +10,12 @@ import time
 
 
 class CloudPoller:
-    def __init__(self, ledger, adapter, interval=5.0, batch=50):
+    def __init__(self, ledger, adapter, interval=5.0, batch=50, attribute=None):
         self.ledger = ledger
         self.adapter = adapter
+        # Context manager factory that attributes a call's requests to its
+        # prompt in the API log; the poller thread has no prompt of its own.
+        self.attribute = attribute
         self.interval = max(1.0, float(interval))
         self.batch = max(1, int(batch))
 
@@ -28,7 +31,11 @@ class CloudPoller:
         for call in self.ledger.pollable(now=now, limit=self.batch):
             counts["due"] += 1
             try:
-                row = self.adapter.poll(call["call_id"])
+                if self.attribute is not None:
+                    with self.attribute(call["prompt_id"]):
+                        row = self.adapter.poll(call["call_id"])
+                else:
+                    row = self.adapter.poll(call["call_id"])
             except Exception:
                 # One broken call must not stall the queue; the lease expires
                 # and the next round tries again.
@@ -52,9 +59,9 @@ class CloudPoller:
         return True
 
 
-def start_thread(ledger, adapter, interval=5.0, name="cloud-poller", on_round=None):
+def start_thread(ledger, adapter, interval=5.0, name="cloud-poller", on_round=None, attribute=None):
     """Run the poller in a daemon thread and return (thread, stop_event)."""
-    poller = CloudPoller(ledger, adapter, interval=interval)
+    poller = CloudPoller(ledger, adapter, interval=interval, attribute=attribute)
     stop = threading.Event()
     thread = threading.Thread(
         target=poller.serve,

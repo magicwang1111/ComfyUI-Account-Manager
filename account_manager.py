@@ -9,7 +9,8 @@ from server import PromptServer, is_loopback
 from comfy_execution.utils import get_executing_context
 
 from .utils import *
-from .utils.api_audit import install_api_audit
+from .utils.api_audit import attribute_to as attribute_api_calls_to, install_api_audit
+from .utils.api_log_dedupe import DedupingRecorder
 from .utils.frontend import create_jobs_middleware, install_origin_middleware
 from .utils.frontend_reload import install_frontend_reload
 from .utils.api_recovery import ApiRecoveryManager
@@ -51,7 +52,8 @@ if DISTRIBUTED_QUEUE_ENABLED:
         gpu_node_types=GPU_NODE_TYPES,
     )
     internal_signer = InternalSigner(SCHEDULER_SECRET_FILE)
-    install_api_audit(scheduler.record_api_call)
+    api_log_recorder = DedupingRecorder(scheduler)
+    install_api_audit(api_log_recorder)
 
     if CLOUD_ARCHIVE_ENABLED:
         try:
@@ -190,6 +192,7 @@ if scheduler:
                 wan_adapter_instance,
                 interval=float(config.get('wan_poll_interval', 5)),
                 on_round=_after_round,
+                attribute=attribute_api_calls_to,
             )
             logging.getLogger(__name__).info('Wan submit/collect enabled on port %s', INSTANCE_PORT)
         except Exception as error:
@@ -238,7 +241,7 @@ if scheduler:
         node_id = context.node_id if context and context.prompt_id == prompt_id else ""
         api_recovery.observe(prompt_id, node_id, request, response)
 
-    install_api_audit(scheduler.record_api_call, observe_api_submission)
+    install_api_audit(api_log_recorder, observe_api_submission)
 
     async def start_api_recovery(app):
         api_recovery.start()

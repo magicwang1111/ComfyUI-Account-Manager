@@ -166,6 +166,10 @@ class SchedulerStore:
                 self._ensure_column(connection, "scheduler_jobs", "log_file", "TEXT")
                 self._ensure_column(connection, "scheduler_jobs", "disk_wait", "TEXT")
                 self._ensure_column(
+                    connection, "scheduler_api_logs", "repeat_count", "INTEGER NOT NULL DEFAULT 0"
+                )
+                self._ensure_column(connection, "scheduler_api_logs", "last_repeat_at", "REAL")
+                self._ensure_column(
                     connection, "scheduler_jobs", "wait_round", "INTEGER NOT NULL DEFAULT 0"
                 )
                 self._ensure_column(
@@ -760,9 +764,9 @@ class SchedulerStore:
             ).fetchone()
         return dict(row) if row else None
 
-    def record_api_call(self, **record) -> None:
+    def record_api_call(self, **record) -> int:
         with closing(self._connect()) as connection:
-            connection.execute(
+            cursor = connection.execute(
                 """
                 INSERT INTO scheduler_api_logs(
                     prompt_id, recorded_at, client, method, url,
@@ -784,6 +788,16 @@ class SchedulerStore:
                     record.get("error"),
                 ),
             )
+            return cursor.lastrowid
+
+    def record_api_repeat(self, sequence: int, recorded_at: float) -> bool:
+        """Count one more identical answer on an existing log row."""
+        with closing(self._connect()) as connection:
+            return bool(connection.execute(
+                "UPDATE scheduler_api_logs SET repeat_count = COALESCE(repeat_count, 0) + 1, "
+                "last_repeat_at = ? WHERE sequence = ?",
+                (recorded_at, int(sequence)),
+            ).rowcount)
 
     def get_api_logs(self, prompt_id: str) -> list[dict]:
         with closing(self._connect()) as connection:
