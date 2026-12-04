@@ -62,7 +62,8 @@ class RetentionTests(unittest.TestCase):
         self.add("done", 40, "GET", 500)            # error, 40 days     -> keep (90 d)
         self.add("done", 100, "GET", 500)           # error, 100 days    -> delete
         self.add("done", 100, "POST", 200)          # submission, 100 d  -> delete
-        self.add("done", 60, "POST", 200)           # submission, 60 d   -> keep
+        self.add("done", 60, "POST", 200)           # submission, 60 d   -> delete (30 d)
+        self.add("done", 20, "POST", 200)           # submission, 20 d   -> keep
         self.add("active", 40, "GET", 200)          # active prompt      -> keep
         self.add("unknown", 100, "POST", 200)       # unknown submission -> keep
         self.store.enqueue((0, "active", {}, {}, [], {}), "alice", 8180)
@@ -92,17 +93,17 @@ class RetentionTests(unittest.TestCase):
 
     def test_plan_follows_the_30_and_90_day_policy_and_protects_active_prompts(self):
         data = self.planned()
-        self.assertEqual([1, 4, 5], data["sequences"])
+        self.assertEqual([1, 4, 5, 6], data["sequences"])
         stats = data["stats"]
-        self.assertEqual(1, stats["normal_delete"]["rows"])
-        self.assertEqual(2, stats["diagnostic_delete"]["rows"])
+        self.assertEqual(3, stats["normal_delete"]["rows"])
+        self.assertEqual(1, stats["diagnostic_delete"]["rows"])
         self.assertEqual(2, stats["protected_keep"]["rows"])
         self.assertEqual(3, stats["recent_keep"]["rows"])
-        self.assertEqual(8, len(self.rows()), "planning deletes nothing")
+        self.assertEqual(9, len(self.rows()), "planning deletes nothing")
 
     def test_archive_is_verified_and_tampering_is_detected(self):
         manifest = tool.archive(self.database, self.planned(), self.out, chunk_rows=2)
-        self.assertEqual(3, manifest["archived_rows"])
+        self.assertEqual(4, manifest["archived_rows"])
         self.assertEqual(2, len(manifest["chunks"]))
         chunk = self.out / manifest["chunks"][0]["file"]
         records = list(tool.read_chunk(chunk))
@@ -127,7 +128,7 @@ class RetentionTests(unittest.TestCase):
             tool.upload(self.database, self.out, FakeStore(self.root / "oss", corrupt=True), "p")
         with self.assertRaises(SystemExit):
             tool.delete(self.database, self.out)
-        self.assertEqual(8, len(self.rows()), "nothing deleted without a verified archive")
+        self.assertEqual(9, len(self.rows()), "nothing deleted without a verified archive")
 
     def test_delete_removes_only_archived_rows_and_rechecks_protection(self):
         tool.archive(self.database, self.planned(), self.out, chunk_rows=2)
@@ -144,8 +145,8 @@ class RetentionTests(unittest.TestCase):
         result = tool.delete(self.database, self.out, batch=1, pause=0)
 
         self.assertEqual(0, result["deleted"])
-        self.assertEqual(3, result["kept_on_recheck"])
-        self.assertEqual(9, len(self.rows()), "the unarchived old row is not touched either")
+        self.assertEqual(4, result["kept_on_recheck"])
+        self.assertEqual(10, len(self.rows()), "the unarchived old row is not touched either")
 
     def test_delete_then_restore_round_trips_exactly(self):
         before = self.rows()
@@ -153,11 +154,11 @@ class RetentionTests(unittest.TestCase):
         tool.upload(self.database, self.out, FakeStore(self.root / "oss"), "p")
 
         result = tool.delete(self.database, self.out, batch=2, pause=0)
-        self.assertEqual(3, result["deleted"])
-        self.assertEqual([2, 3, 6, 7, 8], [row["sequence"] for row in self.rows()])
+        self.assertEqual(4, result["deleted"])
+        self.assertEqual([2, 3, 7, 8, 9], [row["sequence"] for row in self.rows()])
         self.assertEqual(0, tool.delete(self.database, self.out)["deleted"], "resumable and idempotent")
 
-        self.assertEqual(3, tool.restore(self.database, self.out))
+        self.assertEqual(4, tool.restore(self.database, self.out))
         self.assertEqual(before, self.rows())
 
     def test_protected_tables_are_never_written(self):

@@ -1,13 +1,12 @@
 """Archive and prune old scheduler_api_logs rows (P1-C).
 
 Only diagnostic rows in ``scheduler_api_logs`` are touched. Jobs, cloud
-calls, provider task ids, recovery records, history and output files live in
-other tables and are never read for writing.
+calls, provider task ids (``scheduler_cloud_calls``, ``scheduler_api_recovery``),
+history and output files live in other tables and are never written.
 
 Retention:
-- a successful GET (status 2xx, no error) is kept 30 days;
-- everything else (errors, non-2xx answers, submissions and other non-GET
-  requests) is kept 90 days;
+- a successful request (status 2xx, no error) is kept 30 days;
+- an error or a non-2xx answer is kept 90 days;
 - rows of a prompt that is still active or may still need its logs are kept
   regardless of age: queued, running, waiting or worker_lost jobs; prompts
   with an unsettled or unknown cloud call; pending API recovery; delivery
@@ -79,7 +78,8 @@ def protected_prompts(db):
 
 
 def is_normal(method, status, has_error):
-    return str(method or "").upper() == "GET" and not has_error and status is not None and 200 <= status < 300
+    """A successful request; anything else is an error kept for diagnosis."""
+    return not has_error and status is not None and 200 <= status < 300
 
 
 # -- plan ----------------------------------------------------------------------
