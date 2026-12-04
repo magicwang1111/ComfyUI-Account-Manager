@@ -298,6 +298,9 @@ def worker_main(root, port, provider_url, stale_seconds):
 
     threading.Thread(target=heartbeats, daemon=True).start()
     threading.Thread(target=polling, daemon=True).start()
+    # As in an instance: the collector releases reservations of finished
+    # prompts, woken after every completion and on a timer.
+    storage.start()
     executor = execution.PromptExecutor(server, cache_type=execution.CacheType.CLASSIC,
                                         cache_args={"ram": 0, "ram_inactive": 0})
     while not (root / "stop").exists():
@@ -328,6 +331,7 @@ def worker_main(root, port, provider_url, stale_seconds):
                                          user_id=(scheduler.get_job(prompt_id) or {}).get("owner_id", "")), 1000)
             scheduler.complete(prompt_id, port, executor.success,
                                error=json.dumps(executor.status_messages[-1:], default=str)[:2000])
+            storage.notify()
             outcome = "completed" if executor.success else "failed"
         emit(kind="claim", prompt_id=prompt_id, port=port, claimed=started, claim_latency=started - claim_started,
              released=time.time(), outcome=outcome)
@@ -527,8 +531,12 @@ class Run:
             available = psutil.virtual_memory().available
         except ImportError:
             available = None
-        db_bytes = sum(os.path.getsize(self.root / name) for name in ("scheduler.sqlite3", "scheduler.sqlite3-wal")
-                       if (self.root / name).exists())
+        db_bytes = 0
+        for name in ("scheduler.sqlite3", "scheduler.sqlite3-wal"):
+            try:
+                db_bytes += os.path.getsize(self.root / name)
+            except FileNotFoundError:
+                pass  # the WAL is removed at checkpoints
         in_flight = self.provider.in_flight()
         per_owner = {}
         for _, task in in_flight:
@@ -676,9 +684,12 @@ def scenario_twenty_users(run):
     for index in range(20):
         for branch in range(2):
             who = owner(index)
-            prompts.append(run.submit(*tagged_pair(wan_prompt(1), who), who, "users20"))
+            # Distinct text per branch: identical inputs would be answered from
+            # ComfyUI's output cache on the same worker, without a provider call.
+            prompts.append(run.submit(*tagged_pair(wan_prompt(1, f"u{index}b{branch}"), who), who, "users20"))
     deadline = time.time() + 300
     observed = {}
+    reached_at = None
     while time.time() < deadline:
         run.sample()
         in_flight = run.provider.in_flight()
@@ -688,6 +699,7 @@ def scenario_twenty_users(run):
             if match:
                 observed[match.group(1)] = observed.get(match.group(1), 0) + 1
         if len(observed) >= 20 and all(count >= 2 for count in observed.values()):
+            reached_at = time.time()
             break
         time.sleep(1)
     simultaneous = dict(observed)
@@ -697,6 +709,7 @@ def scenario_twenty_users(run):
     drained_at = max((s[1] for s in states.values() if s and s[1]), default=None)
     result = run.report(prompts, started)
     result.update({
+        "all_40_in_flight_after_s": round(reached_at - started, 1) if reached_at else None,
         "users_with_two_in_flight": sum(1 for c in simultaneous.values() if c >= 2),
         "simultaneous_in_flight": sum(simultaneous.values()),
         "concentrated_return_drain_s": round(drained_at - all_in_flight_at, 1) if drained_at else None,
