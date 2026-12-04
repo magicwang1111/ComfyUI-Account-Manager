@@ -1,5 +1,8 @@
 import importlib.util
+import sqlite3
 import tempfile
+import time
+from contextlib import closing
 import unittest
 from pathlib import Path
 
@@ -14,7 +17,15 @@ def load(name, path):
 
 
 Scheduler = load('scheduler_store', ROOT / 'utils' / 'scheduler_store.py').SchedulerStore
-drain = load('rolling_restart', ROOT / 'tools' / 'rolling_restart_idle.py').drain_workers
+tool = load('rolling_restart', ROOT / 'tools' / 'rolling_restart_idle.py')
+drain = tool.drain_workers
+
+
+def drained(database):
+    with closing(sqlite3.connect(database)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='scheduler_draining_workers'").fetchone():
+            return []  # never paused anything
+        return sorted(row[0] for row in db.execute('SELECT port FROM scheduler_draining_workers'))
 
 
 class DrainTests(unittest.TestCase):
@@ -32,6 +43,94 @@ class DrainTests(unittest.TestCase):
             self.assertEqual(store.get_job('queued')['status'], 'queued')
             drain(database, [8180], False)
             self.assertIsNotNone(store.claim(8180, 2))
+
+
+class RollingRestartTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.database = Path(self.temp.name) / 'scheduler.sqlite3'
+        self.store = Scheduler(self.database)
+        for port in (8180, 8181, 8182):
+            self.store.register_worker(port, 1000 + port)
+
+    def restart(self, port, restart=None, is_ready=lambda since: True, deadline=None):
+        return tool.restart_one(self.database, port, Path(self.temp.name),
+                                deadline or time.monotonic() + 30, pid=4242,
+                                restart=restart or (lambda: None), is_ready=is_ready)
+
+    def test_only_the_port_being_restarted_stops_claiming(self):
+        seen = []
+
+        def restart():
+            seen.append(drained(self.database))
+            self.store.enqueue((0, 'during', {}, {}, [], {}), 'user', 8181)
+            self.assertIsNotNone(self.store.claim(8181, 2181), 'other ports keep serving')
+
+        self.restart(8180, restart=restart)
+
+        self.assertEqual([[8180]], seen)
+        self.assertEqual([], drained(self.database))
+
+    def test_a_failed_restart_releases_the_pause(self):
+        def broken():
+            raise RuntimeError('restart failed')
+
+        with self.assertRaises(RuntimeError):
+            self.restart(8180, restart=broken)
+        self.assertEqual([], drained(self.database))
+
+    def test_a_worker_that_never_becomes_ready_releases_the_pause(self):
+        def never(since):
+            raise RuntimeError('import failed')
+
+        with self.assertRaises(RuntimeError):
+            self.restart(8180, is_ready=never)
+        self.assertEqual([], drained(self.database))
+
+    def test_a_signal_during_the_restart_releases_the_pause(self):
+        def interrupted():
+            tool._raise_on_signal(15, None)
+
+        with self.assertRaises(SystemExit):
+            self.restart(8180, restart=interrupted)
+        self.assertEqual([], drained(self.database))
+
+    def test_a_pause_set_by_an_operator_is_left_in_place(self):
+        drain(self.database, [8181], True)
+        self.restart(8181)
+        self.assertEqual([8181], drained(self.database))
+
+    def test_a_killed_run_is_recovered_on_the_next_start(self):
+        tool.claim_drain(self.database, 8180, 999999)
+        tool.claim_drain(self.database, 8181, 4242)
+        drain(self.database, [8182], True)  # operator pause, no claim
+
+        released = tool.recover_stale_drains(self.database, alive=lambda pid: pid == 4242)
+
+        self.assertEqual([8180], released)
+        self.assertEqual([8181, 8182], drained(self.database))
+
+    def test_waiting_for_a_busy_port_times_out_without_interrupting_it(self):
+        self.store.enqueue((0, 'busy', {}, {}, [], {}), 'user', 8180)
+        self.assertIsNotNone(self.store.claim(8180, 1180))
+        restarted = []
+
+        with self.assertRaises(RuntimeError):
+            self.restart(8180, restart=lambda: restarted.append(1), deadline=time.monotonic())
+        self.assertEqual([], restarted)
+        self.assertEqual('running', self.store.get_job('busy')['status'])
+        self.assertEqual([], drained(self.database))
+
+    def test_an_idle_port_goes_first(self):
+        self.store.enqueue((0, 'busy', {}, {}, [], {}), 'user', 8180)
+        self.store.claim(8180, 1180)
+        self.assertEqual(8181, tool.next_port(self.database, [8180, 8181]))
+
+    def test_a_wrong_checkout_aborts_before_anything_is_paused(self):
+        with self.assertRaises(SystemExit):
+            tool.check_commit(ROOT, '0000000')
+        self.assertEqual([], drained(self.database))
 
 
 if __name__ == '__main__':
