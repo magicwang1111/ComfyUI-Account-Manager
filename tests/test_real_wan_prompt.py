@@ -42,7 +42,7 @@ def install_stubs():
     workflow_checkpoint = types.ModuleType("real_pkg.workflow_checkpoint")
 
     class Stub:
-        def __init__(self, root, prompt_id, resuming=False):
+        def __init__(self, root, prompt_id, resuming=False, **kwargs):
             self.root = root
             self.prompt_id = prompt_id
             self.resuming = resuming
@@ -101,6 +101,8 @@ class RealPromptTests(unittest.TestCase):
         workflow.scheduler = _RunningJobs()
         workflow.ledger = _EmptyLedger()
         workflow.root = Path(tempfile.mkdtemp())
+        workflow.registry = None
+        workflow.side_effect_patterns = ()
 
         checkpoint = workflow.checkpoint(self.data["prompt_id"], self.prompt)
 
