@@ -122,6 +122,43 @@ class RetentionTests(unittest.TestCase):
         self.assertIn("backup/api-logs/test/manifest.json", remote.keys)
         self.assertTrue(all(chunk.get("restore_checked") for chunk in manifest["chunks"]))
 
+    def test_an_interrupted_upload_resumes_without_reuploading(self):
+        tool.archive(self.database, self.planned(), self.out, chunk_rows=1)
+        remote = FakeStore(self.root / "oss")
+        original = remote.put
+        calls = []
+
+        def flaky(key, path):
+            calls.append(key)
+            if len(calls) == 3:
+                raise ConnectionError("network dropped")
+            return original(key, path)
+
+        remote.put = flaky
+        with self.assertRaises(ConnectionError):
+            tool.upload(self.database, self.out, remote, "p")
+        uploaded = sum(1 for c in tool.load_manifest(self.out)["chunks"] if c.get("oss_key"))
+        self.assertEqual(2, uploaded, "progress is saved after every chunk")
+
+        remote.put = original
+        calls.clear()
+        remote.keys.clear()
+        manifest = tool.upload(self.database, self.out, remote, "p")
+        self.assertTrue(manifest["verified_remote"])
+        self.assertEqual(["p/chunk-000003.jsonl.gz", "p/chunk-000004.jsonl.gz", "p/manifest.json"], remote.keys)
+
+    def test_the_throttle_caps_bytes_per_second(self):
+        import io
+
+        clock = [0.0]
+        slept = []
+        reader = tool._Throttled(io.BytesIO(b"x" * 3_000_000), 1_000_000,
+                                 clock=lambda: clock[0],
+                                 sleep=lambda s: (slept.append(s), clock.__setitem__(0, clock[0] + s)))
+        while reader.read(1 << 20):
+            pass
+        self.assertAlmostEqual(3.0, clock[0], places=1)
+
     def test_a_wrong_remote_checksum_blocks_upload_and_delete(self):
         tool.archive(self.database, self.planned(), self.out)
         with self.assertRaises(SystemExit):

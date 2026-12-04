@@ -288,14 +288,47 @@ def _restore_check(entry, path, schema_sql):
 
 # -- upload ----------------------------------------------------------------------------
 
+class _Throttled:
+    """File-like reader capped at ``rate`` bytes per second (0 = unlimited)."""
+
+    def __init__(self, handle, rate, clock=time.monotonic, sleep=time.sleep):
+        self.handle, self.rate, self.clock, self.sleep = handle, float(rate or 0), clock, sleep
+        self.started, self.sent = clock(), 0
+
+    def read(self, size=-1):
+        block = self.handle.read(min(size, 1 << 20) if size and size > 0 else 1 << 20)
+        self.sent += len(block)
+        if self.rate:
+            ahead = self.sent / self.rate - (self.clock() - self.started)
+            if ahead > 0:
+                self.sleep(ahead)
+        return block
+
+    def seek(self, offset, whence=0):
+        # The SDK seeks back to retry or to measure; restart the rate window.
+        position = self.handle.seek(offset, whence)
+        self.started, self.sent = self.clock(), 0
+        return position
+
+    def tell(self):
+        return self.handle.tell()
+
+    def seekable(self):
+        return True
+
+    def __getattr__(self, name):
+        return getattr(self.handle, name)
+
+
 class OssStore:
     """alibabacloud-oss-v2 client using the environment's credentials."""
 
-    def __init__(self, region, endpoint, bucket):
+    def __init__(self, region, endpoint, bucket, max_bytes_per_second=0):
         import alibabacloud_oss_v2 as oss
 
         self.oss = oss
         self.bucket = bucket
+        self.rate = max_bytes_per_second
         self.client = oss.Client(oss.Config(
             region=region, endpoint=endpoint, signature_version="v4",
             credentials_provider=oss.credentials.EnvironmentVariableCredentialsProvider(),
@@ -303,9 +336,11 @@ class OssStore:
         ))
 
     def put(self, key, path):
-        with open(path, "rb") as body:
+        with open(path, "rb") as handle:
+            body = _Throttled(handle, self.rate) if self.rate else handle
             result = self.client.put_object(self.oss.PutObjectRequest(
-                bucket=self.bucket, key=key, body=body, object_acl="private"))
+                bucket=self.bucket, key=key, body=body, object_acl="private",
+                content_length=os.path.getsize(path)))
         return str(result.etag or "").strip('"').lower()
 
     def get(self, key, path):
@@ -315,21 +350,29 @@ class OssStore:
                 handle.write(block)
 
 
-def upload(database, out_dir, store, prefix, samples=3, rng=random):
+def upload(database, out_dir, store, prefix, samples=3, rng=random, progress=None):
     out = Path(out_dir)
     manifest = load_manifest(out)
     if not manifest.get("verified_local"):
         raise SystemExit("archive was not verified locally; nothing uploaded")
     with closing(connect(database)) as db:
         schema = db.execute("SELECT sql FROM sqlite_master WHERE name='scheduler_api_logs'").fetchone()[0]
-    for entry in manifest["chunks"]:
+    if manifest.get("oss_prefix") not in (None, prefix):
+        raise SystemExit(f"archive was uploaded under {manifest['oss_prefix']}, not {prefix}")
+    manifest["oss_prefix"] = prefix
+    for index, entry in enumerate(manifest["chunks"]):
+        key = f"{prefix.rstrip('/')}/{entry['file']}"
+        if entry.get("oss_key") == key:
+            continue  # uploaded and its ETag checked in an earlier run
         path = out / entry["file"]
         verify_chunk(path, entry)
-        key = f"{prefix.rstrip('/')}/{entry['file']}"
         etag = store.put(key, path)
         if etag != entry["md5_file"]:
             raise SystemExit(f"{entry['file']}: OSS ETag {etag} differs from MD5 {entry['md5_file']}")
         entry["oss_key"] = key
+        _write_manifest(out, manifest)
+        if progress:
+            progress(index + 1, len(manifest["chunks"]))
     chosen = {0, len(manifest["chunks"]) - 1} | set(
         rng.sample(range(len(manifest["chunks"])), min(samples, len(manifest["chunks"]))))
     with tempfile.TemporaryDirectory() as scratch:
@@ -411,6 +454,8 @@ def main():
     sub.choices["upload"].add_argument("--region", required=True)
     sub.choices["upload"].add_argument("--endpoint", required=True)
     sub.choices["upload"].add_argument("--bucket", required=True)
+    sub.choices["upload"].add_argument("--max-mbps", type=float, default=0,
+                                       help="upload bandwidth cap in megabits per second (0 = unlimited)")
     sub.choices["archive"].add_argument("--chunk-rows", type=int, default=CHUNK_ROWS)
     sub.choices["delete"].add_argument("--batch", type=int, default=500)
     args = parser.parse_args()
@@ -426,7 +471,9 @@ def main():
         print(json.dumps({"chunks": len(manifest["chunks"]), "archived_rows": manifest["archived_rows"],
                           "bytes": sum(c["bytes"] for c in manifest["chunks"])}, indent=1))
     elif args.command == "upload":
-        manifest = upload(args.database, out, OssStore(args.region, args.endpoint, args.bucket), args.prefix)
+        store = OssStore(args.region, args.endpoint, args.bucket, max_bytes_per_second=args.max_mbps * 125000)
+        manifest = upload(args.database, out, store, args.prefix,
+                          progress=lambda done, total: print(f"uploaded {done}/{total}", flush=True))
         print(json.dumps({"uploaded_chunks": len(manifest["chunks"]),
                           "restore_checked": sum(1 for c in manifest["chunks"] if c.get("restore_checked"))}))
     elif args.command == "delete":
