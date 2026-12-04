@@ -44,6 +44,74 @@ class CloudCallStoreTests(unittest.TestCase):
         fields.update(overrides)
         return self.store.stage(**fields)
 
+    def test_an_old_ledger_gains_the_submit_phase_column(self):
+        legacy = os.path.join(self.temp_dir.name, "legacy.sqlite3")
+        connection = sqlite3.connect(legacy)
+        connection.execute(
+            "CREATE TABLE scheduler_cloud_calls (call_id TEXT PRIMARY KEY, prompt_id TEXT NOT NULL, "
+            "owner_id TEXT NOT NULL, node_id TEXT NOT NULL, list_index INTEGER NOT NULL, "
+            "operation_index INTEGER NOT NULL, provider TEXT NOT NULL, adapter_version TEXT NOT NULL, "
+            "request_fingerprint TEXT NOT NULL, input_refs TEXT, state TEXT NOT NULL, provider_state TEXT, "
+            "provider_task_id TEXT, result_refs TEXT, error TEXT, reconcile_reason TEXT, lease_owner TEXT, "
+            "lease_expires_at REAL, generation INTEGER NOT NULL DEFAULT 0, next_poll_at REAL, "
+            "poll_attempts INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, updated_at REAL NOT NULL, "
+            "UNIQUE (prompt_id, node_id, list_index, operation_index))"
+        )
+        connection.execute(
+            "INSERT INTO scheduler_cloud_calls VALUES ('old', 'p0', 'u', '1', 0, 0, 'opc', '1', 'fp', '{}', "
+            "'submitting', NULL, NULL, NULL, NULL, NULL, 'gone', 1, 1, NULL, 0, 1, 1)"
+        )
+        connection.commit()
+        connection.close()
+
+        store = CloudCallStore(legacy)
+        CloudCallStore(legacy)  # a second instance migrating again is harmless
+
+        self.assertIsNone(store.get("old")["submit_phase"])
+        # A row from before phases existed is treated as possibly posted.
+        settled = store.reconcile_interrupted()
+        self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, settled[0]["state"])
+
+    def test_submission_phases_follow_the_paid_request(self):
+        call = self.stage()
+        self.assertEqual(cloud_calls.PHASE_PREPARING,
+                         self.store.begin_submission(call["call_id"], "w1")["submit_phase"])
+        self.assertEqual(cloud_calls.PHASE_POSTING,
+                         self.store.mark_posting(call["call_id"], "w1")["submit_phase"])
+        self.assertEqual(cloud_calls.PHASE_POSTED,
+                         self.store.record_submitted(call["call_id"], "task")["submit_phase"])
+
+    def test_only_the_lease_holder_may_send_the_paid_request(self):
+        call = self.stage()
+        self.store.begin_submission(call["call_id"], "w1")
+
+        with self.assertRaises(ValueError):
+            self.store.mark_posting(call["call_id"], "w2")
+
+    def test_interrupted_submissions_are_settled_only_after_the_lease_expires(self):
+        unsent = self.stage(node_id="19")
+        posting = self.stage(node_id="22")
+        self.store.begin_submission(unsent["call_id"], "w")
+        self.store.begin_submission(posting["call_id"], "w")
+        self.store.mark_posting(posting["call_id"], "w")
+
+        self.assertEqual([], self.store.reconcile_interrupted())
+        settled = {row["call_id"]: row for row in self.store.reconcile_interrupted(now=time.time() + 10**6)}
+
+        self.assertEqual(cloud_calls.FAILED, settled[unsent["call_id"]]["state"])
+        self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, settled[posting["call_id"]]["state"])
+        with self.assertRaises(ValueError):
+            self.store.begin_submission(posting["call_id"], "w")
+
+    def test_an_unknown_call_settles_the_prompt_for_resume(self):
+        call = self.stage()
+        self.store.begin_submission(call["call_id"], "w")
+        self.assertEqual([], self.store.prompts_ready_to_resume())
+
+        self.store.record_submission_unknown(call["call_id"], "lost response")
+
+        self.assertEqual(["p1"], self.store.prompts_ready_to_resume())
+
     def test_staging_twice_at_the_same_position_returns_the_same_call(self):
         first = self.stage()
         second = self.stage()

@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
@@ -102,8 +103,15 @@ class VideoResult:
 '''
 
 OPC_MODULE = '''
-class FakeUncertain(RuntimeError):
+class OpcError(RuntimeError):
     pass
+
+
+class OpcSubmissionUncertain(OpcError):
+    pass
+
+
+FakeUncertain = OpcSubmissionUncertain
 
 
 class FakeTransient(RuntimeError):
@@ -166,7 +174,11 @@ class OssClient:
     def __exit__(self, *args):
         return False
 
+    fail_upload = None
+
     def upload(self, object_key, blob, timeout=120):
+        if OssClient.fail_upload:
+            raise OssClient.fail_upload
         class Uploaded:
             def __init__(self):
                 self.object_key = "k1"
@@ -224,6 +236,9 @@ class WanAdapterTests(unittest.TestCase):
         self.client.status_value = "RUNNING"
         self.client.fail_with = None
         self.client.describe_error = None
+        self.oss = self.package.module("oss_client").OssClient
+        self.oss.deleted = []
+        self.oss.fail_upload = None
         self.request = self.package.models.Request()
 
     def submit(self, **kwargs):
@@ -256,7 +271,7 @@ class WanAdapterTests(unittest.TestCase):
     def test_an_uncertain_submission_becomes_unknown_and_is_never_resent(self):
         self.client.fail_with = self.package.module("opc").FakeUncertain("network died mid-POST")
 
-        with self.assertRaises(self.package.module("opc").FakeUncertain):
+        with self.assertRaises(wan_adapter.WanSubmissionUnknown):
             self.submit()
 
         rows = self.ledger.by_prompt("p1")
@@ -268,7 +283,7 @@ class WanAdapterTests(unittest.TestCase):
     def test_a_definite_failure_is_recorded_as_failed(self):
         self.client.fail_with = ValueError("bad prompt")
 
-        with self.assertRaises(ValueError):
+        with self.assertRaises(wan_adapter.WanSubmissionNotSent):
             self.submit()
 
         rows = self.ledger.by_prompt("p1")
@@ -281,9 +296,9 @@ class WanAdapterTests(unittest.TestCase):
         self.assertIn("k1", call["input_refs"])
 
     def test_a_refused_submission_cleans_up_its_uploads(self):
-        self.client.fail_with = ValueError("provider rejected the request")
+        self.client.fail_with = self.package.module("opc").OpcError("HTTP 400 invalid parameter")
 
-        with self.assertRaises(ValueError):
+        with self.assertRaises(wan_adapter.WanSubmissionRejected):
             self.submit(media=[(FakeBlob(), "Image", "Reference")])
 
         self.assertEqual(["k1"], self.package.module("oss_client").OssClient.deleted)
@@ -337,6 +352,108 @@ class WanAdapterTests(unittest.TestCase):
 
         with self.assertRaises(cloud_calls.CloudCallConflict):
             self.submit()
+
+    # -- P0-A: explicit submission outcomes --------------------------------
+
+    def test_an_unexpected_error_during_create_video_is_unknown_and_keeps_media(self):
+        # e.g. an AttributeError while parsing a response that already
+        # carried a task id: the provider may have billed it.
+        self.client.fail_with = AttributeError("'list' object has no attribute 'get'")
+
+        with self.assertRaises(wan_adapter.WanSubmissionUnknown):
+            self.submit(media=[(FakeBlob(), "Image", "Reference")])
+
+        row = self.ledger.by_prompt("p1")[0]
+        self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, row["state"])
+        self.assertEqual(cloud_calls.PHASE_POSTING, row["submit_phase"])
+        self.assertEqual([], self.oss.deleted)
+        again = self.submit(media=[(FakeBlob(), "Image", "Reference")])
+        self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, again["state"])
+        self.assertEqual(0, len(self.client.submitted))
+
+    def test_a_definite_provider_refusal_is_rejected_not_unknown(self):
+        self.client.fail_with = self.package.module("opc").OpcError("HTTP 400")
+
+        with self.assertRaises(wan_adapter.WanSubmissionRejected) as caught:
+            self.submit()
+
+        self.assertEqual("posting", caught.exception.phase)
+        self.assertEqual(cloud_calls.FAILED, self.ledger.by_prompt("p1")[0]["state"])
+
+    def test_an_upload_failure_never_reaches_the_provider(self):
+        self.oss.fail_upload = OSError("oss down")
+
+        with self.assertRaises(wan_adapter.WanSubmissionNotSent) as caught:
+            self.submit(media=[(FakeBlob(), "Image", "Reference")])
+
+        self.assertEqual("preparing", caught.exception.phase)
+        self.assertEqual(0, len(self.client.submitted))
+        self.assertEqual(cloud_calls.FAILED, self.ledger.by_prompt("p1")[0]["state"])
+
+    def test_a_submission_without_task_id_is_unknown(self):
+        original = self.client.create_video
+
+        def no_id(client, request, prompt_required):
+            return self.package.models.TaskSubmission("", "req")
+
+        self.client.create_video = no_id
+        self.addCleanup(setattr, self.client, "create_video", original)
+
+        with self.assertRaises(wan_adapter.WanSubmissionUnknown):
+            self.submit()
+        self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, self.ledger.by_prompt("p1")[0]["state"])
+
+    def test_a_task_id_that_cannot_be_recorded_is_kept_as_evidence(self):
+        original = self.ledger.record_submitted
+
+        def broken(call_id, task_id):
+            raise OSError("disk I/O error")
+
+        self.ledger.record_submitted = broken
+        self.addCleanup(setattr, self.ledger, "record_submitted", original)
+
+        with self.assertRaises(wan_adapter.WanSubmissionUnknown) as caught:
+            self.submit()
+
+        self.assertEqual("posted", caught.exception.phase)
+        row = self.ledger.by_prompt("p1")[0]
+        self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, row["state"])
+        self.assertIn("task-123", row["reconcile_reason"])
+
+    def test_all_submission_failures_are_submission_errors(self):
+        for kind in (wan_adapter.WanSubmissionNotSent, wan_adapter.WanSubmissionRejected,
+                     wan_adapter.WanSubmissionUnknown):
+            self.assertTrue(issubclass(kind, wan_adapter.WanSubmissionError))
+            self.assertFalse(issubclass(kind, wan_adapter.WanNotSplittable))
+
+    def test_reconcile_fails_a_call_interrupted_before_the_post_and_cleans_its_uploads(self):
+        call = self.ledger.stage("p2", "user-a", "19", 0, 0, "opc", "1", "fp")
+        self.ledger.begin_submission(call["call_id"], "dead-worker")
+        self.ledger.record_media(call["call_id"], ["k-orphan"])
+
+        self.assertEqual([], self.ledger.reconcile_interrupted())  # lease still held
+        settled = self.ledger.reconcile_interrupted(now=10**12)
+
+        self.assertEqual([call["call_id"]], [row["call_id"] for row in settled])
+        row = self.ledger.get(call["call_id"])
+        self.assertEqual(cloud_calls.FAILED, row["state"])
+        self.assertIn("未向供应商提交", row["error"])
+
+    def test_adapter_reconcile_cleans_uploads_of_unsent_calls_only(self):
+        unsent = self.ledger.stage("p3", "user-a", "19", 0, 0, "opc", "1", "fp")
+        self.ledger.begin_submission(unsent["call_id"], "dead")
+        self.ledger.record_media(unsent["call_id"], ["k-unsent"])
+        posted = self.ledger.stage("p3", "user-a", "22", 0, 0, "opc", "1", "fp")
+        self.ledger.begin_submission(posted["call_id"], "dead")
+        self.ledger.record_media(posted["call_id"], ["k-posted"])
+        self.ledger.mark_posting(posted["call_id"], "dead")
+        with closing(self.ledger._connect()) as db:
+            db.execute("UPDATE scheduler_cloud_calls SET lease_expires_at = 1")
+
+        self.adapter.reconcile_interrupted()
+
+        self.assertEqual(["k-unsent"], self.oss.deleted)
+        self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, self.ledger.get(posted["call_id"])["state"])
 
 
 if __name__ == "__main__":

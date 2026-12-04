@@ -31,6 +31,16 @@ CANCEL_REQUESTED = "cancel_requested"
 CANCELLED = "cancelled"
 
 TERMINAL_STATES = (SUCCEEDED, FAILED, CANCELLED)
+# States a waiting prompt no longer has to wait for. An unknown submission is
+# not terminal for the ledger (it stays open for reconciliation), but nothing
+# will move it automatically, so the prompt must wake up and surface it.
+SETTLED_STATES = TERMINAL_STATES + (SUBMISSION_UNKNOWN,)
+
+# Where a submission stood when it was interrupted. Only PREPARING proves the
+# paid request never left this machine.
+PHASE_PREPARING = "preparing"
+PHASE_POSTING = "posting"
+PHASE_POSTED = "posted"
 SUBMITTED_STATES = (POLLING, RECEIVING, SUCCEEDED, FAILED, CANCEL_REQUESTED, CANCELLED)
 
 
@@ -95,6 +105,14 @@ class CloudCallStore:
                     ON scheduler_cloud_calls(owner_id, state);
                 """
             )
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(scheduler_cloud_calls)")}
+            if "submit_phase" not in columns:
+                try:
+                    connection.execute("ALTER TABLE scheduler_cloud_calls ADD COLUMN submit_phase TEXT")
+                except sqlite3.OperationalError as error:
+                    # Another instance migrated first.
+                    if "duplicate column" not in str(error).lower():
+                        raise
 
     # -- staging ---------------------------------------------------------
 
@@ -209,11 +227,11 @@ class CloudCallStore:
                 connection.execute(
                     """
                     UPDATE scheduler_cloud_calls
-                    SET state = ?, lease_owner = ?, lease_expires_at = ?,
+                    SET state = ?, submit_phase = ?, lease_owner = ?, lease_expires_at = ?,
                         generation = generation + 1, error = NULL, updated_at = ?
                     WHERE call_id = ?
                     """,
-                    (SUBMITTING, str(lease_owner), now + self.lease_seconds, now, call_id),
+                    (SUBMITTING, PHASE_PREPARING, str(lease_owner), now + self.lease_seconds, now, call_id),
                 )
                 connection.execute("COMMIT")
             except Exception:
@@ -221,6 +239,87 @@ class CloudCallStore:
                     connection.execute("ROLLBACK")
                 raise
         return self.get(call_id)
+
+    def mark_posting(self, call_id: str, lease_owner: str) -> dict:
+        """Record that the paid request is about to leave, renewing the lease.
+
+        From here on an interruption can no longer be proven harmless: the
+        provider may have accepted the task even if no response came back.
+        """
+        now = time.time()
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                changed = connection.execute(
+                    """
+                    UPDATE scheduler_cloud_calls
+                    SET submit_phase = ?, lease_expires_at = ?, updated_at = ?
+                    WHERE call_id = ? AND state = ? AND lease_owner = ?
+                    """,
+                    (PHASE_POSTING, now + self.lease_seconds, now, call_id, SUBMITTING, str(lease_owner)),
+                ).rowcount
+                if not changed:
+                    connection.execute("ROLLBACK")
+                    raise ValueError("调用已不由本进程提交，停止发送付费请求")
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+        return self.get(call_id)
+
+    def reconcile_interrupted(self, now: Optional[float] = None) -> list[dict]:
+        """Settle submissions whose submitting process vanished.
+
+        A row stuck in ``submitting`` with an expired lease belongs to a process
+        that died mid-submission. If it never reached the POST, the call failed
+        cleanly; otherwise the provider may have the task, so it becomes
+        ``submission_unknown`` and is never resent automatically. Rows written
+        before phases were recorded count as posted, which is the safe side.
+        """
+        now = time.time() if now is None else now
+        settled = []
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                rows = connection.execute(
+                    """
+                    SELECT call_id, submit_phase FROM scheduler_cloud_calls
+                    WHERE state = ? AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
+                    """,
+                    (SUBMITTING, now),
+                ).fetchall()
+                for row in rows:
+                    if row["submit_phase"] == PHASE_PREPARING:
+                        connection.execute(
+                            """
+                            UPDATE scheduler_cloud_calls
+                            SET state = ?, error = ?, lease_owner = NULL, lease_expires_at = NULL,
+                                next_poll_at = NULL, updated_at = ?
+                            WHERE call_id = ? AND state = ?
+                            """,
+                            (FAILED, "提交进程在发送付费请求前中断，未向供应商提交", now,
+                             row["call_id"], SUBMITTING),
+                        )
+                    else:
+                        connection.execute(
+                            """
+                            UPDATE scheduler_cloud_calls
+                            SET state = ?, reconcile_reason = ?, lease_owner = NULL,
+                                lease_expires_at = NULL, updated_at = ?
+                            WHERE call_id = ? AND state = ?
+                            """,
+                            (SUBMISSION_UNKNOWN,
+                             "提交进程在付费请求发出后、任务号落库前中断，结果未知，需人工核对",
+                             now, row["call_id"], SUBMITTING),
+                        )
+                    settled.append(row["call_id"])
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+        return [self.get(call_id) for call_id in settled]
 
     def record_media(self, call_id: str, object_keys: list) -> dict:
         """Remember the uploaded reference objects so the collect step can delete them.
@@ -258,11 +357,11 @@ class CloudCallStore:
                 changed = connection.execute(
                     """
                     UPDATE scheduler_cloud_calls
-                    SET state = ?, provider_task_id = ?, next_poll_at = ?,
+                    SET state = ?, provider_task_id = ?, next_poll_at = ?, submit_phase = ?,
                         lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
                     WHERE call_id = ? AND state = ?
                     """,
-                    (POLLING, str(provider_task_id), now, now, call_id, SUBMITTING),
+                    (POLLING, str(provider_task_id), now, PHASE_POSTED, now, call_id, SUBMITTING),
                 ).rowcount
                 if not changed:
                     connection.execute("ROLLBACK")
@@ -459,9 +558,9 @@ class CloudCallStore:
                 SELECT prompt_id
                 FROM scheduler_cloud_calls
                 GROUP BY prompt_id
-                HAVING SUM(CASE WHEN state IN (?, ?, ?) THEN 0 ELSE 1 END) = 0
+                HAVING SUM(CASE WHEN state IN (?, ?, ?, ?) THEN 0 ELSE 1 END) = 0
                 """,
-                TERMINAL_STATES,
+                SETTLED_STATES,
             ).fetchall()
         return [row["prompt_id"] for row in rows]
 

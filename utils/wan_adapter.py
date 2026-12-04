@@ -42,7 +42,44 @@ class WanAdapterError(RuntimeError):
 
 
 class WanNotSplittable(WanAdapterError):
-    """This request cannot be split safely and must run the original path."""
+    """This request cannot be split safely and must run the original path.
+
+    Raised only before anything is staged, so the node may still run its
+    original synchronous code.
+    """
+
+
+class WanSubmissionError(WanAdapterError):
+    """A managed submission did not produce a task id.
+
+    Every subclass is raised after the call was staged, so the node must never
+    fall back to its synchronous path: that would be a second paid request.
+    """
+
+    phase = ""
+
+
+class WanSubmissionNotSent(WanSubmissionError):
+    """Failed before the paid request left this machine (upload, validation)."""
+
+
+class WanSubmissionRejected(WanSubmissionError):
+    """The provider answered and definitely refused the task."""
+
+
+class WanSubmissionUnknown(WanSubmissionError):
+    """The request may have reached the provider; never resend it automatically."""
+
+
+# Provider name -> (base error class, uncertain-submission class) in its module.
+# Matching on concrete classes, not on substrings of their names, keeps an
+# unrelated exception from being mistaken for a definite refusal.
+SUBMISSION_ERRORS = {
+    "opc": ("OpcError", "OpcSubmissionUncertain"),
+    "bailian": ("BailianError", "BailianSubmissionUncertain"),
+    "kuaizi": ("KuaiziError", "KuaiziSubmissionUncertain"),
+    "vapeur": ("VapeurError", "VapeurSubmissionUncertain"),
+}
 
 
 class _Plugin:
@@ -254,7 +291,8 @@ class WanAdapter:
         if call["state"] != "staged":
             return call
 
-        self.ledger.begin_submission(call["call_id"], self.lease_owner)
+        call_id = call["call_id"]
+        self.ledger.begin_submission(call_id, self.lease_owner)
         object_keys = []
         try:
             if media:
@@ -262,26 +300,85 @@ class WanAdapter:
                 # still attributable to a known call rather than orphaned files.
                 object_keys = self._upload_media(request, media)
                 if object_keys:
-                    self.ledger.record_media(call["call_id"], object_keys)
-            with self._client(provider)[0] as client:
-                submission = client.create_video(request, prompt_required=prompt_required)
+                    self.ledger.record_media(call_id, object_keys)
+            client_context = self._client(provider)[0]
         except Exception as error:
-            # The request may have reached the provider; only an explicit
-            # pre-flight refusal is safe to treat as a clean failure. An
-            # uncertain submission is recorded and then re-raised, so the
-            # caller cannot mistake it for a normal one.
-            name = type(error).__name__
-            if "Uncertain" in name:
-                self.ledger.record_submission_unknown(call["call_id"], f"{name}: {error}")
-                raise
+            # Nothing has been sent to the provider yet.
+            self._fail_cleanly(call_id, error, object_keys, WanSubmissionNotSent, "preparing")
+
+        # Refuses if another process took the call over meanwhile.
+        self.ledger.mark_posting(call_id, self.lease_owner)
+        try:
+            with client_context as client:
+                submission = client.create_video(request, prompt_required=prompt_required)
+            task_id = str(getattr(submission, "task_id", "") or "").strip()
+            if not task_id:
+                raise RuntimeError("供应商返回的提交结果缺少任务号")
+        except Exception as error:
+            kind = self._classify(provider, error)
+            if kind is WanSubmissionUnknown:
+                detail = f"{type(error).__name__}: {error}"
+                self.ledger.record_submission_unknown(call_id, detail)
+                # Uploaded media stays: the provider may still fetch it.
+                failure = WanSubmissionUnknown(
+                    f"视频任务提交结果未知，已停止自动重试以免重复扣费：{detail}"
+                )
+                failure.phase = "posting"
+                raise failure from error
+            self._fail_cleanly(call_id, error, object_keys, kind, "posting")
+        try:
+            return self.ledger.record_submitted(call_id, task_id)
+        except Exception as error:
+            # The provider has the task; keep its id as reconciliation evidence.
+            detail = f"任务号 {task_id} 已返回但登记失败：{type(error).__name__}: {error}"
             try:
-                self.ledger.finish(call["call_id"], False, error=f"{name}: {error}")
-            except ValueError:
+                self.ledger.record_submission_unknown(call_id, detail)
+            except Exception:
                 pass
-            # A definite refusal means the provider never saw the media.
-            self.cleanup_media(object_keys)
-            raise
-        return self.ledger.record_submitted(call["call_id"], submission.task_id)
+            failure = WanSubmissionUnknown(f"视频任务已提交但未能登记，已停止自动重试：{detail}")
+            failure.phase = "posted"
+            raise failure from error
+
+    def _classify(self, provider, error):
+        """Decide what a create_video() failure proves about the provider.
+
+        - the provider's uncertain-submission error: unknown;
+        - the provider's own error otherwise: an answered, definite refusal;
+        - a plain ValueError: the plugin's request validation, raised before
+          the POST;
+        - anything else: unknown, because it may have happened after the POST.
+        """
+        names = SUBMISSION_ERRORS.get(provider)
+        module = self._module(provider) if names else None
+        base = getattr(module, names[0], None) if module else None
+        uncertain = getattr(module, names[1], None) if module else None
+        if isinstance(uncertain, type) and isinstance(error, uncertain):
+            return WanSubmissionUnknown
+        if isinstance(base, type) and isinstance(error, base):
+            return WanSubmissionRejected
+        if type(error) is ValueError:
+            return WanSubmissionNotSent
+        return WanSubmissionUnknown
+
+    def _fail_cleanly(self, call_id, error, object_keys, kind, phase):
+        detail = f"{type(error).__name__}: {error}"
+        try:
+            self.ledger.finish(call_id, False, error=detail)
+        except ValueError:
+            pass
+        # A definite failure means the provider never kept the media.
+        self.cleanup_media(object_keys)
+        failure = kind(detail)
+        failure.phase = phase
+        raise failure from error
+
+    def reconcile_interrupted(self):
+        """Settle submissions left behind by a dead process; clean safe uploads."""
+        settled = self.ledger.reconcile_interrupted()
+        for call in settled:
+            if call and call["state"] == "failed":
+                self.cleanup_media(_oss_keys(call))
+        return settled
 
     # -- poll -------------------------------------------------------------
 
@@ -367,3 +464,14 @@ class WanAdapter:
         }
         encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
+
+
+def _oss_keys(call):
+    import json
+
+    try:
+        refs = json.loads(call.get("input_refs") or "{}")
+    except (TypeError, ValueError):
+        return []
+    keys = refs.get("oss_keys") or []
+    return keys if isinstance(keys, list) else []

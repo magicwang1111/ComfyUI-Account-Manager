@@ -18,7 +18,13 @@ class CloudPoller:
 
     def run_once(self, now=None):
         """Poll everything that is due and report what happened."""
-        counts = {"due": 0, "finished": 0, "waiting": 0, "errors": 0}
+        counts = {"due": 0, "finished": 0, "waiting": 0, "errors": 0, "interrupted": 0}
+        reconcile = getattr(self.adapter, "reconcile_interrupted", None)
+        if reconcile is not None:
+            try:
+                counts["interrupted"] = len(reconcile())
+            except Exception:
+                counts["errors"] += 1
         for call in self.ledger.pollable(now=now, limit=self.batch):
             counts["due"] += 1
             try:

@@ -26,6 +26,7 @@ from comfy_execution.graph import ExecutionBlocker
 from comfy_execution.utils import get_executing_context
 
 from .workflow_checkpoint import WorkflowCheckpoint
+from .wan_adapter import WanNotSplittable
 
 WAN_NODE_CLASSES = (
     "Wan 3.0 API Text To Video",
@@ -144,16 +145,21 @@ class WanWorkflow:
         owner = self.sessions._local_owner(prompt_id)
         if not owner:
             raise ValueError("无法取得当前视频任务所属账号。")
-        call = self.adapter.submit(
-            prompt_id=prompt_id,
-            owner_id=owner,
-            node_id=node_id,
-            list_index=list_index,
-            operation_index=operation_index,
-            request=request,
-            media=media or (),
-            prompt_required=prompt_required,
-        )
+        try:
+            call = self.adapter.submit(
+                prompt_id=prompt_id,
+                owner_id=owner,
+                node_id=node_id,
+                list_index=list_index,
+                operation_index=operation_index,
+                request=request,
+                media=media or (),
+                prompt_required=prompt_required,
+            )
+        except WanNotSplittable:
+            # Refused before anything was staged: the node's original
+            # synchronous path is still the only path for this call.
+            return None
         return self._answer(call, checkpoint)
 
     def _answer(self, call, checkpoint):
@@ -201,12 +207,18 @@ class WanWorkflow:
             return 0
         cancelled = 0
         for call in self.ledger.by_prompt(prompt_id):
-            if call["state"] in ("staged", "submitting"):
-                try:
+            state, phase = call["state"], call.get("submit_phase")
+            try:
+                if state == "staged" or (state == "submitting" and phase == "preparing"):
                     self.ledger.finish(call["call_id"], False, error="prompt 已失败")
                     cancelled += 1
-                except ValueError:
-                    pass
+                elif state == "submitting":
+                    # The paid request may already be with the provider.
+                    self.ledger.record_submission_unknown(
+                        call["call_id"], "prompt 失败时付费请求可能已发出，任务号未登记"
+                    )
+            except ValueError:
+                pass
         return cancelled
 
     def resume_ready(self):

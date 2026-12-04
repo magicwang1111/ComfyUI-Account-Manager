@@ -335,6 +335,63 @@ class WanWorkflowTests(unittest.TestCase):
         self.assertEqual(1, self.workflow.resume_ready())
         self.assertEqual(["p1"], self.routes.scheduler.resumed)
 
+    def test_a_request_that_cannot_be_split_keeps_the_original_path(self):
+        self.enter()
+
+        def refuse(**kwargs):
+            raise wan_workflow.WanNotSplittable("signed url too short")
+
+        self.adapter.submit = refuse
+
+        self.assertIsNone(self.workflow.submit(object()))
+        self.assertEqual([], self.ledger.by_prompt("p1"))
+
+    def test_a_staged_submission_failure_propagates_instead_of_falling_back(self):
+        self.enter()
+        failure = wan_workflow.WanNotSplittable.__mro__[1]  # WanAdapterError
+
+        def broken(**kwargs):
+            raise failure("ledger busy")
+
+        self.adapter.submit = broken
+
+        with self.assertRaises(failure):
+            self.workflow.submit(object())
+
+    def test_an_unknown_submission_wakes_the_prompt_once_to_surface_it(self):
+        self.enter()
+        call = self.ledger.stage(
+            prompt_id="p1", owner_id="u", node_id="22", list_index=0, operation_index=0,
+            provider="opc", adapter_version="1", request_fingerprint="fp",
+        )
+        self.ledger.begin_submission(call["call_id"], "x")
+        self.routes.scheduler.jobs["p1"] = {"prompt_id": "p1", "status": "waiting"}
+        self.assertEqual(0, self.workflow.resume_ready(), "still submitting")
+
+        self.ledger.record_submission_unknown(call["call_id"], "crash")
+
+        self.assertEqual(1, self.workflow.resume_ready())
+        self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, self.ledger.get(call["call_id"])["state"])
+
+    def test_a_failed_prompt_never_marks_a_posted_submission_as_failed(self):
+        self.enter()
+        calls = {}
+        for node, fp in (("19", "a"), ("22", "b"), ("25", "c")):
+            calls[node] = self.ledger.stage(
+                prompt_id="p1", owner_id="u", node_id=node, list_index=0, operation_index=0,
+                provider="opc", adapter_version="1", request_fingerprint=fp,
+            )
+        self.ledger.begin_submission(calls["22"]["call_id"], "w")
+        self.ledger.begin_submission(calls["25"]["call_id"], "w")
+        self.ledger.mark_posting(calls["25"]["call_id"], "w")
+
+        self.workflow.cancel_staged("p1")
+
+        state = lambda node: self.ledger.get(calls[node]["call_id"])["state"]
+        self.assertEqual(cloud_calls.FAILED, state("19"))
+        self.assertEqual(cloud_calls.FAILED, state("22"))
+        self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, state("25"))
+
     def test_suspend_only_for_prompts_this_module_owns(self):
         self.enter()
         self.assertFalse(self.workflow.suspend("p1", 8180))
