@@ -401,3 +401,31 @@ Wan 成品下载按 8 MiB 分块复查和兑现共享预留，完整下载后原
 12. 图片与 LLM 有界后台执行池。
 
 每个改动给出触发场景、行为变化、兼容边界、测试证据和回退条件。第一阶段先交付 P0-A 及故障注入，再完成其余 P0 和存储验收，以实测决定是否扩大并发。本次文档更新不代表这些待办已实现、已部署或已完成付费压测。
+
+### 7.7 P0 开发与部署记录（2026-12-04）
+
+本节记录第二批 P0-A～P0-E 的实现、测试与新服务器部署结果。改动集中在 Account Manager；Wan 插件只改钩子调用一处；ComfyUI 本体未修改。
+
+| 小批次 | Account Manager 提交 | 行为变化 | 兼容与回退 |
+|---|---|---|---|
+| P0-A | `f4a1c20`；Wan 插件 `0bdd8fc` | 插件只在钩子缺少方法时走原同步路径，钩子内部异常一律抛出。适配器按供应商具体异常类区分未发送、明确拒绝、结果未知；其他异常按结果未知处理。台账新增 `submit_phase`（preparing / posting / posted）。轮询器每轮把租约过期的 submitting 调用收敛：发送前中断记失败并清理素材，发送后中断记 `submission_unknown`。任务号已返回但登记失败时保留任务号。prompt 失败不再把可能已发出的提交改成失败 | 新列自动添加；旧行 `submit_phase` 为空，按“可能已发出”处理 |
+| P0-B | `5eabe65` | 调用按 prompt、节点、列表索引、节点内操作序号定位。请求指纹加入素材内容摘要和既有 file_infos。提交时记录不含密钥的账号引用；账号配置变更后不用新凭据查询旧任务，每 300 秒复查 | 旧调用按 (列表 0, 操作 0) 命中；旧行无账号引用，不做比对 |
+| P0-C | `df7f53e` | 接管租约递增 `generation`；提交、轮询、结束写回校验 (持有者, 代次)，不匹配抛出 `StaleLease`。迟到的任务号只在任务号为空时写入并追加对账说明，不改状态 | `StaleLease` 继承 ValueError，原有处理逻辑不变 |
+| P0-D | `1b6deb2`、`f692080` | 新表 `scheduler_checkpoint_manifests` 记录清单发布次数、执行轮次和丢失原因。恢复判定：清单存在则恢复；曾发布但丢失则停止重放；从未生成时，上游含资产创建、上传或声音创建节点就停止，否则重跑上游。节点结果或张量文件缺失给出明确错误 | 副作用节点模式可用 `checkpoint_side_effect_node_patterns` 配置，设为空列表即恢复原行为 |
+| P0-E | `1bd48bd`；下载钩子修复 `4283387` | `scheduler_jobs.wait_round` 每次挂起递增，`resume` 带预期轮次。Agent 与 Wan 只报告 `wait_state`，由 `resume_waiting` 统一判定；任一方等待中不恢复。轮询线程与认领循环都走调度分发器 | 旧实例在滚动重启窗口内仍可能自行恢复，重启完成后只剩统一入口 |
+
+**单分支失败策略已固定：** 同一轮所有调用都终结后才恢复一次，由失败节点报告错误。其他已受理调用继续轮询并保留成品。
+
+**故障注入（`tests/test_submission_faults.py`）。** 本地假供应商按 OPC 协议记录每次付费 POST，子进程使用真实 Wan 插件客户端提交。覆盖 POST 途中杀进程、受理后断连、POST 超时、任务号返回后进程退出（`os._exit`）、明确拒绝、发送前中断，以及租约收敛为未知后供应商才返回任务号。全部断言供应商只收到 1 次 POST，台账进入不会自动重提的状态，同一位置再次执行不再付费。
+
+**测试结果。** 本地 Account Manager 全部 31 个测试模块通过（`test_asset_api_isolation`、`test_remote_download` 需在 tests 目录内运行，导入方式原本如此）；Wan 插件 227 项通过。服务器上 12 个相关模块通过，`test_sparkvsr_subgraph_runs_only_on_gpu_workers` 仍按第 7.3 节第 2 条的既有原因失败。
+
+**部署（comfyui-220）。** 部署前备份提交号、本地改动、`config.json`、调度库 schema 及 `scheduler_cloud_calls` 全部 128 行，位于 `/mnt/Comfyui-admin/account-manager-update-20261204-1bd48bd/`。两仓库以 fast-forward 更新，`config.json` 未变。用 `tools/rolling_restart_idle.py` 逐个在空闲时重启八个实例，未中断运行中的任务。
+
+**部署事故与修复。** 首次部署 `1bd48bd` 后，P0-B 把 `_context()` 改为返回四项，但成品下载钩子 `before_download` / `downloaded` 仍按旧下标取检查点，Wan 下载成品时抛出 `AttributeError: 'int' object has no attribute 'storage'`。07:11–07:23（UTC）有 7 个 prompt 因此失败；它们的 Wan 调用均已 `succeeded`，供应商已生成并计费。修复为 `4283387`，补了下载钩子测试（修复前失败、修复后通过），07:25 完成第二轮滚动重启，之后未再出现同类失败。7 个受影响 prompt 的账号、任务号和视频 URL 记录在部署目录的 `download-bug-affected.json`；视频 URL 约 26 小时后过期。未自动重新提交，重新提交会再次付费。
+
+第二轮部署中服务器 `git fetch` 一度 TLS 失败，脚本未拉到新代码就开始重启；中止重启脚本后八个端口的暂停领取标记残留约 1–2 分钟，期间实例不认领新任务，已手动清除。之后重新拉取并完成部署。
+
+**部署核验（07:26 UTC，`verification.json`）。** Account Manager `4283387`、Wan 插件 `0bdd8fc`；八实例 HTTP 401（需登录）、心跳正常、日志均有 `Wan submit/collect enabled`、无插件导入失败，暂停领取标记为零。新列 `submit_phase`、`wait_round` 与新表 `scheduler_checkpoint_manifests` 已创建；部署后完成的 7 个调用均带 `submit_phase=posted`。核验时无运行中或等待中的任务，修复后的成品下载尚未经真实流量验证。
+
+**仍未覆盖：** 真实供应商的小额付费联调未做；P0 改动尚未在真实 Agent + Wan 混合图上观察到完整的多轮恢复；第三批存储验收、第四批容量验收未开始。
