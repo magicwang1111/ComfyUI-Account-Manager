@@ -17,7 +17,6 @@ import os
 import shutil
 import sqlite3
 import time
-from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
@@ -70,17 +69,18 @@ def sample(root=ROOT, now=None):
                      if (root / name).exists()},
     }
     with closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=30)) as db:
-        data["jobs"] = dict(_query(db, "SELECT status, COUNT(*) FROM scheduler_jobs "
-                                       "WHERE status IN ('queued','running','waiting') GROUP BY status"))
-        data["finished_last_interval"] = dict(_query(
-            db, "SELECT status, COUNT(*) FROM scheduler_jobs WHERE finished_at >= ? GROUP BY status", (now - 300,)))
+        # Only index-covered queries: scheduler_jobs rows carry large payloads,
+        # and reading a column stored after them walks their overflow pages.
+        data["job_totals"] = dict(_query(db, "SELECT status, COUNT(*) FROM scheduler_jobs "
+                                             "INDEXED BY scheduler_jobs_status_priority GROUP BY status"))
+        data["jobs"] = {k: v for k, v in data["job_totals"].items() if k in ("queued", "running", "waiting")}
         data["cloud_calls"] = dict(_query(db, "SELECT state, COUNT(*) FROM scheduler_cloud_calls GROUP BY state"))
         data["gc_reasons"] = dict(_query(db, "SELECT reason, COUNT(*) FROM scheduler_checkpoint_gc GROUP BY reason"))
         data["reclaimed_bytes_total"] = (_query(db, "SELECT COALESCE(SUM(reclaimed_bytes),0) "
                                                     "FROM scheduler_checkpoint_gc") or [(0,)])[0][0]
         data["paused_ports"] = [row[0] for row in _query(db, "SELECT port FROM scheduler_draining_workers")]
-        data["api_log_rows_last_interval"] = (_query(
-            db, "SELECT COUNT(*) FROM scheduler_api_logs WHERE recorded_at >= ?", (now - 300,)) or [(0,)])[0][0]
+        data["api_log_max_sequence"] = (_query(db, "SELECT MAX(sequence) FROM scheduler_api_logs")
+                                        or [(None,)])[0][0]
     return data
 
 
@@ -114,10 +114,9 @@ def summarize(path):
         values = [s[key] for s in samples if s.get(key) is not None]
         return min(values) if values else None
 
-    finished = Counter()
-    for s in samples:
-        finished.update(s.get("finished_last_interval", {}))
     first, last = samples[0], samples[-1]
+    finished = {status: last.get("job_totals", {}).get(status, 0) - first.get("job_totals", {}).get(status, 0)
+                for status in ("completed", "failed", "cancelled", "worker_lost")}
     gib = 1024 ** 3
     return {
         "samples": len(samples),
@@ -134,6 +133,7 @@ def summarize(path):
         "reclaimed_gib": round((last["reclaimed_bytes_total"] - first["reclaimed_bytes_total"]) / gib, 3),
         "last_gc_reasons": last.get("gc_reasons", {}),
         "paused_port_samples": sum(1 for s in samples if s.get("paused_ports")),
+        "api_log_rows_added": ((last.get("api_log_max_sequence") or 0) - (first.get("api_log_max_sequence") or 0)),
     }
 
 

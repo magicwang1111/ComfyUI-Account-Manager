@@ -66,60 +66,79 @@ def _route(url):
     return f"{parts.netloc}{'/'.join(pieces)}"
 
 
-def api_log_report(db, now, days=14, top=20):
+def classify(method, status, has_error):
+    if has_error or status is None or status >= 400:
+        return "error"
+    return "get_ok" if method == "GET" else "other_ok"
+
+
+def api_log_report(db, now, days=14, top=20, progress=None):
+    """One pass over scheduler_api_logs reading only lengths, never blob contents.
+
+    ``length()`` of a BLOB comes from the record header, so overflow pages
+    holding request and response bodies are not read.
+    """
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='scheduler_api_logs'").fetchone():
         return {}
-    span = db.execute("SELECT COUNT(*), MIN(recorded_at), MAX(recorded_at) FROM scheduler_api_logs").fetchone()
-    size_expr = ("COALESCE(LENGTH(request_body),0)+COALESCE(LENGTH(response_body),0)"
-                 "+LENGTH(request_headers)+LENGTH(response_headers)+LENGTH(url)+COALESCE(LENGTH(error),0)")
-    daily = [dict(row) for row in db.execute(
-        f"""
-        SELECT CAST((recorded_at - ?) / {DAY} AS INTEGER) AS days_ago, COUNT(*) AS rows, SUM({size_expr}) AS bytes
-        FROM scheduler_api_logs WHERE recorded_at >= ?
-        GROUP BY days_ago ORDER BY days_ago DESC
-        """, (now, now - days * DAY))]
-    for row in daily:
-        row["days_ago"] = -row["days_ago"]
-    classes = [dict(row) for row in db.execute(
-        f"""
-        SELECT CASE
-                 WHEN error IS NOT NULL OR response_status IS NULL OR response_status >= 400 THEN 'error'
-                 WHEN method = 'GET' THEN 'get_ok'
-                 ELSE 'other_ok' END AS kind,
-               COUNT(*) AS rows, SUM({size_expr}) AS bytes
-        FROM scheduler_api_logs GROUP BY kind
-        """)]
-    groups = {}
+    daily, kinds, routes, prompts = {}, {}, {}, {}
+    old = {"rows": 0, "bytes": 0}
+    old_by_kind = {}
+    largest = []
+    rows = 0
+    oldest = newest = None
     for row in db.execute(
-        f"SELECT method, url, {size_expr} AS bytes FROM scheduler_api_logs WHERE recorded_at >= ?",
-        (now - 7 * DAY,),
+        """
+        SELECT sequence, prompt_id, recorded_at, method, url, response_status, error IS NOT NULL,
+               COALESCE(LENGTH(request_body),0)+COALESCE(LENGTH(response_body),0)
+               +LENGTH(request_headers)+LENGTH(response_headers)+LENGTH(url)+COALESCE(LENGTH(error),0)
+        FROM scheduler_api_logs
+        """
     ):
-        key = f"{row['method']} {_route(row['url'])}"
-        entry = groups.setdefault(key, {"route": key, "rows": 0, "bytes": 0})
+        sequence, prompt_id, recorded_at, method, url, status, has_error, size = row
+        rows += 1
+        if progress and rows % 200000 == 0:
+            progress(rows)
+        oldest = recorded_at if oldest is None else min(oldest, recorded_at)
+        newest = recorded_at if newest is None else max(newest, recorded_at)
+        kind = classify(method, status, has_error)
+        entry = kinds.setdefault(kind, {"kind": kind, "rows": 0, "bytes": 0})
         entry["rows"] += 1
-        entry["bytes"] += row["bytes"] or 0
-    largest = [dict(row) for row in db.execute(
-        f"SELECT sequence, prompt_id, method, {size_expr} AS bytes FROM scheduler_api_logs "
-        f"ORDER BY bytes DESC LIMIT 10")]
-    for row in largest:
-        row["prompt_id"] = row["prompt_id"][:8]
-    per_prompt = db.execute(
-        "SELECT AVG(n), MAX(n) FROM (SELECT COUNT(*) AS n FROM scheduler_api_logs "
-        "WHERE recorded_at >= ? GROUP BY prompt_id)", (now - 7 * DAY,)).fetchone()
+        entry["bytes"] += size
+        age = now - recorded_at
+        if age < days * DAY:
+            bucket = daily.setdefault(int(age // DAY), {"days_ago": int(age // DAY), "rows": 0, "bytes": 0})
+            bucket["rows"] += 1
+            bucket["bytes"] += size
+        if age < 7 * DAY:
+            key = f"{method} {_route(url)}"
+            group = routes.setdefault(key, {"route": key, "rows": 0, "bytes": 0})
+            group["rows"] += 1
+            group["bytes"] += size
+            prompts[prompt_id] = prompts.get(prompt_id, 0) + 1
+        if age >= 30 * DAY:
+            old["rows"] += 1
+            old["bytes"] += size
+            slot = old_by_kind.setdefault(kind, {"rows": 0, "bytes": 0})
+            slot["rows"] += 1
+            slot["bytes"] += size
+        if len(largest) < 10 or size > largest[-1]["bytes"]:
+            largest.append({"sequence": sequence, "prompt_id": prompt_id[:8], "method": method, "bytes": size})
+            largest.sort(key=lambda item: -item["bytes"])
+            del largest[10:]
+    counts = list(prompts.values())
     return {
-        "rows": span[0], "oldest_at": span[1], "newest_at": span[2],
-        "daily_last_days": daily,
-        "by_kind": classes,
-        "top_routes_7d": sorted(groups.values(), key=lambda g: -g["bytes"])[:top],
+        "rows": rows, "oldest_at": oldest, "newest_at": newest,
+        "daily_last_days": sorted(daily.values(), key=lambda d: d["days_ago"]),
+        "by_kind": sorted(kinds.values(), key=lambda k: -k["bytes"]),
+        "top_routes_7d": sorted(routes.values(), key=lambda g: -g["bytes"])[:top],
         "largest_rows": largest,
-        "rows_per_prompt_7d": {"avg": per_prompt[0], "max": per_prompt[1]},
-        "older_than_30d": dict(db.execute(
-            f"SELECT COUNT(*) AS rows, SUM({size_expr}) AS bytes FROM scheduler_api_logs WHERE recorded_at < ?",
-            (now - 30 * DAY,)).fetchone()),
+        "rows_per_prompt_7d": {"avg": (sum(counts) / len(counts)) if counts else None,
+                               "max": max(counts) if counts else None},
+        "older_than_30d": dict(old, by_kind=old_by_kind),
     }
 
 
-def report(path, now=None):
+def report(path, now=None, pages=True, progress=None):
     now = time.time() if now is None else now
     started = time.monotonic()
     with closing(_connect(path)) as db:
@@ -130,9 +149,9 @@ def report(path, now=None):
             "page_size": db.execute("PRAGMA page_size").fetchone()[0],
             "page_count": db.execute("PRAGMA page_count").fetchone()[0],
             "freelist_count": db.execute("PRAGMA freelist_count").fetchone()[0],
-            "objects": object_sizes(db),
+            "objects": object_sizes(db) if pages else [],
             "row_counts": table_counts(db),
-            "api_logs": api_log_report(db, now),
+            "api_logs": api_log_report(db, now, progress=progress),
         }
     result["elapsed_seconds"] = round(time.monotonic() - started, 1)
     return result
@@ -142,8 +161,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database")
     parser.add_argument("--out")
+    parser.add_argument("--no-pages", action="store_true", help="skip the dbstat page scan (a full read of the file)")
     args = parser.parse_args()
-    data = report(args.database)
+    data = report(args.database, pages=not args.no_pages,
+                  progress=lambda n: print(f"api_logs rows scanned: {n}", flush=True))
     text = json.dumps(data, ensure_ascii=False, indent=1)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:
