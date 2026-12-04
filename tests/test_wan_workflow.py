@@ -635,6 +635,22 @@ class WanWorkflowTests(unittest.TestCase):
         self.routes.scheduler.suspend("p1", 8180)
         self.assertEqual(0, coordinator.resume_ready(), "second call within the interval is skipped")
 
+    def test_download_hooks_charge_the_executing_prompts_disk_budget(self):
+        checkpoint = self.enter(list_index=1)
+        checkpoint.storage = Mock()
+
+        self.workflow.before_download(5)
+        self.workflow.downloaded(5)
+        self.workflow.downloaded(-5)
+
+        checkpoint.storage.before_write.assert_called_once_with("p1", 5, delivery=True)
+        self.assertEqual([(("p1", 5),), (("p1", -5),)],
+                         [tuple(c[:1]) for c in checkpoint.storage.written.call_args_list])
+
+    def test_download_hooks_are_harmless_outside_a_managed_execution(self):
+        self.workflow.before_download(5)
+        self.workflow.downloaded(5)
+
     def test_suspend_only_for_prompts_this_module_owns(self):
         self.enter()
         self.assertFalse(self.workflow.suspend("p1", 8180))
