@@ -67,10 +67,12 @@ workflow_checkpoint = types.ModuleType("workflow_checkpoint_stub")
 class FakeWorkflowCheckpoint:
     discarded = []
 
-    def __init__(self, root, prompt_id, resuming=False):
+    def __init__(self, root, prompt_id, resuming=False, registry=None, lost_reason=None):
         self.root = root
         self.prompt_id = prompt_id
         self.resuming = resuming
+        self.registry = registry
+        self.lost_reason = lost_reason
         self.waiting = False
         self.blocked_nodes = set()
 
@@ -451,6 +453,86 @@ class WanWorkflowTests(unittest.TestCase):
         _, results = self.run_node(list_index=1, checkpoint=resumed)
 
         self.assertEqual("https://cdn/item1.mp4", results[0].video_url)
+
+    # -- P0-D: manifest loss ---------------------------------------------------
+
+    def registry_workflow(self, patterns=None):
+        registry_module = sys.modules["wan_pkg.checkpoint_registry"]
+        registry = registry_module.CheckpointRegistry(os.path.join(self.temp_dir.name, "s.sqlite3"))
+        kwargs = {} if patterns is None else {"side_effect_patterns": patterns}
+        workflow = wan_workflow.WanWorkflow(
+            self.routes, self.temp_dir.name, adapter=self.adapter, registry=registry, **kwargs
+        )
+        self.routes.scheduler.jobs["p1"] = {"prompt_id": "p1", "status": "running"}
+        return workflow, registry
+
+    def paid_call(self):
+        call = self.ledger.stage(
+            prompt_id="p1", owner_id="u", node_id="22", list_index=0, operation_index=0,
+            provider="opc", adapter_version="1", request_fingerprint="fp",
+        )
+        self.ledger.begin_submission(call["call_id"], "w")
+        self.ledger.record_submitted(call["call_id"], "task")
+
+    def manifest_dir(self):
+        import hashlib
+
+        directory = Path(self.temp_dir.name) / hashlib.sha256(b"p1").hexdigest()
+        directory.mkdir(exist_ok=True)
+        return directory
+
+    def test_a_first_run_does_not_resume(self):
+        workflow, registry = self.registry_workflow()
+        checkpoint = workflow.checkpoint("p1", self.prompt())
+        self.assertFalse(checkpoint.resuming)
+        self.assertIs(registry, checkpoint.registry)
+        self.assertEqual(1, registry.get("p1")["run_round"])
+
+    def test_a_manifest_that_was_never_written_reruns_safe_upstream(self):
+        workflow, _ = self.registry_workflow()
+        self.paid_call()
+        checkpoint = workflow.checkpoint("p1", self.prompt())
+        self.assertFalse(checkpoint.resuming)
+        self.assertIsNone(checkpoint.lost_reason)
+
+    def test_a_present_manifest_resumes(self):
+        workflow, _ = self.registry_workflow()
+        self.paid_call()
+        (self.manifest_dir() / "manifest.json").write_text("[]", encoding="utf-8")
+        self.assertTrue(workflow.checkpoint("p1", self.prompt()).resuming)
+
+    def test_a_manifest_lost_after_publishing_stops_instead_of_replaying(self):
+        workflow, registry = self.registry_workflow()
+        self.paid_call()
+        registry.published("p1", 2)
+
+        checkpoint = workflow.checkpoint("p1", self.prompt())
+
+        self.assertTrue(checkpoint.resuming, "a resuming checkpoint without manifest fails the prompt")
+        self.assertIn("曾发布但已丢失", checkpoint.lost_reason)
+        self.assertIsNotNone(registry.get("p1")["lost_at"])
+
+    def test_never_written_with_side_effect_upstream_stops(self):
+        workflow, _ = self.registry_workflow()
+        self.paid_call()
+        prompt = {
+            "5": {"class_type": "ComfyUI-Seedance Upload Asset", "inputs": {}},
+            "22": {"class_type": "Wan 3.0 API Reference To Video", "inputs": {"image": ["5", 0]}},
+        }
+
+        checkpoint = workflow.checkpoint("p1", prompt)
+
+        self.assertTrue(checkpoint.resuming)
+        self.assertIn("Upload Asset", checkpoint.lost_reason)
+
+    def test_side_effect_blocking_can_be_configured_off(self):
+        workflow, _ = self.registry_workflow(patterns=())
+        self.paid_call()
+        prompt = {
+            "5": {"class_type": "ComfyUI-Seedance Upload Asset", "inputs": {}},
+            "22": {"class_type": "Wan 3.0 API Reference To Video", "inputs": {"image": ["5", 0]}},
+        }
+        self.assertFalse(workflow.checkpoint("p1", prompt).resuming)
 
     def test_suspend_only_for_prompts_this_module_owns(self):
         self.enter()

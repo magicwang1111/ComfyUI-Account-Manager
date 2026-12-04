@@ -27,6 +27,7 @@ from comfy_execution.utils import get_executing_context
 
 from .workflow_checkpoint import WorkflowCheckpoint
 from .wan_adapter import WanNotSplittable
+from .checkpoint_registry import DEFAULT_SIDE_EFFECT_PATTERNS, LOST, NEVER_PUBLISHED, upstream_side_effects
 
 WAN_NODE_CLASSES = (
     "Wan 3.0 API Text To Video",
@@ -56,7 +57,8 @@ def _refs(call):
 
 
 class WanWorkflow:
-    def __init__(self, routes, root, ledger=None, adapter=None, enabled=True):
+    def __init__(self, routes, root, ledger=None, adapter=None, enabled=True, registry=None,
+                 side_effect_patterns=DEFAULT_SIDE_EFFECT_PATTERNS):
         self.routes = routes
         self.scheduler = routes.scheduler
         self.sessions = routes.sessions
@@ -64,6 +66,8 @@ class WanWorkflow:
         self.ledger = ledger if ledger is not None else getattr(routes, "cloud_calls", None)
         self.adapter = adapter
         self.root = Path(root)
+        self.registry = registry
+        self.side_effect_patterns = tuple(side_effect_patterns or ())
         self.enabled = bool(enabled and self.ledger is not None and adapter is not None)
 
     # -- checkpoint wiring ------------------------------------------------
@@ -82,16 +86,52 @@ class WanWorkflow:
 
         directory = Path(self.root) / hashlib.sha256(prompt_id.encode()).hexdigest()
         has_manifest = (directory / "manifest.json").exists()
-
-        # Only treat this as a resume when a checkpoint was actually written.
-        # A prompt whose upstream nodes all came from the in-process cache never
-        # writes one, and resuming it would raise "checkpoint lost" and kill a
-        # task the provider had already billed — the paid video exists, yet the
-        # prompt fails. Without a manifest, re-run upstream; the paid call is
-        # answered from the ledger anyway.
-        checkpoint = WorkflowCheckpoint(self.root, prompt_id, resuming=has_manifest)
+        resuming, lost_reason = self._resume_decision(prompt_id, prompt, has_manifest)
+        if self.registry is not None:
+            self.registry.begin_run(prompt_id)
+        checkpoint = WorkflowCheckpoint(
+            self.root, prompt_id, resuming=resuming, registry=self.registry, lost_reason=lost_reason,
+        )
         checkpoint.storage = self.scheduler.disk_budget
         return checkpoint
+
+    def _resume_decision(self, prompt_id, prompt, has_manifest):
+        """Return (resuming, lost_reason) for this execution of the prompt.
+
+        - manifest present: restore from it.
+        - manifest was published before but is gone: lost. Stop instead of
+          re-running upstream nodes that may have side effects.
+        - never published: a first run, or a resume whose upstream nodes all
+          came from the in-process cache. Re-running upstream is allowed —
+          the paid Wan call is answered from the ledger — unless the upstream
+          contains a node whose re-execution repeats an external side effect
+          (asset creation, upload, voice creation).
+
+        A resuming checkpoint without a manifest raises ``lost_reason`` on the
+        first restore, which fails the prompt before any node runs again.
+        """
+        if has_manifest:
+            return True, None
+        state = self.registry.classify(prompt_id, False) if self.registry is not None else NEVER_PUBLISHED
+        if state == LOST:
+            reason = "工作流检查点清单曾发布但已丢失；已付费调用保留在台账中，停止自动重放上游节点。"
+            self.registry.mark_lost(prompt_id, reason)
+            return True, reason
+        if not self.ledger.by_prompt(prompt_id):
+            return False, None  # first run: nothing to replay
+        wan_nodes = [
+            node_id for node_id, node in prompt.items()
+            if isinstance(node, dict) and node.get("class_type") in WAN_NODE_CLASSES
+        ]
+        risky = upstream_side_effects(prompt, wan_nodes, self.side_effect_patterns)
+        if risky:
+            names = "、".join(f"{node_id}（{class_type}）" for node_id, class_type in risky)
+            reason = (f"工作流检查点从未生成，上游含有副作用节点 {names}；"
+                      "为避免重复创建或上传，停止自动重放，已付费调用保留在台账中。")
+            if self.registry is not None:
+                self.registry.mark_lost(prompt_id, reason)
+            return True, reason
+        return False, None
 
     def _context(self):
         context = get_executing_context()

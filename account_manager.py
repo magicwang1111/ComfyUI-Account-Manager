@@ -19,6 +19,7 @@ from .utils.agent_tasks import AgentTaskStore
 from .utils.agent_task_routes import AgentTaskRoutes
 from .utils.agent_workflow import AgentWorkflow
 from .utils.cloud_calls import CloudCallStore
+from .utils.checkpoint_registry import CheckpointRegistry, DEFAULT_SIDE_EFFECT_PATTERNS
 from .utils.cloud_poller import start_thread as start_cloud_poller
 from .utils.wan_adapter import WanAdapter
 from .utils.wan_workflow import WanWorkflow, WorkflowDispatcher
@@ -144,6 +145,8 @@ if scheduler:
 
     instance.account_manager_submit_agent = submit_agent_task
     agent_workflow = AgentWorkflow(agent_routes, os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'))
+    checkpoint_registry = CheckpointRegistry(SCHEDULER_FILE)
+    agent_workflow.registry = checkpoint_registry
     instance.account_manager_agent_workflow = agent_workflow
 
     # Wan submit/collect: off unless this deployment turns it on. When off, the
@@ -165,6 +168,9 @@ if scheduler:
                 os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'),
                 ledger=cloud_calls_store,
                 adapter=wan_adapter_instance,
+                registry=checkpoint_registry,
+                side_effect_patterns=config.get(
+                    'checkpoint_side_effect_node_patterns', DEFAULT_SIDE_EFFECT_PATTERNS),
             )
             instance.account_manager_wan_workflow = wan_workflow
 

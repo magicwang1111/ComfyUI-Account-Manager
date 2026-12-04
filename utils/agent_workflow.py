@@ -17,6 +17,7 @@ class AgentWorkflow:
         self.scheduler = routes.scheduler
         self.root = Path(root)
         self.last_reconcile = 0
+        self.registry = None
 
     def checkpoint(self, prompt_id, prompt):
         if not any(node.get('class_type') == 'ComfyUI-LLM Agent SDK' for node in prompt.values()):
@@ -24,8 +25,10 @@ class AgentWorkflow:
         job = self.scheduler.get_job(prompt_id)
         if not job or job['status'] != 'running':
             return None
+        if self.registry is not None:
+            self.registry.begin_run(prompt_id)
         return WorkflowCheckpoint(self.root, prompt_id, resuming=bool(self.store.workflow_tasks(prompt_id)),
-                                  storage=self.scheduler.disk_budget)
+                                  storage=self.scheduler.disk_budget, registry=self.registry)
 
     def context(self):
         context = get_executing_context()

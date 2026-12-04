@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import json
+import logging
 from pathlib import Path
 from uuid import uuid4
 
@@ -82,9 +83,13 @@ def decode(value, tensors):
 
 
 class WorkflowCheckpoint:
-    def __init__(self, root, prompt_id, *, resuming=False, storage=None):
+    def __init__(self, root, prompt_id, *, resuming=False, storage=None, registry=None, lost_reason=None):
         self.prompt_id = prompt_id
         self.storage = storage
+        # Records each manifest publication outside the checkpoint directory,
+        # so a later run can tell "never written" from "written, then lost".
+        self.registry = registry
+        self.lost_reason = lost_reason
         self.directory = Path(root) / hashlib.sha256(prompt_id.encode()).hexdigest()
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.waiting = False
@@ -98,7 +103,7 @@ class WorkflowCheckpoint:
             if self.manifest_path.exists():
                 self.nodes = set(json.loads(self.manifest_path.read_text('utf-8')))
             elif self.resuming:
-                raise FileNotFoundError('工作流检查点已丢失；停止恢复，避免重复执行。')
+                raise FileNotFoundError(self.lost_reason or '工作流检查点已丢失；停止恢复，避免重复执行。')
             else:
                 self.nodes = set()
         return self.nodes
@@ -139,6 +144,13 @@ class WorkflowCheckpoint:
             published = True
             manifest_temp.replace(self.manifest_path)
             self.nodes = nodes
+            if self.registry is not None:
+                try:
+                    self.registry.published(self.prompt_id, len(nodes))
+                except Exception:
+                    # manifest.json itself is the primary evidence; a missed
+                    # record only weakens loss detection for this prompt.
+                    logging.getLogger(__name__).exception('Failed to record checkpoint publication')
             if previous and previous['tensors']:
                 old_tensor = self.directory / previous['tensors']
                 if old_tensor.resolve().parent != self.directory.resolve():
@@ -157,10 +169,14 @@ class WorkflowCheckpoint:
         path = self.path(node_id)
         if str(node_id) not in self.manifest():
             return None
+        if not path.is_file():
+            raise FileNotFoundError(f'工作流检查点引用的节点 {node_id} 结果文件缺失；停止恢复，避免重复执行。')
         data = json.loads(path.read_text('utf-8'))
         tensor_path = self.directory / data['tensors'] if data['tensors'] else None
         if tensor_path is not None and tensor_path.resolve().parent != self.directory.resolve():
             raise ValueError('Invalid checkpoint tensor path')
+        if tensor_path is not None and not tensor_path.is_file():
+            raise FileNotFoundError(f'工作流检查点引用的节点 {node_id} 张量文件缺失；停止恢复，避免重复执行。')
         tensors = torch.load(tensor_path, weights_only=True, map_location='cpu') if tensor_path else {}
         entry = decode(data['value'], tensors)
         return CacheEntry(ui=entry['ui'], outputs=entry['outputs'])
