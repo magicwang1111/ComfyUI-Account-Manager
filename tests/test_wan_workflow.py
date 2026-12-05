@@ -57,6 +57,10 @@ def install_comfy_stubs():
 
 
 _state = {"checkpoint": None, "context": None}
+# Restored once wan_workflow has imported (it binds the stubbed names), so
+# tests that run later in the same process see the real ComfyUI executor.
+STUBBED = ("comfy_execution", "comfy_execution.graph", "comfy_execution.checkpoint", "comfy_execution.utils")
+_saved = {name: sys.modules.get(name) for name in STUBBED}
 install_comfy_stubs()
 
 # workflow_checkpoint imports torch and the ComfyUI video API; stub the module so
@@ -105,7 +109,14 @@ pkg = types.ModuleType("wan_pkg")
 pkg.__path__ = [str(ROOT / "utils")]
 sys.modules["wan_pkg"] = pkg
 sys.modules["wan_pkg.workflow_checkpoint"] = workflow_checkpoint
-wan_workflow = importlib.import_module("wan_pkg.wan_workflow")
+try:
+    wan_workflow = importlib.import_module("wan_pkg.wan_workflow")
+finally:
+    for _name, _module in _saved.items():
+        if _module is None:
+            sys.modules.pop(_name, None)
+        else:
+            sys.modules[_name] = _module
 
 
 class FakeResult:

@@ -225,6 +225,12 @@ class WanAdapterTests(unittest.TestCase):
             ("nodes.py", NODES_MODULE),
         ):
             Path(plugin_dir, name).write_text(body, encoding="utf-8")
+        # The adapter mounts every plugin under one package name; a real
+        # plugin loaded by an earlier test (the end-to-end suite) would
+        # otherwise answer for this fake one.
+        for name in [n for n in sys.modules if n == "account_manager_wan_plugin"
+                     or n.startswith("account_manager_wan_plugin.")]:
+            sys.modules.pop(name)
         self.addCleanup(lambda: sys.modules.pop("account_manager_wan_plugin", None))
         for submodule in ("config", "models", "opc", "oss_client", "nodes"):
             self.addCleanup(

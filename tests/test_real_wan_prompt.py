@@ -60,13 +60,25 @@ def install_stubs():
     sys.modules["real_pkg.workflow_checkpoint"] = workflow_checkpoint
 
 
+# The stubs replace real ComfyUI modules; keep them only while this file's
+# modules import, so tests that run later in the same process see the real
+# executor (they failed under discovery before this was restored).
+STUBBED = ("comfy_execution", "comfy_execution.graph", "comfy_execution.checkpoint", "comfy_execution.utils")
+_saved = {name: sys.modules.get(name) for name in STUBBED}
 install_stubs()
 
 real_pkg = types.ModuleType("real_pkg")
 real_pkg.__path__ = [str(ROOT / "utils")]
 sys.modules["real_pkg"] = real_pkg
 
-wan_workflow = importlib.import_module("real_pkg.wan_workflow")
+try:
+    wan_workflow = importlib.import_module("real_pkg.wan_workflow")
+finally:
+    for _name, _module in _saved.items():
+        if _module is None:
+            sys.modules.pop(_name, None)
+        else:
+            sys.modules[_name] = _module
 
 spec = importlib.util.spec_from_file_location("cloud_calls_real", ROOT / "utils" / "cloud_calls.py")
 cloud_calls = importlib.util.module_from_spec(spec)
