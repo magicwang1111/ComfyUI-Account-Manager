@@ -24,6 +24,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -104,19 +105,20 @@ AGENT = "ComfyUI-LLM Agent SDK"
 SEGMENT_TEXT = "【第1段提示词】\nSEG-ONE 第一段：开场\n【第2段提示词】\nSEG-TWO 第二段：收尾\n【剪辑说明】\n顺接"
 
 
-def clip(color, tone):
+def clip(color, tone, width=64, height=48, seconds=1):
     """A short MP4 with a solid colour and a sine tone, to tell segments apart."""
     buffer = io.BytesIO()
     with av.open(buffer, mode="w", format="mp4") as container:
         video = container.add_stream("libx264" if "libx264" in av.codecs_available else "mpeg4", rate=8)
-        video.width, video.height, video.pix_fmt = 64, 48, "yuv420p"
+        video.width, video.height, video.pix_fmt = width, height, "yuv420p"
         audio = container.add_stream("aac", rate=16000)
         audio.layout = "mono"
-        for index in range(8):
-            frame = av.VideoFrame.from_ndarray(np.full((48, 64, 3), color, dtype=np.uint8), format="rgb24")
+        pixels = np.full((height, width, 3), color, dtype=np.uint8)
+        for index in range(8 * seconds):
+            frame = av.VideoFrame.from_ndarray(pixels, format="rgb24")
             for packet in video.encode(frame):
                 container.mux(packet)
-        samples = np.sin(2 * np.pi * tone * np.arange(16000) / 16000).astype(np.float32)
+        samples = np.sin(2 * np.pi * tone * np.arange(16000 * seconds) / 16000).astype(np.float32)
         for start in range(0, len(samples), 1024):
             chunk = samples[start:start + 1024]
             if len(chunk) < 1024:
@@ -201,6 +203,33 @@ class FakeAssets:
         with self.lock:
             self.reads += 1
         return {"Id": asset_id, "AssetType": "Image", "Status": "Active"}
+
+
+def run_asset(root, kind, *, interrupt):
+    checkpoint = wan_workflow.WorkflowCheckpoint(root, "asset-test")
+    hook = object.__new__(seedance_workflow.SeedanceWorkflow)
+    hook.enabled = True
+    hook._context = lambda: ("asset-test", kind, 0, checkpoint)
+    assets = FakeAssets()
+
+    def create(**kwargs):
+        with (Path(root) / kind).open("a") as log:
+            log.write("X")
+        if interrupt and kind != "activation":
+            os._exit(17)
+        return {"Id": "saved-id"}
+
+    assets.create_asset_group = assets.create_asset = create
+    if interrupt and kind == "activation":
+        assets.wait_for_asset_active = lambda *args, **kwargs: os._exit(17)
+    with patch.object(seedance_nodes, "_workflow_hook", return_value=hook), patch.object(
+        seedance_nodes, "_create_asset_client", return_value=assets
+    ):
+        if kind == "group":
+            return seedance_nodes._build_asset_group_result("name", "", "project", "AIGC")
+        return seedance_nodes._build_asset_upload_result(
+            "group", "Image", "https://example.com/a.png", "project", "", True,
+        )
 
 
 class Server:
@@ -406,16 +435,16 @@ class SeedanceEndToEndTests(unittest.TestCase):
         self.assertTrue(path.is_file(), path)
         return path
 
-    def assert_segments_in_order(self, path):
+    def assert_segments_in_order(self, path, seconds=1):
         """First half red with a 440 Hz track, second half blue with 880 Hz."""
         with av.open(str(path)) as container:
-            frames = [frame.to_ndarray(format="rgb24") for frame in container.decode(video=0)]
+            frames = [frame.to_ndarray(format="rgb24")[0, 0].copy() for frame in container.decode(video=0)]
         with av.open(str(path)) as container:
             self.assertTrue(container.streams.audio, "the joined file keeps the audio track")
             samples = np.concatenate([frame.to_ndarray().reshape(-1) for frame in container.decode(audio=0)])
-        self.assertEqual(16, len(frames))
-        self.assertGreater(frames[0][..., 0].mean(), frames[0][..., 2].mean(), "segment 1 (red) first")
-        self.assertGreater(frames[-1][..., 2].mean(), frames[-1][..., 0].mean(), "segment 2 (blue) last")
+        self.assertEqual(16 * seconds, len(frames))
+        self.assertGreater(frames[0][0], frames[0][2], "segment 1 (red) first")
+        self.assertGreater(frames[-1][2], frames[-1][0], "segment 2 (blue) last")
         half = len(samples) // 2
         crossings = [int(np.sum(np.abs(np.diff(np.sign(part))) > 0)) for part in (samples[:half], samples[half:])]
         self.assertGreater(crossings[1], crossings[0] * 1.5, "the 880 Hz track follows the 440 Hz one")
@@ -428,6 +457,25 @@ class SeedanceEndToEndTests(unittest.TestCase):
         self.assertEqual(8, len(self.assets.assets), "8 asset uploads, never repeated")
         self.assertEqual(8, len(self.uploads), "8 image uploads, never repeated")
         self.assertEqual(8, TestImage.calls, "upstream images ran once across rounds")
+
+    def test_interrupted_asset_writes_are_not_repeated(self):
+        for kind in ("group", "upload", "activation"):
+            with self.subTest(kind=kind):
+                child = subprocess.run([
+                    sys.executable, "-c",
+                    "import sys, test_seedance_end_to_end as t; t.run_asset(*sys.argv[1:], interrupt=True)",
+                    str(self.root), kind,
+                ], cwd=TESTS, capture_output=True, timeout=120)
+                self.assertEqual(17, child.returncode, child.stderr)
+                if kind == "activation":
+                    result = run_asset(self.root, kind, interrupt=False)
+                    self.assertEqual("saved-id", result["result"][2])
+                else:
+                    with self.assertRaisesRegex(ValueError, "待核对"):
+                        run_asset(self.root, kind, interrupt=False)
+                self.assertEqual("X", (self.root / kind).read_text())
+
+        wan_workflow.WorkflowCheckpoint.discard(self.root, "asset-test")
 
     # -- A: synchronous baseline ---------------------------------------------
 
@@ -449,6 +497,25 @@ class SeedanceEndToEndTests(unittest.TestCase):
         self.assert_segments_in_order(self.final_video(final))
 
     # -- B-G, T01, T02: async, both segments in flight, reverse completion ----
+
+    def test_two_720p_segments_deliver_a_minute_with_audio(self):
+        self.ark.markers = {"SEG-ONE": clip(RED, 440, 720, 1280, 30), "SEG-TWO": clip(BLUE, 880, 720, 1280, 30)}
+        self.to_waiting_for_video()
+        for node in ("33", "29"):
+            self.ark.finish(self.task_of(node))
+        self.poller.run_once()
+        self.assertEqual(1, self.dispatcher.resume_ready())
+        final, waiting = self.run_round(8182)
+        self.assertTrue(final.success, final.status_messages)
+        self.assertFalse(waiting)
+        path = self.final_video(final)
+        with av.open(str(path)) as container:
+            video = container.streams.video[0]
+            self.assertEqual((720, 1280), (video.width, video.height))
+            self.assertAlmostEqual(60, float(video.duration * video.time_base), delta=0.25)
+        self.assert_segments_in_order(path, seconds=30)
+        self.assertEqual(2, self.ark.posts)
+        self.assertEqual([], list(self.output.rglob("*.part")))
 
     def test_two_segments_overlap_finish_in_reverse_and_join_in_script_order(self):
         self.to_waiting_for_video()

@@ -17,6 +17,7 @@ import time
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
@@ -246,6 +247,7 @@ class SeedanceAdapterTests(unittest.TestCase):
 
     def test_throttling_and_server_errors_back_off_then_succeed(self):
         call = self.submit()
+        self.assertEqual("running", self.poll(call)["provider_state"])
         self.ark.finish("cgt-1")
         self.ark.query_errors = [429, 503]
         first = self.poll(call)
@@ -258,6 +260,15 @@ class SeedanceAdapterTests(unittest.TestCase):
         refs = adapter_module.result_refs(done)
         self.assertTrue(refs["video_url"].endswith("/media/cgt-1.mp4"))
         self.assertEqual(1000, refs["task_info"]["usage"]["total_tokens"])
+
+    def test_missing_video_url_does_not_hide_provider_success(self):
+        call = self.submit()
+        self.ark.finish("cgt-1")
+        with patch.object(self.adapter._package.video, "extract_result_video_url", side_effect=ValueError("missing URL")):
+            row = self.poll(call)
+        self.assertEqual("failed", row["state"])
+        self.assertEqual("succeeded", row["provider_state"])
+        self.assertIn("missing URL", row["error"])
 
     def test_terminal_provider_states_close_with_their_reason(self):
         for index, status in enumerate(("failed", "cancelled", "expired")):

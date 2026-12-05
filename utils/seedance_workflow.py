@@ -14,6 +14,8 @@ plain data instead of a node result:
 and raises for a failed or unknown call.
 """
 
+import json
+
 from .seedance_adapter import PROVIDERS, SeedanceNotSplittable, _input_refs, result_refs
 from .wan_workflow import WanWorkflow, pending_outputs
 
@@ -25,6 +27,34 @@ SEEDANCE_NODE_CLASSES = (
 class SeedanceWorkflow(WanWorkflow):
     NODE_CLASSES = SEEDANCE_NODE_CLASSES
     PROVIDERS = PROVIDERS
+
+    def create_asset_once(self, kind, project, create):
+        current = self._context() if self.enabled else None
+        if current is None:
+            return create()
+        prompt_id, node_id, index, checkpoint = current
+        path = checkpoint.path(node_id).with_suffix(f".{kind}.{index}.asset.json")
+        # Reserve before the external write. Only publish its ID atomically.
+        try:
+            path.touch(exist_ok=False)
+        except FileExistsError:
+            saved = path.read_text("utf-8")
+            if not saved:
+                raise ValueError(
+                    f"Seedance 资产操作待核对：任务 {prompt_id} 节点 {node_id}[{index}] "
+                    f"{kind} 未记录结果，已停止重复创建。"
+                )
+            record = json.loads(saved)
+            if record["project"] != project:
+                raise ValueError("Seedance 资产项目已变更，请核对原任务。")
+            return record["result"]
+
+        result = create()
+        if str(result.get("Id") or "").strip():
+            temp = path.with_suffix(".tmp")
+            temp.write_text(json.dumps({"project": project, "result": result}), "utf-8")
+            temp.replace(path)
+        return result
 
     def submit(self, model, payload, provider, context=None):
         """Hand the call to the provider, then hold the prompt."""
