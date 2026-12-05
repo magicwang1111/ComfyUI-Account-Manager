@@ -109,7 +109,7 @@ class Source:
 
     def run(self):
         type(self).calls += 1
-        return (torch.ones((1, 6, 8, 3)),)
+        return (torch.ones((1, 256, 256, 3)),)
 
 
 class TextSink:
@@ -138,7 +138,7 @@ class Server:
 
 
 @unittest.skipUnless((WAN_DIR / "nodes.py").is_file(), "Wan plugin checkout not found")
-class WanEndToEndTests(unittest.TestCase):
+class WanFixture(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -277,6 +277,8 @@ class WanEndToEndTests(unittest.TestCase):
 
     # -- scenarios ----------------------------------------------------------
 
+
+class WanEndToEndTests(WanFixture):
     def test_wan_video_is_submitted_once_waited_off_worker_and_delivered(self):
         self.enqueue(self.wan_nodes_for("a cat"), ["preview"])
 
@@ -394,7 +396,106 @@ class WanEndToEndTests(unittest.TestCase):
         self.assert_valid_video(self.delivered_file(final))
 
 
-class DeliveryRetryEndToEndTests(WanEndToEndTests):
+class HappyWanEndToEndTests(WanFixture):
+    def setUp(self):
+        super().setUp()
+        happy = importlib.import_module("wan3_e2e.happywan_nodes")
+        patch.dict(core_nodes.NODE_CLASS_MAPPINGS, happy.NODE_CLASS_MAPPINGS).start()
+        config = self.adapter._package.config
+        settings = config.OpcConfig(api_key="local", base_url=self.provider.base_url + "/v1",
+                                    poll_interval=1, request_timeout=10, max_wait_seconds=3600)
+        patch.object(happy, "load_json_config", return_value={}).start()
+        patch.object(happy, "load_bailian_config", return_value=settings).start()
+        patch.object(config, "load_json_config", return_value={"provider": "opc"}).start()
+        patch.object(config, "load_bailian_config", return_value=settings).start()
+        self.attach_worker("first")
+        self.graph = {
+            "wan": {"class_type": "HappyWan Preview Text To Video", "inputs": {
+                "prompt": "a cat", "resolution": "720P", "ratio": "16:9", "duration": 5,
+                "audio": True, "return_last_frame": True}},
+            "preview": {"class_type": "Wan 3.0 API Preview Video", "inputs": {"video_url": ["wan", 0]}},
+            "frame": {"class_type": "E2ETextSink", "inputs": {"text": ["wan", 2]}},
+        }
+
+    def attach_worker(self, owner):
+        database = str(self.root / "scheduler.sqlite3")
+        self.scheduler = Scheduler(database, max_concurrent_jobs_per_user=4)
+        self.scheduler.disk_budget = Storage(self.scheduler, self.wan.root, self.agents.path,
+                                             str(self.root / "history.sqlite3"), self.output)
+        routes = AgentRoutes(self.agents, self.wan.sessions, None, self.scheduler, self.server)
+        self.ledger = CloudCallStore(database)
+        adapter = WanAdapter(self.ledger, plugin_dir=str(WAN_DIR), lease_owner=owner)
+        adapter._next_poll = lambda call: 0
+        self.wan = wan_workflow.WanWorkflow(routes, self.wan.root, ledger=self.ledger,
+                                             adapter=adapter, registry=Registry(database))
+        self.poller = CloudPoller(self.ledger, adapter, providers=self.wan.PROVIDERS)
+        self.dispatcher = wan_workflow.WorkflowDispatcher([self.wan], resume_interval=0)
+        patch.object(checkpoint_api, "_factory", self.dispatcher.checkpoint).start()
+        patch.object(wan_nodes, "_workflow_hook", return_value=self.wan).start()
+
+    def test_resume_on_another_worker(self):
+        self.check_resume()
+
+    def check_resume(self):
+        self.enqueue(self.graph, ["preview", "frame"])
+        first, waiting = self.run_round(8180)
+        self.assertTrue(waiting, first.status_messages)
+        self.assertEqual([], TextSink.values)
+        self.assertEqual("happywan", self.ledger.by_prompt("parent")[0]["provider"])
+        self.attach_worker("second")
+        self.provider.task_status = "RUNNING"
+        self.assertEqual(1, self.poller.run_once()["waiting"])
+        self.assertEqual(0, self.dispatcher.resume_ready())
+        self.provider.task_status = "SUCCEEDED"
+        self.assertEqual(1, self.poller.run_once()["finished"])
+        self.assertEqual(1, self.dispatcher.resume_ready())
+        second, waiting = self.run_round(8181)
+        self.assertTrue(second.success, second.status_messages)
+        self.assertFalse(waiting)
+        self.assert_valid_video(self.delivered_file(second))
+        self.assertEqual([self.provider.base_url + "/last.jpg"], TextSink.values)
+        refs = json.loads(self.ledger.by_prompt("parent")[0]["result_refs"])
+        self.assertEqual("req-task-1", refs["request_id"])
+        self.assertEqual(1, self.provider.posts)
+
+    def check_media(self, kind, inputs):
+        happy = importlib.import_module("wan3_e2e.happywan_nodes")
+        package = self.wan.adapter._package
+        oss = types.SimpleNamespace(prefix="local", signed_url_expires=7200)
+        patch.object(happy, "load_oss_config", return_value=oss).start()
+        patch.object(package.config, "load_oss_config", return_value=oss).start()
+        client = patch.object(package.module("oss_client"), "OssClient").start().return_value.__enter__.return_value
+        client.upload.return_value = types.SimpleNamespace(object_key="key", url=self.provider.base_url + "/input.jpg")
+        self.graph["source"] = {"class_type": "E2ESource", "inputs": {}}
+        self.graph["wan"]["class_type"] = f"HappyWan Preview {kind} To Video"
+        self.graph["wan"]["inputs"].update(inputs)
+        self.check_resume()
+        client.upload.assert_called_once()
+        client.delete.assert_called_once_with("key")
+
+    def test_first_frame(self):
+        self.check_media("Frame", {"first_frame": ["source", 0]})
+
+    def test_reference(self):
+        self.check_media("Reference", {"image_01": ["source", 0], "reference_task_type": "reference"})
+
+    def test_lost_submission_response_never_resends(self):
+        self.enqueue(self.graph, ["preview", "frame"])
+        self.provider.mode = "drop"
+        first, waiting = self.run_round(8180)
+        self.assertFalse(first.success)
+        self.assertFalse(waiting)
+        self.attach_worker("second")
+        self.assertEqual(0, self.poller.run_once()["due"])
+        self.assertEqual("submission_unknown", self.ledger.by_prompt("parent")[0]["state"])
+        context = ("parent", "wan", 0, types.SimpleNamespace())
+        with patch.object(self.wan, "_context", return_value=context):
+            with self.assertRaisesRegex(ValueError, "停止自动重试"):
+                self.wan.replay()
+        self.assertEqual(1, self.provider.posts)
+
+
+class DeliveryRetryEndToEndTests(WanFixture):
     def test_a_failed_download_is_retried_without_paying_again(self):
         retry = delivery.DeliveryRetry(self.scheduler, self.ledger, self.root / "checkpoints")
         self.enqueue(self.wan_nodes_for("a cat"), ["preview"])
@@ -419,12 +520,6 @@ class DeliveryRetryEndToEndTests(WanEndToEndTests):
         self.assert_valid_video(self.delivered_file(fixed))
         retry.record_success("parent")
         self.assertEqual(delivery.DELIVERED, retry.get("parent")["state"])
-
-    # The inherited scenarios already ran in the parent class.
-    test_wan_video_is_submitted_once_waited_off_worker_and_delivered = None
-    test_a_second_list_item_downloads_through_the_same_hook = None
-    test_agent_then_wan_resumes_round_by_round_without_repeating_work = None
-    test_parallel_agent_and_wan_wait_for_each_other_in_one_round = None
 
 
 if __name__ == "__main__":

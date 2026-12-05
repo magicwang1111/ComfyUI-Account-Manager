@@ -30,6 +30,9 @@ from .wan_adapter import TASK_ID_PROVIDERS, WanNotSplittable
 from .checkpoint_registry import DEFAULT_SIDE_EFFECT_PATTERNS, LOST, NEVER_PUBLISHED, upstream_side_effects
 
 WAN_NODE_CLASSES = (
+    "HappyWan Preview Text To Video",
+    "HappyWan Preview Frame To Video",
+    "HappyWan Preview Reference To Video",
     "Wan 3.0 API Text To Video",
     "Wan 3.0 API Reference To Video",
     "Wan 3.0 API Frame To Video",
@@ -237,7 +240,7 @@ class WanWorkflow:
         self._operation(checkpoint, node_id, list_index, claim=False)
         return self._answer(call, checkpoint)
 
-    def submit(self, request, media=None, prompt_required=False):
+    def submit(self, request, media=None, prompt_required=False, provider=None):
         """Hand the call to the provider, then hold the prompt."""
         if not self.enabled:
             return None
@@ -268,6 +271,7 @@ class WanWorkflow:
                 request=request,
                 media=media or (),
                 prompt_required=prompt_required,
+                provider=provider,
             )
         except WanNotSplittable:
             # Refused before anything was staged: the node's original

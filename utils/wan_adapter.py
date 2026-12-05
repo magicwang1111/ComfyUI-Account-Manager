@@ -25,6 +25,7 @@ PLUGIN_DIR = os.getenv(
 
 # Provider name -> (module, client attribute, config loader, result parser)
 PROVIDERS = {
+    "happywan": ("happywan", "HappyWanClient", "load_bailian_config", "video_result"),
     "opc": ("opc", "OpcClient", "load_opc_config", "video_result"),
     "bailian": ("bailian", "BailianClient", "load_bailian_config", "video_result"),
     "kuaizi": ("kuaizi", "KuaiziClient", "load_kuaizi_config", "video_result"),
@@ -214,7 +215,7 @@ class WanAdapter:
             task_id=refs.get("task_id", ""),
             request_id=refs.get("request_id", ""),
             status=refs.get("status", "SUCCEEDED"),
-            raw={},
+            raw={"last_frame_url": refs["last_frame_url"]} if "last_frame_url" in refs else {},
         )
 
     def _upload_media(self, request, media):
@@ -270,6 +271,7 @@ class WanAdapter:
         media=(),
         adapter_version="1",
         prompt_required=False,
+        provider=None,
     ):
         """Hand the task to the provider and return the ledger row.
 
@@ -277,13 +279,13 @@ class WanAdapter:
         stored immediately after. A submission whose outcome we never learned
         is recorded as unknown, never retried here.
         """
-        provider = self.provider()
+        provider = provider or self.provider()
         if provider not in PROVIDERS:
             raise WanNotSplittable(f"供应商 {provider} 不支持任务号型拆分")
         media = list(media or [])
         self._validate(provider, request, len(media))
 
-        fingerprint = self._fingerprint(request, media)
+        fingerprint = self._fingerprint(request, media, provider)
         account_ref = self._account_ref(provider)
         call = self.ledger.stage(
             prompt_id=prompt_id,
@@ -344,7 +346,7 @@ class WanAdapter:
                 raise failure from error
             self._fail_cleanly(call_id, error, object_keys, kind, "posting", lease)
         try:
-            return self.ledger.record_submitted(call_id, task_id, lease=lease)
+            return self.ledger.record_submitted(call_id, task_id, lease=lease, request_id=submission.request_id)
         except Exception as error:
             # The provider has the task; keep its id as reconciliation evidence.
             detail = f"任务号 {task_id} 已返回但登记失败：{type(error).__name__}: {error}"
@@ -365,6 +367,8 @@ class WanAdapter:
           the POST;
         - anything else: unknown, because it may have happened after the POST.
         """
+        if provider == "happywan":
+            provider = "bailian"
         names = SUBMISSION_ERRORS.get(provider)
         module = self._module(provider) if names else None
         base = getattr(module, names[0], None) if module else None
@@ -463,22 +467,20 @@ class WanAdapter:
         if status != "SUCCEEDED":
             return self.ledger.record_poll(call_id, self._next_poll(call), provider_state=status, lease=lease)
 
-        submission = self._package.models.TaskSubmission(task_id, call.get("provider_task_id") or "")
+        submission = self._package.models.TaskSubmission(task_id, _input_refs(call).get("request_id", ""))
         try:
             result = parser(detail, submission)
         except Exception as error:
             return self.ledger.finish(call_id, False, error=f"{type(error).__name__}: {error}", lease=lease)
-        return self.ledger.finish(
-            call_id,
-            True,
-            result_refs={
-                "video_url": result.video_url,
-                "video_id": result.video_id,
-                "task_id": result.task_id,
-                "request_id": result.request_id,
-            },
-            lease=lease,
-        )
+        refs = {
+            "video_url": result.video_url,
+            "video_id": result.video_id,
+            "task_id": result.task_id,
+            "request_id": result.request_id,
+        }
+        if provider == "happywan":
+            refs["last_frame_url"] = result.last_frame_url
+        return self.ledger.finish(call_id, True, result_refs=refs, lease=lease, provider_state=status)
 
     # -- helpers ----------------------------------------------------------
 
@@ -502,18 +504,11 @@ class WanAdapter:
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
 
     @staticmethod
-    def _fingerprint(request, media):
+    def _fingerprint(request, media, provider):
         payload = {
-            "model": request.model_version,
             "prompt": request.prompt,
             "resolution": request.resolution,
-            "ratio": request.aspect_ratio,
             "duration": request.duration,
-            "negative": request.negative_prompt,
-            "enhance": request.enhance_prompt,
-            "seed": request.seed,
-            "super_resolution": request.super_resolution,
-            "audio": request.audio_generation,
             "media": len(media),
             # Same count with different images is a different paid request.
             "media_digests": [
@@ -526,6 +521,13 @@ class WanAdapter:
             ],
             "file_infos": list(getattr(request, "file_infos", None) or []),
         }
+        if provider == "happywan":
+            payload.update(model="happywan-preview", ratio=request.ratio, audio=request.audio,
+                           reference_task_type=request.reference_task_type, return_last_frame=request.return_last_frame)
+        else:
+            payload.update(model=request.model_version, ratio=request.aspect_ratio, negative=request.negative_prompt,
+                           enhance=request.enhance_prompt, seed=request.seed, super_resolution=request.super_resolution,
+                           audio=request.audio_generation)
         encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 

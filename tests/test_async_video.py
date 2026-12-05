@@ -57,7 +57,7 @@ class AsyncVideoWiringTests(unittest.TestCase):
         self.assertIsNotNone(ledger)
         self.assertIsNotNone(wan)
         self.assertIsNone(seedance)
-        self.assertEqual([("WanAdapter", ("opc", "bailian", "kuaizi", "vapeur"))], self.pollers)
+        self.assertEqual([("WanAdapter", ("happywan", "opc", "bailian", "kuaizi", "vapeur"))], self.pollers)
         self.assertEqual(async_video.WAN_NODE_CLASSES, wan.managed_classes)
 
     def test_seedance_only(self):

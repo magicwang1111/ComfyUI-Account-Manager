@@ -58,7 +58,7 @@ class FakeProvider:
                     provider.payloads.append(json.loads(body or b"{}"))
                 except ValueError:
                     provider.payloads.append(None)
-                if self.path != GENERATION_PATH:
+                if self.path not in (GENERATION_PATH, "/v1/services/aigc/video-generation/video-synthesis"):
                     return self._reply(404, {"error": "not found"})
                 with provider._lock:
                     provider.posts += 1
@@ -79,7 +79,10 @@ class FakeProvider:
                 with provider._lock:
                     provider.accepted.append(task_id)
                 try:
-                    self._reply(200, {"task_id": task_id, "request_id": f"req-{task_id}"})
+                    if self.path == GENERATION_PATH:
+                        self._reply(200, {"task_id": task_id, "request_id": f"req-{task_id}"})
+                    else:
+                        self._reply(200, {"output": {"task_id": task_id}, "request_id": f"req-{task_id}"})
                 except OSError:
                     pass
 
@@ -105,7 +108,11 @@ class FakeProvider:
                 task_id = self.path[len(TASK_PATH):]
                 video_url = (f"{provider.base_url}{VIDEO_PATH}{task_id}.mp4" if provider.video
                              else f"https://cdn.example/{task_id}.mp4")
-                self._reply(200, {"task_id": task_id, "status": status, "output": {"video_url": video_url}})
+                output = {"video_url": video_url}
+                if provider.payloads and (provider.payloads[0] or {}).get("model") == "happywan-preview":
+                    output.update(task_status=status, last_frame_url=f"{provider.base_url}/last.jpg")
+                    return self._reply(200, {"output": output})
+                self._reply(200, {"task_id": task_id, "status": status, "output": output})
 
         class Server(ThreadingHTTPServer):
             daemon_threads = True

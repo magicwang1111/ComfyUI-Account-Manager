@@ -399,7 +399,7 @@ class CloudCallStore:
                 raise
         return self.get(call_id)
 
-    def record_submitted(self, call_id: str, provider_task_id: str, lease=None) -> dict:
+    def record_submitted(self, call_id: str, provider_task_id: str, lease=None, request_id="") -> dict:
         """Record the provider's task id; refuses a writer whose lease was taken.
 
         A refused late write still leaves the task id on the row as
@@ -416,10 +416,12 @@ class CloudCallStore:
                     """
                     UPDATE scheduler_cloud_calls
                     SET state = ?, provider_task_id = ?, next_poll_at = ?, submit_phase = ?,
+                        input_refs = CASE WHEN ? = '' THEN input_refs
+                            ELSE json_set(COALESCE(input_refs, '{}'), '$.request_id', ?) END,
                         lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
                     WHERE call_id = ? AND state = ?
                     """ + guard,
-                    (POLLING, task_id, now, PHASE_POSTED, now, call_id, SUBMITTING) + params,
+                    (POLLING, task_id, now, PHASE_POSTED, request_id, request_id, now, call_id, SUBMITTING) + params,
                 ).rowcount
                 if not changed:
                     connection.execute(
