@@ -26,7 +26,7 @@ from comfy_execution.graph import ExecutionBlocker
 from comfy_execution.utils import get_executing_context
 
 from .workflow_checkpoint import WorkflowCheckpoint
-from .wan_adapter import WanNotSplittable
+from .wan_adapter import TASK_ID_PROVIDERS, WanNotSplittable
 from .checkpoint_registry import DEFAULT_SIDE_EFFECT_PATTERNS, LOST, NEVER_PUBLISHED, upstream_side_effects
 
 WAN_NODE_CLASSES = (
@@ -93,8 +93,13 @@ def _refs(call):
 
 
 class WanWorkflow:
+    # Node types this workflow hook manages, and the ledger providers its calls
+    # are recorded under. Subclasses for other providers override both.
+    NODE_CLASSES = WAN_NODE_CLASSES
+    PROVIDERS = TASK_ID_PROVIDERS
+
     def __init__(self, routes, root, ledger=None, adapter=None, enabled=True, registry=None,
-                 side_effect_patterns=DEFAULT_SIDE_EFFECT_PATTERNS):
+                 side_effect_patterns=DEFAULT_SIDE_EFFECT_PATTERNS, managed_classes=None):
         self.routes = routes
         self.scheduler = routes.scheduler
         self.sessions = routes.sessions
@@ -104,6 +109,10 @@ class WanWorkflow:
         self.root = Path(root)
         self.registry = registry
         self.side_effect_patterns = tuple(side_effect_patterns or ())
+        # Every node type whose paid call is answered from the ledger on
+        # resume, across providers. Upstream side effects are checked against
+        # all of them, whichever provider created the checkpoint.
+        self.managed_classes = tuple(managed_classes or self.NODE_CLASSES)
         self.enabled = bool(enabled and self.ledger is not None and adapter is not None)
 
     # -- checkpoint wiring ------------------------------------------------
@@ -112,7 +121,7 @@ class WanWorkflow:
         if not self.enabled:
             return None
         if not any(
-            isinstance(node, dict) and node.get("class_type") in WAN_NODE_CLASSES
+            isinstance(node, dict) and node.get("class_type") in self.NODE_CLASSES
             for node in prompt.values()
         ):
             return None
@@ -157,7 +166,7 @@ class WanWorkflow:
             return False, None  # first run: nothing to replay
         wan_nodes = [
             node_id for node_id, node in prompt.items()
-            if isinstance(node, dict) and node.get("class_type") in WAN_NODE_CLASSES
+            if isinstance(node, dict) and node.get("class_type") in self.managed_classes
         ]
         risky = upstream_side_effects(prompt, wan_nodes, self.side_effect_patterns)
         if risky:
@@ -303,8 +312,13 @@ class WanWorkflow:
         if storage is not None:
             storage.written(prompt_id, size)
 
+    def _calls(self, prompt_id):
+        """This provider's calls for the prompt; other providers report their own."""
+        providers = set(self.PROVIDERS)
+        return [call for call in self.ledger.by_prompt(prompt_id) if call.get("provider") in providers]
+
     def has_prompt(self, prompt_id):
-        return bool(self.enabled and self.ledger.by_prompt(prompt_id))
+        return bool(self.enabled and self._calls(prompt_id))
 
     def suspend(self, prompt_id, port):
         job = self.scheduler.get_job(prompt_id)
@@ -317,7 +331,7 @@ class WanWorkflow:
         if not self.enabled:
             return 0
         cancelled = 0
-        for call in self.ledger.by_prompt(prompt_id):
+        for call in self._calls(prompt_id):
             state, phase = call["state"], call.get("submit_phase")
             try:
                 if state == "staged" or (state == "submitting" and phase == "preparing"):
@@ -341,7 +355,7 @@ class WanWorkflow:
         """
         if not self.enabled:
             return None
-        calls = self.ledger.by_prompt(prompt_id)
+        calls = self._calls(prompt_id)
         if not calls:
             return None
         return "ready" if all(call["state"] in SETTLED for call in calls) else "pending"
@@ -360,6 +374,24 @@ def _media_keys(call):
     return keys if isinstance(keys, list) else []
 
 
+class RefusedCheckpoint(WorkflowCheckpoint):
+    """A checkpoint whose every read raises, so the prompt fails before any node runs.
+
+    Unlike a lost checkpoint, this refuses even when a manifest exists: the
+    files are fine, but this instance cannot answer the prompt's paid calls.
+    """
+
+    def __init__(self, root, prompt_id, reason):
+        super().__init__(root, prompt_id, resuming=True, lost_reason=reason)
+        self.reason = reason
+
+    def manifest(self):
+        raise RuntimeError(self.reason)
+
+    def save(self, node_id, entry):
+        raise RuntimeError(self.reason)
+
+
 class WorkflowDispatcher:
     """One checkpoint factory that lets each provider claim its own prompts.
 
@@ -368,12 +400,49 @@ class WorkflowDispatcher:
     than sitting beside it. Anything a provider does not implement is a no-op.
     """
 
-    def __init__(self, providers, resume_interval=2.0):
+    def __init__(self, providers, resume_interval=2.0, ledger=None):
         self.providers = [p for p in providers if p is not None]
         self.resume_interval = float(resume_interval)
         self._last_resume = float("-inf")
+        # Ledger provider names this instance can answer for. A prompt whose
+        # paid calls belong to any other provider must not run here.
+        self.ledger = ledger if ledger is not None else next(
+            (getattr(p, "ledger", None) for p in self.providers if getattr(p, "ledger", None) is not None), None)
+        self.answerable = set()
+        for provider in self.providers:
+            names = getattr(type(provider), "PROVIDERS", ())
+            if getattr(provider, "enabled", False) is True and isinstance(names, tuple):
+                self.answerable.update(names)
+
+    def _refuse_unmanaged(self, prompt_id):
+        """Stop a prompt whose paid calls this instance cannot answer from the ledger.
+
+        The scheduler may hand a resumed prompt to any instance. One without
+        that provider's hook would run the node's synchronous path and pay a
+        second time for a call the ledger already holds, so the prompt fails
+        here, before any node runs, and is left for an instance that can
+        answer it.
+        """
+        if self.ledger is None:
+            return
+        owned = {call.get("provider") for call in self.ledger.by_prompt(prompt_id)}
+        missing = sorted(name for name in owned - self.answerable if name)
+        if missing:
+            raise RuntimeError(
+                f"本实例未启用 {'、'.join(missing)} 的异步调度，不能恢复已提交的付费调用；"
+                "已停止执行以免重复扣费，请在所有实例启用相同开关。")
 
     def checkpoint(self, prompt_id, prompt):
+        try:
+            self._refuse_unmanaged(prompt_id)
+        except RuntimeError as refusal:
+            # A checkpoint that cannot restore anything: the first cache read
+            # raises the reason, so the prompt fails through the executor's
+            # normal error path before any node runs.
+            root = next((getattr(p, "root", None) for p in self.providers if getattr(p, "root", None)), None)
+            if root is None:
+                raise
+            return RefusedCheckpoint(root, prompt_id, str(refusal))
         for provider in self.providers:
             checkpoint = provider.checkpoint(prompt_id, prompt)
             if checkpoint is not None:

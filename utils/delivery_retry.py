@@ -23,7 +23,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 # Nodes whose failure means "the result exists but was not delivered".
-DOWNLOAD_NODE_CLASSES = ("Wan 3.0 API Preview Video",)
+DOWNLOAD_NODE_CLASSES = (
+    "Wan 3.0 API Preview Video",
+    "ComfyUI-Seedance Preview Video",
+    # Local concatenation after every paid clip was delivered.
+    "ComfyUI-LLM Concat Video Files",
+)
 
 # Stay inside the 24 h failed-checkpoint retention and the URL lifetime.
 RETRY_WINDOW_SECONDS = 20 * 3600

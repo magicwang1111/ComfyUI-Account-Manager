@@ -19,12 +19,10 @@ from .utils.task_sessions import TaskSessions
 from .utils.agent_tasks import AgentTaskStore
 from .utils.agent_task_routes import AgentTaskRoutes
 from .utils.agent_workflow import AgentWorkflow
-from .utils.cloud_calls import CloudCallStore
-from .utils.checkpoint_registry import CheckpointRegistry, DEFAULT_SIDE_EFFECT_PATTERNS
-from .utils.delivery_retry import DeliveryRetry, make_retry_handler
-from .utils.cloud_poller import start_thread as start_cloud_poller
-from .utils.wan_adapter import WanAdapter
-from .utils.wan_workflow import WanWorkflow, WorkflowDispatcher
+from .utils.checkpoint_registry import CheckpointRegistry
+from .utils.delivery_retry import DOWNLOAD_NODE_CLASSES, DeliveryRetry, make_retry_handler
+from .utils import async_video
+from .utils.wan_workflow import WorkflowDispatcher
 from .utils.checkpoint_storage import CheckpointStorage, GIB
 from comfy_execution.checkpoint import register_checkpoint_factory
 
@@ -152,60 +150,39 @@ if scheduler:
     agent_workflow.registry = checkpoint_registry
     instance.account_manager_agent_workflow = agent_workflow
 
-    # Wan submit/collect: off unless this deployment turns it on. When off, the
-    # node keeps blocking in wait_for_task exactly as before.
-    wan_workflow = None
-    wan_ports = config.get('wan_async_ports')
-    wan_allowed = config.get('wan_async_schedule', False) and (
-        not wan_ports or INSTANCE_PORT in {int(p) for p in wan_ports}
-    )
-    if wan_allowed:
+    # Wan and Seedance submit/collect: each off unless this deployment turns
+    # it on. When off, the node keeps blocking in its provider wait as before.
+    def _after_round(counts):
+        # A finished call does not resume its prompt by itself. The
+        # dispatcher decides, so a prompt that also waits for another
+        # provider is not woken while that one is still running.
         try:
-            cloud_calls_store = CloudCallStore(SCHEDULER_FILE)
-            wan_adapter_instance = WanAdapter(
-                cloud_calls_store,
-                plugin_dir=config.get('wan_plugin_dir', '/mnt/ComfyUI/custom_nodes/ComfyUI-Wan3.0-API'),
-            )
-            wan_workflow = WanWorkflow(
-                agent_routes,
-                os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'),
-                ledger=cloud_calls_store,
-                adapter=wan_adapter_instance,
-                registry=checkpoint_registry,
-                side_effect_patterns=config.get(
-                    'checkpoint_side_effect_node_patterns', DEFAULT_SIDE_EFFECT_PATTERNS),
-            )
-            instance.account_manager_wan_workflow = wan_workflow
+            access_control.agent_workflow.resume_ready()
+        except Exception:
+            # The poller loop must survive; the next round retries.
+            logging.getLogger(__name__).exception('Cloud call resume pass failed')
 
-            def _after_round(counts):
-                # A finished call does not resume its prompt by itself. The
-                # dispatcher decides, so a prompt that also waits for an Agent
-                # task is not woken while that task is still running.
-                try:
-                    access_control.agent_workflow.resume_ready()
-                except Exception:
-                    # The poller loop must survive; the next round retries.
-                    logging.getLogger(__name__).exception('Wan resume pass failed')
-
-            start_cloud_poller(
-                cloud_calls_store,
-                wan_adapter_instance,
-                interval=float(config.get('wan_poll_interval', 5)),
-                on_round=_after_round,
-                attribute=attribute_api_calls_to,
-            )
-            logging.getLogger(__name__).info('Wan submit/collect enabled on port %s', INSTANCE_PORT)
-        except Exception as error:
-            logging.getLogger(__name__).warning('Wan submit/collect disabled: %s', error)
-            wan_workflow = None
+    cloud_calls_store, wan_workflow, seedance_workflow = async_video.build(
+        config, INSTANCE_PORT, SCHEDULER_FILE, agent_routes,
+        os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'), checkpoint_registry,
+        on_round=_after_round, attribute=attribute_api_calls_to,
+    )
+    if wan_workflow is not None:
+        instance.account_manager_wan_workflow = wan_workflow
+    if seedance_workflow is not None:
+        instance.account_manager_seedance_workflow = seedance_workflow
 
     # Access control and the queue hold one object, so both providers sit
     # behind a single dispatcher instead of racing two checkpoint factories.
-    dispatcher = WorkflowDispatcher([agent_workflow, wan_workflow])
+    # The ledger is opened even with every switch off, so an instance that
+    # cannot answer a prompt's paid calls refuses it instead of paying again.
+    dispatcher = WorkflowDispatcher([agent_workflow, wan_workflow, seedance_workflow],
+                                    ledger=cloud_calls_store or async_video.ledger_or_none(SCHEDULER_FILE))
     access_control.agent_workflow = dispatcher
-    if wan_workflow is not None:
+    if wan_workflow is not None or seedance_workflow is not None:
         delivery_retry = DeliveryRetry(
-            scheduler, wan_workflow.ledger, os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'),
+            scheduler, cloud_calls_store, os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'),
+            download_classes=DOWNLOAD_NODE_CLASSES,
         )
         access_control.delivery_retry = delivery_retry
 
