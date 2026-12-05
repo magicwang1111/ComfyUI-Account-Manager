@@ -40,6 +40,8 @@ from pathlib import Path
 AM_ROOT = Path(__file__).resolve().parents[1]
 COMFY_ROOT = AM_ROOT.parents[1]
 WAN_DIR = Path(os.environ.get("ACCOUNT_MANAGER_WAN_PLUGIN_DIR") or AM_ROOT.parent / "ComfyUI-Wan3.0-API")
+SEEDANCE_DIR = Path(os.environ.get("ACCOUNT_MANAGER_SEEDANCE_PLUGIN_DIR") or AM_ROOT.parent / "ComfyUI-Seedance")
+ARK_TASKS = "/ark/contents/generations/tasks"
 OWNER_PREFIX = "load-user-"
 
 # -- simulated provider -----------------------------------------------------------
@@ -57,6 +59,7 @@ class SimProvider:
         self.tasks = {}  # task_id -> dict
         self.posts = []  # (time, prompt text)
         self.downloads = 0
+        self.queries = 0
         self.max_processing = 0
         self.max_accepted = 0
         provider = self
@@ -79,12 +82,16 @@ class SimProvider:
                 payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
                 text = json.dumps(payload, ensure_ascii=False)
                 match = re.search(r"lat=(\d+(?:\.\d+)?)", text)
+                ark = self.path == ARK_TASKS
                 with provider.lock:
-                    task_id = f"sim-{len(provider.posts) + 1}"
+                    task_id = f"{'cgt' if ark else 'sim'}-{len(provider.posts) + 1}"
                     provider.posts.append((time.time(), text))
                     provider.tasks[task_id] = {"accepted": time.time(), "latency": float(match.group(1)) if match else 10.0,
-                                               "started": None, "done": None, "text": text}
+                                               "started": None, "done": None, "text": text,
+                                               "provider": "ark" if ark else "opc"}
                     provider._advance()
+                if ark:
+                    return self.reply(200, {"id": task_id})
                 self.reply(200, {"task_id": task_id, "request_id": task_id})
 
             def do_GET(self):
@@ -101,6 +108,16 @@ class SimProvider:
                     status = "SUCCEEDED" if task and task["done"] else ("RUNNING" if task and task["started"] else "PENDING")
                     if task and task["done"] and "fail=1" in task["text"]:
                         status = "FAILED"
+                    provider.queries += 1
+                if self.path.startswith(ARK_TASKS + "/"):
+                    if task is None:
+                        return self.reply(404, {"error": {"code": "NotFound", "message": task_id}})
+                    body = {"id": task_id, "status": {"SUCCEEDED": "succeeded", "RUNNING": "running",
+                                                      "PENDING": "queued", "FAILED": "failed"}[status]}
+                    if status == "SUCCEEDED":
+                        body["content"] = {"video_url": f"{provider.base_url}/media/{task_id}.mp4"}
+                        body["usage"] = {"total_tokens": 1000}
+                    return self.reply(200, body)
                 body = {"task_id": task_id, "status": status}
                 if status == "SUCCEEDED":
                     body["output"] = {"video_url": f"{provider.base_url}/media/{task_id}.mp4"}
@@ -205,6 +222,15 @@ def worker_main(root, port, provider_url, stale_seconds):
     sys.modules["wan3_load"] = wan_package
     spec.loader.exec_module(wan_package)
     wan_nodes = sys.modules["wan3_load.nodes"]
+    seedance_workflow = imp("load_am.seedance_workflow")
+    SeedanceAdapter = imp("load_am.seedance_adapter").SeedanceAdapter
+    seedance_providers = sys.modules["load_am.seedance_adapter"].PROVIDERS
+    spec = importlib.util.spec_from_file_location("seedance_load", SEEDANCE_DIR / "py" / "__init__.py",
+                                                  submodule_search_locations=[str(SEEDANCE_DIR / "py")])
+    seedance_package = importlib.util.module_from_spec(spec)
+    sys.modules["seedance_load"] = seedance_package
+    spec.loader.exec_module(seedance_package)
+    seedance_nodes = sys.modules["seedance_load.nodes"]
 
     # Disk-full scenarios shrink the free space the budget sees via control.json.
     real_usage = shutil.disk_usage
@@ -251,12 +277,25 @@ def worker_main(root, port, provider_url, stale_seconds):
     adapter._client = lambda provider: (opc.OpcClient(settings), settings)
     adapter._account_ref = lambda provider: "load"
     adapter._next_poll = lambda call: time.time() + 1
+    sd_adapter = SeedanceAdapter(ledger, plugin_dir=str(SEEDANCE_DIR), lease_owner=f"load-sd-{port}")
+    sd_client = sd_adapter._package.client
+    ark_url = provider_url + "/ark"
+    sd_adapter._client = lambda: sd_client.Client("load", timeout=30, base_url=ark_url)
+    sd_adapter._account_ref = lambda: "load"
+    sd_adapter._next_poll = lambda call: time.time() + 1
     agent_workflow = AgentWorkflow(routes, checkpoints)
     agent_workflow.registry = registry
-    wan = wan_workflow.WanWorkflow(routes, checkpoints, ledger=ledger, adapter=adapter, registry=registry)
-    dispatcher = wan_workflow.WorkflowDispatcher([agent_workflow, wan], resume_interval=1)
+    managed = wan_workflow.WAN_NODE_CLASSES + seedance_workflow.SEEDANCE_NODE_CLASSES
+    wan = wan_workflow.WanWorkflow(routes, checkpoints, ledger=ledger, adapter=adapter, registry=registry,
+                                   managed_classes=managed)
+    seedance = seedance_workflow.SeedanceWorkflow(routes, checkpoints, ledger=ledger, adapter=sd_adapter,
+                                                  registry=registry, managed_classes=managed)
+    dispatcher = wan_workflow.WorkflowDispatcher([agent_workflow, wan, seedance], resume_interval=1)
     checkpoint_api._factory = dispatcher.checkpoint
     wan_nodes._workflow_hook = lambda: wan
+    seedance_nodes._workflow_hook = lambda: seedance
+    seedance_nodes._load_json_config = lambda: {"api_provider": "ark", "api_key": "load", "base_url": ark_url,
+                                                "poll_interval": 1, "request_timeout": 30}
     wan_nodes.load_json_config = lambda *a, **k: {"provider": "opc", "opc_api_key": "load"}
     output = root / "output"
     folder_paths.get_output_directory = lambda: str(output)
@@ -265,6 +304,7 @@ def worker_main(root, port, provider_url, stale_seconds):
     llm.load_config = lambda *a, **k: {"allowed_output_roots": [str(root)]}
     llm.resolve_runtime_config = lambda *a, **k: {"timeout": 10}
     core_nodes.NODE_CLASS_MAPPINGS.update(wan_nodes.NODE_CLASS_MAPPINGS)
+    core_nodes.NODE_CLASS_MAPPINGS.update(seedance_package.NODE_CLASS_MAPPINGS)
     core_nodes.NODE_CLASS_MAPPINGS.update(test_node_classes())
     core_nodes.NODE_CLASS_MAPPINGS["ComfyUI-LLM Agent SDK"] = llm.AgentSDKNode
 
@@ -288,10 +328,13 @@ def worker_main(root, port, provider_url, stale_seconds):
                 emit(kind="lock", where="heartbeat", error=str(error), at=time.time())
 
     def polling():
-        poller = CloudPoller(ledger, adapter, interval=1)
+        # One poller per provider, as an instance with both switches on.
+        pollers = [CloudPoller(ledger, adapter, interval=1, providers=wan_workflow.WanWorkflow.PROVIDERS),
+                   CloudPoller(ledger, sd_adapter, interval=1, providers=seedance_providers)]
         while not stop.wait(1):
             try:
-                poller.run_once()
+                for poller in pollers:
+                    poller.run_once()
                 dispatcher.resume_ready()
             except sqlite3.OperationalError as error:
                 emit(kind="lock", where="poller", error=str(error), at=time.time())
@@ -410,6 +453,31 @@ def dual_prompt(first_latency, second_latency):
             "aspect_ratio": "16:9", "duration": 5}}
         prompt[f"preview_{name}"] = {"class_type": "Wan 3.0 API Preview Video",
                                      "inputs": {"video_url": [f"wan_{name}", 0]}}
+    prompt["order"] = {"class_type": "LoadOrder", "inputs": {"first": ["preview_a", 0], "second": ["preview_b", 0]}}
+    return prompt, ["order"]
+
+
+def seedance_prompt(latency, label="s"):
+    """One Seedance 2.5 Omni call with an asset reference, then the plugin's download."""
+    return {
+        "sd": {"class_type": "ComfyUI-Seedance 2.5 Omni-to-Video", "inputs": {
+            "model": "doubao-seedance-2-5-260628", "omni_reference_task_type": "auto",
+            "prompt": f"{label} lat={latency}", "resolution": "720p", "duration": "5", "ratio": "9:16",
+            "generate_audio": "关闭", "watermark": False,
+            # An http image reference: no asset lookup, nothing to upload.
+            "video_01": None, "image_01": None, "asset_01": None}},
+        "sd_preview": {"class_type": "ComfyUI-Seedance Preview Video", "inputs": {"video_url": ["sd", 0]}},
+    }, ["sd_preview"]
+
+
+def seedance_dual_prompt(first_latency, second_latency):
+    """The two-segment shape: two Omni calls, two downloads, one order check."""
+    prompt = {}
+    for name, latency in (("a", first_latency), ("b", second_latency)):
+        single, _ = seedance_prompt(latency, f"segment {name}")
+        prompt[f"sd_{name}"] = single["sd"]
+        prompt[f"preview_{name}"] = {"class_type": "ComfyUI-Seedance Preview Video",
+                                     "inputs": {"video_url": [f"sd_{name}", 0]}}
     prompt["order"] = {"class_type": "LoadOrder", "inputs": {"first": ["preview_a", 0], "second": ["preview_b", 0]}}
     return prompt, ["order"]
 
@@ -796,7 +864,114 @@ def scenario_faults(run):
     return results
 
 
-SCENARIOS = ("light", "levels", "users20", "dual", "agent", "faults", "gc")
+def _seedance_reference(pair):
+    """Seedance 2.5 Omni needs one reference; an image tensor stands in."""
+    prompt, outputs = pair
+    prompt["source"] = {"class_type": "LoadSource", "inputs": {}}
+    for node in prompt.values():
+        if node["class_type"] == "ComfyUI-Seedance 2.5 Omni-to-Video":
+            for key in ("video_01", "image_01", "asset_01"):
+                node["inputs"].pop(key, None)
+            node["inputs"]["image_01"] = ["source", 0]
+    return prompt, outputs
+
+
+def scenario_seedance_light(run):
+    """Eight Seedance prompts wait at Ark; a ninth light task must start before any returns."""
+    started = time.time()
+    waits = [run.submit(*tagged_pair(sd(seedance_prompt(40, f"w{i}")), owner(i)), owner(i), "sdwait8")
+             for i in range(8)]
+    time.sleep(3)
+    light = run.submit(*light_prompt(1.0), owner(20), "sdlight")
+    run.wait_finished([light], 60)
+    light_claim = min((e["claimed"] for e in run.claims() if e.get("prompt_id") == light), default=None)
+    states_all = run.wait_finished(waits, 240)
+    first_return = min((t["done"] for t in run.provider.tasks.values() if t["done"] and t.get("provider") == "ark"
+                        and t["accepted"] >= started), default=None)
+    return {
+        "light_started_after_s": round(light_claim - started, 1) if light_claim else None,
+        "first_ark_return_after_s": round(first_return - started, 1) if first_return else None,
+        "light_started_before_first_return": bool(light_claim and (first_return is None or light_claim < first_return)),
+        "waiting_prompts_completed": sum(1 for s in states_all.values() if s and s[0] == "completed"),
+        "metrics": run.report(waits + [light], started),
+    }
+
+
+def scenario_mixed_providers(run, count=8):
+    """Seedance and Wan at once; Seedance is slow, Wan must keep returning."""
+    started = time.time()
+    slow = [run.submit(*tagged_pair(sd(seedance_prompt(45, f"slow{i}")), owner(80 + i)), owner(80 + i), "mixsd")
+            for i in range(count)]
+    fast = [run.submit(*tagged_pair(wan_prompt(5, f"fast{i}"), owner(90 + i)), owner(90 + i), "mixwan")
+            for i in range(count)]
+    fast_states = run.wait_finished(fast, 120)
+    fast_done = max((s[1] for s in fast_states.values() if s and s[1]), default=None)
+    seedance_running = sum(1 for _, task in run.provider.in_flight() if task.get("provider") == "ark")
+    slow_states = run.wait_finished(slow, 300)
+    with closing(sqlite3.connect(run.root / "scheduler.sqlite3")) as db:
+        wrong = db.execute(
+            "SELECT COUNT(*) FROM scheduler_cloud_calls WHERE (provider='seedance_ark' AND provider_task_id NOT LIKE 'cgt-%') "
+            "OR (provider<>'seedance_ark' AND provider_task_id LIKE 'cgt-%')").fetchone()[0]
+    return {
+        "wan_completed": sum(1 for s in fast_states.values() if s and s[0] == "completed"),
+        "wan_all_done_after_s": round(fast_done - started, 1) if fast_done else None,
+        "seedance_still_running_when_wan_done": seedance_running,
+        "seedance_completed": sum(1 for s in slow_states.values() if s and s[0] == "completed"),
+        "calls_with_wrong_provider_task_id": wrong,
+        "metrics": run.report(slow + fast, started),
+    }
+
+
+def scenario_seedance_twenty_users(run):
+    """20 users each run one two-segment Seedance prompt: 40 Ark tasks held, then released."""
+    run.provider.hold.clear()
+    started = time.time()
+    prompts = []
+    for index in range(20):
+        who = owner(index)
+        # Segment labels differ ("segment a"/"segment b") and the owner tag
+        # differs per user, so the output cache never answers for another call.
+        prompts.append(run.submit(*tagged_pair(sd(seedance_dual_prompt(1, 1)), who), who, "sd20"))
+    deadline = time.time() + 300
+    reached_at = None
+    observed = {}
+    while time.time() < deadline:
+        run.sample()
+        observed = {}
+        for _, task in run.provider.in_flight():
+            match = re.search(r"owner=(\S+)", task["text"])
+            if match and task.get("provider") == "ark":
+                observed[match.group(1)] = observed.get(match.group(1), 0) + 1
+        if len(observed) >= 20 and all(count >= 2 for count in observed.values()):
+            reached_at = time.time()
+            break
+        time.sleep(1)
+    released_at = time.time()
+    run.provider.hold.set()
+    states = run.wait_finished(prompts, 600)
+    drained_at = max((s[1] for s in states.values() if s and s[1]), default=None)
+    in_order = 0
+    with closing(sqlite3.connect(run.root / "scheduler.sqlite3")) as db:
+        for prompt_id in prompts:
+            calls = dict(db.execute("SELECT node_id, provider_task_id FROM scheduler_cloud_calls WHERE prompt_id=?",
+                                    (prompt_id,)).fetchall())
+            order_file = run.root / "orders" / f"{prompt_id}.json"
+            if order_file.exists() and json.loads(order_file.read_text()) == [calls.get("sd_a"), calls.get("sd_b")]:
+                in_order += 1
+    result = run.report(prompts, started)
+    result.update({
+        "all_40_in_flight_after_s": round(reached_at - started, 1) if reached_at else None,
+        "users_with_two_in_flight": sum(1 for c in observed.values() if c >= 2),
+        "simultaneous_in_flight": sum(observed.values()),
+        "concentrated_return_drain_s": round(drained_at - released_at, 1) if drained_at else None,
+        "delivered_in_graph_order": in_order,
+    })
+    return result
+
+
+sd = _seedance_reference
+
+SCENARIOS = ("light", "levels", "users20", "dual", "agent", "faults", "gc", "seedance", "mixed", "sd20")
 
 
 def scenario_checkpoint_gc(run, rounds=3, per_round=12):
@@ -916,6 +1091,9 @@ def run_all(out, workers=8, levels=(6, 16, 24, 32, 40), root=None, only=SCENARIO
             "agent": ("agent_mixed", lambda: scenario_agent_mixed(run)),
             "faults": ("faults", lambda: scenario_faults(run)),
             "gc": ("checkpoint_gc", lambda: scenario_checkpoint_gc(run)),
+            "seedance": ("seedance_light", lambda: scenario_seedance_light(run)),
+            "mixed": ("mixed_providers", lambda: scenario_mixed_providers(run)),
+            "sd20": ("seedance_twenty_users", lambda: [scenario_seedance_twenty_users(run) for _ in range(3)]),
         }
         for name in only:
             key, step = steps[name]
@@ -924,6 +1102,7 @@ def run_all(out, workers=8, levels=(6, 16, 24, 32, 40), root=None, only=SCENARIO
             print(json.dumps(report[key], ensure_ascii=False, default=str)[:600], flush=True)
         report["paid_calls"] = run.paid_posts_per_call()
         report["provider"] = {"posts": len(provider.posts), "downloads": provider.downloads,
+                              "ark_posts": sum(1 for t in provider.tasks.values() if t.get("provider") == "ark"),
                               "max_accepted": provider.max_accepted, "max_processing": provider.max_processing}
     finally:
         run.stop()
