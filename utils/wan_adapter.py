@@ -392,7 +392,7 @@ class WanAdapter:
 
     def reconcile_interrupted(self):
         """Settle submissions left behind by a dead process; clean safe uploads."""
-        settled = self.ledger.reconcile_interrupted()
+        settled = self.ledger.reconcile_interrupted(providers=TASK_ID_PROVIDERS)
         for call in settled:
             if call and call["state"] == "failed":
                 self.cleanup_media(_oss_keys(call))

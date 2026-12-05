@@ -68,6 +68,16 @@ def _lease_clause(lease):
     return " AND lease_owner = ? AND generation = ?", (str(owner), int(generation))
 
 
+def _provider_clause(providers):
+    """SQL filter on the provider column; None means every provider."""
+    if providers is None:
+        return "", ()
+    names = tuple(str(name) for name in providers)
+    if not names:
+        return " AND 0", ()
+    return " AND provider IN (" + ", ".join("?" for _ in names) + ")", names
+
+
 class CloudCallStore:
     """Durable state of every paid call, keyed by its position in the graph."""
 
@@ -307,7 +317,7 @@ class CloudCallStore:
                 raise
         return self.get(call_id)
 
-    def reconcile_interrupted(self, now: Optional[float] = None) -> list[dict]:
+    def reconcile_interrupted(self, now: Optional[float] = None, providers=None) -> list[dict]:
         """Settle submissions whose submitting process vanished.
 
         A row stuck in ``submitting`` with an expired lease belongs to a process
@@ -318,6 +328,7 @@ class CloudCallStore:
         """
         now = time.time() if now is None else now
         settled = []
+        where, extra = _provider_clause(providers)
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -325,8 +336,8 @@ class CloudCallStore:
                     """
                     SELECT call_id, submit_phase FROM scheduler_cloud_calls
                     WHERE state = ? AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
-                    """,
-                    (SUBMITTING, now),
+                    """ + where,
+                    (SUBMITTING, now) + extra,
                 ).fetchall()
                 for row in rows:
                     if row["submit_phase"] == PHASE_PREPARING:
@@ -458,9 +469,15 @@ class CloudCallStore:
 
     # -- waiting ---------------------------------------------------------
 
-    def pollable(self, now: Optional[float] = None, limit: int = 100) -> list[dict]:
-        """Calls whose next poll is due and whose lease is free or expired."""
+    def pollable(self, now: Optional[float] = None, limit: int = 100, providers=None) -> list[dict]:
+        """Calls whose next poll is due and whose lease is free or expired.
+
+        ``providers`` limits the rows to those one adapter can query. The
+        filter runs before LIMIT, so a backlog at one provider never fills the
+        batch of another provider's poller.
+        """
         now = time.time() if now is None else now
+        where, extra = _provider_clause(providers)
         with closing(self._connect()) as connection:
             rows = connection.execute(
                 """
@@ -468,10 +485,11 @@ class CloudCallStore:
                 WHERE state IN (?, ?)
                   AND (next_poll_at IS NULL OR next_poll_at <= ?)
                   AND (lease_expires_at IS NULL OR lease_expires_at <= ?)
+                """ + where + """
                 ORDER BY next_poll_at ASC
                 LIMIT ?
                 """,
-                (POLLING, RECEIVING, now, now, int(limit)),
+                (POLLING, RECEIVING, now, now) + extra + (int(limit),),
             ).fetchall()
         return [dict(row) for row in rows]
 

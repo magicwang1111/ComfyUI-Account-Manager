@@ -10,9 +10,11 @@ import time
 
 
 class CloudPoller:
-    def __init__(self, ledger, adapter, interval=5.0, batch=50, attribute=None):
+    def __init__(self, ledger, adapter, interval=5.0, batch=50, attribute=None, providers=None):
         self.ledger = ledger
         self.adapter = adapter
+        # Only the calls this adapter can query; None keeps every provider.
+        self.providers = None if providers is None else tuple(providers)
         # Context manager factory that attributes a call's requests to its
         # prompt in the API log; the poller thread has no prompt of its own.
         self.attribute = attribute
@@ -28,7 +30,8 @@ class CloudPoller:
                 counts["interrupted"] = len(reconcile())
             except Exception:
                 counts["errors"] += 1
-        for call in self.ledger.pollable(now=now, limit=self.batch):
+        scope = {} if self.providers is None else {"providers": self.providers}
+        for call in self.ledger.pollable(now=now, limit=self.batch, **scope):
             counts["due"] += 1
             try:
                 if self.attribute is not None:
@@ -59,9 +62,10 @@ class CloudPoller:
         return True
 
 
-def start_thread(ledger, adapter, interval=5.0, name="cloud-poller", on_round=None, attribute=None):
+def start_thread(ledger, adapter, interval=5.0, name="cloud-poller", on_round=None, attribute=None,
+                 providers=None):
     """Run the poller in a daemon thread and return (thread, stop_event)."""
-    poller = CloudPoller(ledger, adapter, interval=interval, attribute=attribute)
+    poller = CloudPoller(ledger, adapter, interval=interval, attribute=attribute, providers=providers)
     stop = threading.Event()
     thread = threading.Thread(
         target=poller.serve,
