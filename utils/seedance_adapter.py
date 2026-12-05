@@ -330,15 +330,15 @@ class SeedanceAdapter:
             try:
                 video_url = video.extract_result_video_url(None, task_id, task_info)
             except Exception as error:
-                return self.ledger.finish(call_id, False, error=f"{type(error).__name__}: {error}", lease=lease)
+                return self.ledger.finish(call_id, False, error=f"{type(error).__name__}: {error}", lease=lease, provider_state=status)
             return self.ledger.finish(call_id, True, result_refs={
                 "video_url": video_url,
                 "task_id": task_id,
                 "task_info": task_info,
-            }, lease=lease)
+            }, lease=lease, provider_state=status)
         if status in video.FAILURE_VIDEO_STATUSES:
             return self.ledger.finish(call_id, False, error=f"{status}: {video.describe_task_error(task_info)}",
-                                      lease=lease)
+                                      lease=lease, provider_state=status)
         error = "" if status in video.ACTIVE_VIDEO_STATUSES else f"未知的任务状态：{status or '空'}"
         return self._again(call, lease, status, error)
 
@@ -347,7 +347,7 @@ class SeedanceAdapter:
         if time.time() - float(call["created_at"]) > self.max_open_seconds:
             reason = (f"任务超过 {int(self.max_open_seconds // 3600)} 小时未结束，已停止查询；"
                       f"供应商仍可能计费，最后状态：{provider_state or '未知'}")
-            return self.ledger.finish(call["call_id"], False, error=reason, lease=lease)
+            return self.ledger.finish(call["call_id"], False, error=reason, lease=lease, provider_state=provider_state)
         return self.ledger.record_poll(call["call_id"], self._next_poll(call),
                                        provider_state=provider_state, error=error, lease=lease)
 

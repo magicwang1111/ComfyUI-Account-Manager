@@ -584,6 +584,7 @@ class CloudCallStore:
         result_refs: Optional[dict] = None,
         error: str = "",
         lease=None,
+        provider_state: Optional[str] = None,
     ) -> dict:
         now = time.time()
         guard, params = _lease_clause(lease)
@@ -594,6 +595,7 @@ class CloudCallStore:
                     """
                     UPDATE scheduler_cloud_calls
                     SET state = ?, result_refs = ?, error = ?, lease_owner = NULL,
+                        provider_state = COALESCE(?, provider_state),
                         lease_expires_at = NULL, next_poll_at = NULL, updated_at = ?
                     WHERE call_id = ? AND state IN (?, ?, ?, ?, ?)
                     """ + guard,
@@ -601,6 +603,7 @@ class CloudCallStore:
                         SUCCEEDED if succeeded else FAILED,
                         json.dumps(result_refs or {}, ensure_ascii=False) if succeeded else None,
                         error or None,
+                        provider_state or None,
                         now,
                         call_id,
                         POLLING,

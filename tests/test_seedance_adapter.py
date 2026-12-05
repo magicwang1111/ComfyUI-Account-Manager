@@ -254,6 +254,7 @@ class SeedanceAdapterTests(unittest.TestCase):
         self.assertIn("503", self.poll(call)["error"])
         done = self.poll(call)
         self.assertEqual("succeeded", done["state"])
+        self.assertEqual("succeeded", done["provider_state"])
         refs = adapter_module.result_refs(done)
         self.assertTrue(refs["video_url"].endswith("/media/cgt-1.mp4"))
         self.assertEqual(1000, refs["task_info"]["usage"]["total_tokens"])
@@ -264,6 +265,7 @@ class SeedanceAdapterTests(unittest.TestCase):
             self.ark.finish(call["provider_task_id"], status)
             row = self.poll(call)
             self.assertEqual("failed", row["state"], status)
+            self.assertEqual(status, row["provider_state"])
             self.assertTrue(row["error"].startswith(status), row["error"])
         self.assertIn("rejected by review", self.ledger.by_prompt("p-failed")[0]["error"])
 
