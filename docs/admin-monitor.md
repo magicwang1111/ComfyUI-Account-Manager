@@ -79,7 +79,7 @@ python3 -m venv .venv
 4. 优先使用 SSH 隧道：在管理员电脑执行 `ssh -L 8191:127.0.0.1:8191 运维账号@172.16.4.220`，本地访问 127.0.0.1:8191。
 5. 多管理员访问时用专用主机名的 HTTPS 反向代理，后端仍绑定回环，传原始 Host，配置 `--public-origin https://monitor.example.internal`，限制内网来源。服务不信任任意 X-Forwarded-Host/Proto，不开放 CORS。
 6. 直接 TLS 访问可配置 `--host 172.16.4.220 --tls-cert ... --tls-key ...`，访问 **https://172.16.4.220:8191**，证书须覆盖该 IP。
-7. 如已明确选择内网明文访问，可配置 `--host 172.16.4.220 --port 8191 --allow-insecure-http`，访问 **http://172.16.4.220:8191/**。此选项保留管理员鉴权、Host/Origin 校验和会话过期，但不提供传输加密；仅在可信内网使用，不要暴露至公网。2026-12-07 按管理员要求采用此方式，具体见部署记录。
+7. 如已明确选择内网明文访问，可配置 `--host 172.16.4.220 --port 8191 --allow-insecure-http`，访问 **http://172.16.4.220:8191/**。此选项保留管理员鉴权、Host/Origin 校验和会话过期，但不提供传输加密；仅在可信内网使用，不要暴露至公网。2026-12-07 按管理员要求采用此方式，具体见 [220 部署记录](admin-monitor-deployment-220.md)。
 7. 验证数据后再启用下面的独立 systemd 单元。部署无需重启 ComfyUI。
 
 Cookie 不按端口隔离。监控使用独立名称，避免覆盖 jwt_token，但浏览器仍可能把监控 Cookie 发给同主机其他端口；生产优先专用主机名或隧道。HTTPS 时 Cookie 自动设 Secure。

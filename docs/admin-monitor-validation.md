@@ -2,6 +2,8 @@
 
 日期：2026-12-07。分支：`feat/admin-monitor`。仅本地开发与合成数据验证，未连接或部署 172.16.4.220，未调用真实付费生成 API。
 
+以上为最初本地验收阶段的范围。管理员随后另行授权合并 main 并部署到 220，实际部署及追加验证见 [220 部署记录](admin-monitor-deployment-220.md)。
+
 ## 已完成的功能与结构
 
 独立 `python -m monitor` 进程提供 aiohttp 页面/API，默认 `127.0.0.1:8191`。调度源采用 SQLite URI `mode=ro` 与 `query_only`，账号 JSON 逐请求只读校验；任务索引与资源历史仅写 monitor.sqlite3。单独的串行同步循环和采样循环防止初次导入阻塞实时采集；报表及 bcrypt 在有界线程池执行。无 ComfyUI/Torch 导入，无前端开发服务器/CDN。
