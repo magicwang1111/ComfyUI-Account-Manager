@@ -28,6 +28,7 @@ class Config:
     public_origin: str = ''
     tls_cert: str = ''
     tls_key: str = ''
+    allow_insecure_http: bool = False
     demo: bool = False
     batch_size: int = 200
 
@@ -69,7 +70,7 @@ class Config:
         local = self.host in ('127.0.0.1', 'localhost', '::1')
         if bool(self.tls_cert) != bool(self.tls_key):
             raise ValueError('TLS 证书与私钥须同时配置')
-        if not local and not self.tls_cert:
+        if not local and not self.tls_cert and not self.allow_insecure_http:
             raise ValueError('非回环监听必须配置 TLS；推荐回环监听配合 HTTPS 代理或 SSH 隧道')
         if self.public_origin:
             parts = urlsplit(self.public_origin)
@@ -108,6 +109,8 @@ def parse_args(argv=None):
     parser.add_argument('--public-origin', default='')
     parser.add_argument('--tls-cert', default='')
     parser.add_argument('--tls-key', default='')
+    parser.add_argument('--allow-insecure-http', action='store_true',
+                        help='显式允许内网 HTTP 直接访问；密码与会话未经传输加密')
     parser.add_argument('--demo', action='store_true', help='页面明确标示合成演示数据')
     args = vars(parser.parse_args(argv))
     try:

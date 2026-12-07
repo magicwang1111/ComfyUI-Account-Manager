@@ -15,6 +15,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from monitor.api import STATE, create_app, csv_value
 from monitor.auth import Auth, AuthError, COOKIE
 from monitor.config import Config
+from monitor.config import parse_args
 from monitor.locking import MonitorLock
 
 
@@ -60,6 +61,40 @@ async def client_for(root):
 async def signin(client, state, password, username='admin'):
     return await client.post('/api/login', json={'username': username, 'password': password},
                              headers={'Origin': state.config.origin})
+
+
+def test_explicit_internal_http_configuration(tmp_path):
+    args = ['--scheduler', str(tmp_path/'source'), '--users', str(tmp_path/'users'),
+            '--database', str(tmp_path/'monitor'), '--host', '172.16.4.220']
+    with pytest.raises(SystemExit):
+        parse_args(args)
+    config = parse_args(args + ['--allow-insecure-http'])
+    assert config.origin == 'http://172.16.4.220:8191'
+    assert not config.secure_cookie
+    assert Config(tmp_path/'source', tmp_path/'users', tmp_path/'monitor',
+                  host='172.16.4.220', tls_cert='cert', tls_key='key').validate().secure_cookie
+
+
+@pytest.mark.asyncio
+async def test_internal_http_retains_auth_host_and_origin_checks(tmp_path):
+    client, state, records, password = await client_for(tmp_path)
+    try:
+        state.config.host = '172.16.4.220'
+        state.config.allow_insecure_http = True
+        state.config.validate()
+        headers = {'Host': f'172.16.4.220:{state.config.port}', 'Origin': state.config.origin}
+        assert (await client.get('/api/overview', headers=headers)).status == 401
+        assert (await client.post('/api/login', headers=headers,
+            json={'username': 'normal', 'password': password})).status == 403
+        response = await client.post('/api/login', headers=headers,
+            json={'username': 'admin', 'password': password})
+        assert response.status == 200
+        assert not response.cookies[COOKIE]['secure']
+        assert (await client.get('/api/overview', headers=headers)).status == 200
+        assert (await client.get('/api/overview', headers={'Host': 'evil.invalid'})).status == 400
+        assert (await client.post('/api/logout', headers={**headers, 'Origin': 'http://evil.invalid'})).status == 403
+    finally:
+        await client.close()
 
 
 @pytest.mark.asyncio
