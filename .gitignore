@@ -16,3 +16,8 @@ scheduler_secret.txt
 cloud_staging/
 cloud_upload_checkpoints/
 .frontend-revision
+monitor.sqlite3*
+monitor-data/
+.venv/
+.pytest_cache/
+test-results/

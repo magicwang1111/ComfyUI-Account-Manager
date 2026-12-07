@@ -2,6 +2,8 @@
 
 [中文使用文档：30实例全局调度](docs/30实例全局调度中文使用文档.md)
 
+[独立管理员监控看板：启动、只读安全边界与部署说明](docs/admin-monitor.md) · 默认本地端口 `8191`，使用 `python -m monitor` 独立运行。
+
 ComfyUI Account Manager adds login, admin-managed user registration, API token generation, IP filtering, and per-account asset isolation to ComfyUI through a custom node extension.
 
 ## Features
