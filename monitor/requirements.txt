@@ -1,0 +1,5 @@
+aiohttp>=3.10,<4
+bcrypt>=4,<6
+psutil>=5.9,<8
+filelock>=3.13,<5
+tzdata>=2024.1
