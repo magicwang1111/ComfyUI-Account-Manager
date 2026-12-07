@@ -1,6 +1,7 @@
 """Monitor-owned task index and restartable, bounded source synchronization."""
 
 import json
+import logging
 import sqlite3
 import time
 from contextlib import closing
@@ -8,6 +9,8 @@ from pathlib import Path
 
 from .diagnostics import ACTIVE, diagnose
 from .source import SourceError, safe_job_times, safe_timestamp
+
+LOG = logging.getLogger(__name__)
 
 JOB_COLUMNS = (
     "prompt_id", "sequence", "owner_id", "status", "ingress_port", "worker_port",
@@ -123,6 +126,8 @@ class SyncEngine:
             self._tick(now)
         except (OSError, sqlite3.DatabaseError, SourceError) as exc:
             # Only controlled codes are stored or returned; never SQLite paths/error text.
+            if isinstance(exc, sqlite3.DatabaseError):
+                LOG.warning('sync_database_error sqlite_code=%s', getattr(exc, 'sqlite_errorcode', None))
             if isinstance(exc, SourceError):
                 code = str(exc) if str(exc).startswith("missing_columns:") else "source_changed"
             else:
