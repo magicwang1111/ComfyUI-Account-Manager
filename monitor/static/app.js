@@ -59,8 +59,20 @@
     return options.raw ? response : response.json();
   }
   async function copy(text) {
-    try { await navigator.clipboard.writeText(String(text)); toast("已复制"); }
-    catch (_) { toast("浏览器未允许复制，请选中文本后手动复制。", true); }
+    if (navigator.clipboard) {
+      try { await navigator.clipboard.writeText(String(text)); toast("已复制"); return; }
+      catch (_) { /* Internal HTTP and browser permissions may require the fallback. */ }
+    }
+    const previous = document.activeElement;
+    const field = document.createElement("textarea");
+    field.value = String(text); field.setAttribute("readonly", "");
+    field.style.position = "fixed"; field.style.opacity = "0";
+    document.body.append(field); field.select();
+    try {
+      if (!document.execCommand("copy")) throw new Error("copy_denied");
+      toast("已复制");
+    } catch (_) { toast("浏览器未允许复制，请选中文本后手动复制。", true); }
+    finally { field.remove(); if (previous && previous.focus) previous.focus(); }
   }
   function empty(target, message = "暂无符合条件的记录", hint = "可调整筛选条件后重新查询。") {
     const node = el("div", "empty", message); if (hint) node.append(el("small", null, hint)); target.replaceChildren(node);

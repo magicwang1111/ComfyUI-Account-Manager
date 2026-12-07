@@ -111,7 +111,10 @@ class Store:
 
 
 class SyncEngine:
-    """One serialized caller; no source or target connection survives a tick."""
+    """One serialized caller; no transaction survives a tick.
+
+    Runtime may retain a separate idle source handle to preserve WAL sidecars.
+    """
 
     def __init__(self, source, store, batch_size=200, reconcile_seconds=60):
         self.source, self.store = source, store

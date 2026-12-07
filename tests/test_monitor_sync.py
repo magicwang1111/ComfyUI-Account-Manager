@@ -15,6 +15,37 @@ from monitor.source import Source
 from monitor.store import Store, SyncEngine
 
 
+def test_idle_readonly_keeper_retains_wal_without_blocking_checkpoint(tmp_path):
+    path = tmp_path / 'source.sqlite3'
+    source = Source(path)
+    writer = sqlite3.connect(path)
+    try:
+        writer.execute('PRAGMA journal_mode=WAL')
+        writer.execute('CREATE TABLE sample(value INTEGER)')
+        writer.commit()
+        source.keep_open()
+        assert not source._keeper.in_transaction
+        assert source._keeper.execute('PRAGMA query_only').fetchone()[0] == 1
+        writer.close()
+        assert Path(str(path) + '-wal').exists()
+        writer = sqlite3.connect(path, timeout=.1)
+        writer.execute('INSERT INTO sample VALUES(1)')
+        writer.commit()
+        assert writer.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone() == (0, 0, 0)
+        with closing(source.connect()) as reader:
+            assert reader.execute('SELECT COUNT(*) FROM sample').fetchone()[0] == 1
+        previous = source._keeper
+        source.keep_open()
+        assert source._keeper is previous
+        source.close()
+        assert source._keeper is None
+        source.keep_open()
+        assert source._keeper is not previous
+    finally:
+        source.close()
+        writer.close()
+
+
 def make_source(path, wal=True):
     with closing(sqlite3.connect(path)) as db:
         if wal:

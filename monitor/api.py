@@ -122,7 +122,7 @@ class Runtime:
                     self.snapshot = await asyncio.get_running_loop().run_in_executor(self.sample_pool, self.sample_once)
                     self.sample_error = None
                 else:
-                    result = await asyncio.get_running_loop().run_in_executor(self.sync_pool, self.syncer.tick)
+                    result = await asyncio.get_running_loop().run_in_executor(self.sync_pool, self.sync_once)
                     self.sync_error = None if result.get('ok') else result.get('error_code', 'source_sync_unavailable')
                     status = await self.work(self.store.sync_status)
                     if not self.sync_error and not status.get('backfill_complete', True):
@@ -140,6 +140,13 @@ class Runtime:
             except asyncio.TimeoutError:
                 pass
 
+    def sync_once(self):
+        try:
+            self.source.keep_open()
+        except (OSError, sqlite3.Error):
+            pass  # Normal sync reports availability and retries the next tick.
+        return self.syncer.tick()
+
     async def start(self, app):
         if self.background:
             self.tasks = [asyncio.create_task(self.loop(True)), asyncio.create_task(self.loop(False))]
@@ -148,6 +155,7 @@ class Runtime:
         self.stopping.set()
         if self.tasks:
             await asyncio.gather(*self.tasks)
+        await asyncio.get_running_loop().run_in_executor(self.sync_pool, self.source.close)
         await asyncio.get_running_loop().run_in_executor(self.sample_pool, self.history.flush)
         for pool in (self.sample_pool, self.sync_pool, self.pool):
             await asyncio.to_thread(pool.shutdown, wait=True, cancel_futures=True)

@@ -42,6 +42,37 @@ class SourceError(RuntimeError):
 class Source:
     def __init__(self, path):
         self.path = Path(path).resolve()
+        self._keeper = None
+        self._keeper_identity = None
+
+    def keep_open(self):
+        """Sync-thread idle read-only handle; retains WAL without a read transaction.
+
+        Short-lived producers may remove WAL sidecars on their last close.
+        A strictly read-only service cannot recreate them during that gap.
+        Keeping this handle open prevents that last-close race, while allowing
+        writers to checkpoint/truncate normally. Retry on the next sync tick
+        if sidecars were already absent. Never use immutable=1 for a live DB.
+        """
+        identity = self.identity()
+        if self._keeper is not None and self._keeper_identity == identity:
+            return
+        self.close()
+        keeper = self.connect()
+        try:
+            with closing(keeper.execute('SELECT rootpage FROM sqlite_master LIMIT 1')) as statement:
+                statement.fetchall()
+        except Exception:
+            keeper.close()
+            raise
+        self._keeper, self._keeper_identity = keeper, identity
+
+    def close(self):
+        """Called on the same serialized sync thread that opened the keeper."""
+        if self._keeper is not None:
+            self._keeper.close()
+            self._keeper = None
+            self._keeper_identity = None
 
     def identity(self):
         stat = self.path.stat()

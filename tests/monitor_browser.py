@@ -34,6 +34,13 @@ def run(base, directory, output):
         page.screenshot(path=str(output/'02-overview.png'), full_page=True)
         page.locator('#recent-panel').screenshot(path=str(output/'03-recent.png'))
         steps.extend(['管理员登录', '服务器总览', '八实例状态', '近期20条记录'])
+        # Internal HTTP has no async Clipboard API. Exercise the actual fallback
+        # in a user click without changing any server/account state.
+        page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true})")
+        page.locator('#recent-jobs .copy-button').first.click()
+        expect(page.locator('#toast')).to_have_text('已复制')
+        assert page.locator('textarea').count() == 0
+        steps.append('HTTP复制兼容')
         row = page.locator('#recent-jobs tbody tr').filter(has_text='demo-failure')
         row.get_by_text('查看详情 →', exact=True).click()
         expect(page.locator('#task-detail')).to_be_visible()
