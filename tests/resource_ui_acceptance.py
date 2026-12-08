@@ -27,8 +27,19 @@ def main():
                   'started_at':now-7200,'uptime_seconds':7200}
         counts={'ws_tracked':5,'ws_registered':4,'pages_reported':4,'users_reported':1,'workflows_reported':30,
                 'video_request_tasks':2,'audio_request_tasks':0,'websocket_open':minute,'websocket_closed':max(0,minute-5)}
+        route={'requests':minute+1,'connections':1,'completed':minute+1,'last_request_at':at}
+        http={'summary':{'observed_connections':1,'idle_http':1,'active_http':0,'streaming_http':0,'websocket':0,
+                    'unknown_identity_connections':0,'shared_identity_connections':0,'effective_keepalive_timeouts':[3630],
+                    'idle_distribution':{'1-5m':1},'closed_idle_distribution':{},'single_request_connections':0,
+                    'totals':{'opened':minute+1,'closed':minute,'static_requests':minute+1}},
+              'connections':[{'protocol':'http','connection_id':'synthetic-http','identity_confidence':'observed_single',
+                    'authenticated_user_ids':['test'],'authenticated_usernames':['<img src=x onerror=alert(1)>'],
+                    'connection_state':'idle_http','route_category_counts':{'javascript':minute+1},
+                    'request_count':minute+1,'first_observed_at':now-100}],
+              'routes':{'javascript':route},'user_routes':{'test':{'username':'<img src=x onerror=alert(1)>','routes':{'javascript':route}}}}
         store.write({'at':at,'instance_port':8180,'pid':123,'lifecycle':'synthetic:'+str(minute//30),
             'resource':resource,'resource_summary':resource,'counts':counts,'connections':[],
+            'http':http,'http_summary':http['summary'],
             'pages':[{'authenticated_user_id':'test','authenticated_username':'<img src=x onerror=alert(1)>',
                 'page_id':'synthetic-page','workflow_count':30,'video_count':2,'audio_count':0,'stale':False,
                 'last_heartbeat_at':at,'ws_reconnect_count':2}], 'alerts':[]},[])
@@ -44,12 +55,19 @@ def main():
         expect(page.locator('#status')).to_contain_text('已更新')
         expect(page.locator('#users')).to_contain_text('<img src=x onerror=alert(1)>')
         assert page.locator('#users img').count()==0
+        expect(page.locator('#http-routes')).to_contain_text('javascript')
+        expect(page.locator('#http-instances')).to_contain_text('3630')
+        page.locator('#http-user').select_option('test')
+        expect(page.locator('#http-routes')).to_contain_text('javascript')
+        assert page.locator('#http-user img').count()==0
+        for metric in ('http_opened','http_closed','http_active','http_idle','static_requests','http_single','fd_minute_peak','http_old_idle'):
+            page.locator('#metric').select_option(metric)
         page.locator('#users summary').first.click()
         page.screenshot(path=str(args.out/'resource-monitor.png'),full_page=True)
         for hours in ('24','168'):
             page.locator('#hours').select_option(hours);expect(page.locator('#status')).to_contain_text('已更新')
         assert not errors,errors
-        (args.out/'result.json').write_text(json.dumps({'passed':['admin_navigation','eight_instances','xss_text_only','page_details','history_filters'],'page_errors':errors}),encoding='utf-8')
+        (args.out/'result.json').write_text(json.dumps({'passed':['admin_navigation','eight_instances','xss_text_only','page_details','history_filters','http_routes','http_account_filter','http_trends','effective_keepalive'],'page_errors':errors}),encoding='utf-8')
         browser.close()
 
 

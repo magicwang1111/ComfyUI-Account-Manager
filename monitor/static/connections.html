@@ -8,10 +8,20 @@
 <span id="status" role="status"></span></header>
 <section><h2>实例总览</h2><div class="scroll" id="instances"></div></section>
 <section><h2>用户连接排行</h2><p>只统计未过期快照。页面关联来自客户端声明；同 clientId 多页面时显示关联不明。</p><div id="users"></div></section>
+<section><h2>HTTP 连接与路由</h2>
+<p>账号表示服务端认证的观察关联，并非设备唯一所有者。共享及未知连接单独展示；浏览器标识仅为客户端声明。
+空闲表示应用响应已写完且 transport 缓冲为空，不代表客户端已收到全部内容。首次发现不等于 TCP 建立。</p>
+<div id="http-instances"></div><div id="http-shared"></div>
+<label>路由账号 <select id="http-user"><option value="">全部（含未知）</option></select></label>
+<div id="http-routes"></div><div id="http-history-routes"></div></section>
 <section><h2>历史趋势</h2><label>指标 <select id="metric">
 <option value="fd">文件描述符</option><option value="tcp">TCP（进程持有）</option><option value="ws">WebSocket</option>
 <option value="pages">页面（上报）</option><option value="users">账号（上报）</option><option value="workflows">工作流（上报）</option>
 <option value="opened">每分钟新增 WS</option><option value="closed">每分钟关闭 WS</option><option value="media">媒体请求任务</option>
+<option value="http_opened">每分钟首次观察 HTTP transport</option><option value="http_closed">每分钟观察关闭 HTTP transport</option>
+<option value="http_active">活跃 HTTP</option><option value="http_idle">空闲 HTTP</option>
+<option value="static_requests">每分钟静态资源请求</option><option value="http_single">单请求连接占比</option>
+<option value="fd_minute_peak">最近一分钟 FD 峰值</option><option value="http_old_idle">空闲 60～65 分钟连接</option>
 </select></label><canvas id="trend" width="1100" height="280"></canvas><p id="legend"></p>
 <p>虚线表示进程生命周期改变，棕色实线表示维护事件。采样缺失留空；媒体任务结束不代表文件关闭或 TCP 释放。</p></section>
 <section><h2>文件描述符与连接明细</h2><div id="details"></div></section>
