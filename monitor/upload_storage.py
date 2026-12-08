@@ -35,9 +35,16 @@ def read_uploads(root, start, end, owner=None, port=None, limit=2000):
         try:
             if path.stat().st_size>8_000_000: partial=True; continue
             snapshot = json.loads(path.read_text(encoding='utf-8'))
-            if time.time()-snapshot['at']>6: continue
             for row in snapshot['active']:
-                if start<=row['started_at']<=end and (not owner or row['authenticated_user_id']==owner): records[row['upload_id']]=row
+                if not (start<=row['started_at']<=end and (not owner or row['authenticated_user_id']==owner)): continue
+                existing=records.get(row['upload_id'])
+                if existing and existing['stage'] not in ('receiving','processing'): continue
+                if time.time()-snapshot['at']>6:
+                    if existing: continue
+                    # A crash can occur between the atomic snapshot and SQLite commit.
+                    row.update(stage='unknown_interrupted',success=None,body_rate_5s=None,body_rate_30s=None,
+                               file_rate_5s=None,stalled=False,error='process_or_observation_lost')
+                records[row['upload_id']]=row
             if len(records)>limit:
                 records=dict(sorted(records.items(),key=lambda item:item[1]['started_at'],reverse=True)[:limit])
                 partial=True

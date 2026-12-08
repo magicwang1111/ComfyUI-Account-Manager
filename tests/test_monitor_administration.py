@@ -2,14 +2,30 @@
 import asyncio
 import hashlib
 import json
+import sqlite3
 import time
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from monitor.admin_bridge import AdminBridge, sign, signature
+from monitor.upload_storage import read_uploads
 from test_monitor_http import client_for, signin
 from test_port_upload import make_app, token
+
+
+def test_crash_between_snapshot_and_commit_and_stale_snapshot_after_success(tmp_path):
+    now=time.time()
+    row={'upload_id':'test','started_at':now-30,'authenticated_user_id':'a','stage':'receiving','success':None}
+    (tmp_path/'uploads-8180.json').write_text(json.dumps({'at':now-20,'active':[row]}))
+    rows,partial=read_uploads(tmp_path,now-60,now)
+    assert not partial and rows[0]['stage']=='unknown_interrupted' and rows[0]['success'] is None
+    with sqlite3.connect(tmp_path/'uploads-8180.sqlite3') as db:
+        db.execute('CREATE TABLE uploads(data TEXT,updated REAL,at REAL,owner TEXT)')
+        row.update(stage='completed',success=True)
+        db.execute('INSERT INTO uploads VALUES(?,?,?,?)',(json.dumps(row),now,now-30,'a'))
+    rows,partial=read_uploads(tmp_path,now-60,now)
+    assert not partial and rows[0]['stage']=='completed' and rows[0]['success'] is True
 
 
 @pytest.mark.asyncio
