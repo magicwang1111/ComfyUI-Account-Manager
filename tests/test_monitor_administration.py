@@ -43,6 +43,15 @@ async def test_unified_workbench_signed_writes_uploads_and_readonly_sources(tmp_
             assert (await client.get(path)).status==401
         assert (await signin(client,state,password,'normal')).status==403
         assert (await signin(client,state,password)).status==200
+        for path in ('/resources','/administration','/uploads'):
+            shell=await client.get(path)
+            assert '主导航' in await shell.text()
+            assert shell.headers['X-Frame-Options']=='DENY'
+            embedded=await client.get(path+'?embed=1')
+            assert embedded.status==200 and '/static/embedded.js' in await embedded.text()
+            assert embedded.headers['X-Frame-Options']=='SAMEORIGIN'
+            assert "frame-ancestors 'self'" in embedded.headers['Content-Security-Policy']
+        assert (await client.get('/login?embed=1')).headers['X-Frame-Options']=='DENY'
         for path in ('/administration','/uploads','/am/access/administration.js','/static/workbench.css'):
             assert (await client.get(path)).status==200
         result=await client.get('/api/administration');assert result.status==200

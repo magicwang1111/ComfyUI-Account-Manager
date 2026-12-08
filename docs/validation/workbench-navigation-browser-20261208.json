@@ -1,0 +1,15 @@
+{
+  "checks": [
+    "independent_monitor_login",
+    "same_origin_quota_write",
+    "upload_history",
+    "stage_diagnosis_dialog",
+    "persistent_sidebar",
+    "single_active_frame",
+    "browser_back",
+    "refresh_restores_view",
+    "legacy_links",
+    "leaving_unmounts_polling"
+  ],
+  "page_errors": []
+}

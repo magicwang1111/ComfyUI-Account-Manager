@@ -1885,3 +1885,10 @@ th {
     margin-top:3px;
   }
 }
+.workbench-frame {
+  display: block;
+  width: 100%;
+  height: calc(100dvh - 210px);
+  min-height: 480px;
+  border: 0;
+}

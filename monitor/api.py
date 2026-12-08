@@ -207,13 +207,15 @@ async def security(request, handler):
     except Exception as exc:
         LOG.error('request_failed (%s)', type(exc).__name__)
         response = web.json_response({'error': 'internal_error'}, status=500)
+    embedded = request.path in ('/resources', '/administration', '/uploads') and request.query.get('embed') == '1'
     response.headers.update({
         'Cache-Control': 'no-store', 'Pragma': 'no-cache',
         'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-        'X-Frame-Options': 'DENY',
+        'X-Frame-Options': 'SAMEORIGIN' if embedded else 'DENY',
         'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; "
                                    "img-src 'self' data:; connect-src 'self'; font-src 'self'; "
-                                   "base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+                                   "frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors "
+                                   + ("'self'" if embedded else "'none'"),
     })
     return response
 
@@ -408,13 +410,21 @@ async def page(request):
 
 async def static(request):
     name = request.match_info['name']
-    if name not in ('login.css', 'login.js', 'app.css', 'app.js', 'workbench.css'):
+    if name not in ('login.css', 'login.js', 'app.css', 'app.js', 'workbench.css', 'embedded.css', 'embedded.js'):
         raise web.HTTPNotFound()
     return web.FileResponse(STATIC / name)
 
 
 async def connection_page(request):
-    return web.FileResponse(STATIC / 'connections.html')
+    if request.query.get('embed') != '1':
+        return web.FileResponse(STATIC / 'index.html')
+    html = (STATIC / 'connections.html').read_text(encoding='utf-8')
+    return web.Response(text=embedded_html(html), content_type='text/html')
+
+
+def embedded_html(html):
+    return html.replace('</head>', '<link rel="stylesheet" href="/static/embedded.css">'
+                        '<script src="/static/embedded.js" defer></script></head>')
 
 
 async def connection_ui(request):
@@ -436,9 +446,11 @@ async def connections(request):
 
 
 async def administration_page(request):
+    if request.query.get('embed') != '1':
+        return web.FileResponse(STATIC / 'index.html')
     source=STATIC.parent.parent/'account-manager-web'/'administration.html'
     html=source.read_text(encoding='utf-8').replace('</head>', '<link rel="stylesheet" href="/static/workbench.css"></head>')
-    return web.Response(text=html,content_type='text/html')
+    return web.Response(text=embedded_html(html),content_type='text/html')
 
 
 async def administration_asset(request):
