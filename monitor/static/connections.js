@@ -169,6 +169,8 @@
         }
         const previous=$('http-user').value,names=new Map();
         for(const r of rows)for(const [id,u] of Object.entries(r.http?.user_routes||{}))names.set(id,u.username);
+        for(const s of samples){if($('port').value&&s.instance_port!==Number($('port').value))continue;
+            for(const [id,u] of Object.entries(s.http_routes?.user_routes||{}))names.set(id,u.username);}
         $('http-user').replaceChildren();const all=element('option','全部（含未知）');all.value='';$('http-user').append(all);
         for(const [id,name] of names){const option=element('option',name);option.value=id;$('http-user').append(option);}
         if(names.has(previous))$('http-user').value=previous;

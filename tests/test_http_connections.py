@@ -184,6 +184,16 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.http.by_transport)
         self.assertTrue(all(ref() is None for ref in self.captured))
 
+    async def test_closed_transport_key_removed_even_if_other_code_retains_object(self):
+        await self.get()
+        retained=self.captured[0]()
+        await self.client.close()
+        await asyncio.sleep(.02)
+        self.http.sweep()
+        self.assertTrue(retained.is_closing())
+        self.assertFalse(self.http.rows)
+        self.assertFalse(self.http.by_transport)
+
     async def test_unknown_version_never_asserts_idle(self):
         self.http.completion_adapter = False
         state = await self.get()
@@ -210,6 +220,18 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         history = self.monitor.storage.history()
         self.assertEqual(history[0]['http_routes']['routes']['javascript']['requests'], 1)
         self.assertEqual(history[0]['http_summary']['idle_http'], 1)
+
+    async def test_history_routes_only_expand_lifecycle_endpoints(self):
+        await self.get(user='alice')
+        state=self.monitor.state();state['lifecycle']=self.http.lifecycle
+        now=time.time()
+        for index in range(6):
+            state['at']=now-(5-index)*60
+            self.monitor.storage.write(state,[])
+        history=self.monitor.storage.history()
+        self.assertEqual(len(history),6)
+        self.assertIn('http_routes',history[0]);self.assertIn('http_routes',history[-1])
+        self.assertTrue(all('http_routes' not in row and 'http_routes_zlib' not in row for row in history[1:-1]))
 
     async def test_user_cardinality_and_browser_declarations_are_bounded(self):
         for i in range(280):

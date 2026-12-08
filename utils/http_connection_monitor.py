@@ -263,6 +263,7 @@ class HTTPConnectionMonitor:
                     event['close_observation_interval_seconds'] = now-row['last_observed_alive_at']
                     self.event('http_transport_closed', event)
                 self.rows.pop(key); self.refs.pop(key)
+                if transport is not None: self.by_transport.pop(transport, None)
                 continue
             row['last_observed_alive_at'] = now
             if closing: row['connection_state'] = 'closing'

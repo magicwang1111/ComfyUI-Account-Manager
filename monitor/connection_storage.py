@@ -101,6 +101,7 @@ class MonitorStorage:
 
     def history(self, hours=1, port=None):
         rows = []
+        route_budget = 8 * 1024 * 1024
         # Bucket in SQL before deserializing. A seven-day query stays bounded.
         bucket = max(60, int(hours * 3600 / 420))
         for number in ([port] if port else range(8180, 8188)):
@@ -108,17 +109,28 @@ class MonitorStorage:
             if not path.exists(): continue
             try:
                 with closing(sqlite3.connect(f'{path.as_uri()}?mode=ro', uri=True, timeout=1)) as db:
-                    result = db.execute('SELECT data FROM samples WHERE at IN '
-                                        '(SELECT MAX(at) FROM samples WHERE at >= ? GROUP BY CAST(at / ? AS INTEGER)) '
-                                        'ORDER BY at', (time.time() - hours * 3600, bucket))
+                    selected = 'SELECT MAX(at) FROM samples WHERE at >= ? GROUP BY CAST(at / ? AS INTEGER)'
+                    parameters = (time.time() - hours * 3600, bucket)
+                    endpoints = {at for pair in db.execute('SELECT MIN(at), MAX(at) FROM samples WHERE at IN (' +
+                        selected + ') GROUP BY lifecycle', parameters) for at in pair}
+                    result = db.execute('SELECT at, data FROM samples WHERE at IN (' + selected + ') ORDER BY at', parameters)
                     for record in result:
-                        row = json.loads(record[0])
+                        row = json.loads(record[1])
                         packed = row.pop('http_routes_zlib', None)
-                        if packed:
-                            # Bound decompression even if a local file has been corrupted.
+                        if packed and record[0] in endpoints:
+                            # Trends only need light counters. Decode route counters at each
+                            # lifecycle's two endpoints, with one total budget across all ports.
+                            limit = min(route_budget, 4 * 1024 * 1024)
+                            if not limit or len(packed) > 6 * 1024 * 1024:
+                                row['http_routes_truncated'] = True
+                                rows.append(row)
+                                continue
                             decoder = zlib.decompressobj()
-                            raw = decoder.decompress(base64.b64decode(packed), 4 * 1024 * 1024)
-                            if decoder.eof: row['http_routes'] = json.loads(raw)
+                            raw = decoder.decompress(base64.b64decode(packed), limit + 1)
+                            if decoder.eof and len(raw) <= limit:
+                                route_budget -= len(raw)
+                                row['http_routes'] = json.loads(raw)
+                            else: row['http_routes_truncated'] = True
                         rows.append(row)
             except (sqlite3.Error, ValueError, zlib.error):
                 continue
