@@ -1,0 +1,50 @@
+{
+  "steps": [
+    {
+      "step": "real_frontend_three_workflows",
+      "ok": true
+    },
+    {
+      "step": "same_port_multiple_pages_close_one",
+      "ok": true
+    },
+    {
+      "step": "shared_cookie_early_refusal",
+      "requests": [
+        "http://127.0.0.1:8281/",
+        "http://127.0.0.1:8281/am/access/port-limit.js",
+        "http://127.0.0.1:8281/am/access"
+      ],
+      "websockets": [],
+      "ok": true
+    },
+    {
+      "step": "switch_retains_old_workflows_and_stops_operations",
+      "retained_workflows": 4,
+      "ok": true
+    },
+    {
+      "step": "real_core_png_upload",
+      "response": {
+        "status": 200,
+        "id": "14ee47b9ee9441fd9baa35eb1b84bb39",
+        "body": {
+          "name": "acceptance.png",
+          "subfolder": "",
+          "type": "input"
+        }
+      },
+      "ok": true
+    },
+    {
+      "step": "administrator_config_history_diagnosis_ui",
+      "ok": true
+    },
+    {
+      "step": "administrator_all_ports",
+      "ok": true
+    }
+  ],
+  "page_errors": [],
+  "at": 1796717886.1385028
+}

@@ -1,0 +1,1753 @@
+{
+  "scanned_files": 5102,
+  "findings": [
+    {
+      "file": "server.py",
+      "line": 259,
+      "function": "__init__",
+      "declared_routes": [],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "server.py",
+      "line": 534,
+      "function": "upload_image",
+      "declared_routes": [
+        [
+          "POST",
+          "/upload/image"
+        ]
+      ],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "server.py",
+      "line": 551,
+      "function": "upload_mask",
+      "declared_routes": [
+        [
+          "POST",
+          "/upload/mask"
+        ]
+      ],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "server.py",
+      "line": 1061,
+      "function": "cancel_job_by_id",
+      "declared_routes": [
+        [
+          "POST",
+          "/api/jobs/{job_id}/cancel"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "server.py",
+      "line": 1079,
+      "function": "cancel_jobs_batch",
+      "declared_routes": [
+        [
+          "POST",
+          "/api/jobs/cancel"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "server.py",
+      "line": 1162,
+      "function": "post_prompt",
+      "declared_routes": [
+        [
+          "POST",
+          "/prompt"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "server.py",
+      "line": 1243,
+      "function": "post_queue",
+      "declared_routes": [
+        [
+          "POST",
+          "/queue"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "server.py",
+      "line": 1257,
+      "function": "post_interrupt",
+      "declared_routes": [
+        [
+          "POST",
+          "/interrupt"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "server.py",
+      "line": 1289,
+      "function": "post_free",
+      "declared_routes": [
+        [
+          "POST",
+          "/free"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "server.py",
+      "line": 1300,
+      "function": "post_history",
+      "declared_routes": [
+        [
+          "POST",
+          "/history"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "app/assets/api/upload.py",
+      "line": 30,
+      "function": "parse_multipart_upload",
+      "declared_routes": [],
+      "body_readers": [
+        "multipart",
+        "read_chunk"
+      ]
+    },
+    {
+      "file": "app/assets/api/routes.py",
+      "line": 630,
+      "function": "create_asset_from_hash_route",
+      "declared_routes": [
+        [
+          "POST",
+          "/api/assets/from-hash"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "app/assets/api/routes.py",
+      "line": 681,
+      "function": "upload_asset",
+      "declared_routes": [
+        [
+          "POST",
+          "/api/assets"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "app/assets/api/routes.py",
+      "line": 777,
+      "function": "update_asset_route",
+      "declared_routes": [
+        [
+          "PUT",
+          "<dynamic>"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "app/assets/api/routes.py",
+      "line": 880,
+      "function": "add_asset_tags",
+      "declared_routes": [
+        [
+          "POST",
+          "<dynamic>"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "app/assets/api/routes.py",
+      "line": 1018,
+      "function": "seed_assets",
+      "declared_routes": [
+        [
+          "POST",
+          "/api/assets/seed"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "app/assets/api/routes.py",
+      "line": 1104,
+      "function": "cancel_seed",
+      "declared_routes": [
+        [
+          "POST",
+          "/api/assets/seed/cancel"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "app/assets/api/routes.py",
+      "line": 1114,
+      "function": "mark_missing_assets",
+      "declared_routes": [
+        [
+          "POST",
+          "/api/assets/prune"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/web/js/uploadExperience.js",
+      "line": 4,
+      "frontend_markers": [
+        "upload/image"
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/utils/sanitizer.py",
+      "line": 43,
+      "function": "create_sanitizer_middleware",
+      "declared_routes": [],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/utils/sanitizer.py",
+      "line": 47,
+      "function": "sanitizer_middleware",
+      "declared_routes": [],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/utils/internal_api.py",
+      "line": 155,
+      "function": "handle_event",
+      "declared_routes": [],
+      "body_readers": [
+        "read"
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/utils/distributed_routes.py",
+      "line": 289,
+      "function": "middleware",
+      "declared_routes": [],
+      "body_readers": [
+        "read"
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/utils/distributed_routes.py",
+      "line": 291,
+      "function": "distributed_middleware",
+      "declared_routes": [],
+      "body_readers": [
+        "read"
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/utils/agent_task_routes.py",
+      "line": 121,
+      "function": "internal",
+      "declared_routes": [],
+      "body_readers": [
+        "read"
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/monitor/static/app.js",
+      "line": 253,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/account_manager.py",
+      "line": 233,
+      "function": "post_internal_event",
+      "declared_routes": [
+        [
+          "POST",
+          "<dynamic>"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/account_manager.py",
+      "line": 252,
+      "function": "post_register",
+      "declared_routes": [
+        [
+          "POST",
+          "/register"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/account_manager.py",
+      "line": 331,
+      "function": "post_login",
+      "declared_routes": [
+        [
+          "POST",
+          "/login"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/account_manager.py",
+      "line": 383,
+      "function": "post_generate_token",
+      "declared_routes": [
+        [
+          "POST",
+          "/generate_token"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/account-manager-web/js/auth.js",
+      "line": 257,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/account-manager-web/js/auth.js",
+      "line": 298,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Account-Manager/account-manager-web/js/auth.js",
+      "line": 342,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-impact-pack/js/impact-sam-editor.js",
+      "line": 566,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-impact-pack/modules/impact/impact_server.py",
+      "line": 61,
+      "function": "sam_prepare",
+      "declared_routes": [
+        [
+          "POST",
+          "/sam/prepare"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/comfyui-impact-pack/modules/impact/impact_server.py",
+      "line": 104,
+      "function": "release_sam",
+      "declared_routes": [
+        [
+          "POST",
+          "/sam/release"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/comfyui-impact-pack/modules/impact/impact_server.py",
+      "line": 116,
+      "function": "sam_detect",
+      "declared_routes": [
+        [
+          "POST",
+          "/sam/detect"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/comfyui-impact-pack/modules/impact/impact_server.py",
+      "line": 198,
+      "function": "populate_wildcards",
+      "declared_routes": [
+        [
+          "POST",
+          "/impact/wildcards"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/web_version/v2/assets/extensions-ByfbHFiH.js",
+      "line": 1,
+      "frontend_markers": [
+        "upload/image"
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/web_version/v1/js/poseEditor.js",
+      "line": 363,
+      "frontend_markers": [
+        "upload/image"
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/web_version/v1/js/poseEditor.js",
+      "line": 386,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/web_version/v1/js/image_chooser/messaging.js",
+      "line": 10,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/web_version/v1/js/easy/easyDynamicWidgets.js",
+      "line": 905,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/web_version/v1/js/easy/easyAccount.js",
+      "line": 60,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/web_version/v1/js/easy/easyAccount.js",
+      "line": 141,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/web_version/v1/js/easy/easy.js",
+      "line": 288,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/web_version/v1/js/common/model.js",
+      "line": 339,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/web_version/v1/js/common/model.js",
+      "line": 344,
+      "frontend_markers": [
+        "upload/image"
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/py/routes.py",
+      "line": 25,
+      "function": "cleanGPU",
+      "declared_routes": [
+        [
+          "POST",
+          "/easyuse/cleangpu"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/py/routes.py",
+      "line": 35,
+      "function": "removecache",
+      "declared_routes": [
+        [
+          "POST",
+          "/easyuse/removecache"
+        ]
+      ],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/py/routes.py",
+      "line": 46,
+      "function": "translate",
+      "declared_routes": [
+        [
+          "POST",
+          "/easyuse/translate"
+        ]
+      ],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/py/routes.py",
+      "line": 65,
+      "function": "parse_csv",
+      "declared_routes": [
+        [
+          "POST",
+          "/easyuse/upload/csv"
+        ]
+      ],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/py/routes.py",
+      "line": 171,
+      "function": "save_notes",
+      "declared_routes": [
+        [
+          "POST",
+          "/easyuse/metadata/notes/{name}"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/py/routes.py",
+      "line": 262,
+      "function": "save_preview",
+      "declared_routes": [
+        [
+          "POST",
+          "/easyuse/save/{name}"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/py/routes.py",
+      "line": 289,
+      "function": "download_model",
+      "declared_routes": [
+        [
+          "POST",
+          "/easyuse/model/download"
+        ]
+      ],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/py/libs/messages.py",
+      "line": 52,
+      "function": "message_callback",
+      "declared_routes": [
+        [
+          "POST",
+          "/easyuse/message_callback"
+        ]
+      ],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/py/libs/chooser.py",
+      "line": 113,
+      "function": "handle_image_selection",
+      "declared_routes": [
+        [
+          "POST",
+          "/easyuse/image_chooser_message"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/py/libs/api/stability.py",
+      "line": 163,
+      "function": "set_stability_api_keys",
+      "declared_routes": [
+        [
+          "POST",
+          "/easyuse/stability/set_api_keys"
+        ]
+      ],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-easy-use/py/libs/api/stability.py",
+      "line": 182,
+      "function": "set_stability_api_default",
+      "declared_routes": [
+        [
+          "POST",
+          "/easyuse/stability/set_apikey_default"
+        ]
+      ],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Crystools/server/monitor.py",
+      "line": 60,
+      "function": "monitorSwitch",
+      "declared_routes": [
+        [
+          "POST",
+          "/crystools/monitor/switch"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/comfyui-kjnodes/web/js/editors/editor_base.js",
+      "line": 315,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-kjnodes/web/js/editors/editor_base.js",
+      "line": 319,
+      "frontend_markers": [
+        "upload/image"
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-instantId-faceswap/ui/modal.js",
+      "line": 288,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui-instantId-faceswap/ui/modal.js",
+      "line": 295,
+      "frontend_markers": [
+        "upload/image"
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-LTXVideo/web/js/guider_parameters_advanced.js",
+      "line": 149,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-LTXVideo/web/js/guider_parameters_advanced.js",
+      "line": 155,
+      "frontend_markers": [
+        "upload/image"
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/web/lib/tree-sitter.js",
+      "line": 2139,
+      "frontend_markers": [
+        "XMLHttpRequest("
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/web/lib/tree-sitter.js",
+      "line": 2152,
+      "frontend_markers": [
+        "XMLHttpRequest("
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/web/common/rgthree_api.js",
+      "line": 39,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/web/common/rgthree_api.js",
+      "line": 110,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/web/comfyui/services/config_service.js",
+      "line": 13,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/web/comfyui/config.js",
+      "line": 248,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/web/comfyui/config.js",
+      "line": 253,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/web/comfyui/config.js",
+      "line": 262,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/web/comfyui/config.js",
+      "line": 275,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/web/comfyui/config.js",
+      "line": 321,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/js/comfyui-share-youml.js",
+      "line": 322,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/js/comfyui-share-openart.js",
+      "line": 398,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/js/comfyui-share-copus.js",
+      "line": 741,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/share_3rdparty.py",
+      "line": 135,
+      "function": "api_set_openart_auth",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/set_openart_auth"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/share_3rdparty.py",
+      "line": 161,
+      "function": "api_set_youml_settings",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/youml/settings"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/share_3rdparty.py",
+      "line": 179,
+      "function": "set_esheep_workflow_and_images",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/set_esheep_workflow_and_images"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/share_3rdparty.py",
+      "line": 215,
+      "function": "share_art",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/share"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 792,
+      "function": "fetch_updates",
+      "declared_routes": [
+        [
+          "POST",
+          "/customnode/fetch_updates"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 822,
+      "function": "update_all",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/queue/update_all"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1067,
+      "function": "remove_snapshot",
+      "declared_routes": [
+        [
+          "POST",
+          "/snapshot/remove"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1090,
+      "function": "restore_snapshot",
+      "declared_routes": [
+        [
+          "POST",
+          "/snapshot/restore"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1129,
+      "function": "save_snapshot",
+      "declared_routes": [
+        [
+          "POST",
+          "/snapshot/save"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1271,
+      "function": "import_fail_info",
+      "declared_routes": [
+        [
+          "POST",
+          "/customnode/import_fail_info"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1288,
+      "function": "reinstall_custom_node",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/queue/reinstall"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1294,
+      "function": "reset_queue",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/queue/reset"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1319,
+      "function": "install_custom_node",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/queue/install"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1400,
+      "function": "queue_start",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/queue/start"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1421,
+      "function": "fix_custom_node",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/queue/fix"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1443,
+      "function": "install_custom_node_git_url",
+      "declared_routes": [
+        [
+          "POST",
+          "/customnode/install/git_url"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1463,
+      "function": "install_custom_node_pip",
+      "declared_routes": [
+        [
+          "POST",
+          "/customnode/install/pip"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1475,
+      "function": "uninstall_custom_node",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/queue/uninstall"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1498,
+      "function": "update_custom_node",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/queue/update"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1519,
+      "function": "update_comfyui",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/queue/update_comfyui"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1540,
+      "function": "comfyui_switch_version",
+      "declared_routes": [
+        [
+          "POST",
+          "/comfyui_manager/comfyui_switch_version"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1554,
+      "function": "disable_node",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/queue/disable"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1589,
+      "function": "install_model",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/queue/install_model"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1628,
+      "function": "set_preview_method_handler",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/preview_method"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1644,
+      "function": "set_db_mode_handler",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/db_mode"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1658,
+      "function": "set_component_policy_handler",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/policy/component"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1671,
+      "function": "set_update_policy_handler",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/policy/update"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1695,
+      "function": "set_channel_url_list",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/channel_url_list"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1800,
+      "function": "restart",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/reboot"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1840,
+      "function": "save_component",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/component/save"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Manager/glob/manager_server.py",
+      "line": 1870,
+      "function": "load_components",
+      "declared_routes": [
+        [
+          "POST",
+          "/manager/component/loads"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/src_web/lib/tree-sitter.js",
+      "line": 2139,
+      "frontend_markers": [
+        "XMLHttpRequest("
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/src_web/lib/tree-sitter.js",
+      "line": 2152,
+      "frontend_markers": [
+        "XMLHttpRequest("
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/py/server/routes_model_info.py",
+      "line": 133,
+      "function": "api_post_save_model_data",
+      "declared_routes": [
+        [
+          "POST",
+          "/rgthree/api/{type}/info"
+        ]
+      ],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "custom_nodes/rgthree-comfy/py/server/routes_config.py",
+      "line": 31,
+      "function": "api_set_user_config",
+      "declared_routes": [
+        [
+          "POST",
+          "/rgthree/api/config"
+        ]
+      ],
+      "body_readers": [
+        "post"
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Super-Resolution/web/js/las_video_upload.js",
+      "line": 29,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Super-Resolution/web/js/las_video_upload.js",
+      "line": 33,
+      "frontend_markers": [
+        "XMLHttpRequest("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Super-Resolution/web/js/las_video_upload.js",
+      "line": 41,
+      "frontend_markers": [
+        "upload/image"
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-_6nUWG_P.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-_6nUWG_P.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-_6nUWG_P.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-Tqq3L7kY.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-Tqq3L7kY.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-Tqq3L7kY.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-TI-UMrGI.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-TI-UMrGI.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-TI-UMrGI.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-QuEBEP4v.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-QuEBEP4v.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-QuEBEP4v.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-qFliSBYV.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-qFliSBYV.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-qFliSBYV.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-NQyCh9rO.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-NQyCh9rO.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-NQyCh9rO.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-kS3ik1bw.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-kS3ik1bw.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-kS3ik1bw.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-hrusMZZs.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-hrusMZZs.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-hrusMZZs.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-CXO-mkQB.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-CXO-mkQB.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-CXO-mkQB.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-c6LmMFap.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-c6LmMFap.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-c6LmMFap.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-8BlaS7ws.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-8BlaS7ws.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI_LayerStyle_Advance/py/iopaint/web_app/assets/index-8BlaS7ws.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-_6nUWG_P.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-_6nUWG_P.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-_6nUWG_P.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-Tqq3L7kY.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-Tqq3L7kY.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-Tqq3L7kY.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-TI-UMrGI.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-TI-UMrGI.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-TI-UMrGI.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-QuEBEP4v.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-QuEBEP4v.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-QuEBEP4v.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-qFliSBYV.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-qFliSBYV.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-qFliSBYV.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-NQyCh9rO.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-NQyCh9rO.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-NQyCh9rO.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-kS3ik1bw.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-kS3ik1bw.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-kS3ik1bw.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-hrusMZZs.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-hrusMZZs.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-hrusMZZs.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-CXO-mkQB.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-CXO-mkQB.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-CXO-mkQB.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-c6LmMFap.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-c6LmMFap.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-c6LmMFap.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-8BlaS7ws.js",
+      "line": 40,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-8BlaS7ws.js",
+      "line": 42,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfyui_layerstyle/py/iopaint/web_app/assets/index-8BlaS7ws.js",
+      "line": 44,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/comfy_mtb/__init__.py",
+      "line": 323,
+      "function": "set_server_info",
+      "declared_routes": [
+        [
+          "POST",
+          "/mtb/server-info"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/comfy_mtb/__init__.py",
+      "line": 566,
+      "function": "do_action",
+      "declared_routes": [
+        [
+          "POST",
+          "/mtb/actions"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-VoxCPM/__init__.py",
+      "line": 168,
+      "function": "voxcpm_models_handler",
+      "declared_routes": [
+        [
+          "POST",
+          "/voxcpm/models"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-Seedance/py/server_routes.py",
+      "line": 58,
+      "function": "create_validation_session",
+      "declared_routes": [
+        [
+          "POST",
+          "<dynamic>"
+        ]
+      ],
+      "body_readers": []
+    },
+    {
+      "file": "custom_nodes/ComfyUI-VideoHelperSuite/web/js/VHS.core.js",
+      "line": 480,
+      "frontend_markers": [
+        "FormData("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-VideoHelperSuite/web/js/VHS.core.js",
+      "line": 491,
+      "frontend_markers": [
+        "upload/image"
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-VideoHelperSuite/web/js/VHS.core.js",
+      "line": 493,
+      "frontend_markers": [
+        "XMLHttpRequest("
+      ]
+    },
+    {
+      "file": "custom_nodes/ComfyUI-VideoHelperSuite/testframework/server.py",
+      "line": 13,
+      "function": "test",
+      "declared_routes": [
+        [
+          "POST",
+          "/VHS_test"
+        ]
+      ],
+      "body_readers": []
+    }
+  ],
+  "errors": [],
+  "note": "候选清单，不按URL关键字认定上传；分类和实际覆盖见素材上传监控.md。动态注册需人工复核。"
+}
