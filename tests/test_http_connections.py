@@ -126,6 +126,21 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         finally:
             writer.close(); await writer.wait_closed()
 
+    async def test_response_sent_but_unread_upload_body_is_not_idle(self):
+        reader,writer = await asyncio.open_connection(self.server.host,self.server.port)
+        try:
+            # The GET-only route returns 405 before this request body has arrived.
+            writer.write(b'POST /assets/a.js HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000000\r\n\r\na')
+            await writer.drain()
+            header=await reader.readuntil(b'\r\n\r\n')
+            self.assertIn(b'405',header)
+            length=int(next(line.split(b':')[1] for line in header.split(b'\r\n') if line.lower().startswith(b'content-length:')))
+            await reader.readexactly(length)
+            await asyncio.sleep(.02)
+            self.assertEqual(self.http.snapshot()['summary']['idle_http'],0)
+        finally:
+            writer.close(); await writer.wait_closed()
+
     async def test_aborted_stream_never_appears_as_idle(self):
         response = await self.client.get(self.server.make_url('/stream'))
         await self.stream_ready.wait()

@@ -112,6 +112,7 @@ class HTTPConnectionMonitor:
                 'identity_confidence':'unknown', 'identities_truncated':False, 'unauthenticated_requests':0,
                 'browser_id':None, 'browser_ids':[], 'browser_identity_confidence':'client_declared', 'page_id':None,
                 'http_version':None, 'request_keep_alive':None, 'response_keep_alive':None,
+                'request_body_consumed':None,
                 'connection_state':'processing_http', 'total_response_bytes':None,
                 'aiohttp_reported_output_bytes':None,
                 'response_bytes_evidence':'aiohttp_body_length_not_tcp_bytes',
@@ -131,6 +132,7 @@ class HTTPConnectionMonitor:
         row['last_request_at'], row['last_route_category'] = now, category
         row['http_version'] = f'{request.version.major}.{request.version.minor}'
         row['request_keep_alive'] = request.keep_alive
+        row['request_body_consumed'] = request.content.at_eof()
         row['connection_state'] = 'processing_media' if category in ('video', 'audio', 'image') else 'processing_http'
         row['range_requests'] += int('Range' in request.headers)
         counts = row['route_category_counts']
@@ -155,6 +157,13 @@ class HTTPConnectionMonitor:
         self.totals['range_requests'] += int('Range' in request.headers)
         self.totals['static_requests'] += int(category in STATIC)
         return token
+
+    def handler_ended(self, request):
+        self.identity(request)
+        item = self.requests.get(request.get('am_http_token'))
+        if item:
+            row = self.rows.get(item['connection_id'])
+            if row: row['request_body_consumed'] = request.content.at_eof()
 
     def identity(self, request):
         item = self.requests.get(request.get('am_http_token'))
@@ -253,7 +262,7 @@ class HTTPConnectionMonitor:
                 row['connection_state'], row['disconnected_at'] = 'closed', now
                 row['close_reason'] = 'transport_release_observed_cause_unknown'
                 ended = row['last_response_completed_at']
-                if ended is not None and (ended < row['last_request_at'] or row['active_request_count']): ended = None
+                if ended is not None and (ended < row['last_request_at'] or row['active_request_count'] or not row['request_body_consumed']): ended = None
                 if row['protocol'] != 'websocket':
                     self.closed_idle[idle_bucket(now - ended if ended is not None else None)] += 1
                 self.totals['closed'] += 1
@@ -268,7 +277,11 @@ class HTTPConnectionMonitor:
             row['last_observed_alive_at'] = now
             if closing: row['connection_state'] = 'closing'
             elif not row['active_request_count'] and row['connection_state'] in ('response_written', 'idle_http', 'draining_http'):
-                row['connection_state'] = 'draining_http' if transport.get_write_buffer_size() else 'idle_http'
+                if not row['request_body_consumed'] or row['response_keep_alive'] is not True:
+                    # aiohttp may still be draining an unread request body after write_eof.
+                    # Without retaining its payload, subsequent drain completion is unknown.
+                    row['connection_state'] = 'unknown'
+                else: row['connection_state'] = 'draining_http' if transport.get_write_buffer_size() else 'idle_http'
             row['idle_duration'] = (now - row['last_response_completed_at']
                 if row['connection_state'] == 'idle_http' and row['last_response_completed_at'] is not None else None)
         self.recent.append((now, self.totals['opened'], self.totals['closed']))

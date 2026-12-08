@@ -174,7 +174,7 @@ class ConnectionMonitor:
                 if row: row['handler_error'] = True
                 raise
             finally:
-                if token: self.guarded(self.http.identity, request)
+                if token: self.guarded(self.http.handler_ended, request)
         return monitor
 
     def identity_middleware(self):

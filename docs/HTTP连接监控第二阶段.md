@@ -66,11 +66,13 @@ Handler 返回不等于响应完成。aiohttp 3.13.5 的 `_handle_request` 任�
 |`websocket`|独立观察到 WS writer 已建立|
 |`response_written`|请求任务完成的瞬时状态；下一次 sweep 检查缓冲|
 |`draining_http`|应用已完成响应，transport 写缓冲仍非空|
-|`idle_http`|已确认响应完成、没有活动请求、写缓冲为空，等待可能复用|
+|`idle_http`|已确认响应完成、请求体已消费、响应允许复用、没有活动请求、写缓冲为空|
 |`closing`|transport 已开始关闭，底层 socket FD 尚未消失|
 |`closed`|弱引用消失或 socket FD 已失效；记录关闭事件后删除活动元数据|
 |`unknown`|任务结束语义不支持或异常导致无法确认响应完成|
 |OS `unclassified_tcp`|系统有入站 socket，但没有匹配到可观测 transport；可包含尚未发请求、监控前连接及采样竞态|
+
+实际复现：405 响应可以先于大 POST 请求体消费完毕，aiohttp 随后仍会排空请求体。此时 `request_body_consumed=false`，不能因 write_eof 完成而标为空闲。监控不持有 payload，之后由协议排空完成的准确时刻无法确认，保持未知，直到下一次可确认请求或连接关闭。
 
 活跃普通 HTTP、媒体/流式、空闲、WS、关闭中、未知互斥。OS `os_inbound_composition` 是另一组以实际系统 socket 为单位的非原子采样，和应用连接计数分开展示。请求总数不等于 TCP 数。
 HTTP `total_response_bytes` 保持未知：sendfile、TLS 等情况下不能从应用对象准确得到总网络响应字节；`aiohttp_reported_output_bytes` 只是库的 writer 计数，不作 TCP 字节证据。TCP 最近收发时间沿用未知，不用请求时间冒充。
