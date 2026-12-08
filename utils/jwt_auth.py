@@ -110,6 +110,7 @@ class JWTAuth:
                 if self.task_sessions is None:
                     raise web.HTTPUnauthorized(reason="Task sessions are unavailable")
                 await self.task_sessions.authorize(request, user)
+                request['am_trusted_service'] = 'task_session'
             return await handler(request)
 
         async def handle_unauthorized_access(

@@ -300,6 +300,7 @@ class DistributedRoutes:
             if has_internal_headers:
                 body = await request.read()
                 if await self._is_internal(request, body):
+                    request['am_trusted_service'] = 'signed_internal'
                     return await handler(request)
                 return web.json_response(
                     {"error": "Invalid internal signature"}, status=403

@@ -47,6 +47,7 @@ HISTORY_FILE = os.path.join(EXT_PATH, config.get("history_db", "history.sqlite3"
 SCHEDULER_FILE = os.path.join(
     EXT_PATH, config.get("scheduler_db", "scheduler.sqlite3")
 )
+PORT_LEASES_FILE = os.path.join(EXT_PATH, config.get('port_leases_db', 'port_leases.sqlite3'))
 LOG_FILE = os.path.join(EXT_PATH, config.get("log", "account_manager.log"))
 LOG_LEVELS = config.get("log_levels", ["INFO"])
 

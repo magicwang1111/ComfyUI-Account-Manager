@@ -145,6 +145,7 @@ class AgentTaskRoutes:
                 or task['lease_until'] < time.time() or task['state'] not in {'running', 'delivering'}):
             raise web.HTTPUnauthorized(reason='Agent task is no longer active')
         path = request.path.removeprefix('/api')
+        request['am_trusted_service'] = 'agent_session'
         if request.method == 'GET' and path.startswith('/history/'):
             if path.split('/')[-1] not in {c['prompt_id'] for c in self.store.children(task['id'])}:
                 raise web.HTTPForbidden(reason='History does not belong to this Agent')
