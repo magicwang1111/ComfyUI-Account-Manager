@@ -17,6 +17,13 @@ STOP_TIMEOUT="${STOP_TIMEOUT:-10}"
 ACCOUNT_MANAGER_DIR="${ACCOUNT_MANAGER_DIR:-${APP_DIR}/custom_nodes/ComfyUI-Account-Manager}"
 INSTANCE_LOG_DIR="${INSTANCE_LOG_DIR:-${ACCOUNT_MANAGER_DIR}/logs/instances}"
 OSS_ENV_FILE="${OSS_ENV_FILE:-$(dirname -- "${APP_DIR}")/Comfyui-admin/oss.env}"
+OPS_ENV_FILE="${OPS_ENV_FILE:-$(dirname -- "${APP_DIR}")/Comfyui-admin/resource-ops.env}"
+if [[ -f "${OPS_ENV_FILE}" ]]; then
+  set -a
+  source "${OPS_ENV_FILE}"
+  set +a
+fi
+COMFYUI_NOFILE_LIMIT="${COMFYUI_NOFILE_LIMIT:-8192}"
 
 usage() {
   cat <<'EOF'
@@ -216,9 +223,11 @@ build_launch_command() {
     command+=(--cpu)
   fi
 
-  printf -v python_cmd '%q ' "${command[@]}"
+  printf -v python_cmd '%q ' bash "${ACCOUNT_MANAGER_DIR}/tools/launch_with_limits.sh" "${COMFYUI_NOFILE_LIMIT}" "${command[@]}"
 
-  printf 'if [[ -f %q ]]; then source %q; fi && source %q && conda activate %q && cd %q && export CUDA_VISIBLE_DEVICES=%q && export ACCOUNT_MANAGER_WORKER_CLASS=%q && export ACCOUNT_MANAGER_INSTANCE_PORT=%q && export ACCOUNT_MANAGER_INSTANCE_LOG=%q && export ACCOUNT_MANAGER_FRONTEND_REVISION=%q && export PYTHONUNBUFFERED=1 && set -o pipefail && %s 2>&1 | tee -a %q' \
+  printf 'if [[ -f %q ]]; then set -a; source %q; set +a; fi; if [[ -f %q ]]; then source %q; fi && source %q && conda activate %q && cd %q && export CUDA_VISIBLE_DEVICES=%q && export ACCOUNT_MANAGER_WORKER_CLASS=%q && export ACCOUNT_MANAGER_INSTANCE_PORT=%q && export ACCOUNT_MANAGER_INSTANCE_LOG=%q && export ACCOUNT_MANAGER_FRONTEND_REVISION=%q && export PYTHONUNBUFFERED=1 && set -o pipefail && %s 2>&1 | tee -a %q' \
+    "${OPS_ENV_FILE}" \
+    "${OPS_ENV_FILE}" \
     "${OSS_ENV_FILE}" \
     "${OSS_ENV_FILE}" \
     "${CONDA_SH}" \

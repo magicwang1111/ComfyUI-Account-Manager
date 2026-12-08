@@ -16,6 +16,7 @@ scheduler_secret.txt
 cloud_staging/
 cloud_upload_checkpoints/
 .frontend-revision
+resource-monitor/
 monitor.sqlite3*
 monitor-data/
 .venv/

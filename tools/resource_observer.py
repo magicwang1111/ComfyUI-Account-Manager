@@ -12,6 +12,7 @@ state, the latest checkpoint collection reasons and any paused ports.
 """
 
 import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -21,6 +22,25 @@ from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def process_snapshot(histories=None):
+    spec = importlib.util.spec_from_file_location('am_resource_metrics', ROOT / 'utils/resource_metrics.py')
+    metrics = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(metrics)
+    histories = {} if histories is None else histories
+    rows = []
+    for port, pids in sorted(metrics.process_ids().items()):
+        for pid in pids:
+            try:
+                row = metrics.sample_process(pid, port)
+                rows.append(histories.setdefault((port, pid), metrics.ResourceHistory()).update(row))
+            except (OSError, ValueError) as error:
+                rows.append({'instance_port': port, 'pid': pid, 'error': type(error).__name__})
+    live = {(row['instance_port'], row['pid']) for row in rows}
+    for key in list(histories):
+        if key not in live: del histories[key]
+    return {'at': time.time(), 'instances': rows}
 
 
 def mem_available():
@@ -140,15 +160,37 @@ def summarize(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    resources = sub.add_parser('resources', help='Read-only process FD/TCP sampling, no scheduler queries')
+    resources.add_argument('--out', type=Path)
+    resources.add_argument('--interval', type=float, default=60)
+    resources.add_argument('--samples', type=int, default=1, help='0 means continuous')
     run = sub.add_parser("observe")
     run.add_argument("--out", required=True)
     run.add_argument("--hours", type=float, default=24)
-    run.add_argument("--interval", type=float, default=300)
+    run.add_argument("--interval", type=float, default=60)
     run.add_argument("--root", type=Path, default=ROOT)
     show = sub.add_parser("summarize")
     show.add_argument("path")
     args = parser.parse_args()
-    if args.command == "observe":
+    if args.command == 'resources':
+        if args.interval < 10 or args.samples < 0: parser.error('interval >= 10; samples >= 0')
+        histories, count = {}, 0
+        while True:
+            row = process_snapshot(histories)
+            line = json.dumps(row, ensure_ascii=False)
+            if args.out:
+                args.out.parent.mkdir(parents=True, exist_ok=True)
+                # Bound standalone logs even if an operator forgets rotation.
+                if args.out.exists() and args.out.stat().st_size >= 32 * 1024 * 1024:
+                    os.replace(args.out, args.out.with_suffix('.jsonl.1'))
+                with args.out.open('a', encoding='utf-8') as handle:
+                    os.chmod(args.out, 0o600)
+                    handle.write(line + '\n')
+            else: print(line, flush=True)
+            count += 1
+            if args.samples and count >= args.samples: break
+            time.sleep(args.interval)
+    elif args.command == "observe":
         observe(args.out, args.hours, args.interval, args.root)
     else:
         print(json.dumps(summarize(args.path), ensure_ascii=False, indent=1))
