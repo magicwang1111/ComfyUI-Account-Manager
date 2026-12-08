@@ -1,8 +1,10 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from .resource_test_support import module
 
@@ -37,6 +39,33 @@ class DiagnosticsTests(unittest.TestCase):
             data=diagnostics.record(root,[8180])
             self.assertIsNone(data['instances'][0]['selected_associations'])
             self.assertIsNone(diagnostics.compare(data,data)['comparison'][0]['observed_http_opened'])
+
+    def test_regular_snapshot_prunes_old_diagnostics_without_new_incident(self):
+        with tempfile.TemporaryDirectory() as root:
+            store=diagnostics.MonitorStorage(root,8180)
+            old=time.time()-8*86400
+            path=Path(root)/'http-diagnostic-8180-old.json'
+            path.write_text('{}');os.utime(path,(old,old))
+            index=Path(root)/'http-incidents-8180.json'
+            index.write_text(json.dumps([{'at':old}]))
+            store.write({'at':time.time(),'instance_port':8180,'lifecycle':'1:1'},[])
+            self.assertFalse(path.exists())
+            self.assertEqual(json.loads(index.read_text()),[])
+
+    def test_diagnostic_writes_and_periodic_pruning_can_overlap(self):
+        with tempfile.TemporaryDirectory() as root:
+            store=diagnostics.MonitorStorage(root,8180)
+            now=time.time()
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                futures=[]
+                for number in range(30):
+                    futures.append(workers.submit(store.diagnostic,{'at':now+number,'diagnostic_only':True}))
+                    futures.append(workers.submit(store.prune_diagnostics))
+                for future in futures:future.result(timeout=10)
+            records=json.loads((Path(root)/'http-incidents-8180.json').read_text())
+            self.assertEqual(len(records),8)
+            self.assertEqual(len(list(Path(root).glob('http-diagnostic-*.json'))),8)
+            self.assertEqual(list(Path(root).glob('*.tmp')),[])
 
 
 if __name__=='__main__':unittest.main()

@@ -4,6 +4,7 @@ import base64
 import os
 from pathlib import Path
 import sqlite3
+import threading
 import time
 import zlib
 from contextlib import closing
@@ -28,10 +29,12 @@ class MonitorStorage:
         self.port = port
         self.retention = retention_days * 86400
         self.max_bytes = max_bytes
+        self._diagnostic_lock = threading.RLock()
 
     def write(self, snapshot, events):
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.root, 0o700)
+        self.prune_diagnostics()
         atomic_json(self.root / f'instance-{self.port}.json', snapshot)
         day = time.strftime('%Y%m%d', time.gmtime())
         log = self.root / f'events-{self.port}-{day}.jsonl'
@@ -138,21 +141,33 @@ class MonitorStorage:
 
     def diagnostic(self, evidence):
         """Independent bounded files survive a history DB failure. Called off event loop."""
-        path = self.root / f'http-diagnostic-{self.port}-{int(evidence["at"])}.json'
-        atomic_json(path, evidence)
-        index = self.root / f'http-incidents-{self.port}.json'
-        try:
-            recent = json.loads(index.read_text(encoding='utf-8')) if index.stat().st_size <= 65536 else []
-        except (OSError, ValueError): recent = []
-        recent = [r for r in recent if r['at'] >= time.time()-self.retention][-7:]
-        recent.append({k:evidence.get(k) for k in ('at','signals','fd_total','diagnostic_only')})
-        atomic_json(index, recent)
-        paths = sorted(self.root.glob(f'http-diagnostic-{self.port}-*.json'), key=lambda p:p.stat().st_mtime, reverse=True)
-        total = 0
-        for index, item in enumerate(paths):
-            total += item.stat().st_size
-            if index >= 8 or total > self.max_bytes or item.stat().st_mtime < time.time()-self.retention:
-                item.unlink()
+        with self._diagnostic_lock:
+            path = self.root / f'http-diagnostic-{self.port}-{int(evidence["at"])}.json'
+            atomic_json(path, evidence)
+            index = self.root / f'http-incidents-{self.port}.json'
+            try:
+                recent = json.loads(index.read_text(encoding='utf-8')) if index.stat().st_size <= 65536 else []
+            except (OSError, ValueError): recent = []
+            recent = [r for r in recent if r['at'] >= time.time()-self.retention][-7:]
+            recent.append({k:evidence.get(k) for k in ('at','signals','fd_total','diagnostic_only')})
+            atomic_json(index, recent)
+            self.prune_diagnostics()
+
+    def prune_diagnostics(self):
+        with self._diagnostic_lock:
+            paths = sorted(self.root.glob(f'http-diagnostic-{self.port}-*.json'), key=lambda p:p.stat().st_mtime, reverse=True)
+            total = 0
+            for index, item in enumerate(paths):
+                total += item.stat().st_size
+                if index >= 8 or total > self.max_bytes or item.stat().st_mtime < time.time()-self.retention:
+                    item.unlink()
+            index = self.root / f'http-incidents-{self.port}.json'
+            if index.exists():
+                try:
+                    rows = json.loads(index.read_text(encoding='utf-8')) if index.stat().st_size <= 65536 else []
+                    recent = [r for r in rows if r['at'] >= time.time()-self.retention][-8:]
+                except (OSError, ValueError, TypeError, KeyError): rows, recent = None, []
+                if rows != recent: atomic_json(index, recent)
 
     def maintenance(self, hours=1, port=None):
         rows = []
