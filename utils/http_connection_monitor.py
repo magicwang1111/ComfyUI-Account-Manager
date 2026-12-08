@@ -153,6 +153,9 @@ class HTTPConnectionMonitor:
         self.requests[token] = {'connection_id':key, 'category':category, 'family':family, 'at':now, 'user':None,
                                 'identity_observed':False, 'status':None}
         request['am_http_token'] = token
+        timing = {'request_entered_at': now, 'response_completed_at': None, 'completion_evidence': 'pending'}
+        self.requests[token]['timing'] = timing
+        request['am_http_timing'] = timing
         self.totals['requests'] += 1
         self.totals['range_requests'] += int('Range' in request.headers)
         self.totals['static_requests'] += int(category in STATIC)
@@ -222,6 +225,9 @@ class HTTPConnectionMonitor:
                  and isinstance(result[0], web.StreamResponse) and type(result[1]) is bool)
         now = time.time()
         complete = known and not result[1]
+        if 'timing' in item:
+            item['timing'].update(response_completed_at=now if complete else None,
+                                 completion_evidence='aiohttp_3.13.5_request_task_write_eof' if complete else 'unknown')
         if complete:
             row['last_response_completed_at'] = now
             row['completion_evidence'] = 'aiohttp_3.13.5_request_task_write_eof'

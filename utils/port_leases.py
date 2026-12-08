@@ -158,9 +158,9 @@ class PortLeases:
             return {**result, 'allowed': True, 'would_deny': code}
 
     def _release(self, db, user, port, actor, reason):
-        db.execute('UPDATE leases SET expires_at=0,release_reason=?,generation=generation+1 WHERE user_id=? AND port=?',
-                   (reason, user, port))
-        self.event(db, actor, user, port, 'released', reason)
+        changed = db.execute('UPDATE leases SET expires_at=0,release_reason=?,generation=generation+1 WHERE user_id=? AND port=? AND release_reason IS NULL',
+                             (reason, user, port)).rowcount
+        if changed: self.event(db, actor, user, port, 'released', reason)
 
     def release(self, user, port, actor, reason='manual'):
         with self.connect(True) as db: self._release(db, user, port, actor, reason)

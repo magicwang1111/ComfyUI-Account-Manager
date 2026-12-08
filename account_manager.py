@@ -1,4 +1,6 @@
 import os
+import asyncio
+import sqlite3
 import logging
 import jwt
 import uuid
@@ -15,6 +17,9 @@ from .utils.api_log_dedupe import DedupingRecorder
 from .utils.frontend import create_jobs_middleware, install_origin_middleware
 from .utils.frontend_reload import install_frontend_reload
 from .utils.connection_monitor import install_monitor
+from .utils.port_policy import PortPolicy
+from .utils.port_leases import PortLeases, DEFAULTS as ACCESS_DEFAULTS
+from .utils.upload_monitor import UploadMonitor
 from .utils.api_recovery import ApiRecoveryManager
 from .utils.history_store import HistoryStore
 from .utils.task_sessions import TaskSessions
@@ -473,6 +478,13 @@ async def get_logout(request: web.Request) -> web.Response:
         except Exception as e:
             logger.error(f"Unexpected error during logout: {e}")
 
+    if token:
+        try:
+            claims = jwt_auth.decode_access_token(token)
+            if users_db.get_user(user_id=claims.get('id'))[0]:
+                await asyncio.to_thread(port_policy.store.release, claims['id'], INSTANCE_PORT, claims['id'], 'logout')
+        except (jwt.InvalidTokenError, sqlite3.Error, OSError):
+            pass
     response = web.HTTPFound("/login")
     response.del_cookie("jwt_token", path="/")
 
@@ -520,6 +532,10 @@ if scheduler:
     )
     app.middlewares.append(distributed_routes.middleware())
 
+port_policy = PortPolicy(PortLeases(PORT_LEASES_FILE, {k: config[k] for k in ACCESS_DEFAULTS if k in config}),
+                         INSTANCE_PORT, users_db, access_control.is_admin_user)
+port_policy.install(app)
+
 if SEPERATE_USERS:
     app.middlewares.append(access_control.create_view_access_control_middleware())
     app.middlewares.append(access_control.create_folder_access_control_middleware())
@@ -548,3 +564,8 @@ try:
     connection_monitor = install_monitor(app, instance, INSTANCE_PORT, Path(__file__).parent, access_control.is_admin_user)
 except Exception:
     logging.warning('Resource diagnostics disabled because initialization failed; check AM_MONITOR configuration')
+
+port_policy.connection_monitor = globals().get('connection_monitor')
+upload_monitor = UploadMonitor(Path(os.getenv('AM_UPLOAD_MONITOR_DIR', str(Path(__file__).parent / 'upload-monitor'))),
+                               INSTANCE_PORT, port_policy, port_policy.connection_monitor)
+upload_monitor.install(app)

@@ -22,3 +22,5 @@ monitor-data/
 .venv/
 .pytest_cache/
 test-results/
+port_leases.sqlite3*
+upload-monitor/

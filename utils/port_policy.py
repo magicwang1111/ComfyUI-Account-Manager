@@ -67,7 +67,7 @@ class PortPolicy:
                 while len(self.confirmed) > 4096: self.confirmed.popitem(last=False)
             else: self.confirmed.pop(user, None)
             return result
-        except (sqlite3.Error, OSError):
+        except (sqlite3.Error, OSError, ValueError, TypeError):
             if (admin or not self.last_enabled or not self.last_managed or self.last_mode=='observe'
                     or time.monotonic()-self.confirmed.get(user, -1e20) < 300):
                 return {'allowed': True, 'degraded': True}
@@ -107,7 +107,7 @@ class PortPolicy:
         if not request.get('user_id'): raise web.HTTPUnauthorized()
         try:
             result = await asyncio.to_thread(self.store.status, request['user_id'], self.port, self.is_admin(request['user_id']))
-        except (sqlite3.Error, OSError):
+        except (sqlite3.Error, OSError, ValueError, TypeError):
             return web.json_response({'error':'PORT_POLICY_UNAVAILABLE'}, status=503)
         return web.json_response(result, headers={'Cache-Control':'no-store'})
 

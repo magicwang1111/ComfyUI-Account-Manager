@@ -46,7 +46,7 @@ class Sanitizer:
         @web.middleware
         async def sanitizer_middleware(request: web.Request, handler) -> web.Response:
             """Middleware to sanitize all request inputs."""
-            if request.can_read_body:
+            if request.can_read_body and request.path in ('/login', '/register', '/generate_token'):
                 try:
                     data = await request.post()
                     sanitized_data = {

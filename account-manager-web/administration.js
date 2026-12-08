@@ -1,0 +1,61 @@
+const $=id=>document.getElementById(id), el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
+let config, users=[], tab='ports', timer, offset=0;
+const fields={port_limit_enabled:['启用普通用户端口限制','checkbox'],port_limit_mode:['上线模式','mode'],default_max_active_ports:['默认允许端口数（0不限）','number'],frontend_ports:['受管理前端端口','text'],port_lease_ttl_seconds:['租约超时（秒）','number'],port_heartbeat_interval_seconds:['页面心跳（秒）','number'],upload_monitor_enabled:['启用上传监控','checkbox'],upload_min_bytes:['慢速最小文件（字节）','number'],upload_slow_bytes_per_second:['慢速阈值（字节/秒）','number'],upload_slow_seconds:['持续低速（秒）','number'],upload_stall_seconds:['停滞时间（秒）','number'],upload_retention_days:['历史保留天数','number'],upload_keep_curves:['保留速度曲线','checkbox'],upload_alerts_enabled:['启用慢速告警','checkbox']};
+const number=(v,d=1)=>v==null?'—':Number(v).toFixed(d), time=v=>v?new Date(v*1000).toLocaleString():'—';
+const speed=v=>v==null?'—':number(v/1e6*($('unit').value==='Mbps'?8:1),2)+' '+$('unit').value;
+const size=v=>v==null?'—':v>=1e9?number(v/1e9)+' GB':v>=1e6?number(v/1e6)+' MB':number(v/1e3)+' KB';
+async function api(path,data){const r=await fetch(path,data?{method:'POST',headers:{'Content-Type':'application/json','X-AM-Action':'1'},body:JSON.stringify(data)}:undefined);if(!r.ok)throw Error(`操作失败 HTTP ${r.status}: ${(await r.text()).slice(0,180)}`);return r.json();}
+function table(target,headers,rows){const t=el('table'),head=el('tr');headers.forEach(x=>head.append(el('th',x)));t.append(head);for(const row of rows){const tr=el('tr');for(const value of row){const td=el('td');if(value instanceof Node)td.append(value);else td.textContent=value??'—';tr.append(td);}t.append(tr);}$(target).replaceChildren(t);}
+function button(text,fn){const b=el('button',text);b.onclick=()=>Promise.resolve(fn()).catch(showError);return b;}
+function showError(e){$('message').textContent=e.message;$('message').className='warn';}
+function buildFields(){for(const [key,[label,type]]of Object.entries(fields)){const parent=el('label',label);let input;if(type==='mode'){input=el('select');for(const [v,t]of [['observe','观察（不阻止）'],['enforce','正式限制']]){const o=el('option',t);o.value=v;input.append(o);}}else{input=el('input');input.type=type;}input.id='cfg-'+key;if(type==='checkbox')input.checked=config[key];else input.value=Array.isArray(config[key])?config[key].join(','):config[key];parent.append(input);$(key.startsWith('upload_')?'upload-fields':'port-fields').append(parent);}}
+async function loadPorts(first=false){const data=await api('/am/admin/config');config=data.config;users=data.users;if(first){buildFields();for(const user of users){const o=el('option',user.username);o.value=user.id;$('user').append(o);}}
+ table('accounts',['用户','身份','生效额度','当前占用','活跃端口 / 最近活动','操作'],users.map(u=>{
+ const own=data.leases.filter(l=>l.user_id===u.id&&config.frontend_ports.includes(l.port)),maximum=u.admin?0:(data.quotas[u.id]??config.default_max_active_ports),select=el('select');
+ for(const [value,label]of [['','跟随全局'],...config.frontend_ports.map((_,i)=>[String(i+1),`${i+1} 个`]),['0','不限制']]){const o=el('option',label);o.value=value;select.append(o);}select.value=data.quotas[u.id]==null?'':String(data.quotas[u.id]);select.disabled=u.admin;
+ select.onchange=()=>api('/am/admin/config',{action:'quota',user_id:u.id,max_active_ports:select.value===''?null:Number(select.value)}).then(()=>loadPorts()).catch(showError);
+ const ops=el('div');ops.append(select);for(const lease of own)ops.append(button(`释放 ${lease.port}`,async()=>{if(confirm(`释放 ${u.username} 的 ${lease.port}？不会取消后台任务。`)){await api('/am/admin/config',{action:'release',user_id:u.id,port:lease.port});await loadPorts();}}));
+ return [u.username,u.admin?'管理员':'普通用户',maximum||'不限制',`${own.length}/${maximum||'∞'}${maximum&&own.length>maximum?' 当前超额':''}`,own.map(l=>`${l.port} (${time(l.last_seen_at)})`).join('、'),ops];}));
+ table('events',['时间','操作者','用户','端口','事件','详情'],data.events.map(e=>[time(e.at),users.find(u=>u.id===e.actor)?.username||e.actor,users.find(u=>u.id===e.user_id)?.username||e.user_id,e.port,e.action,e.detail]));
+ $('message').textContent=data.emergency_disabled?'应急环境开关已关闭限制':`当前模式：${config.port_limit_enabled?(config.port_limit_mode==='observe'?'观察，不阻止用户':'正式限制'):'已关闭'}；管理员始终豁免`;
+}
+for(const form of ['port','upload'])$(form+'-config').onsubmit=async event=>{event.preventDefault();const changes={};for(const [key,[,type]]of Object.entries(fields)){if(key.startsWith('upload_')!==(form==='upload'))continue;const input=$('cfg-'+key);changes[key]=type==='checkbox'?input.checked:type==='number'?Number(input.value):key==='frontend_ports'?input.value.split(/[,，\s]+/).filter(Boolean).map(Number):input.value;}try{await api('/am/admin/config',{action:'configure',config:changes});await loadPorts();}catch(e){showError(e);}};
+$('cleanup').onclick=()=>api('/am/admin/config',{action:'cleanup'}).then(()=>loadPorts()).catch(showError);
+function query(){let end=Date.now()/1000,start;const range=$('range').value;if(range==='custom'){start=Date.parse($('from').value)/1000;end=Date.parse($('to').value)/1000;}else if(range==='today')start=Math.floor((end+28800)/86400)*86400-28800;else start=end-Number(range)*3600;return new URLSearchParams({from:start,to:end,user_id:$('user').value,port:$('port').value,size_group:$('size').value,offset});}
+function progress(r){if(r.body_progress==null)return '—';const box=el('span'),p=el('progress');p.max=1;p.value=r.body_progress;box.append(p,` ${number(r.body_progress*100,0)}% 请求体`);return box;}
+function stage(r){return ({receiving:'读取中',processing:'保存/后续处理',completed:'成功',failed:'失败',unknown_interrupted:'中断或状态未知'})[r.stage]||r.stage;}
+function chart(points,canvas,field='bps'){const ctx=canvas.getContext('2d');ctx.clearRect(0,0,canvas.width,canvas.height);if(!points.length){ctx.fillStyle='#bbb';ctx.fillText('无曲线数据',20,30);return;}const max=Math.max(1,...points.map(p=>p[field]||0));ctx.strokeStyle='#80d8e8';ctx.beginPath();points.forEach((p,i)=>{const x=20+i*(canvas.width-40)/Math.max(1,points.length-1),y=canvas.height-20-(p[field]||0)/max*(canvas.height-50);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();ctx.fillStyle='#bbb';ctx.fillText(`峰值 ${(field==='bps'?speed(max):number(max))}；时间从左至右`,20,18);}
+async function detail(r){const params=query();params.set('upload_id',r.upload_id);const data=await api('/am/uploads?'+params);const box=$('detail-content');box.replaceChildren(stageTable(data));for(const d of data.diagnostics)box.append(el('p',`${d.code} [${d.confidence}]：${d.evidence}`));const canvas=el('canvas');canvas.width=1000;canvas.height=220;box.append(canvas);chart((data.curve||[]).map(p=>({bps:p[3]})),canvas);const p=el('pre',JSON.stringify(data,null,2));const details=el('details');details.append(el('summary','全部观测字段（未知值为 null）'),p);box.append(details);$('detail').showModal();}
+async function loadUploads(){const data=await api('/am/uploads?'+query()),o=data.overview;$('overview').replaceChildren();for(const [label,value]of [['当前上传用户',o.active_users],['已识别文件 / 请求',`${o.active_files} / ${o.active_requests}`],['服务端总读取速率',speed(o.current_body_bps)],['今日成功文件',o.today_files],['今日上传量',size(o.today_bytes)],['近1小时 P50 文件速率',speed(o.hour_p50_file_bps)],['近1小时加权文件速率',speed(o.hour_weighted_file_bps)],['近1小时慢速 / 失败',`${o.hour_slow} / ${o.hour_failed}`],['当前停滞',o.stalled]]){const card=el('div');card.className='card';card.append(el('span',label),el('strong',value));$('overview').append(card);}
+ table('live',['用户','端口','素材','文件字节','请求已读 / 预计','请求进度','5秒读取速度','文件平均速度','耗时','预计剩余','阶段','详情'],data.active.map(r=>[r.authenticated_username,r.instance_port,r.files.map(f=>f.extension).join(',')||'未知',size(r.file_bytes),`${size(r.body_bytes)} / ${size(r.expected_body_bytes)}`,progress(r),speed(r.body_rate_5s),speed(r.file_average_bps),number(r.duration_seconds)+' s',number(r.eta_seconds)+' s',r.stalled?'停滞':stage(r),button('查看',()=>detail(r))]));
+ table('ranking',['用户','成功文件','成功总量','当前请求','当前总读取','最近速率','P50','P10','平均耗时','失败率','慢速占比','最近时间'],data.users.map(r=>[r.username,r.files,size(r.bytes),r.current_uploads,speed(r.current_bps),speed(r.last_bps),speed(r.p50_bps),speed(r.p10_bps),number(r.average_seconds)+' s',r.failure_ratio==null?'—':number(r.failure_ratio*100)+'%',r.slow_ratio==null?'—':number(r.slow_ratio*100)+'%',time(r.last_at)]));
+ table('history',['时间','用户','端口','素材','文件大小','平均文件速度','读取耗时','读取后处理','总耗时','状态','详情'],data.history.map(r=>[time(r.started_at),r.authenticated_username,r.instance_port,r.files.map(f=>f.extension).join(','),size(r.file_bytes),speed(r.file_average_bps),number(r.receive_seconds)+' s',number(r.post_receive_seconds)+' s',number(r.duration_seconds)+' s',stage(r),button('查看',()=>detail(r))]));
+ $('trend-note').textContent=data.note;chart(data.trend,$('trend'),$('trend-metric').value);$('alerts').replaceChildren();for(const r of [...data.active,...data.history].filter(r=>r.alert||r.error)){const p=el('p',`${r.authenticated_username} · ${r.instance_port} · ${time(r.started_at)}：${r.diagnostics.map(d=>d.evidence).join(' ')}`);$('alerts').append(p);}
+ $('message').textContent=`更新 ${new Date().toLocaleTimeString()}${data.partial?' · 结果截断或部分实例不可读，请缩小范围':''} · 监控错误 ${data.failures} / 丢弃 ${data.dropped}`;
+}
+async function refresh(){clearTimeout(timer);try{if(tab==='uploads')await loadUploads();else await loadPorts();}catch(e){showError(e);}timer=setTimeout(refresh,document.hidden?15000:tab==='uploads'?2000:10000);}
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;$('ports').hidden=tab!=='ports';$('uploads').hidden=tab!=='uploads';refresh();});
+$('refresh').onclick=()=>{offset=0;refresh();};$('previous').onclick=()=>{offset=Math.max(0,offset-100);refresh();};$('next').onclick=()=>{offset+=100;refresh();};$('close-detail').onclick=()=>$('detail').close();
+loadPorts(true).then(()=>{timer=setTimeout(refresh,10000);}).catch(showError);
+
+function stageTable(data) {
+    const box=el('div'), table=el('table');
+    const rows=[
+        ['观测开始',time(data.started_at)],
+        ['HTTP 入口时间（已有连接监控）',time(data.http_timing?.request_entered_at)],
+        ['请求体读取阶段',number(data.receive_seconds)+' 秒'],
+        ['文件内容读取区间',number(data.file_receive_seconds)+' 秒'],
+        ['读取后保存/校验/后续处理合计',number(data.post_receive_seconds)+' 秒'],
+        ['单独保存耗时','—（当前入口未提供独立保存事件）'],
+        ['业务处理总耗时',number(data.duration_seconds)+' 秒'],
+        ['浏览器选择文件后等待',data.client?.before_request_ms==null?'—':number(data.client.before_request_ms/1000)+' 秒'],
+        ['浏览器发送阶段',data.client?.send_ms==null?'—':number(data.client.send_ms/1000)+' 秒'],
+        ['浏览器发送后等待响应',data.client?.wait_response_ms==null?'—':number(data.client.wait_response_ms/1000)+' 秒'],
+        ['浏览器发起至响应',data.client?.total_ms==null?'—':number(data.client.total_ms/1000)+' 秒'],
+        ['响应写完（已有连接监控）',time(data.http_timing?.response_completed_at)],
+    ];
+    for(const [label,value] of rows) {const tr=el('tr');tr.append(el('td',label),el('td',value));table.append(tr);}
+    box.append(table,el('p','接收与临时文件写入可能重叠，以上区间不能直接相加。客户端阶段为声明值，不用于鉴权和计费。'));
+    return box;
+}
+$('trend-metric').onchange=refresh;

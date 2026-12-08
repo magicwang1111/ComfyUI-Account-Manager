@@ -4,6 +4,7 @@ import { api } from "/scripts/api.js";
 // No WebSocket constructor/API replacement; one low-frequency timer per document.
 const uuid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, "0")).join("");
 const pageId = uuid();
+window.__amDiagnosticPageId = pageId;
 const pageLoadedAt = Date.now() / 1000;
 function stored(storage, key) {
     try {
@@ -25,6 +26,7 @@ const workflowIds = new WeakMap();
 const sockets = new WeakSet();
 let detachSocket = () => {};
 let performanceObserver;
+let heartbeatRoute = '/am/access/heartbeat';
 const mediaEntries = {media_resource_entries: 0, media_external_entries: 0, media_zero_transfer_entries: 0};
 
 function observeSocket() {
@@ -33,7 +35,10 @@ function observeSocket() {
     sockets.add(ws);
     detachSocket();
     const opened = () => { opens += 1; };
-    const closed = () => { lastDisconnect = Date.now() / 1000; };
+    const closed = () => {
+        lastDisconnect = Date.now() / 1000;
+        if (!stopped) { clearTimeout(timer); timer = setTimeout(heartbeat, 1000); }
+    };
     if (ws.readyState === WebSocket.OPEN) opened();
     else ws.addEventListener("open", opened, { once: true });
     ws.addEventListener("close", closed, { once: true });
@@ -68,10 +73,19 @@ async function heartbeat() {
     clearTimeout(timer);
     if (stopped) return;
     try {
-        const response = await api.fetchApi("/am/monitor/page", {
+        const response = await api.fetchApi(heartbeatRoute, {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify(collect()), signal: AbortSignal.timeout(5000),
         });
+        if (response.status === 404 && heartbeatRoute !== '/am/monitor/page') {
+            heartbeatRoute = '/am/monitor/page'; timer = setTimeout(heartbeat, 1000); return;
+        }
+        if (response.status === 409) {
+            const data = await response.json();
+            if (['PORT_LEASE_RELEASED', 'ACTIVE_PORT_LIMIT_REACHED'].includes(data.error)) {
+                stop(); window.dispatchEvent(new CustomEvent('am-port-released', {detail:data})); return;
+            }
+        }
         if ([401, 403, 404, 405].includes(response.status)) { stop(); return; }
         if (response.ok) {
             const config = await response.json();
@@ -122,7 +136,7 @@ app.registerExtension({
         startChannel();
         api.addEventListener("status", observeSocket);
         window.addEventListener("pagehide", () => {
-            try { navigator.sendBeacon("/am/monitor/page", new Blob([JSON.stringify(collect(true))], { type: "application/json" })); } catch { /* best effort */ }
+            try { navigator.sendBeacon("/am/access/heartbeat", new Blob([JSON.stringify(collect(true))], { type: "application/json" })); } catch { /* best effort */ }
             stop();
         });
         window.addEventListener("pageshow", event => {
