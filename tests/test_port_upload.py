@@ -301,13 +301,22 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
             sent.set()
             await asyncio.sleep(30)
         task=asyncio.create_task(self.clients[0].post('/upload/image',headers=self.headers,data=body()))
-        await sent.wait();await asyncio.sleep(.03);task.cancel()
+        await sent.wait()
+        monitor=self.monitors[0]
+        async def receiving():
+            while not any(u.snapshot()['body_bytes'] for u in monitor.active.values()):
+                await asyncio.sleep(.01)
+        await asyncio.wait_for(receiving(),5)
+        upload_id=next(iter(monitor.active))
+        task.cancel()
         with self.assertRaises(asyncio.CancelledError): await task
-        for _ in range(50):
-            if self.monitors[0].completed: break
-            await asyncio.sleep(.02)
-        self.assertFalse(self.monitors[0].active)
-        self.assertIn(self.monitors[0].completed[-1]['error'],('cancelled','connection'))
+        async def finished():
+            while upload_id in monitor.active: await asyncio.sleep(.02)
+        await asyncio.wait_for(finished(),5)
+        await monitor.flush()
+        rows,_=await asyncio.to_thread(monitor.store.query,time.time()-60,time.time())
+        cancelled=next(r for r in rows if r['upload_id']==upload_id)
+        self.assertIn(cancelled['error'],('cancelled','connection'))
         for query,error in [('fail','handler_failed'),('timeout','timeout')]:
             r=await self.clients[0].post('/upload/image?'+query+'=1',headers=self.headers,data=b'hello')
             self.assertEqual(r.status,504 if query=='timeout' else 500)
