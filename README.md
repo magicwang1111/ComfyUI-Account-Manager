@@ -289,3 +289,4 @@ Optional variables include `COMFYUI_BASE_URL`, `COMFYUI_USERS_CSV`,
 可选监控默认关闭；启用后沿用现有管理员后台的“资源与连接监控”入口，区分 TCP、WebSocket、浏览器页面和 JSON 工作流。
 详见 [开发与配置](docs/资源与连接监控.md)、[排查手册](docs/连接异常排查手册.md)、
 [每日维护与回滚](docs/每日维护与异常恢复.md)、[迁移检查清单](docs/服务器迁移检查清单.md)。
+- [220 资源监控部署记录](docs/资源监控部署220.md)

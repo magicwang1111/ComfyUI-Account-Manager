@@ -1,0 +1,405 @@
+{
+  "at": 1796711820.6781669,
+  "instances": [
+    {
+      "port": 8180,
+      "pid": 725101,
+      "loaded": true,
+      "age": 60,
+      "actual_limits": [
+        "8192",
+        "1048576"
+      ],
+      "fd": 506,
+      "fd_categories": {
+        "other": 1,
+        "pipe": 2,
+        "file": 3,
+        "anonymous_inode": 2,
+        "socket": 490,
+        "sqlite": 3,
+        "sqlite_wal": 3,
+        "sqlite_shm": 1
+      },
+      "tcp": {
+        "inbound": 484,
+        "outbound": 1,
+        "listen": 1
+      },
+      "ws": 7,
+      "registered": 7,
+      "pages": 7,
+      "users": 5,
+      "workflows": 17,
+      "media": 0,
+      "monitor_errors": 0,
+      "dropped": 0,
+      "login": {
+        "status": 200,
+        "seconds": 0.147
+      },
+      "jobs_unauthenticated": {
+        "status": 401,
+        "seconds": 0.002
+      },
+      "monitor_unauthenticated": {
+        "status": 401,
+        "seconds": 0.003
+      }
+    },
+    {
+      "port": 8181,
+      "pid": 725875,
+      "loaded": true,
+      "age": 10,
+      "actual_limits": [
+        "8192",
+        "1048576"
+      ],
+      "fd": 66,
+      "fd_categories": {
+        "other": 1,
+        "pipe": 2,
+        "file": 4,
+        "anonymous_inode": 2,
+        "socket": 43,
+        "sqlite": 4,
+        "sqlite_wal": 4,
+        "sqlite_shm": 2,
+        "image": 1,
+        "video": 2
+      },
+      "tcp": {
+        "inbound": 36,
+        "outbound": 1,
+        "listen": 1
+      },
+      "ws": 7,
+      "registered": 7,
+      "pages": 7,
+      "users": 6,
+      "workflows": 50,
+      "media": 3,
+      "monitor_errors": 0,
+      "dropped": 0,
+      "login": {
+        "status": 200,
+        "seconds": 0.145
+      },
+      "jobs_unauthenticated": {
+        "status": 401,
+        "seconds": 0.002
+      },
+      "monitor_unauthenticated": {
+        "status": 401,
+        "seconds": 0.004
+      }
+    },
+    {
+      "port": 8182,
+      "pid": 726730,
+      "loaded": true,
+      "age": 4,
+      "actual_limits": [
+        "8192",
+        "1048576"
+      ],
+      "fd": 468,
+      "fd_categories": {
+        "other": 1,
+        "pipe": 2,
+        "file": 3,
+        "anonymous_inode": 2,
+        "socket": 449,
+        "sqlite": 4,
+        "sqlite_wal": 4,
+        "sqlite_shm": 2
+      },
+      "tcp": {
+        "inbound": 433,
+        "outbound": 11,
+        "listen": 1
+      },
+      "ws": 2,
+      "registered": 2,
+      "pages": 1,
+      "users": 2,
+      "workflows": 0,
+      "media": 0,
+      "monitor_errors": 0,
+      "dropped": 0,
+      "login": {
+        "status": 200,
+        "seconds": 0.146
+      },
+      "jobs_unauthenticated": {
+        "status": 401,
+        "seconds": 0.002
+      },
+      "monitor_unauthenticated": {
+        "status": 401,
+        "seconds": 0.003
+      }
+    },
+    {
+      "port": 8183,
+      "pid": 726913,
+      "loaded": true,
+      "age": 51,
+      "actual_limits": [
+        "8192",
+        "1048576"
+      ],
+      "fd": 43,
+      "fd_categories": {
+        "other": 1,
+        "pipe": 2,
+        "file": 4,
+        "anonymous_inode": 2,
+        "socket": 25,
+        "sqlite": 3,
+        "sqlite_wal": 2,
+        "sqlite_shm": 2
+      },
+      "tcp": {
+        "inbound": 0,
+        "outbound": 20,
+        "listen": 1
+      },
+      "ws": 0,
+      "registered": 0,
+      "pages": 0,
+      "users": 0,
+      "workflows": 0,
+      "media": 0,
+      "monitor_errors": 0,
+      "dropped": 0,
+      "login": {
+        "status": 200,
+        "seconds": 0.145
+      },
+      "jobs_unauthenticated": {
+        "status": 401,
+        "seconds": 0.003
+      },
+      "monitor_unauthenticated": {
+        "status": 401,
+        "seconds": 0.002
+      }
+    },
+    {
+      "port": 8184,
+      "pid": 719416,
+      "loaded": true,
+      "age": 5,
+      "actual_limits": [
+        "8192",
+        "1048576"
+      ],
+      "fd": 21,
+      "fd_categories": {
+        "other": 1,
+        "pipe": 2,
+        "file": 3,
+        "anonymous_inode": 1,
+        "socket": 6,
+        "sqlite": 3,
+        "sqlite_wal": 3,
+        "sqlite_shm": 1
+      },
+      "tcp": {
+        "inbound": 0,
+        "outbound": 3,
+        "listen": 1
+      },
+      "ws": 0,
+      "registered": 0,
+      "pages": 0,
+      "users": 0,
+      "workflows": 0,
+      "media": 0,
+      "monitor_errors": 0,
+      "dropped": 0,
+      "login": {
+        "status": 200,
+        "seconds": 0.003
+      },
+      "jobs_unauthenticated": {
+        "status": 401,
+        "seconds": 0.002
+      },
+      "monitor_unauthenticated": {
+        "status": 401,
+        "seconds": 0.002
+      }
+    },
+    {
+      "port": 8185,
+      "pid": 721575,
+      "loaded": true,
+      "age": 41,
+      "actual_limits": [
+        "8192",
+        "1048576"
+      ],
+      "fd": 21,
+      "fd_categories": {
+        "other": 1,
+        "pipe": 2,
+        "file": 3,
+        "anonymous_inode": 1,
+        "socket": 8,
+        "sqlite": 2,
+        "sqlite_wal": 2,
+        "sqlite_shm": 1
+      },
+      "tcp": {
+        "inbound": 2,
+        "outbound": 3,
+        "listen": 1
+      },
+      "ws": 0,
+      "registered": 0,
+      "pages": 0,
+      "users": 0,
+      "workflows": 0,
+      "media": 0,
+      "monitor_errors": 0,
+      "dropped": 0,
+      "login": {
+        "status": 200,
+        "seconds": 0.006
+      },
+      "jobs_unauthenticated": {
+        "status": 401,
+        "seconds": 0.002
+      },
+      "monitor_unauthenticated": {
+        "status": 401,
+        "seconds": 0.003
+      }
+    },
+    {
+      "port": 8186,
+      "pid": 722024,
+      "loaded": true,
+      "age": 49,
+      "actual_limits": [
+        "8192",
+        "1048576"
+      ],
+      "fd": 25,
+      "fd_categories": {
+        "other": 1,
+        "pipe": 2,
+        "file": 3,
+        "anonymous_inode": 1,
+        "socket": 7,
+        "sqlite": 4,
+        "sqlite_wal": 4,
+        "sqlite_shm": 2
+      },
+      "tcp": {
+        "inbound": 1,
+        "outbound": 3,
+        "listen": 1
+      },
+      "ws": 0,
+      "registered": 0,
+      "pages": 0,
+      "users": 0,
+      "workflows": 0,
+      "media": 0,
+      "monitor_errors": 0,
+      "dropped": 0,
+      "login": {
+        "status": 200,
+        "seconds": 0.003
+      },
+      "jobs_unauthenticated": {
+        "status": 401,
+        "seconds": 0.002
+      },
+      "monitor_unauthenticated": {
+        "status": 401,
+        "seconds": 0.002
+      }
+    },
+    {
+      "port": 8187,
+      "pid": 726549,
+      "loaded": true,
+      "age": 22,
+      "actual_limits": [
+        "8192",
+        "1048576"
+      ],
+      "fd": 23,
+      "fd_categories": {
+        "other": 1,
+        "pipe": 2,
+        "file": 3,
+        "anonymous_inode": 2,
+        "socket": 7,
+        "sqlite": 3,
+        "sqlite_wal": 3,
+        "sqlite_shm": 1
+      },
+      "tcp": {
+        "inbound": 1,
+        "outbound": 1,
+        "listen": 1
+      },
+      "ws": 0,
+      "registered": 0,
+      "pages": 0,
+      "users": 0,
+      "workflows": 0,
+      "media": 0,
+      "monitor_errors": 0,
+      "dropped": 0,
+      "login": {
+        "status": 200,
+        "seconds": 0.006
+      },
+      "jobs_unauthenticated": {
+        "status": 401,
+        "seconds": 0.002
+      },
+      "monitor_unauthenticated": {
+        "status": 401,
+        "seconds": 0.002
+      }
+    }
+  ],
+  "drains": [],
+  "jobs": [
+    [
+      "cancelled",
+      99
+    ],
+    [
+      "completed",
+      15399
+    ],
+    [
+      "failed",
+      1338
+    ],
+    [
+      "waiting",
+      2
+    ],
+    [
+      "worker_lost",
+      119
+    ]
+  ],
+  "config_preserved": true,
+  "core_sha256": "6e3614c753c95b037e57e25dfc2de979de70136baad2a3abb5d2d32aaf05281e",
+  "plugin_commit": "12851acdf0a9f02ad1a5435da0bbc7cde801d43d",
+  "timers": [
+    "active",
+    "active"
+  ]
+}
