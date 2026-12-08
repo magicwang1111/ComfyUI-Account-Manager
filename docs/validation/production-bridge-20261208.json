@@ -1,0 +1,31 @@
+{
+  "status": 200,
+  "business_port": 8184,
+  "config": {
+    "port_limit_enabled": true,
+    "port_limit_mode": "enforce",
+    "default_max_active_ports": 1,
+    "frontend_ports": [
+      8180,
+      8181,
+      8182,
+      8183,
+      8184,
+      8185,
+      8186,
+      8187
+    ],
+    "port_lease_ttl_seconds": 300,
+    "port_heartbeat_interval_seconds": 60,
+    "upload_monitor_enabled": true,
+    "upload_min_bytes": 5000000,
+    "upload_slow_bytes_per_second": 1000000,
+    "upload_slow_seconds": 15,
+    "upload_stall_seconds": 15,
+    "upload_retention_days": 7,
+    "upload_keep_curves": true,
+    "upload_alerts_enabled": true
+  },
+  "accounts_count": 33,
+  "lease_count": 13
+}
