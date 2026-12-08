@@ -22,6 +22,7 @@ def main():
     parser.add_argument('--port', type=int, default=8280)
     parser.add_argument('--directory', type=Path, required=True)
     parser.add_argument('--media-preview', type=Path, help='Read-only copy of Wan previewVideo.js for isolated media tests')
+    parser.add_argument('--access-state', type=Path, help='Isolated shared state for port/upload acceptance (never production)')
     parser.add_argument('--http-keepalive-seconds', type=float,
                         help='Apply the reviewed core patch ONLY to an isolated server.py copy')
     args = parser.parse_args()
@@ -33,6 +34,11 @@ def main():
     (plugin / 'web').mkdir(parents=True)
     (root / 'user').mkdir()
     (plugin / 'web/resourceMonitor.js').write_bytes((ROOT / 'web/js/resourceMonitor.js').read_bytes())
+    if args.access_state:
+        if args.access_state.resolve().is_relative_to(ROOT) and args.access_state.resolve().name not in ('test-results', 'outputs'):
+            parser.error('Use a temporary external access-state directory')
+        for name in ('portAccess.js', 'uploadExperience.js'):
+            (plugin / 'web' / name).write_bytes((ROOT / 'web/js' / name).read_bytes())
     if args.media_preview:
         (plugin / 'web/previewVideo.js').write_bytes(args.media_preview.read_bytes())
     bootstrap = '''
@@ -64,6 +70,20 @@ server.app.router.add_get('/__resource_test/state', state)
 NODE_CLASS_MAPPINGS = {}
 WEB_DIRECTORY = './web'
 '''.replace('REPO', repr(str(ROOT))).replace('SANDBOX', repr(str(root))).replace('PORT', str(args.port))
+    if args.access_state:
+        bootstrap = bootstrap.replace("request['user_id'] = 'sandbox-admin'", "request['user_id'] = request.cookies.get('sandbox_account', 'a')")
+        bootstrap = bootstrap.replace("request['user'] = 'sandbox-admin'", "request['user'] = request['user_id']")
+        bootstrap += '''
+sys.path.insert(0, str(Path(REPOSITORY) / 'tests'))
+from test_port_upload import Accounts, leases, policy, uploads
+accounts = Accounts()
+access = policy.PortPolicy(leases.PortLeases(Path(SHARED) / 'leases.sqlite3',
+    {'frontend_ports':[8280,8281], 'port_limit_mode':'enforce'}), INSTANCE, accounts, accounts.is_admin)
+access.install(server.app)
+access.connection_monitor = monitor
+upload_monitor = uploads.UploadMonitor(Path(SHARED) / 'uploads', INSTANCE, access, monitor)
+upload_monitor.install(server.app)
+'''.replace('REPOSITORY', repr(str(ROOT))).replace('SHARED', repr(str(args.access_state.resolve()))).replace('INSTANCE', str(args.port))
     if args.media_preview:
         bootstrap += '''
 class TestPreview:
