@@ -1,0 +1,104 @@
+"""Bounded independent telemetry storage; all calls run outside the event loop."""
+import json
+import os
+from pathlib import Path
+import sqlite3
+import time
+from contextlib import closing
+
+
+def atomic_json(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temp = path.with_suffix(f'.{os.getpid()}.tmp')
+    try:
+        with open(temp, 'w', encoding='utf-8') as handle:
+            os.chmod(temp, 0o600)
+            json.dump(data, handle, ensure_ascii=False)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+class MonitorStorage:
+    def __init__(self, root, port, retention_days=7, max_bytes=32 * 1024 * 1024):
+        self.root = Path(root)
+        self.port = port
+        self.retention = retention_days * 86400
+        self.max_bytes = max_bytes
+
+    def write(self, snapshot, events):
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(self.root, 0o700)
+        atomic_json(self.root / f'instance-{self.port}.json', snapshot)
+        day = time.strftime('%Y%m%d', time.gmtime())
+        log = self.root / f'events-{self.port}-{day}.jsonl'
+        if log.exists() and log.stat().st_size >= self.max_bytes // 2:
+            os.replace(log, log.with_suffix('.jsonl.1'))
+        if events:
+            with open(log, 'a', encoding='utf-8') as handle:
+                os.chmod(log, 0o600)
+                for event in events: handle.write(json.dumps(event, ensure_ascii=False) + '\n')
+        files = sorted(self.root.glob(f'events-{self.port}-*.jsonl*'), key=lambda p: p.stat().st_mtime)
+        total = sum(p.stat().st_size for p in files)
+        for path in files:
+            size = path.stat().st_size
+            if path.stat().st_mtime < time.time() - self.retention or total > self.max_bytes:
+                path.unlink()
+                total -= size
+        path = self.root / f'history-{self.port}.sqlite3'
+        with closing(sqlite3.connect(path, timeout=1)) as db, db:
+            os.chmod(path, 0o600)
+            db.execute('PRAGMA journal_mode=DELETE')
+            db.execute('PRAGMA max_page_count=16384')  # 64 MiB with SQLite's default 4 KiB pages
+            db.execute('CREATE TABLE IF NOT EXISTS samples (at REAL PRIMARY KEY, lifecycle TEXT, data TEXT)')
+            summary = {k: snapshot.get(k) for k in ('at', 'instance_port', 'pid', 'lifecycle', 'counts', 'alerts', 'resource_summary')}
+            minute = int(snapshot['at'] // 60) * 60
+            db.execute('INSERT OR REPLACE INTO samples VALUES (?,?,?)',
+                       (minute, snapshot.get('lifecycle'), json.dumps(summary)))
+            db.execute('DELETE FROM samples WHERE at < ?', (snapshot['at'] - self.retention,))
+            # At most 10080 minute samples by default; freed SQLite pages are reused.
+            db.execute('DELETE FROM samples WHERE at IN (SELECT at FROM samples ORDER BY at DESC LIMIT -1 OFFSET ?)',
+                       (max(1, int(self.retention / 60)),))
+
+    def current(self, stale_seconds=180):
+        rows = []
+        for port in range(8180, 8188):
+            path = self.root / f'instance-{port}.json'
+            try:
+                if path.stat().st_size > 16 * 1024 * 1024: raise ValueError('oversize snapshot')
+                row = json.loads(path.read_text(encoding='utf-8'))
+                row['stale'] = time.time() - row['at'] > max(stale_seconds, row.get('sample_interval', 60) * 3)
+            except (OSError, ValueError, KeyError):
+                row = {'instance_port': port, 'stale': True, 'status': 'unknown'}
+            row['instance_type'] = 'frontend' if port <= 8183 else 'internal'
+            rows.append(row)
+        return rows
+
+    def history(self, hours=1, port=None):
+        rows = []
+        # Bucket in SQL before deserializing. A seven-day query stays bounded.
+        bucket = max(60, int(hours * 3600 / 420))
+        for number in ([port] if port else range(8180, 8188)):
+            path = self.root / f'history-{number}.sqlite3'
+            if not path.exists(): continue
+            try:
+                with closing(sqlite3.connect(f'{path.as_uri()}?mode=ro', uri=True, timeout=1)) as db:
+                    result = db.execute('SELECT data FROM samples WHERE at IN '
+                                        '(SELECT MAX(at) FROM samples WHERE at >= ? GROUP BY CAST(at / ? AS INTEGER)) '
+                                        'ORDER BY at', (time.time() - hours * 3600, bucket))
+                    rows.extend(json.loads(r[0]) for r in result)
+            except (sqlite3.Error, ValueError):
+                continue
+        return rows
+
+    def maintenance(self, hours=1, port=None):
+        rows = []
+        for number in ([port] if port else range(8180, 8188)):
+            path = self.root / f'maintenance-{number}.json'
+            try:
+                if path.stat().st_size > 1024 * 1024: continue
+                rows.extend(r for r in json.loads(path.read_text(encoding='utf-8'))
+                            if r['at'] >= time.time() - hours * 3600)
+            except (OSError, ValueError, KeyError, TypeError): continue
+        return rows

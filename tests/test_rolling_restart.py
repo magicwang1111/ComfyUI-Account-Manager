@@ -99,7 +99,8 @@ class RollingRestartTests(unittest.TestCase):
 
     def test_a_pause_set_by_an_operator_is_left_in_place(self):
         drain(self.database, [8181], True)
-        self.restart(8181)
+        with self.assertRaisesRegex(RuntimeError, 'another owner'):
+            self.restart(8181)
         self.assertEqual([8181], drained(self.database))
 
     def test_a_killed_run_is_recovered_on_the_next_start(self):

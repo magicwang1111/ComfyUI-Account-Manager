@@ -28,7 +28,24 @@ import subprocess
 import sys
 import time
 from contextlib import closing
+from contextlib import contextmanager
 from pathlib import Path
+
+
+@contextmanager
+def operation_lock(path=None):
+    """One host-wide lock for manual rollout, daily maintenance and watchdog."""
+    import fcntl
+    path = Path(path or os.getenv('COMFYUI_OPS_LOCK', '/run/lock/comfyui-resource-ops.lock'))
+    with path.open('a') as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit('Another ComfyUI maintenance/recovery operation holds the lock')
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def drain_workers(database, ports, enabled):
@@ -210,6 +227,11 @@ def restart_one(database, port, root, deadline, pid, restart=None, is_ready=None
     is_ready = is_ready or (lambda since: ready(database, port, since, root / 'logs' / 'instances'))
     ours = claim_drain(database, port, pid)
     try:
+        if not ours:
+            raise RuntimeError(f'{port}: already paused by another owner; skipped')
+        if connection_grace:
+            left = (wait_connections or wait_for_connections)(port, connection_grace)
+            print(f'{port}: user connections after {connection_grace}s grace: {left}', flush=True)
         while True:
             since = time.time()
             if stop_idle(database, port):
@@ -218,11 +240,6 @@ def restart_one(database, port, root, deadline, pid, restart=None, is_ready=None
                 raise RuntimeError(f'Timed out waiting for the running job on {port}; nothing was interrupted')
             print(f'{port}: waiting for its running job', flush=True)
             time.sleep(5)
-        if connection_grace:
-            left = (wait_connections or wait_for_connections)(port, connection_grace)
-            print(f'{port}: user connections still open after {connection_grace}s grace: {left}', flush=True)
-            if stop_idle(database, port) is False:
-                raise RuntimeError(f'{port} picked up a job while draining connections')
         print(f'{port}: idle worker stopped; starting committed code', flush=True)
         restart()
         ready_deadline = time.monotonic() + 180
@@ -332,6 +349,7 @@ def http_health(port, timeout=5, opener=urllib.request.urlopen):
                 status = response.status
         except urllib.error.HTTPError as error:
             status = error.code
+            error.close()
         except OSError as error:
             return False, f"{path}: {type(error).__name__}"
         if status not in ok:
@@ -407,6 +425,7 @@ def main():
     parser.add_argument('--timeout', type=int, default=3600)
     parser.add_argument('--expect-commit', help='abort before pausing anything unless HEAD starts with this')
     parser.add_argument('--recover', action='store_true', help='only release pauses left by a killed run')
+    parser.add_argument('--dry-run', action='store_true', help='read-only plan; no drain recovery or preflight writes')
     parser.add_argument('--skip-preflight', action='store_true',
                         help='restart without running the critical tests first (emergencies only)')
     parser.add_argument('--approved-by', help='who approved this production restart (required)')
@@ -424,10 +443,13 @@ def main():
     if not args.ports and not args.recover:
         parser.error('give the ports to restart, or --recover')
     database = args.root / 'scheduler.sqlite3'
-    released = recover_stale_drains(database)
-    if released:
-        print(f'Released pauses left by a killed run: {released}', flush=True)
+    if args.dry_run:
+        print(json.dumps({'dry_run': True, 'ports': args.ports, 'in_window': in_window(),
+                          'approval_present': bool(args.approved_by)}))
+        return
     if args.recover:
+        if not args.approved_by: parser.error('--recover requires --approved-by')
+        print(recover_stale_drains(database))
         return
     if not args.approved_by:
         parser.error('production restarts need --approved-by <name> (see docs/production-operations.md)')
@@ -435,6 +457,8 @@ def main():
         raise SystemExit('Outside the maintenance window (Beijing 23:00-07:00); nothing was paused or restarted')
     if args.expect_commit:
         print(f'Deploying {check_commit(args.root, args.expect_commit)[:12]}', flush=True)
+    released = recover_stale_drains(database)
+    if released: print(f'Released stale drain claims: {released}', flush=True)
     if args.skip_preflight:
         print('Preflight skipped on request', flush=True)
     else:
@@ -478,4 +502,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    # Dry-run stays usable without permission to create the production lock file.
+    if '--dry-run' in sys.argv or os.name != 'posix':
+        main()
+    else:
+        with operation_lock(): main()

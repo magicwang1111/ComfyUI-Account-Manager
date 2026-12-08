@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Repeated install upgrades only our four units; keeps local config and history.
+set -euo pipefail
+action="${1:-check}"
+shift || true
+apply=0
+[[ "${1:-}" == --apply ]] && apply=1
+root="${COMFYUI_PLUGIN_ROOT:-/mnt/ComfyUI/custom_nodes/ComfyUI-Account-Manager}"
+python="${COMFYUI_PYTHON:-/mnt/miniconda/envs/comfyui/bin/python}"
+config="${COMFYUI_OPS_ENV:-/mnt/Comfyui-admin/resource-ops.env}"
+units=(comfyui-daily-maintenance.service comfyui-daily-maintenance.timer comfyui-resource-watchdog.service comfyui-resource-watchdog.timer)
+case "$action" in
+check)
+  systemctl list-timers --all --no-pager comfyui-daily-maintenance.timer comfyui-resource-watchdog.timer
+  systemd-analyze calendar '*-*-* 00:00:00 Asia/Shanghai'
+  "$python" "$root/tools/resource_observer.py" resources
+  exit 0;;
+install|upgrade|uninstall) ;;
+*) echo 'Usage: install_resource_ops.sh {install|upgrade|check|uninstall} [--apply]' >&2; exit 2;;
+esac
+if (( ! apply )); then
+  printf 'DRY RUN: %s\nroot=%s\npython=%s\nconfig=%s\n' "$action" "$root" "$python" "$config"
+  printf 'unit=%s\n' "${units[@]}"
+  exit 0
+fi
+[[ $EUID -eq 0 ]] || { echo 'root required for installing units' >&2; exit 1; }
+if [[ "$action" == uninstall ]]; then
+  systemctl disable --now comfyui-daily-maintenance.timer comfyui-resource-watchdog.timer
+  # Wait for an active maintenance operation to finish; never interrupt it here.
+  if systemctl is-active --quiet comfyui-daily-maintenance.service || systemctl is-active --quiet comfyui-resource-watchdog.service; then
+    echo 'An operation is active; rerun uninstall after it finishes' >&2; exit 1
+  fi
+  for unit in "${units[@]}"; do rm -f -- "/etc/systemd/system/$unit"; done
+  systemctl daemon-reload
+  echo 'Removed units; retained config, reports and monitor data'
+  exit 0
+fi
+[[ -x "$python" && -f "$root/tools/resource_ops.py" ]] || { echo 'Invalid interpreter or plugin root' >&2; exit 1; }
+[[ "$root" != *' '* && "$python" != *' '* && "$config" != *' '* ]] || { echo 'Paths with spaces need manually quoted systemd units' >&2; exit 1; }
+install -d -m 700 /var/lib/comfyui-resource-ops
+if [[ ! -f "$config" ]]; then install -m 600 "$root/tools/resource-ops.env.example" "$config"; fi
+set -a
+source "$config"
+set +a
+[[ -n "${COMFYUI_MAINTENANCE_APPROVED_BY:-}" ]] || { echo 'Set the approved recurring policy owner in resource-ops.env before enabling timers' >&2; exit 1; }
+for mode in daily watchdog; do
+  name=comfyui-daily-maintenance
+  extra=''
+  [[ "$mode" == watchdog ]] && { name=comfyui-resource-watchdog; extra='--ports 8180,8181,8182,8183,8184,8185,8186,8187'; }
+  cat > "/etc/systemd/system/$name.service" <<EOF
+[Unit]
+Description=ComfyUI safe $mode operation
+After=network.target
+[Service]
+Type=oneshot
+EnvironmentFile=$config
+ExecStart=$python $root/tools/resource_ops.py $mode --root $root $extra
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=7h
+EOF
+  if [[ "$mode" == daily ]]; then
+    schedule='OnCalendar=*-*-* 00:00:00 Asia/Shanghai'
+  else
+    schedule=$'OnBootSec=180\nOnUnitInactiveSec=60'
+  fi
+  cat > "/etc/systemd/system/$name.timer" <<EOF
+[Unit]
+Description=ComfyUI $mode timer
+[Timer]
+$schedule
+Persistent=false
+AccuracySec=1s
+[Install]
+WantedBy=timers.target
+EOF
+done
+systemd-analyze verify "${units[@]/#//etc/systemd/system/}"
+systemctl daemon-reload
+systemctl enable --now comfyui-daily-maintenance.timer comfyui-resource-watchdog.timer
+echo 'Installed. Disable legacy watchdog/cron before enabling concurrent automation; see operations guide.'
