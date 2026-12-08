@@ -4,9 +4,10 @@
     const plugin = location.pathname.startsWith('/am/');
     const business = element('a', '账号端口与素材上传管理');
     const businessUrl = new URL('/am/admin', location.href);
-    if (!plugin) businessUrl.port = '8180';
+    if (!plugin) businessUrl.pathname = '/administration';
     business.href = businessUrl.href; business.target = '_blank'; business.rel = 'noopener';
     document.querySelector('header')?.append(business);
+    if(!plugin){const uploads=element('a','素材上传监控');uploads.href='/uploads';document.querySelector('header')?.append(document.createTextNode(' · '),uploads);}
     const currentUrl = plugin ? '/am/monitor/current' : '/api/connections';
     const historyUrl = plugin ? '/am/monitor/history' : '/api/connections/history';
     let samples = [], maintenance = [], pending = false, currentRows = [];

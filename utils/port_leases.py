@@ -73,12 +73,21 @@ class PortLeases:
                 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at REAL NOT NULL,
                     actor TEXT, user_id TEXT, port INTEGER, action TEXT NOT NULL, detail TEXT);
                 CREATE INDEX IF NOT EXISTS audit_time ON audit(at);
+                CREATE TABLE IF NOT EXISTS bridge_nonces (nonce TEXT PRIMARY KEY, at REAL NOT NULL);
             ''')
             db.commit()
 
     def _config(self, db):
         row = db.execute('SELECT value FROM settings WHERE id=1').fetchone()
         return {**self.defaults, **json.loads(row[0])} if row else dict(self.defaults)
+
+    def consume_bridge_nonce(self, nonce):
+        with self.connect(True) as db:
+            db.execute('DELETE FROM bridge_nonces WHERE at<?',(self.clock()-60,))
+            if db.execute('SELECT count(*) FROM bridge_nonces').fetchone()[0]>=10000:
+                raise ValueError('bridge_capacity')
+            try: db.execute('INSERT INTO bridge_nonces VALUES (?,?)',(nonce,self.clock()))
+            except sqlite3.IntegrityError: raise ValueError('bridge_replay')
 
     def config(self):
         with self.connect() as db: return self._config(db)

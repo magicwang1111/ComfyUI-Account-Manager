@@ -1,10 +1,13 @@
 const $=id=>document.getElementById(id), el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
-let config, users=[], tab='ports', timer, offset=0;
+const workbench=['/administration','/uploads'].includes(location.pathname);
+let config, users=[], tab=location.pathname==='/uploads'?'uploads':'ports', timer, offset=0;
+if(workbench){const links=document.querySelectorAll('header a');links[0].href='/';links[0].textContent='返回管理工作台';links[1].href='/resources';document.title='端口与上传管理 · ComfyUI 管理工作台';}
+$('ports').hidden=tab!=='ports';$('uploads').hidden=tab!=='uploads';
 const fields={port_limit_enabled:['启用普通用户端口限制','checkbox'],port_limit_mode:['上线模式','mode'],default_max_active_ports:['默认允许端口数（0不限）','number'],frontend_ports:['受管理前端端口','text'],port_lease_ttl_seconds:['租约超时（秒）','number'],port_heartbeat_interval_seconds:['页面心跳（秒）','number'],upload_monitor_enabled:['启用上传监控','checkbox'],upload_min_bytes:['慢速最小文件（字节）','number'],upload_slow_bytes_per_second:['慢速阈值（字节/秒）','number'],upload_slow_seconds:['持续低速（秒）','number'],upload_stall_seconds:['停滞时间（秒）','number'],upload_retention_days:['历史保留天数','number'],upload_keep_curves:['保留速度曲线','checkbox'],upload_alerts_enabled:['启用慢速告警','checkbox']};
 const number=(v,d=1)=>v==null?'—':Number(v).toFixed(d), time=v=>v?new Date(v*1000).toLocaleString():'—';
 const speed=v=>v==null?'—':number(v/1e6*($('unit').value==='Mbps'?8:1),2)+' '+$('unit').value;
 const size=v=>v==null?'—':v>=1e9?number(v/1e9)+' GB':v>=1e6?number(v/1e6)+' MB':number(v/1e3)+' KB';
-async function api(path,data){const r=await fetch(path,data?{method:'POST',headers:{'Content-Type':'application/json','X-AM-Action':'1'},body:JSON.stringify(data)}:undefined);if(!r.ok)throw Error(`操作失败 HTTP ${r.status}: ${(await r.text()).slice(0,180)}`);return r.json();}
+async function api(path,data){if(workbench)path=path.replace('/am/admin/config','/api/administration').replace('/am/uploads','/api/uploads');const r=await fetch(path,data?{method:'POST',headers:{'Content-Type':'application/json','X-AM-Action':'1'},body:JSON.stringify(data)}:undefined);if(!r.ok)throw Error(`操作失败 HTTP ${r.status}: ${(await r.text()).slice(0,180)}`);return r.json();}
 function table(target,headers,rows){const t=el('table'),head=el('tr');headers.forEach(x=>head.append(el('th',x)));t.append(head);for(const row of rows){const tr=el('tr');for(const value of row){const td=el('td');if(value instanceof Node)td.append(value);else td.textContent=value??'—';tr.append(td);}t.append(tr);}$(target).replaceChildren(t);}
 function button(text,fn){const b=el('button',text);b.onclick=()=>Promise.resolve(fn()).catch(showError);return b;}
 function showError(e){$('message').textContent=e.message;$('message').className='warn';}
@@ -31,12 +34,12 @@ async function loadUploads(){const data=await api('/am/uploads?'+query()),o=data
  table('ranking',['用户','成功文件','成功总量','当前请求','当前总读取','最近速率','P50','P10','平均耗时','失败率','慢速占比','最近时间'],data.users.map(r=>[r.username,r.files,size(r.bytes),r.current_uploads,speed(r.current_bps),speed(r.last_bps),speed(r.p50_bps),speed(r.p10_bps),number(r.average_seconds)+' s',r.failure_ratio==null?'—':number(r.failure_ratio*100)+'%',r.slow_ratio==null?'—':number(r.slow_ratio*100)+'%',time(r.last_at)]));
  table('history',['时间','用户','端口','素材','文件大小','平均文件速度','读取耗时','读取后处理','总耗时','状态','详情'],data.history.map(r=>[time(r.started_at),r.authenticated_username,r.instance_port,r.files.map(f=>f.extension).join(','),size(r.file_bytes),speed(r.file_average_bps),number(r.receive_seconds)+' s',number(r.post_receive_seconds)+' s',number(r.duration_seconds)+' s',stage(r),button('查看',()=>detail(r))]));
  $('trend-note').textContent=data.note;chart(data.trend,$('trend'),$('trend-metric').value);$('alerts').replaceChildren();for(const r of [...data.active,...data.history].filter(r=>r.alert||r.error)){const p=el('p',`${r.authenticated_username} · ${r.instance_port} · ${time(r.started_at)}：${r.diagnostics.map(d=>d.evidence).join(' ')}`);$('alerts').append(p);}
- $('message').textContent=`更新 ${new Date().toLocaleTimeString()}${data.partial?' · 结果截断或部分实例不可读，请缩小范围':''} · 监控错误 ${data.failures} / 丢弃 ${data.dropped}`;
+ $('message').textContent=`更新 ${new Date().toLocaleTimeString()}${data.partial?' · 结果截断或部分实例不可读，请缩小范围':''} · 监控错误 ${data.failures??'—'} / 丢弃 ${data.dropped??'—'}`;
 }
 async function refresh(){clearTimeout(timer);try{if(tab==='uploads')await loadUploads();else await loadPorts();}catch(e){showError(e);}timer=setTimeout(refresh,document.hidden?15000:tab==='uploads'?2000:10000);}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;$('ports').hidden=tab!=='ports';$('uploads').hidden=tab!=='uploads';refresh();});
 $('refresh').onclick=()=>{offset=0;refresh();};$('previous').onclick=()=>{offset=Math.max(0,offset-100);refresh();};$('next').onclick=()=>{offset+=100;refresh();};$('close-detail').onclick=()=>$('detail').close();
-loadPorts(true).then(()=>{timer=setTimeout(refresh,10000);}).catch(showError);
+loadPorts(true).then(refresh).catch(e=>{showError(e);if(tab==='uploads')refresh();});
 
 function stageTable(data) {
     const box=el('div'), table=el('table');

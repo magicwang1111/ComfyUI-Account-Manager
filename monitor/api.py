@@ -5,6 +5,7 @@ import functools
 import io
 import json
 import logging
+import math
 import sqlite3
 import time
 import unicodedata
@@ -17,6 +18,8 @@ from aiohttp import web
 
 from .auth import Auth, AuthError, COOKIE, read_accounts
 from .connection_storage import MonitorStorage
+from .admin_bridge import AdminBridge
+from .upload_storage import read_uploads, report as upload_report
 
 LOG = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / 'static'
@@ -48,6 +51,8 @@ class Runtime:
         from .collector import Collector
         from .sampling import ResourceHistory
         self.config = config
+        self.administration = AdminBridge(config.admin_bridge_key or config.scheduler.parent/'admin_bridge.key',
+                                         [p for p in config.ports if p>=8184]+[p for p in config.ports if p<8184])
         self.auth = Auth(config.users, config.session_hours)
         self.source = Source(config.scheduler)
         self.store = Store(config.database)
@@ -403,7 +408,7 @@ async def page(request):
 
 async def static(request):
     name = request.match_info['name']
-    if name not in ('login.css', 'login.js', 'app.css', 'app.js'):
+    if name not in ('login.css', 'login.js', 'app.css', 'app.js', 'workbench.css'):
         raise web.HTTPNotFound()
     return web.FileResponse(STATIC / name)
 
@@ -430,6 +435,54 @@ async def connections(request):
     return web.json_response({'instances': await state.work(store.current)})
 
 
+async def administration_page(request):
+    source=STATIC.parent.parent/'account-manager-web'/'administration.html'
+    html=source.read_text(encoding='utf-8').replace('</head>', '<link rel="stylesheet" href="/static/workbench.css"></head>')
+    return web.Response(text=html,content_type='text/html')
+
+
+async def administration_asset(request):
+    name=request.match_info['name']
+    if name not in ('administration.js','administration.css'): raise web.HTTPNotFound()
+    return web.FileResponse(STATIC.parent.parent/'account-manager-web'/name)
+
+
+async def administration(request):
+    state=request.app[STATE]
+    data=await request.json() if request.method=='POST' else {'action':'read'}
+    if not isinstance(data,dict): raise ValueError('action')
+    status,result=await state.work(state.administration.request,request[ADMIN]['id'],data)
+    return web.json_response(result,status=status)
+
+
+async def uploads(request):
+    state=request.app[STATE];query=request.query
+    end=float(query.get('to',time.time()));start=float(query.get('from',end-86400))
+    offset=int(query.get('offset',0));port=int(query['port']) if query.get('port') else None
+    if not math.isfinite(start+end) or start>end or end-start>90*86400 or not 0<=offset<=2000:
+        raise ValueError('filter')
+    root=state.config.upload_dir or state.config.scheduler.parent/'upload-monitor'
+    if not root.is_dir(): return web.json_response({'error':'upload_source_unavailable'},status=503)
+    rows,partial=await state.work(read_uploads,root,start,end,query.get('user_id'),port)
+    group=query.get('size_group')
+    if group:
+        groups={'small':(0,1e6),'medium':(1e6,1e7),'large':(1e7,1e8),'huge':(1e8,1e9),'giant':(1e9,float('inf'))}
+        if group not in groups: raise ValueError('size_group')
+        low,high=groups[group]
+        rows=[r for r in rows if r.get('file_bytes') is not None and low<=r['file_bytes']<high]
+    for row in rows:
+        if query.get('include_ip')!='1': row.pop('source_ip',None)
+    if query.get('upload_id'):
+        row=next((r for r in rows if r['upload_id']==query['upload_id']),None)
+        if row is None: raise web.HTTPNotFound()
+        return web.json_response(row)
+    result=await state.work(upload_report,rows,start,end)
+    result.update(partial=partial,failures=None,dropped=None,generated_at=time.time())
+    for row in rows: row.pop('curve',None)
+    result['history']=[r for r in rows if r['stage'] not in ('receiving','processing')][offset:offset+100]
+    return web.json_response(result)
+
+
 def create_app(config, background=True):
     config.validate()
     app = web.Application(middlewares=[security], client_max_size=4096)
@@ -440,6 +493,10 @@ def create_app(config, background=True):
     app.add_routes([web.get('/', page), web.get('/login', page), web.get('/static/{name}', static),
                     web.get('/resources', connection_page), web.get('/am/monitor/{name}', connection_ui),
                     web.get('/api/connections', connections), web.get('/api/connections/history', connections),
+                    web.get('/administration', administration_page), web.get('/uploads', administration_page),
+                    web.get('/am/access/{name}', administration_asset),
+                    web.get('/api/administration', administration), web.post('/api/administration', administration),
+                    web.get('/api/uploads', uploads),
                     web.post('/api/login', login), web.post('/api/logout', logout),
                     web.get('/api/session', session), web.get('/api/overview', overview),
                     web.get('/api/jobs', jobs), web.get('/api/jobs/{prompt_id}', detail),

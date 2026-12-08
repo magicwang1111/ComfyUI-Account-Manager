@@ -24,3 +24,4 @@ monitor-data/
 test-results/
 port_leases.sqlite3*
 upload-monitor/
+admin_bridge.key

@@ -511,7 +511,7 @@ app.middlewares.append(
 )
 app.middlewares.append(
     jwt_auth.create_jwt_middleware(
-        public=("/login", "/logout", "/register", "/generate_token"),
+        public=("/login", "/logout", "/register", "/generate_token", "/am/admin/bridge"),
         public_prefixes=("/account-manager"),
     )
 )

@@ -63,6 +63,7 @@ def make_app(root, port=8280, accounts=None, config=None):
     store=leases.PortLeases(Path(root)/'leases.sqlite3', {'frontend_ports':[8280,8281,8282,8283], 'port_limit_mode':'enforce',**(config or {})})
     @web.middleware
     async def identity(request,handler):
+        if request.path=='/am/admin/bridge': return await handler(request)
         value=request.headers.get('Authorization','').removeprefix('Bearer ') or request.cookies.get('jwt_token')
         try:
             claims=jwt.decode(value,SECRET,algorithms=['HS256'])
@@ -77,7 +78,7 @@ def make_app(root, port=8280, accounts=None, config=None):
     auth=auth_module.JWTAuth(accounts,ac,types.SimpleNamespace(error=lambda msg:None),SECRET)
     # Exercise actual JWT middleware; the fixture-only service context is appended
     # after real authentication and still requires a valid signed token.
-    app=web.Application(client_max_size=1024**3+4096, middlewares=[auth.create_jwt_middleware(),identity])
+    app=web.Application(client_max_size=1024**3+4096, middlewares=[auth.create_jwt_middleware(public=('/am/admin/bridge',)),identity])
     access=policy.PortPolicy(store,port,accounts,accounts.is_admin)
     access.install(app)
     monitor=uploads.UploadMonitor(Path(root)/'uploads',port,access)

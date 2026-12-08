@@ -32,6 +32,8 @@ class Config:
     demo: bool = False
     batch_size: int = 200
     connection_dir: Path = None
+    upload_dir: Path = None
+    admin_bridge_key: Path = None
 
     def validate(self):
         self.scheduler = Path(self.scheduler).resolve()
@@ -98,6 +100,8 @@ def parse_args(argv=None):
         parser.add_argument('--' + name, type=Path, required=True, help=help_text)
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--connection-dir', type=Path, help='插件连接快照目录（默认调度库同级 resource-monitor）')
+    parser.add_argument('--upload-dir', type=Path, help='上传监控只读来源，默认调度库同级 upload-monitor')
+    parser.add_argument('--admin-bridge-key', type=Path, help='只读管理委派密钥，默认调度库同级 admin_bridge.key')
     parser.add_argument('--port', type=int, default=8191)
     parser.add_argument('--ports', default='8180,8181,8182,8183,8184,8185,8186,8187')
     parser.add_argument('--disk-path', type=Path, action='append', dest='disk_paths')

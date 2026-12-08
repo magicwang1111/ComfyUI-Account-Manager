@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import secrets
 import sqlite3
 import time
 from collections import OrderedDict
@@ -11,6 +12,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from .port_leases import PortLeases
+from ..monitor.admin_bridge import verify as verify_bridge
 
 
 UI = Path(__file__).parents[1] / 'account-manager-web'
@@ -51,8 +53,28 @@ class PortPolicy:
         self.last_managed = self.port in store.defaults['frontend_ports']
 
     async def start(self, app):
-        try: await asyncio.to_thread(self.store.initialize)
+        try:
+            await asyncio.to_thread(self.store.initialize)
+            await asyncio.to_thread(self.initialize_bridge)
         except (OSError, sqlite3.Error): pass  # Admin and trusted task paths remain usable.
+
+    def initialize_bridge(self):
+        path=self.store.path.parent/'admin_bridge.key'
+        try: descriptor=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        except FileExistsError: return
+        with os.fdopen(descriptor,'wb') as handle: handle.write(secrets.token_bytes(32))
+
+    async def bridge(self, request):
+        data=await small_json(request)
+        try:
+            key=await asyncio.to_thread((self.store.path.parent/'admin_bridge.key').read_bytes)
+            if len(key)!=32: raise ValueError('bridge_key')
+            envelope=verify_bridge(key,data)
+            if not self.is_admin(envelope['actor']): raise ValueError('administrator_required')
+            await asyncio.to_thread(self.store.consume_bridge_nonce,envelope['nonce'])
+        except ValueError: raise web.HTTPForbidden(reason='Invalid administration delegation')
+        except (OSError,sqlite3.Error): raise web.HTTPServiceUnavailable(reason='Administration unavailable')
+        return await self.admin_result(envelope['actor'],envelope['action'])
 
     async def admission(self, request):
         user = request['user_id']
@@ -153,10 +175,14 @@ class PortPolicy:
 
     async def admin(self, request):
         self.require_admin(request)
+        data={'action':'read'}
         if request.method == 'POST':
             same_origin(request)
             data = await small_json(request)
-            actor = request['user_id']
+        return await self.admin_result(request['user_id'],data)
+
+    async def admin_result(self, actor, data):
+        if data.get('action')!='read':
             try:
                 action = data.get('action')
                 if action == 'configure':
@@ -201,6 +227,7 @@ class PortPolicy:
         app.router.add_get('/am/admin', self.page)
         app.router.add_get('/am/admin/config', self.admin)
         app.router.add_post('/am/admin/config', self.admin)
+        app.router.add_post('/am/admin/bridge', self.bridge)
         app.router.add_get('/am/access/{name}', self.asset)
         app.router.add_post('/api/am/access/heartbeat', self.heartbeat)
         app.router.add_get('/api/am/access', self.session)

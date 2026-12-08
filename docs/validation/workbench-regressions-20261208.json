@@ -1,0 +1,182 @@
+[
+  {
+    "suite": "test_port_upload",
+    "exit_code": 0,
+    "seconds": 5.08963040006347,
+    "output": "Error handling request from 127.0.0.1\nTraceback (most recent call last):\n  File \"D:\\miniconda3\\envs\\comfyui\\Lib\\site-packages\\aiohttp\\web_protocol.py\", line 517, in _handle_request\n    resp = await request_handler(request)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\miniconda3\\envs\\comfyui\\Lib\\site-packages\\aiohttp\\web_app.py\", line 569, in _handle\n    return await handler(request)\n           ^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\miniconda3\\envs\\comfyui\\Lib\\site-packages\\aiohttp\\web_middlewares.py\", line 117, in impl\n    return await handler(request)\n           ^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Account-Manager\\utils\\jwt_auth.py\", line 114, in jwt_middleware\n    return await handler(request)\n           ^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Account-Manager\\tests\\test_port_upload.py\", line 76, in identity\n    return await handler(request)\n           ^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Account-Manager\\utils\\port_policy.py\", line 125, in policy\n    return await handler(request)\n           ^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Account-Manager\\utils\\upload_monitor.py\", line 336, in monitor\n    response = await handler(request)\n               ^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Account-Manager\\tests\\test_port_upload.py\", line 98, in receive\n    if request.query.get('fail'): raise OSError('simulated save failure')\n                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nOSError: simulated save failure\nError handling request from 127.0.0.1\nUpload monitor degraded (1 errors)\n----------------------------------------------------------------------\nRan 25 tests in 4.715s\n\nOK\n"
+  },
+  {
+    "suite": "test_users_db",
+    "exit_code": 0,
+    "seconds": 1.875902200001292,
+    "output": "----------------------------------------------------------------------\nRan 2 tests in 1.749s\n\nOK\n"
+  },
+  {
+    "suite": "test_task_sessions",
+    "exit_code": 0,
+    "seconds": 0.3894395000534132,
+    "output": "----------------------------------------------------------------------\nRan 9 tests in 0.093s\n\nOK\n"
+  },
+  {
+    "suite": "test_internal_api",
+    "exit_code": 0,
+    "seconds": 0.2981196000473574,
+    "output": "----------------------------------------------------------------------\nRan 2 tests in 0.003s\n\nOK\n"
+  },
+  {
+    "suite": "test_agent_tasks",
+    "exit_code": 0,
+    "seconds": 1.237981399986893,
+    "output": "D:\\miniconda3\\envs\\comfyui\\Lib\\site-packages\\aiohttp\\web_urldispatcher.py:208: DeprecationWarning: Bare functions are deprecated, use async ones\n  warnings.warn(\n----------------------------------------------------------------------\nRan 11 tests in 0.939s\n\nOK\n"
+  },
+  {
+    "suite": "test_agent_workflow",
+    "exit_code": 0,
+    "seconds": 9.889151600073092,
+    "output": "D:\\miniconda3\\envs\\comfyui\\Lib\\site-packages\\torch\\cuda\\__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.\n  import pynvml  # type: ignore[import]\nERROR:root:!!! Exception during processing !!! provider failed\nERROR:root:Traceback (most recent call last):\n  File \"D:\\ComfyUI\\execution.py\", line 552, in execute\n    output_data, output_ui, has_subgraph, has_pending_tasks = await get_output_data(prompt_id, unique_id, obj, input_data_all, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\execution.py\", line 354, in get_output_data\n    return_values = await _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, obj.FUNCTION, allow_interrupt=True, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\execution.py\", line 328, in _async_map_node_over_list\n    await process_inputs(input_dict, i)\n  File \"D:\\ComfyUI\\execution.py\", line 310, in process_inputs\n    result = task.result()\n             ^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\execution.py\", line 305, in async_wrapper\n    return await f(**args)\n           ^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\comfy_api\\internal\\__init__.py\", line 145, in wrapped_async_func\n    return await method(locked_class, **inputs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\comfy_api\\latest\\_io.py\", line 2239, in EXECUTE_NORMALIZED_ASYNC\n    to_return = await cls.execute(*args, **kwargs)\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-LLM\\nodes.py\", line 448, in execute\n    result = await node.run_agent(\n             ^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-LLM\\nodes.py\", line 544, in run_agent\n    return _workflow_result(saved)\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-LLM\\nodes.py\", line 378, in _workflow_result\n    raise ValueError(task.get('error') or f\"Agent ����״̬��{task['state']}��δ�����ύ���ɡ�\")\nValueError: provider failed\n\nERROR:root:!!! Exception during processing !!! service lost\nERROR:root:Traceback (most recent call last):\n  File \"D:\\ComfyUI\\execution.py\", line 552, in execute\n    output_data, output_ui, has_subgraph, has_pending_tasks = await get_output_data(prompt_id, unique_id, obj, input_data_all, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\execution.py\", line 354, in get_output_data\n    return_values = await _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, obj.FUNCTION, allow_interrupt=True, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\execution.py\", line 328, in _async_map_node_over_list\n    await process_inputs(input_dict, i)\n  File \"D:\\ComfyUI\\execution.py\", line 310, in process_inputs\n    result = task.result()\n             ^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\execution.py\", line 305, in async_wrapper\n    return await f(**args)\n           ^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\comfy_api\\internal\\__init__.py\", line 145, in wrapped_async_func\n    return await method(locked_class, **inputs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\comfy_api\\latest\\_io.py\", line 2239, in EXECUTE_NORMALIZED_ASYNC\n    to_return = await cls.execute(*args, **kwargs)\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-LLM\\nodes.py\", line 448, in execute\n    result = await node.run_agent(\n             ^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-LLM\\nodes.py\", line 544, in run_agent\n    return _workflow_result(saved)\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-LLM\\nodes.py\", line 378, in _workflow_result\n    raise ValueError(task.get('error') or f\"Agent ����״̬��{task['state']}��δ�����ύ���ɡ�\")\nValueError: service lost\n\n----------------------------------------------------------------------\nRan 17 tests in 3.588s\n\nOK\n"
+  },
+  {
+    "suite": "test_scheduler_store",
+    "exit_code": 0,
+    "seconds": 5.739796800073236,
+    "output": "----------------------------------------------------------------------\nRan 31 tests in 5.659s\n\nOK\n"
+  },
+  {
+    "suite": "test_asset_access",
+    "exit_code": 0,
+    "seconds": 0.9688196999486536,
+    "output": "----------------------------------------------------------------------\nRan 8 tests in 0.609s\n\nOK\n"
+  },
+  {
+    "suite": "test_asset_api_isolation",
+    "exit_code": 0,
+    "seconds": 2.9310474999947473,
+    "output": "D:\\miniconda3\\envs\\comfyui\\Lib\\site-packages\\torch\\cuda\\__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.\n  import pynvml  # type: ignore[import]\nWARNING:asyncio:Executing <Task pending name='Task-1' coro=<AssetApiTests.asyncSetUp() running at D:\\ComfyUI\\custom_nodes\\ComfyUI-Account-Manager\\tests\\test_asset_api_isolation.py:52> cb=[_run_until_complete_cb() at D:\\miniconda3\\envs\\comfyui\\Lib\\asyncio\\base_events.py:181] created at D:\\miniconda3\\envs\\comfyui\\Lib\\asyncio\\runners.py:100> took 1.281 seconds\nWARNING:root:create_from_hash: no asset found for hash blake3:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n----------------------------------------------------------------------\nRan 7 tests in 2.158s\n\nOK\n"
+  },
+  {
+    "suite": "test_asset_routing",
+    "exit_code": 0,
+    "seconds": 0.39382389991078526,
+    "output": "----------------------------------------------------------------------\nRan 3 tests in 0.097s\n\nOK\n"
+  },
+  {
+    "suite": "test_history_assets",
+    "exit_code": 0,
+    "seconds": 0.09188530000392348,
+    "output": "----------------------------------------------------------------------\nRan 6 tests in 0.018s\n\nOK\n"
+  },
+  {
+    "suite": "test_frontend_reload",
+    "exit_code": 0,
+    "seconds": 0.3699014000594616,
+    "output": "----------------------------------------------------------------------\nRan 4 tests in 0.078s\n\nOK\n"
+  },
+  {
+    "suite": "test_frontend",
+    "exit_code": 0,
+    "seconds": 0.4151904999744147,
+    "output": "ERROR:root:Could not read delivery retry state\nTraceback (most recent call last):\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Account-Manager\\utils\\frontend.py\", line 53, in load_page\n    retryable = delivery_retry.retryable([job[\"id\"] for job in jobs])\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\miniconda3\\envs\\comfyui\\Lib\\unittest\\mock.py\", line 1124, in __call__\n    return self._mock_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\miniconda3\\envs\\comfyui\\Lib\\unittest\\mock.py\", line 1128, in _mock_call\n    return self._execute_mock_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\miniconda3\\envs\\comfyui\\Lib\\unittest\\mock.py\", line 1183, in _execute_mock_call\n    raise effect\nRuntimeError: database is locked\nWARNING:root:Request host and origin do not match: example.com != other.example\nWARNING:root:Request host and origin do not match: example.com:8188 != other.example:8188\n----------------------------------------------------------------------\nRan 13 tests in 0.105s\n\nOK\n"
+  },
+  {
+    "suite": "test_connection_resources",
+    "exit_code": 0,
+    "seconds": 1.4480879000620916,
+    "output": "Resource monitor storage unavailable; business continues\n----------------------------------------------------------------------\nRan 15 tests in 1.137s\n\nOK (skipped=1)\n"
+  },
+  {
+    "suite": "test_http_connections",
+    "exit_code": 0,
+    "seconds": 2.4200829999754205,
+    "output": "Connection monitor degraded (1 errors)\n----------------------------------------------------------------------\nRan 17 tests in 2.114s\n\nOK\n"
+  },
+  {
+    "suite": "test_monitor_data_review",
+    "exit_code": 0,
+    "seconds": 0.7671349999727681,
+    "output": "----------------------------------------------------------------------\nRan 8 tests in 0.643s\n\nOK\n"
+  },
+  {
+    "suite": "test_http_diagnostics",
+    "exit_code": 0,
+    "seconds": 0.5296131999930367,
+    "output": "----------------------------------------------------------------------\nRan 4 tests in 0.214s\n\nOK\n"
+  },
+  {
+    "suite": "test_wan_end_to_end",
+    "exit_code": 0,
+    "seconds": 15.044370400020853,
+    "output": "[Wan 3.0 API] OPC task_id=task-1\n[Wan 3.0 API] HappyWan task_id=task-1\n[Wan 3.0 API] HappyWan task_id=task-1\n[Wan 3.0 API] HappyWan task_id=task-1\n[Wan 3.0 API] OPC task_id=task-1\n[Wan 3.0 API] OPC task_id=task-2\n[Wan 3.0 API] OPC task_id=task-1\n[Wan 3.0 API] OPC task_id=task-1\n[Wan 3.0 API] OPC task_id=task-1\nD:\\miniconda3\\envs\\comfyui\\Lib\\site-packages\\torch\\cuda\\__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.\n  import pynvml  # type: ignore[import]\nERROR:root:!!! Exception during processing !!! Video download failed: 500 Server Error: Internal Server Error for url: http://127.0.0.1:63205/media/task-1.mp4. Query the task_id and retry.\nERROR:root:Traceback (most recent call last):\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Wan3.0-API\\nodes.py\", line 558, in download\n    response.raise_for_status()\n  File \"D:\\miniconda3\\envs\\comfyui\\Lib\\site-packages\\requests\\models.py\", line 1028, in raise_for_status\n    raise HTTPError(http_error_msg, response=self)\nrequests.exceptions.HTTPError: 500 Server Error: Internal Server Error for url: http://127.0.0.1:63205/media/task-1.mp4\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File \"D:\\ComfyUI\\execution.py\", line 552, in execute\n    output_data, output_ui, has_subgraph, has_pending_tasks = await get_output_data(prompt_id, unique_id, obj, input_data_all, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\execution.py\", line 354, in get_output_data\n    return_values = await _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, obj.FUNCTION, allow_interrupt=True, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\execution.py\", line 328, in _async_map_node_over_list\n    await process_inputs(input_dict, i)\n  File \"D:\\ComfyUI\\execution.py\", line 316, in process_inputs\n    result = f(**inputs)\n             ^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Wan3.0-API\\nodes.py\", line 576, in download\n    raise RuntimeError(\nRuntimeError: Video download failed: 500 Server Error: Internal Server Error for url: http://127.0.0.1:63205/media/task-1.mp4. Query the task_id and retry.\n\nERROR:root:!!! Exception during processing !!! ��Ƶ�����ύ���δ֪����ֹͣ�Զ����������ظ��۷ѣ�OpcSubmissionUncertain: HappyWan submission failed (ConnectionError); outcome unknown. Do not automatically resubmit.\nERROR:root:Traceback (most recent call last):\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Account-Manager\\utils\\wan_adapter.py\", line 329, in submit\n    submission = client.create_video(request, prompt_required=prompt_required)\n                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Wan3.0-API\\happywan.py\", line 144, in create_video\n    return self.submit_payload(build_payload(request))\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Wan3.0-API\\opc.py\", line 167, in submit_payload\n    data = self.request(\"POST\", self.GENERATION_PATH, payload)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Wan3.0-API\\opc.py\", line 137, in request\n    raise OpcSubmissionUncertain(\naccount_manager_wan_plugin.opc.OpcSubmissionUncertain: HappyWan submission failed (ConnectionError); outcome unknown. Do not automatically resubmit.\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File \"D:\\ComfyUI\\execution.py\", line 552, in execute\n    output_data, output_ui, has_subgraph, has_pending_tasks = await get_output_data(prompt_id, unique_id, obj, input_data_all, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\execution.py\", line 354, in get_output_data\n    return_values = await _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, obj.FUNCTION, allow_interrupt=True, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\execution.py\", line 328, in _async_map_node_over_list\n    await process_inputs(input_dict, i)\n  File \"D:\\ComfyUI\\execution.py\", line 316, in process_inputs\n    result = f(**inputs)\n             ^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Wan3.0-API\\happywan_nodes.py\", line 162, in generate\n    return _outputs(_generate(request, []))\n                    ^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Wan3.0-API\\happywan_nodes.py\", line 63, in _generate\n    handed = _hook_call(hook, \"submit\", request, [], prompt_required=False, provider=HOOK_PROVIDER)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Wan3.0-API\\nodes.py\", line 88, in _hook_call\n    return method(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Account-Manager\\utils\\wan_workflow.py\", line 265, in submit\n    call = self.adapter.submit(\n           ^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Account-Manager\\utils\\wan_adapter.py\", line 346, in submit\n    raise failure from error\ne2e_am.wan_adapter.WanSubmissionUnknown: ��Ƶ�����ύ���δ֪����ֹͣ�Զ����������ظ��۷ѣ�OpcSubmissionUncertain: HappyWan submission failed (ConnectionError); outcome unknown. Do not automatically resubmit.\n\n----------------------------------------------------------------------\nRan 9 tests in 9.064s\n\nOK\n"
+  },
+  {
+    "suite": "test_submission_faults",
+    "exit_code": 0,
+    "seconds": 6.9971121000126,
+    "output": "----------------------------------------------------------------------\nRan 8 tests in 6.885s\n\nOK\n"
+  },
+  {
+    "suite": "test_wan_workflow",
+    "exit_code": 0,
+    "seconds": 2.155442800023593,
+    "output": "----------------------------------------------------------------------\nRan 38 tests in 2.035s\n\nOK\n"
+  },
+  {
+    "suite": "test_wan_adapter",
+    "exit_code": 0,
+    "seconds": 1.898045300040394,
+    "output": "----------------------------------------------------------------------\nRan 24 tests in 1.798s\n\nOK\n"
+  },
+  {
+    "suite": "test_cloud_calls",
+    "exit_code": 0,
+    "seconds": 1.6448868999723345,
+    "output": "----------------------------------------------------------------------\nRan 27 tests in 1.563s\n\nOK\n"
+  },
+  {
+    "suite": "test_delivery_retry",
+    "exit_code": 0,
+    "seconds": 1.5005298999603838,
+    "output": "----------------------------------------------------------------------\nRan 12 tests in 1.414s\n\nOK\n"
+  },
+  {
+    "suite": "test_real_video_retry",
+    "exit_code": 0,
+    "seconds": 6.712826499948278,
+    "output": "[Wan 3.0 API] OPC task_id=task-1\nD:\\miniconda3\\envs\\comfyui\\Lib\\site-packages\\torch\\cuda\\__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.\n  import pynvml  # type: ignore[import]\nERROR:root:!!! Exception during processing !!! Video download failed: 503 Server Error: Service Unavailable for url: http://127.0.0.1:53695/real.mp4. Query the task_id and retry.\nERROR:root:Traceback (most recent call last):\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Wan3.0-API\\nodes.py\", line 558, in download\n    response.raise_for_status()\n  File \"D:\\miniconda3\\envs\\comfyui\\Lib\\site-packages\\requests\\models.py\", line 1028, in raise_for_status\n    raise HTTPError(http_error_msg, response=self)\nrequests.exceptions.HTTPError: 503 Server Error: Service Unavailable for url: http://127.0.0.1:53695/real.mp4\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File \"D:\\ComfyUI\\execution.py\", line 552, in execute\n    output_data, output_ui, has_subgraph, has_pending_tasks = await get_output_data(prompt_id, unique_id, obj, input_data_all, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\execution.py\", line 354, in get_output_data\n    return_values = await _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, obj.FUNCTION, allow_interrupt=True, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\ComfyUI\\execution.py\", line 328, in _async_map_node_over_list\n    await process_inputs(input_dict, i)\n  File \"D:\\ComfyUI\\execution.py\", line 316, in process_inputs\n    result = f(**inputs)\n             ^^^^^^^^^^^\n  File \"D:\\ComfyUI\\custom_nodes\\ComfyUI-Wan3.0-API\\nodes.py\", line 576, in download\n    raise RuntimeError(\nRuntimeError: Video download failed: 503 Server Error: Service Unavailable for url: http://127.0.0.1:53695/real.mp4. Query the task_id and retry.\n\n----------------------------------------------------------------------\nRan 1 test in 1.085s\n\nOK\n"
+  },
+  {
+    "suite": "test_api_log_dedupe",
+    "exit_code": 0,
+    "seconds": 0.20436149998567998,
+    "output": "----------------------------------------------------------------------\nRan 9 tests in 0.116s\n\nOK\n"
+  },
+  {
+    "suite": "test_api_log_retention",
+    "exit_code": 0,
+    "seconds": 0.8202801001025364,
+    "output": "----------------------------------------------------------------------\nRan 9 tests in 0.735s\n\nOK\n"
+  },
+  {
+    "suite": "test_checkpoint_registry",
+    "exit_code": 0,
+    "seconds": 5.496607800014317,
+    "output": "D:\\miniconda3\\envs\\comfyui\\Lib\\site-packages\\torch\\cuda\\__init__.py:61: FutureWarning: The pynvml package is deprecated. Please install nvidia-ml-py instead. If you did not install pynvml directly, please report this to the maintainers of the package that installed pynvml for you.\n  import pynvml  # type: ignore[import]\n----------------------------------------------------------------------\nRan 10 tests in 0.048s\n\nOK\n"
+  },
+  {
+    "suite": "test_checkpoint_storage",
+    "exit_code": 0,
+    "seconds": 2.5654232999077067,
+    "output": "Disk budget waiting for SQLite writer; execution will retry the reservation only\nDisk budget waiting for SQLite writer; execution will retry the reservation only\nDisk budget waiting for SQLite writer; execution will retry the reservation only\nDisk budget waiting for SQLite writer; execution will retry the reservation only\n----------------------------------------------------------------------\nRan 17 tests in 2.432s\n\nOK\n"
+  },
+  {
+    "suite": "test_rolling_restart",
+    "exit_code": 0,
+    "seconds": 0.5814877999946475,
+    "output": "preflight a: Ran 3 tests in 1s\npreflight b: Ran 3 tests in 1s\n8180: idle worker stopped; starting committed code\n8181: was already paused before this run; left paused\n8180: idle worker stopped; starting committed code\n8180: idle worker stopped; starting committed code\n8180: idle worker stopped; starting committed code\n8180: ready, both plugins loaded\n----------------------------------------------------------------------\nRan 24 tests in 0.477s\n\nOK\n"
+  },
+  {
+    "suite": "monitor_pytest",
+    "exit_code": 0,
+    "seconds": 9.28178509999998,
+    "output": "................................s............................... [ 74%]\n......................                                        [100%]\n85 passed, 1 skipped, 19 subtests passed in 8.65s\n\n"
+  }
+]

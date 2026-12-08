@@ -1,0 +1,9 @@
+{
+  "checks": [
+    "independent_monitor_login",
+    "same_origin_quota_write",
+    "upload_history",
+    "stage_diagnosis_dialog"
+  ],
+  "page_errors": []
+}
