@@ -140,6 +140,30 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.monitor.pages[('alice','first')]['left'])
         await ws.close()
 
+    async def test_initial_server_assigned_sid_is_observed(self):
+        ws = await self.client.ws_connect('/ws', headers={'X-Test-User':'alice'})
+        await asyncio.sleep(.02)
+        self.assertEqual(next(iter(self.monitor.active.values()))['client_id'], 'default')
+        await ws.close()
+
+    async def test_aborted_transport_without_ws_close_frame_is_reclaimed(self):
+        ws = await self.client.ws_connect('/ws', headers={'X-Test-User':'alice'})
+        ws._response.connection.transport.abort()  # isolated client RST, never a production connection
+        await asyncio.sleep(.05)
+        self.assertFalse(self.monitor.active)
+        self.assertFalse(self.monitor.responses)
+        self.assertTrue(any(e['event'] == 'websocket_abnormal_close' for e in self.monitor.events))
+        await ws.close()
+
+    async def test_chunked_heartbeat_is_bounded_and_parsed_completely(self):
+        async def chunks():
+            yield b'{"page_'
+            await asyncio.sleep(.001)
+            yield b'id":"chunked","workflow_count":2}'
+        response = await self.client.post('/am/monitor/page', data=chunks(), headers={'X-Test-User':'alice'})
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.monitor.pages[('alice','chunked')]['workflow_count'], 2)
+
 
 class ResourceTests(unittest.TestCase):
     def test_classification_and_redaction(self):
@@ -157,6 +181,7 @@ class ResourceTests(unittest.TestCase):
         reset = history.update(row(400,3,'1:2'))
         self.assertIsNone(reset['fd_growth']['300'])
         self.assertEqual(reset['fd_peak'],3)
+        self.assertIsNone(history.update(row(10000,9,'1:2'))['fd_growth']['3600'])
 
     @unittest.skipUnless(os.name == 'posix', 'Linux /proc required')
     def test_live_proc_file_and_socket_ownership(self):

@@ -22,7 +22,7 @@ def atomic_json(path, data):
 
 class MonitorStorage:
     def __init__(self, root, port, retention_days=7, max_bytes=32 * 1024 * 1024):
-        self.root = Path(root)
+        self.root = Path(root).resolve()
         self.port = port
         self.retention = retention_days * 86400
         self.max_bytes = max_bytes
@@ -68,6 +68,7 @@ class MonitorStorage:
             try:
                 if path.stat().st_size > 16 * 1024 * 1024: raise ValueError('oversize snapshot')
                 row = json.loads(path.read_text(encoding='utf-8'))
+                if not isinstance(row, dict) or row.get('instance_port') != port: raise ValueError('invalid snapshot')
                 row['stale'] = time.time() - row['at'] > max(stale_seconds, row.get('sample_interval', 60) * 3)
             except (OSError, ValueError, KeyError):
                 row = {'instance_port': port, 'stale': True, 'status': 'unknown'}

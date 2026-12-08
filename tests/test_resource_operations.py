@@ -52,6 +52,22 @@ class OperationsTests(unittest.TestCase):
             ops.daily(self.args)
         stop.assert_not_called();run.assert_not_called()
 
+    def test_idle_instances_restart_sequentially_and_verify_limits(self):
+        row={'pid':123,'lifecycle':'123:1','at':time.time(),'counts':{'running':0,'queued':0,'video_request_tasks':0,'audio_request_tasks':0}}
+        identities=[{8180:[123]},{8180:[124]},{8181:[123]},{8181:[125]}]
+        def resource(pid,port):return {'lifecycle':f'{pid}:1','fd_soft':8192,'fd_hard':1048576}
+        with patch.object(ops,'datetime',types.SimpleNamespace(now=lambda zone:types.SimpleNamespace(hour=0))), \
+             patch.object(ops,'snapshot',return_value=row),patch.object(ops.metrics,'process_ids',side_effect=identities), \
+             patch.object(ops.metrics,'sample_process',side_effect=resource),patch.object(ops.rolling,'check_pressure'), \
+             patch.object(ops.rolling,'check_others'),patch.object(ops.rolling,'run_preflight') as preflight, \
+             patch.object(ops.rolling,'stop_idle',return_value=True),patch.object(ops.rolling,'ready',return_value=True), \
+             patch.object(ops.rolling,'stabilise'),patch.object(ops.subprocess,'run') as start:
+            ops.daily(self.args)
+        self.assertEqual([c.args[0][-1] for c in start.call_args_list],['8180','8181'])
+        self.assertEqual(preflight.call_count,1)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM scheduler_draining_workers').fetchone()[0],0)
+
     def test_dry_run_keeps_database_identical(self):
         before=self.database.read_bytes();self.args.dry_run=True
         with patch.object(ops,'datetime',types.SimpleNamespace(now=lambda zone:types.SimpleNamespace(hour=0))):

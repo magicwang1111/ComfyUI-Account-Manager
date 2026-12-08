@@ -547,4 +547,4 @@ if MANAGER_ADMIN_ONLY:
 try:
     connection_monitor = install_monitor(app, instance, INSTANCE_PORT, Path(__file__).parent, access_control.is_admin_user)
 except Exception:
-    logging.exception('Resource diagnostics disabled because initialization failed')
+    logging.warning('Resource diagnostics disabled because initialization failed; check AM_MONITOR configuration')

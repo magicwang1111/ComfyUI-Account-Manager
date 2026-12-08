@@ -53,7 +53,7 @@ def safe_database(database, port):
 def snapshot(root, port):
     path = root / f'instance-{port}.json'
     row = json.loads(path.read_text(encoding='utf-8'))
-    if time.time() - row['at'] > 130: raise RuntimeError('stale_monitor_snapshot')
+    if time.time() - row['at'] > int(os.getenv('COMFYUI_SNAPSHOT_MAX_AGE', '130')): raise RuntimeError('stale_monitor_snapshot')
     if row['counts']['running'] or row['counts']['queued']: raise RuntimeError('core_queue_busy')
     if row['counts']['video_request_tasks'] or row['counts']['audio_request_tasks']:
         raise RuntimeError('media_transfer_active')
@@ -125,7 +125,7 @@ def daily(args):
             snapshot(args.monitor_dir, port)
             since = time.time()
             maintenance_marker(args, port, 'before_restart')
-            if not rolling.stop_idle(database, port): raise RuntimeError('worker_became_busy')
+            if not rolling.stop_idle(database, port, expected_pid=row['pid']): raise RuntimeError('worker_became_busy')
             subprocess.run(['bash', str(manager), 'start', str(port)], check=True, timeout=45)
             deadline = time.monotonic() + args.startup_seconds
             while True:

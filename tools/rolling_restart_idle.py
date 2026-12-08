@@ -64,7 +64,7 @@ def drain_workers(database, ports, enabled):
             db.executemany('DELETE FROM scheduler_draining_workers WHERE port=?', [(p,) for p in ports])
 
 
-def stop_idle(database, port):
+def stop_idle(database, port, expected_pid=None):
     with closing(sqlite3.connect(database, timeout=15, isolation_level=None)) as db:
         db.execute('BEGIN IMMEDIATE')
         try:
@@ -74,6 +74,8 @@ def stop_idle(database, port):
             worker = db.execute('SELECT pid FROM scheduler_workers WHERE port=?', (port,)).fetchone()
             if worker:
                 pid = worker[0]
+                if expected_pid is not None and pid != expected_pid:
+                    raise RuntimeError(f'Worker identity changed on port {port}; nothing stopped')
                 process = Path('/proc') / str(pid)
                 if process.exists():
                     args = (process / 'cmdline').read_bytes().decode().split('\0')

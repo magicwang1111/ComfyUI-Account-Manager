@@ -24,9 +24,11 @@
         $('instances').replaceChildren(table(['端口/类型', '状态', '启动时间', '运行小时', '账号≈', '页面≈', 'JSON≈', '入站TCP', '出站TCP', 'WS实测', '核心登记', '视频任务', '音频任务', 'FD/软上限', '使用率', '1h增长', '告警'], rows.map(r => {
             const c = r.counts || {}, s = r.resource || {}, unknown = r.stale;
             const shown = v => unknown ? null : v;
+            const tcpCount = direction => unknown || !s.tcp_directions ? null : (s.tcp_complete === false ? '≥' : '') + value(s.tcp_directions[direction]);
             return [r.instance_port + '/' + (r.instance_port <= 8183 ? '前端' : '内部'), unknown ? '未知/快照过期' : '已采样', date(s.started_at), s.uptime_seconds == null ? null : (s.uptime_seconds/3600).toFixed(1),
-                ...['users_reported', 'pages_reported', 'workflows_reported'].map(k => shown(c[k])), shown(s.tcp_directions?.inbound), shown(s.tcp_directions?.outbound),
-                ...['ws_tracked', 'ws_registered', 'video_request_tasks', 'audio_request_tasks'].map(k => shown(c[k])),
+                ...['users_reported', 'pages_reported', 'workflows_reported'].map(k => shown(c[k])), tcpCount('inbound'), tcpCount('outbound'),
+                unknown ? null : (r.tracking_complete === false ? '≥' : '') + value(c.ws_tracked),
+                ...['ws_registered', 'video_request_tasks', 'audio_request_tasks'].map(k => shown(c[k])),
                 unknown ? null : value(s.fd_total) + '/' + value(s.fd_soft), s.fd_ratio == null || unknown ? null : (s.fd_ratio*100).toFixed(1)+'%', shown(s.fd_growth?.['3600']), (r.alerts || []).map(a => a.code).join(', ')];
         })));
         const users = new Map();

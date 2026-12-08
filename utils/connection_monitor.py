@@ -26,7 +26,7 @@ def identifier(value):
 class ConnectionMonitor:
     def __init__(self, server, port, root, is_admin, interval=60, max_records=4096):
         self.server, self.port, self.is_admin = server, port, is_admin
-        self.interval, self.max_records = max(10, interval), max_records
+        self.interval, self.max_records = max(10, min(300, interval)), max_records
         self.storage = MonitorStorage(root, port, int(os.getenv('AM_MONITOR_RETENTION_DAYS', '7')),
                                       int(os.getenv('AM_MONITOR_LOG_BYTES', str(32 * 1024 * 1024))))
         self.active, self.responses, self.pages = {}, {}, {}
@@ -58,9 +58,13 @@ class ConnectionMonitor:
             self.dropped += 1
             return None
         peer = request.transport.get_extra_info('peername') if request.transport else None
+        local = request.transport.get_extra_info('sockname') if request.transport else None
+        sock = request.transport.get_extra_info('socket') if request.transport else None
         row = {'connection_id': uuid.uuid4().hex, 'instance_port': self.port, 'pid': os.getpid(),
                'authenticated_user_id': request.get('user_id'), 'authenticated_username': request.get('user'),
                'remote_ip': peer[0] if peer else None, 'remote_port': peer[1] if peer else None,
+               'local_ip': local[0] if local else None, 'local_port': local[1] if local else None,
+               'socket_fd': sock.fileno() if sock else None,
                'client_id': identifier(request.query.get('clientId')), 'browser_id': None, 'page_id': None,
                'connection_type': kind, 'normalized_route': '/ws' if kind == 'websocket' else '/media',
                'websocket_role': ('main' if request.path in ('/ws', '/api/ws') else 'other') if kind == 'websocket' else None,
@@ -253,6 +257,8 @@ class ConnectionMonitor:
         conditions['ws_registry_difference'] = counts['ws_main'] - counts['ws_registered'] >= 2
         pages = collections.Counter(r['page_id'] for r in snapshot['connections'] if r['page_id'] and r['connected_at'] and r['websocket_role'] == 'main')
         conditions['duplicate_page_ws_reported'] = any(n > 1 for n in pages.values())
+        clients = collections.Counter(r['client_id'] for r in snapshot['connections'] if r['client_id'] and r['connected_at'] and r['websocket_role'] == 'main')
+        conditions['duplicate_client_id'] = any(n > 1 for n in clients.values())
         fresh_pages = {(p['authenticated_user_id'], p['page_id']) for p in snapshot['pages'] if not p['stale']}
         conditions['ws_without_fresh_page_reported'] = any(r['connected_at'] and r['page_id']
             and (str(r['authenticated_user_id']), r['page_id']) not in fresh_pages
@@ -274,6 +280,14 @@ class ConnectionMonitor:
     def persist(self, state, events):
         try:
             state['resource'] = self.resource_history.update(sample_process(os.getpid(), self.port))
+            by_fd = {row['socket_fd']: row for row in state['connections'] if row.get('socket_fd') is not None}
+            for tcp in state['resource']['tcp']:
+                for fd in tcp['fds']:
+                    row = by_fd.get(fd)
+                    if row and all(row.get(key) == tcp.get(key) for key in ('local_ip', 'local_port', 'remote_ip', 'remote_port')):
+                        tcp['connection_type'] = row['connection_type']
+                        tcp['classification_evidence'] = 'active_request_fd_and_tuple'
+                        break
             state['lifecycle'] = state['resource']['lifecycle']
             state['resource_summary'] = {k: state['resource'].get(k) for k in
                 ('fd_total', 'fd_soft', 'fd_ratio', 'fd_growth', 'tcp_directions', 'rss_bytes', 'cpu_percent')}
@@ -310,7 +324,8 @@ class ConnectionMonitor:
 
     async def query(self, request):
         if not request.get('user_id') or not self.is_admin(request['user_id']): raise web.HTTPForbidden()
-        return web.json_response({'instances': await asyncio.to_thread(self.storage.current, self.interval * 3)})
+        return web.json_response({'instances': await asyncio.to_thread(self.storage.current, self.interval * 3)},
+                                 headers={'Cache-Control': 'no-store'})
 
     async def history(self, request):
         if not request.get('user_id') or not self.is_admin(request['user_id']): raise web.HTTPForbidden()
@@ -320,7 +335,8 @@ class ConnectionMonitor:
             if hours not in (1, 24, 168) or port is not None and port not in range(8180, 8188): raise ValueError()
         except ValueError: raise web.HTTPBadRequest()
         return web.json_response({'samples': await asyncio.to_thread(self.storage.history, hours, port),
-                                 'maintenance': await asyncio.to_thread(self.storage.maintenance, hours, port)})
+                                 'maintenance': await asyncio.to_thread(self.storage.maintenance, hours, port)},
+                                 headers={'Cache-Control': 'no-store'})
 
     async def page(self, request):
         if not request.get('user_id') or not self.is_admin(request['user_id']): raise web.HTTPForbidden()

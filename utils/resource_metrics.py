@@ -127,8 +127,9 @@ def sample_process(pid, port, proc=Path('/proc'), now=None):
             'deleted_open': deleted, 'vanished_during_sample': vanished,
             'files_top10': [{'file': key[0], 'kind': key[1], 'count': count} for key, count in opened.most_common(10)],
             'tcp': tcp, 'tcp_states': dict(collections.Counter(r['state'] for r in tcp)),
-            'tcp_directions': dict(collections.Counter(r['direction'] for r in tcp)),
-            'namespace_time_wait': time_wait, 'tcp_errors': errors}
+            'tcp_directions': {direction: sum(r['direction'] == direction for r in tcp)
+                               for direction in ('inbound', 'outbound', 'listen')},
+            'namespace_time_wait': time_wait, 'tcp_errors': errors, 'tcp_complete': not errors}
 
 
 class ResourceHistory:
@@ -137,11 +138,13 @@ class ResourceHistory:
         self.lifecycle = None
         self.peak = 0
         self.first_seen = {}
+        self.file_peaks = collections.OrderedDict()
 
     def update(self, row):
         if row['lifecycle'] != self.lifecycle:
             self.points.clear()
             self.first_seen.clear()
+            self.file_peaks.clear()
             self.peak = 0
             self.lifecycle = row['lifecycle']
         now = row['at']
@@ -153,7 +156,7 @@ class ResourceHistory:
         row['fd_growth'] = {}
         for seconds in (300, 1800, 3600):
             older = next((p for p in reversed(self.points) if p[0] <= now - seconds), None)
-            row['fd_growth'][str(seconds)] = row['fd_total'] - older[1] if older else None
+            row['fd_growth'][str(seconds)] = row['fd_total'] - older[1] if older and now - seconds - older[0] <= 90 else None
         self.points.append((now, row['fd_total'], row['cpu_seconds']))
         while self.points and self.points[0][0] < now - 3660: self.points.popleft()
         seen = {}
@@ -162,4 +165,9 @@ class ResourceHistory:
             conn['first_seen_at'] = seen[key] = self.first_seen.get(key, now)
             conn['observed_seconds'] = now - seen[key]
         self.first_seen = seen
+        for file in row.get('files_top10', []):
+            key = file['file']
+            file['sampled_peak'] = self.file_peaks[key] = max(self.file_peaks.get(key, 0), file['count'])
+            self.file_peaks.move_to_end(key)
+        while len(self.file_peaks) > 1024: self.file_peaks.popitem(last=False)
         return row
