@@ -1,0 +1,81 @@
+"""Safety regression tests for isolated maintenance; never starts real instances."""
+import argparse
+from contextlib import closing
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import time
+import types
+import unittest
+from unittest.mock import patch
+
+from .resource_test_support import ops
+
+
+class OperationsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+        self.database=self.root/'scheduler.sqlite3'
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executescript('''
+              CREATE TABLE scheduler_jobs(status TEXT,worker_port INTEGER);
+              CREATE TABLE scheduler_cloud_calls(state TEXT);
+              CREATE TABLE scheduler_draining_workers(port INTEGER PRIMARY KEY);
+              CREATE TABLE scheduler_workers(port INTEGER PRIMARY KEY,pid INTEGER,last_heartbeat REAL);
+            ''')
+        self.args=argparse.Namespace(root=self.root,manager=self.root/'manager.sh',monitor_dir=self.root,
+            state_dir=self.root,report=self.root/'report.jsonl',ports=[8180,8181],dry_run=False,
+            approved_by='test-policy',startup_seconds=1,stabilise_seconds=0,nofile=8192,
+            failures=3,max_attempts=3,backoff=300)
+
+    def test_failed_start_stops_later_instances_and_restores_drain(self):
+        snapshot={'pid':123,'lifecycle':'123:1','at':time.time(),'counts':{'running':0,'queued':0,'video_request_tasks':0,'audio_request_tasks':0}}
+        fake_time=types.SimpleNamespace(now=lambda zone:types.SimpleNamespace(hour=0))
+        with patch.object(ops,'datetime',fake_time), patch.object(ops,'snapshot',return_value=snapshot), \
+             patch.object(ops.metrics,'process_ids',return_value={8180:[123],8181:[123]}), \
+             patch.object(ops.metrics,'sample_process',return_value={'lifecycle':'123:1'}), \
+             patch.object(ops.rolling,'check_pressure'),patch.object(ops.rolling,'check_others'), \
+             patch.object(ops.rolling,'run_preflight'),patch.object(ops.rolling,'stop_idle',return_value=True), \
+             patch.object(ops.subprocess,'run',side_effect=RuntimeError('startup failed')) as start:
+            with self.assertRaises(SystemExit):ops.daily(self.args)
+        self.assertEqual(start.call_count,1)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM scheduler_draining_workers').fetchone()[0],0)
+
+    def test_busy_daily_never_stops_or_starts(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO scheduler_jobs VALUES ('queued',8180)")
+        with patch.object(ops,'datetime',types.SimpleNamespace(now=lambda zone:types.SimpleNamespace(hour=0))), \
+             patch.object(ops.rolling,'stop_idle') as stop,patch.object(ops.subprocess,'run') as run:
+            ops.daily(self.args)
+        stop.assert_not_called();run.assert_not_called()
+
+    def test_dry_run_keeps_database_identical(self):
+        before=self.database.read_bytes();self.args.dry_run=True
+        with patch.object(ops,'datetime',types.SimpleNamespace(now=lambda zone:types.SimpleNamespace(hour=0))):
+            ops.daily(self.args)
+        self.assertEqual(self.database.read_bytes(),before)
+
+    def test_watchdog_repeated_failures_use_start_and_persist_attempt(self):
+        self.args.ports=[8180]
+        with patch.object(ops.metrics,'process_ids',return_value={}),patch.object(ops,'port_open',return_value=False), \
+             patch.object(ops.rolling,'http_health',return_value=(False,'exited')), \
+             patch.object(ops.subprocess,'run',return_value=types.SimpleNamespace(returncode=0)) as start:
+            for _ in range(4):ops.watchdog(self.args)
+        self.assertEqual(start.call_count,1)
+        self.assertEqual(start.call_args.args[0][-2:],['start','8180'])
+        state=json.loads((self.root/'watchdog.json').read_text())
+        self.assertEqual(len(state['8180']['attempts']),1)
+
+    def test_watchdog_respects_operator_pause(self):
+        self.args.ports=[8180];self.args.failures=1
+        with closing(sqlite3.connect(self.database)) as db, db:db.execute('INSERT INTO scheduler_draining_workers VALUES (8180)')
+        with patch.object(ops.metrics,'process_ids',return_value={}),patch.object(ops,'port_open',return_value=False), \
+             patch.object(ops.rolling,'http_health',return_value=(False,'exited')),patch.object(ops.subprocess,'run') as start:
+            ops.watchdog(self.args)
+        start.assert_not_called()
+
+
+if __name__=='__main__':unittest.main()

@@ -2,6 +2,7 @@ import os
 import logging
 import jwt
 import uuid
+from pathlib import Path
 import folder_paths
 from aiohttp import web
 
@@ -13,6 +14,7 @@ from .utils.api_audit import attribute_to as attribute_api_calls_to, install_api
 from .utils.api_log_dedupe import DedupingRecorder
 from .utils.frontend import create_jobs_middleware, install_origin_middleware
 from .utils.frontend_reload import install_frontend_reload
+from .utils.connection_monitor import install_monitor
 from .utils.api_recovery import ApiRecoveryManager
 from .utils.history_store import HistoryStore
 from .utils.task_sessions import TaskSessions
@@ -540,3 +542,9 @@ if MANAGER_ADMIN_ONLY:
             ),
         )
     )
+
+# Optional diagnostics; invalid configuration must not stop login or scheduling.
+try:
+    connection_monitor = install_monitor(app, instance, INSTANCE_PORT, Path(__file__).parent, access_control.is_admin_user)
+except Exception:
+    logging.exception('Resource diagnostics disabled because initialization failed')
