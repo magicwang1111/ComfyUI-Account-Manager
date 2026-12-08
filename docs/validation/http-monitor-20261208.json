@@ -1,7 +1,7 @@
 {
   "scope": "isolated_loopback_tests_only_no_production_deployment",
   "keepalive": {
-    "status": "running_or_incomplete",
+    "status": "complete",
     "first": {
       "elapsed": 0.45,
       "aiohttp": "3.13.5",
@@ -57,12 +57,12 @@
       ]
     },
     "last": {
-      "elapsed": 2574.015,
+      "elapsed": 3661.279,
       "aiohttp": "3.13.5",
       "fd_baseline": 9,
       "fd_peak_combined_client_server": 3613,
-      "fd_current": 2264,
-      "final": false,
+      "fd_current": 1814,
+      "final": true,
       "groups": [
         {
           "setting": "default",
@@ -70,10 +70,10 @@
             3630
           ],
           "requests_completed": 450,
-          "server_open": 450,
-          "client_eof": 0,
-          "idle_to_eof_min": null,
-          "idle_to_eof_max": null
+          "server_open": 0,
+          "client_eof": 450,
+          "idle_to_eof_min": 3630.001240073936,
+          "idle_to_eof_max": 3630.0308354749577
         },
         {
           "setting": "120",
@@ -341,7 +341,60 @@
       },
       {
         "seconds_after_all_responses": 3600,
-        "sample": null
+        "sample": {
+          "elapsed": 3602.073,
+          "aiohttp": "3.13.5",
+          "fd_baseline": 9,
+          "fd_peak_combined_client_server": 3613,
+          "fd_current": 2264,
+          "final": false,
+          "groups": [
+            {
+              "setting": "default",
+              "effective_timeout": [
+                3630
+              ],
+              "requests_completed": 450,
+              "server_open": 450,
+              "client_eof": 0,
+              "idle_to_eof_min": null,
+              "idle_to_eof_max": null
+            },
+            {
+              "setting": "120",
+              "effective_timeout": [
+                120.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 119.99814291694202,
+              "idle_to_eof_max": 120.0001726760529
+            },
+            {
+              "setting": "60",
+              "effective_timeout": [
+                60.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 59.99806329305284,
+              "idle_to_eof_max": 60.00863527401816
+            },
+            {
+              "setting": "30",
+              "effective_timeout": [
+                30.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 29.998608351917937,
+              "idle_to_eof_max": 30.003928067046218
+            }
+          ]
+        }
       }
     ]
   },
