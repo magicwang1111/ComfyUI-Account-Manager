@@ -74,6 +74,21 @@ class OperationsTests(unittest.TestCase):
             ops.daily(self.args)
         self.assertEqual(self.database.read_bytes(),before)
 
+    def test_start_retries_after_old_tmux_pane_exits_without_python(self):
+        self.args.ports=[8180]
+        row={'pid':123,'lifecycle':'123:1'}
+        def resource(pid,port):return {'lifecycle':f'{pid}:1','fd_soft':8192,'fd_hard':1048576}
+        with patch.object(ops,'datetime',types.SimpleNamespace(now=lambda zone:types.SimpleNamespace(hour=0))), \
+             patch.object(ops,'snapshot',return_value=row),patch.object(ops.metrics,'process_ids',side_effect=[{8180:[123]},{},{8180:[124]}]), \
+             patch.object(ops.metrics,'sample_process',side_effect=resource),patch.object(ops.rolling,'check_pressure'), \
+             patch.object(ops.rolling,'check_others'),patch.object(ops.rolling,'run_preflight'), \
+             patch.object(ops.rolling,'stop_idle',return_value=True),patch.object(ops.rolling,'ready',return_value=True), \
+             patch.object(ops.rolling,'stabilise'),patch.object(ops,'port_open',return_value=False), \
+             patch.object(ops.time,'sleep'),patch.object(ops.subprocess,'run') as start:
+            ops.daily(self.args)
+        self.assertEqual(start.call_count,2)
+        self.assertTrue(all(c.args[0][-2:]==['start','8180'] for c in start.call_args_list))
+
     def test_watchdog_repeated_failures_use_start_and_persist_attempt(self):
         self.args.ports=[8180]
         with patch.object(ops.metrics,'process_ids',return_value={}),patch.object(ops,'port_open',return_value=False), \

@@ -131,6 +131,11 @@ def daily(args):
             deadline = time.monotonic() + args.startup_seconds
             while True:
                 pids = metrics.process_ids().get(port, [])
+                # The old tmux pane can outlive its Python briefly. start may
+                # initially report "already running" while the pane exits.
+                # Retry only with neither a Python process nor a listener.
+                if not pids and not port_open(port):
+                    subprocess.run(['bash', str(manager), 'start', str(port)], check=True, timeout=45)
                 if len(pids) == 1 and pids[0] != row['pid'] and rolling.ready(database, port, since, args.root / 'logs/instances'):
                     resource = metrics.sample_process(pids[0], port)
                     if resource['fd_soft'] != args.nofile: raise RuntimeError('nofile_verification_failed')
