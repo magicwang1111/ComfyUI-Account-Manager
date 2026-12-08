@@ -63,6 +63,27 @@ async def signin(client, state, password, username='admin'):
                              headers={'Origin': state.config.origin})
 
 
+@pytest.mark.asyncio
+async def test_connection_page_reuses_admin_security_and_redacted_snapshots(tmp_path):
+    client, state, records, password = await client_for(tmp_path)
+    try:
+        for path in ('/resources', '/api/connections', '/api/connections/history', '/am/monitor/ui.js'):
+            assert (await client.get(path)).status == 401
+        await signin(client, state, password)
+        assert (await client.get('/resources')).status == 200
+        assert (await client.get('/am/monitor/ui.js')).status == 200
+        data = await (await client.get('/api/connections')).json()
+        assert len(data['instances']) == 8
+        assert all(row['stale'] for row in data['instances'])
+        assert (await client.get('/api/connections/history?hours=999999')).status == 400
+        assert (await client.get('/am/monitor/secrets')).status == 404
+        records['a']['admin'] = False
+        state.config.users.write_text(json.dumps(records), encoding='utf-8')
+        assert (await client.get('/api/connections')).status in (401, 403)
+    finally:
+        await client.close()
+
+
 def test_explicit_internal_http_configuration(tmp_path):
     args = ['--scheduler', str(tmp_path/'source'), '--users', str(tmp_path/'users'),
             '--database', str(tmp_path/'monitor'), '--host', '172.16.4.220']

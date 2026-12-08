@@ -31,6 +31,7 @@ class Config:
     allow_insecure_http: bool = False
     demo: bool = False
     batch_size: int = 200
+    connection_dir: Path = None
 
     def validate(self):
         self.scheduler = Path(self.scheduler).resolve()
@@ -96,6 +97,7 @@ def parse_args(argv=None):
                             ('database', '独立 monitor.sqlite3 路径')]:
         parser.add_argument('--' + name, type=Path, required=True, help=help_text)
     parser.add_argument('--host', default='127.0.0.1')
+    parser.add_argument('--connection-dir', type=Path, help='插件连接快照目录（默认调度库同级 resource-monitor）')
     parser.add_argument('--port', type=int, default=8191)
     parser.add_argument('--ports', default='8180,8181,8182,8183,8184,8185,8186,8187')
     parser.add_argument('--disk-path', type=Path, action='append', dest='disk_paths')

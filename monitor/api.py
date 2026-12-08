@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from .auth import Auth, AuthError, COOKIE, read_accounts
+from .connection_storage import MonitorStorage
 
 LOG = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / 'static'
@@ -407,6 +408,28 @@ async def static(request):
     return web.FileResponse(STATIC / name)
 
 
+async def connection_page(request):
+    return web.FileResponse(STATIC / 'connections.html')
+
+
+async def connection_ui(request):
+    name = {'ui.js': 'connections.js', 'style.css': 'connections.css'}.get(request.match_info['name'])
+    if not name: raise web.HTTPNotFound()
+    return web.FileResponse(STATIC / name)
+
+
+async def connections(request):
+    state = request.app[STATE]
+    store = MonitorStorage(state.config.connection_dir or state.config.scheduler.parent / 'resource-monitor', 0)
+    if request.path.endswith('/history'):
+        hours = int(request.query.get('hours', '1'))
+        port = int(request.query['port']) if 'port' in request.query else None
+        if hours not in (1, 24, 168) or port is not None and port not in range(8180, 8188): raise ValueError()
+        return web.json_response({'samples': await state.work(store.history, hours, port),
+                                 'maintenance': await state.work(store.maintenance, hours, port)})
+    return web.json_response({'instances': await state.work(store.current)})
+
+
 def create_app(config, background=True):
     config.validate()
     app = web.Application(middlewares=[security], client_max_size=4096)
@@ -415,6 +438,8 @@ def create_app(config, background=True):
     app.on_startup.append(state.start)
     app.on_cleanup.append(state.close)
     app.add_routes([web.get('/', page), web.get('/login', page), web.get('/static/{name}', static),
+                    web.get('/resources', connection_page), web.get('/am/monitor/{name}', connection_ui),
+                    web.get('/api/connections', connections), web.get('/api/connections/history', connections),
                     web.post('/api/login', login), web.post('/api/logout', logout),
                     web.get('/api/session', session), web.get('/api/overview', overview),
                     web.get('/api/jobs', jobs), web.get('/api/jobs/{prompt_id}', detail),

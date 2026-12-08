@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>资源与连接监控</title><link rel="stylesheet" href="/am/monitor/style.css"></head>
+<body><main class="resource-page"><header><a href="/">返回后台</a><h1>资源与连接监控</h1>
+<p>TCP、握手成功的 WebSocket、核心登记数分别统计。页面与工作流为客户端上报；未知数据不补零。</p>
+<button id="refresh">刷新</button> <select id="port"><option value="">全部实例</option></select>
+<select id="hours"><option value="1">最近 1 小时</option><option value="24">最近 24 小时</option><option value="168">最近 7 天</option></select>
+<span id="status" role="status"></span></header>
+<section><h2>实例总览</h2><div class="scroll" id="instances"></div></section>
+<section><h2>用户连接排行</h2><p>只统计未过期快照。页面关联来自客户端声明；同 clientId 多页面时显示关联不明。</p><div id="users"></div></section>
+<section><h2>历史趋势</h2><label>指标 <select id="metric">
+<option value="fd">文件描述符</option><option value="tcp">TCP（进程持有）</option><option value="ws">WebSocket</option>
+<option value="pages">页面（上报）</option><option value="users">账号（上报）</option><option value="workflows">工作流（上报）</option>
+<option value="opened">每分钟新增 WS</option><option value="closed">每分钟关闭 WS</option><option value="media">媒体请求任务</option>
+</select></label><canvas id="trend" width="1100" height="280"></canvas><p id="legend"></p>
+<p>虚线表示进程生命周期改变，棕色实线表示维护事件。采样缺失留空；媒体任务结束不代表文件关闭或 TCP 释放。</p></section>
+<section><h2>文件描述符与连接明细</h2><div id="details"></div></section>
+</main><script src="/am/monitor/ui.js" defer></script></body></html>
