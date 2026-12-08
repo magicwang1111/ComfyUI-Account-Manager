@@ -1,0 +1,17 @@
+diff --git a/server.py b/server.py
+--- a/server.py
++++ b/server.py
+@@ -1519,5 +1519,12 @@
+     async def start_multi_address(self, addresses, call_on_start=None, verbose=True):
+-        runner = web.AppRunner(self.app, access_log=None)
++        keepalive_timeout = float(os.getenv("COMFYUI_HTTP_KEEPALIVE_SECONDS", "3630"))
++        if not 1 <= keepalive_timeout <= 86400:
++            raise ValueError("COMFYUI_HTTP_KEEPALIVE_SECONDS must be between 1 and 86400")
++        runner = web.AppRunner(
++            self.app,
++            access_log=None,
++            keepalive_timeout=keepalive_timeout,
++        )
+         await runner.setup()
+         ssl_ctx = None
+         scheme = "http"

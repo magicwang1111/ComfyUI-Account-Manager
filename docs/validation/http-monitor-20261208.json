@@ -1,0 +1,5093 @@
+{
+  "scope": "isolated_loopback_tests_only_no_production_deployment",
+  "keepalive": {
+    "status": "running_or_incomplete",
+    "first": {
+      "elapsed": 0.45,
+      "aiohttp": "3.13.5",
+      "fd_baseline": 9,
+      "fd_peak_combined_client_server": 3613,
+      "fd_current": 3614,
+      "final": false,
+      "groups": [
+        {
+          "setting": "default",
+          "effective_timeout": [
+            3630
+          ],
+          "requests_completed": 450,
+          "server_open": 450,
+          "client_eof": 0,
+          "idle_to_eof_min": null,
+          "idle_to_eof_max": null
+        },
+        {
+          "setting": "120",
+          "effective_timeout": [
+            120.0
+          ],
+          "requests_completed": 450,
+          "server_open": 450,
+          "client_eof": 0,
+          "idle_to_eof_min": null,
+          "idle_to_eof_max": null
+        },
+        {
+          "setting": "60",
+          "effective_timeout": [
+            60.0
+          ],
+          "requests_completed": 450,
+          "server_open": 450,
+          "client_eof": 0,
+          "idle_to_eof_min": null,
+          "idle_to_eof_max": null
+        },
+        {
+          "setting": "30",
+          "effective_timeout": [
+            30.0
+          ],
+          "requests_completed": 450,
+          "server_open": 450,
+          "client_eof": 0,
+          "idle_to_eof_min": null,
+          "idle_to_eof_max": null
+        }
+      ]
+    },
+    "last": {
+      "elapsed": 2574.015,
+      "aiohttp": "3.13.5",
+      "fd_baseline": 9,
+      "fd_peak_combined_client_server": 3613,
+      "fd_current": 2264,
+      "final": false,
+      "groups": [
+        {
+          "setting": "default",
+          "effective_timeout": [
+            3630
+          ],
+          "requests_completed": 450,
+          "server_open": 450,
+          "client_eof": 0,
+          "idle_to_eof_min": null,
+          "idle_to_eof_max": null
+        },
+        {
+          "setting": "120",
+          "effective_timeout": [
+            120.0
+          ],
+          "requests_completed": 450,
+          "server_open": 0,
+          "client_eof": 450,
+          "idle_to_eof_min": 119.99814291694202,
+          "idle_to_eof_max": 120.0001726760529
+        },
+        {
+          "setting": "60",
+          "effective_timeout": [
+            60.0
+          ],
+          "requests_completed": 450,
+          "server_open": 0,
+          "client_eof": 450,
+          "idle_to_eof_min": 59.99806329305284,
+          "idle_to_eof_max": 60.00863527401816
+        },
+        {
+          "setting": "30",
+          "effective_timeout": [
+            30.0
+          ],
+          "requests_completed": 450,
+          "server_open": 0,
+          "client_eof": 450,
+          "idle_to_eof_min": 29.998608351917937,
+          "idle_to_eof_max": 30.003928067046218
+        }
+      ]
+    },
+    "checkpoints": [
+      {
+        "seconds_after_all_responses": 60,
+        "sample": {
+          "elapsed": 61.245,
+          "aiohttp": "3.13.5",
+          "fd_baseline": 9,
+          "fd_peak_combined_client_server": 3613,
+          "fd_current": 2714,
+          "final": false,
+          "groups": [
+            {
+              "setting": "default",
+              "effective_timeout": [
+                3630
+              ],
+              "requests_completed": 450,
+              "server_open": 450,
+              "client_eof": 0,
+              "idle_to_eof_min": null,
+              "idle_to_eof_max": null
+            },
+            {
+              "setting": "120",
+              "effective_timeout": [
+                120.0
+              ],
+              "requests_completed": 450,
+              "server_open": 450,
+              "client_eof": 0,
+              "idle_to_eof_min": null,
+              "idle_to_eof_max": null
+            },
+            {
+              "setting": "60",
+              "effective_timeout": [
+                60.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 59.99806329305284,
+              "idle_to_eof_max": 60.00863527401816
+            },
+            {
+              "setting": "30",
+              "effective_timeout": [
+                30.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 29.998608351917937,
+              "idle_to_eof_max": 30.003928067046218
+            }
+          ]
+        }
+      },
+      {
+        "seconds_after_all_responses": 180,
+        "sample": {
+          "elapsed": 180.896,
+          "aiohttp": "3.13.5",
+          "fd_baseline": 9,
+          "fd_peak_combined_client_server": 3613,
+          "fd_current": 2264,
+          "final": false,
+          "groups": [
+            {
+              "setting": "default",
+              "effective_timeout": [
+                3630
+              ],
+              "requests_completed": 450,
+              "server_open": 450,
+              "client_eof": 0,
+              "idle_to_eof_min": null,
+              "idle_to_eof_max": null
+            },
+            {
+              "setting": "120",
+              "effective_timeout": [
+                120.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 119.99814291694202,
+              "idle_to_eof_max": 120.0001726760529
+            },
+            {
+              "setting": "60",
+              "effective_timeout": [
+                60.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 59.99806329305284,
+              "idle_to_eof_max": 60.00863527401816
+            },
+            {
+              "setting": "30",
+              "effective_timeout": [
+                30.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 29.998608351917937,
+              "idle_to_eof_max": 30.003928067046218
+            }
+          ]
+        }
+      },
+      {
+        "seconds_after_all_responses": 300,
+        "sample": {
+          "elapsed": 301.982,
+          "aiohttp": "3.13.5",
+          "fd_baseline": 9,
+          "fd_peak_combined_client_server": 3613,
+          "fd_current": 2264,
+          "final": false,
+          "groups": [
+            {
+              "setting": "default",
+              "effective_timeout": [
+                3630
+              ],
+              "requests_completed": 450,
+              "server_open": 450,
+              "client_eof": 0,
+              "idle_to_eof_min": null,
+              "idle_to_eof_max": null
+            },
+            {
+              "setting": "120",
+              "effective_timeout": [
+                120.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 119.99814291694202,
+              "idle_to_eof_max": 120.0001726760529
+            },
+            {
+              "setting": "60",
+              "effective_timeout": [
+                60.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 59.99806329305284,
+              "idle_to_eof_max": 60.00863527401816
+            },
+            {
+              "setting": "30",
+              "effective_timeout": [
+                30.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 29.998608351917937,
+              "idle_to_eof_max": 30.003928067046218
+            }
+          ]
+        }
+      },
+      {
+        "seconds_after_all_responses": 900,
+        "sample": {
+          "elapsed": 901.612,
+          "aiohttp": "3.13.5",
+          "fd_baseline": 9,
+          "fd_peak_combined_client_server": 3613,
+          "fd_current": 2264,
+          "final": false,
+          "groups": [
+            {
+              "setting": "default",
+              "effective_timeout": [
+                3630
+              ],
+              "requests_completed": 450,
+              "server_open": 450,
+              "client_eof": 0,
+              "idle_to_eof_min": null,
+              "idle_to_eof_max": null
+            },
+            {
+              "setting": "120",
+              "effective_timeout": [
+                120.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 119.99814291694202,
+              "idle_to_eof_max": 120.0001726760529
+            },
+            {
+              "setting": "60",
+              "effective_timeout": [
+                60.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 59.99806329305284,
+              "idle_to_eof_max": 60.00863527401816
+            },
+            {
+              "setting": "30",
+              "effective_timeout": [
+                30.0
+              ],
+              "requests_completed": 450,
+              "server_open": 0,
+              "client_eof": 450,
+              "idle_to_eof_min": 29.998608351917937,
+              "idle_to_eof_max": 30.003928067046218
+            }
+          ]
+        }
+      },
+      {
+        "seconds_after_all_responses": 3600,
+        "sample": null
+      }
+    ]
+  },
+  "pressure_and_proxy": [
+    {
+      "experiment": "450_independent_static",
+      "baseline_fd": 9,
+      "loaded_fd": 458,
+      "after_close_fd": 8,
+      "inbound": 450,
+      "idle_http": 450,
+      "javascript_connections": 450,
+      "confirmed_user_connections": 450,
+      "after_close_tracked": 0,
+      "peaks": {
+        "at": 1796713162.4431627,
+        "window_seconds": 2.0211856365203857,
+        "samples": 2,
+        "fd": {
+          "min": 9,
+          "max": 458,
+          "mean": 233.5,
+          "last": 458
+        },
+        "fd_today_peak": 458,
+        "day_timezone": "Asia/Shanghai",
+        "opened_recent": 450,
+        "closed_recent": 0,
+        "fd_growth_per_second_estimate": null,
+        "seconds_to_fd_limit_estimate": null,
+        "prediction_evidence": "short_window_linear_extrapolation_not_forecast",
+        "http_connections": 450,
+        "idle_http": 450
+      }
+    },
+    {
+      "experiment": "proxy_reuse",
+      "frontend_connection_limit": 6,
+      "requests": 450,
+      "backend_connections": 6,
+      "backend_idle": 6,
+      "reuse_connection_ratio": 1.0,
+      "reuse_request_ratio": 0.9866666666666667
+    },
+    {
+      "experiment": "proxy_no_reuse_hold",
+      "frontend_connection_limit": 6,
+      "requests": 450,
+      "backend_connections": 450,
+      "backend_idle": 450,
+      "reuse_connection_ratio": 0.0,
+      "reuse_request_ratio": 0.0
+    },
+    {
+      "experiment": "performance",
+      "monitor_enabled": false,
+      "requests": 3000,
+      "elapsed_seconds": 0.1699062460102141,
+      "requests_per_second": 17656.796441842707,
+      "server_cpu_seconds": 0.10392299999999999,
+      "rss_delta": 1089536,
+      "fd_before": 14,
+      "fd_after": 14,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "performance",
+      "monitor_enabled": true,
+      "requests": 3000,
+      "elapsed_seconds": 0.23750893503893167,
+      "requests_per_second": 12631.103749878926,
+      "server_cpu_seconds": 0.190286,
+      "rss_delta": 577536,
+      "fd_before": 14,
+      "fd_after": 14,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "performance",
+      "monitor_enabled": true,
+      "requests": 3000,
+      "elapsed_seconds": 0.24727937194984406,
+      "requests_per_second": 12132.026931095948,
+      "server_cpu_seconds": 0.191909,
+      "rss_delta": 1089536,
+      "fd_before": 15,
+      "fd_after": 14,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "performance",
+      "monitor_enabled": false,
+      "requests": 3000,
+      "elapsed_seconds": 0.16312563908286393,
+      "requests_per_second": 18390.732547420528,
+      "server_cpu_seconds": 0.10381599999999999,
+      "rss_delta": 983040,
+      "fd_before": 14,
+      "fd_after": 14,
+      "monitor_errors": 0
+    }
+  ],
+  "churn_and_overlap": [
+    {
+      "experiment": "churn",
+      "connections_closed": 450,
+      "fd": 8,
+      "rss": 46522368,
+      "tracked": 0,
+      "dropped": 0,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "churn",
+      "connections_closed": 900,
+      "fd": 8,
+      "rss": 47308800,
+      "tracked": 0,
+      "dropped": 0,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "churn",
+      "connections_closed": 1350,
+      "fd": 8,
+      "rss": 46837760,
+      "tracked": 0,
+      "dropped": 0,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "churn",
+      "connections_closed": 1800,
+      "fd": 8,
+      "rss": 47472640,
+      "tracked": 0,
+      "dropped": 0,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "churn",
+      "connections_closed": 2250,
+      "fd": 8,
+      "rss": 47472640,
+      "tracked": 0,
+      "dropped": 0,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "churn",
+      "connections_closed": 2700,
+      "fd": 8,
+      "rss": 47919104,
+      "tracked": 0,
+      "dropped": 0,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "churn",
+      "connections_closed": 3150,
+      "fd": 8,
+      "rss": 48230400,
+      "tracked": 0,
+      "dropped": 0,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "churn",
+      "connections_closed": 3600,
+      "fd": 8,
+      "rss": 48549888,
+      "tracked": 0,
+      "dropped": 0,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "churn",
+      "connections_closed": 4050,
+      "fd": 8,
+      "rss": 48877568,
+      "tracked": 0,
+      "dropped": 0,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "churn",
+      "connections_closed": 4500,
+      "fd": 8,
+      "rss": 49205248,
+      "tracked": 0,
+      "dropped": 0,
+      "monitor_errors": 0
+    },
+    {
+      "experiment": "overlap",
+      "timeout": 30,
+      "batch": 1,
+      "elapsed": 2.3324930460657924,
+      "fd": 458,
+      "idle_http": 450,
+      "peak_fd": 458,
+      "errors": 0
+    },
+    {
+      "experiment": "overlap",
+      "timeout": 60,
+      "batch": 1,
+      "elapsed": 2.3625659610843286,
+      "fd": 458,
+      "idle_http": 450,
+      "peak_fd": 458,
+      "errors": 0
+    },
+    {
+      "experiment": "overlap",
+      "timeout": 120,
+      "batch": 1,
+      "elapsed": 2.4005891140550375,
+      "fd": 458,
+      "idle_http": 450,
+      "peak_fd": 458,
+      "errors": 0
+    },
+    {
+      "experiment": "overlap",
+      "timeout": 3630,
+      "batch": 1,
+      "elapsed": 2.4312756080180407,
+      "fd": 458,
+      "idle_http": 450,
+      "peak_fd": 458,
+      "errors": 0
+    },
+    {
+      "experiment": "overlap",
+      "timeout": 30,
+      "batch": 2,
+      "elapsed": 42.29864917008672,
+      "fd": 458,
+      "idle_http": 450,
+      "peak_fd": 458,
+      "errors": 0
+    },
+    {
+      "experiment": "overlap",
+      "timeout": 60,
+      "batch": 2,
+      "elapsed": 42.35474693903234,
+      "fd": 909,
+      "idle_http": 900,
+      "peak_fd": 908,
+      "errors": 0
+    },
+    {
+      "experiment": "overlap",
+      "timeout": 120,
+      "batch": 2,
+      "elapsed": 42.406870364095084,
+      "fd": 908,
+      "idle_http": 900,
+      "peak_fd": 908,
+      "errors": 0
+    },
+    {
+      "experiment": "overlap",
+      "timeout": 3630,
+      "batch": 2,
+      "elapsed": 42.46051860204898,
+      "fd": 908,
+      "idle_http": 900,
+      "peak_fd": 908,
+      "errors": 0
+    },
+    {
+      "experiment": "overlap",
+      "timeout": 30,
+      "batch": 3,
+      "elapsed": 82.31968106410932,
+      "fd": 458,
+      "idle_http": 450,
+      "peak_fd": 458,
+      "errors": 0
+    },
+    {
+      "experiment": "overlap",
+      "timeout": 60,
+      "batch": 3,
+      "elapsed": 82.38084998400882,
+      "fd": 908,
+      "idle_http": 900,
+      "peak_fd": 909,
+      "errors": 0
+    },
+    {
+      "experiment": "overlap",
+      "timeout": 120,
+      "batch": 3,
+      "elapsed": 82.46297017100733,
+      "fd": 1358,
+      "idle_http": 1350,
+      "peak_fd": 1358,
+      "errors": 0
+    },
+    {
+      "experiment": "overlap",
+      "timeout": 3630,
+      "batch": 3,
+      "elapsed": 82.54627292905934,
+      "fd": 1358,
+      "idle_http": 1350,
+      "peak_fd": 1358,
+      "errors": 0
+    }
+  ],
+  "performance": [
+    {
+      "mode": "off",
+      "burst_requests": 3000,
+      "burst_seconds": 0.20093646901659667,
+      "serial_p50_seconds": 0.00011477706721052527,
+      "serial_p95_seconds": 0.0002109688939526677,
+      "server_cpu_seconds": 0.14799500000000002,
+      "rss_baseline": 40833024,
+      "rss_final": 41545728,
+      "fd_baseline": 14,
+      "fd_final": 8,
+      "monitor_errors": 0
+    },
+    {
+      "mode": "phase1",
+      "burst_requests": 3000,
+      "burst_seconds": 0.1764596930006519,
+      "serial_p50_seconds": 0.00010959897190332413,
+      "serial_p95_seconds": 0.00020008301362395287,
+      "server_cpu_seconds": 0.152183,
+      "rss_baseline": 40022016,
+      "rss_final": 41070592,
+      "fd_baseline": 16,
+      "fd_final": 8,
+      "monitor_errors": 0
+    },
+    {
+      "mode": "phase2",
+      "burst_requests": 3000,
+      "burst_seconds": 0.2756429130677134,
+      "serial_p50_seconds": 0.00013399095041677356,
+      "serial_p95_seconds": 0.00026258500292897224,
+      "server_cpu_seconds": 0.300002,
+      "rss_baseline": 40243200,
+      "rss_final": 41029632,
+      "fd_baseline": 16,
+      "fd_final": 8,
+      "monitor_errors": 0
+    },
+    {
+      "mode": "phase2",
+      "burst_requests": 3000,
+      "burst_seconds": 0.2520147890318185,
+      "serial_p50_seconds": 0.00013239099644124508,
+      "serial_p95_seconds": 0.0002552639925852418,
+      "server_cpu_seconds": 0.281704,
+      "rss_baseline": 40501248,
+      "rss_final": 41287680,
+      "fd_baseline": 16,
+      "fd_final": 8,
+      "monitor_errors": 0
+    },
+    {
+      "mode": "phase1",
+      "burst_requests": 3000,
+      "burst_seconds": 0.19329956092406064,
+      "serial_p50_seconds": 0.00011613656533882022,
+      "serial_p95_seconds": 0.00023068906739354134,
+      "server_cpu_seconds": 0.171896,
+      "rss_baseline": 41521152,
+      "rss_final": 42569728,
+      "fd_baseline": 16,
+      "fd_final": 8,
+      "monitor_errors": 0
+    },
+    {
+      "mode": "off",
+      "burst_requests": 3000,
+      "burst_seconds": 0.2139728859765455,
+      "serial_p50_seconds": 0.00010816857684403658,
+      "serial_p95_seconds": 0.000223556999117136,
+      "server_cpu_seconds": 0.14727599999999996,
+      "rss_baseline": 38981632,
+      "rss_final": 39706624,
+      "fd_baseline": 14,
+      "fd_final": 8,
+      "monitor_errors": 0
+    }
+  ],
+  "browser": [
+    {
+      "experiment": "baseline",
+      "at": 1796713291.154126,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.0,
+            "reused_request_ratio": 0.0,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 1,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 1,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 49.46647644042969,
+            "opened_recent": 1,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.0,
+            "reused_request_ratio": 0.0,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 1,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 1,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 49.4517822265625,
+            "opened_recent": 1,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.0,
+            "reused_request_ratio": 0.0,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 1,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 1,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 49.47285175323486,
+            "opened_recent": 1,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "navigation",
+      "port": 8280,
+      "ready_seconds": 4.926002699998207,
+      "responses": 315,
+      "browser_connection_ids": 6,
+      "failed_request_count": 2,
+      "http_error_count": 6
+    },
+    {
+      "experiment": "one_page_workflows_1",
+      "at": 1796713307.1790633,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "10-30s": 5,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "2-5": 1,
+              "6+": 6,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9749216300940439,
+            "totals": {
+              "opened": 8,
+              "closed": 0,
+              "requests": 319,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.48410892486572,
+            "opened_recent": 8,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "2-5": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.5,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 2,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.443581342697144,
+            "opened_recent": 1,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "2-5": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.5,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 2,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.4607138633728,
+            "opened_recent": 1,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "one_page_workflows_5",
+      "at": 1796713318.2769966,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 5,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "10-30s": 5,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "2-5": 1,
+              "6+": 6,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9750778816199377,
+            "totals": {
+              "opened": 8,
+              "closed": 0,
+              "requests": 321,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.53524160385132,
+            "opened_recent": 8,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "2-5": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.6666666666666666,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 3,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.480602741241455,
+            "opened_recent": 1,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "2-5": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.6666666666666666,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 3,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.498594760894775,
+            "opened_recent": 1,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "one_page_workflows_10",
+      "at": 1796713329.3858874,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 10,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "30-60s": 5,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "2-5": 1,
+              "6+": 6,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9752321981424149,
+            "totals": {
+              "opened": 8,
+              "closed": 0,
+              "requests": 323,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.64461851119995,
+            "opened_recent": 8,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "2-5": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.75,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 4,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.55780625343323,
+            "opened_recent": 1,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "2-5": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.75,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 4,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.57472109794617,
+            "opened_recent": 1,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "one_page_workflows_20",
+      "at": 1796713340.6768985,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 20,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "30-60s": 5,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "2-5": 1,
+              "6+": 6,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9753846153846154,
+            "totals": {
+              "opened": 8,
+              "closed": 0,
+              "requests": 325,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.93006253242493,
+            "opened_recent": 8,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "2-5": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.8,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 5,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.919434785842896,
+            "opened_recent": 1,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "2-5": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.8,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 5,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.93635320663452,
+            "opened_recent": 1,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "one_page_workflows_30",
+      "at": 1796713352.0248585,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 30,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "30-60s": 5,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 7,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9755351681957186,
+            "totals": {
+              "opened": 8,
+              "closed": 0,
+              "requests": 327,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.21390438079834,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.8333333333333334,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 6,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.098045349121094,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.8333333333333334,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 6,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.115599393844604,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "one_page_closed_30s",
+      "at": 1796713382.054848,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "websocket_closed": 1,
+            "http_transport_closed": 1
+          },
+          "http": {
+            "observed_connections": 7,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6
+            },
+            "idle_distribution": {
+              "active": 1,
+              "1-5m": 5,
+              "30-60s": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 7
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9786585365853658,
+            "totals": {
+              "opened": 8,
+              "closed": 1,
+              "requests": 329,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.11485743522644,
+            "opened_recent": 0,
+            "closed_recent": 1
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.8571428571428571,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 7,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.03285479545593,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.8571428571428571,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 7,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.0658278465271,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "one_page_closed_120s",
+      "at": 1796713472.0773299,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "websocket_closed": 1,
+            "http_transport_closed": 1
+          },
+          "http": {
+            "observed_connections": 7,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6
+            },
+            "idle_distribution": {
+              "active": 1,
+              "1-5m": 6
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 7
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9787234042553191,
+            "totals": {
+              "opened": 8,
+              "closed": 1,
+              "requests": 330,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.8069748878479,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.875,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 8,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.6945276260376,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.875,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 8,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.69961857795715,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "one_page_closed_300s",
+      "at": 1796713652.1014192,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "websocket_closed": 1,
+            "http_transport_closed": 1
+          },
+          "http": {
+            "observed_connections": 7,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6
+            },
+            "idle_distribution": {
+              "active": 1,
+              "5-15m": 6
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 7
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9787878787878788,
+            "totals": {
+              "opened": 8,
+              "closed": 1,
+              "requests": 331,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.82766103744507,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.8888888888888888,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 9,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.93709754943848,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0
+          },
+          "http": {
+            "observed_connections": 1,
+            "idle_http": 0,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1
+            },
+            "idle_distribution": {
+              "active": 1
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 1
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.8888888888888888,
+            "totals": {
+              "opened": 1,
+              "closed": 0,
+              "requests": 9,
+              "range_requests": 0,
+              "static_requests": 0
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.93916130065918,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "navigation",
+      "port": 8280,
+      "ready_seconds": 4.521311099990271,
+      "responses": 297,
+      "browser_connection_ids": 7,
+      "failed_request_count": 2,
+      "http_error_count": 6
+    },
+    {
+      "experiment": "navigation",
+      "port": 8281,
+      "ready_seconds": 4.198377400054596,
+      "responses": 315,
+      "browser_connection_ids": 6,
+      "failed_request_count": 2,
+      "http_error_count": 6
+    },
+    {
+      "experiment": "navigation",
+      "port": 8282,
+      "ready_seconds": 4.228831700049341,
+      "responses": 315,
+      "browser_connection_ids": 6,
+      "failed_request_count": 2,
+      "http_error_count": 6
+    },
+    {
+      "experiment": "three_ports_open",
+      "at": 1796713676.170777,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 30,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 2,
+            "websocket_open": 2,
+            "websocket_closed": 1,
+            "http_transport_closed": 7
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "10-30s": 5,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 6
+            },
+            "request_count_distribution": {
+              "6+": 7,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9737704918032787,
+            "totals": {
+              "opened": 15,
+              "closed": 7,
+              "requests": 627,
+              "range_requests": 0,
+              "static_requests": 328
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.030815839767456,
+            "opened_recent": 7,
+            "closed_recent": 6
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1,
+              "10-30s": 5
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 7,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9755351681957186,
+            "totals": {
+              "opened": 8,
+              "closed": 0,
+              "requests": 327,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.86311864852905,
+            "opened_recent": 7,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1,
+              "10-30s": 5
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 7,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9755351681957186,
+            "totals": {
+              "opened": 8,
+              "closed": 0,
+              "requests": 327,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.85339903831482,
+            "opened_recent": 7,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "target_port_closed_other_pages_open_30s",
+      "at": 1796713706.1911094,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 2,
+            "websocket_open": 2,
+            "websocket_closed": 2,
+            "http_transport_closed": 8
+          },
+          "http": {
+            "observed_connections": 7,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6
+            },
+            "idle_distribution": {
+              "active": 1,
+              "30-60s": 6
+            },
+            "closed_idle_distribution": {
+              "5-15m": 6
+            },
+            "request_count_distribution": {
+              "6+": 7
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9771241830065359,
+            "totals": {
+              "opened": 15,
+              "closed": 8,
+              "requests": 629,
+              "range_requests": 0,
+              "static_requests": 328
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.949981451034546,
+            "opened_recent": 7,
+            "closed_recent": 7
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1,
+              "30-60s": 5
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 7,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9758308157099698,
+            "totals": {
+              "opened": 8,
+              "closed": 0,
+              "requests": 331,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.7884202003479,
+            "opened_recent": 7,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1,
+              "30-60s": 5
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 7,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9758308157099698,
+            "totals": {
+              "opened": 8,
+              "closed": 0,
+              "requests": 331,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.77727746963501,
+            "opened_recent": 7,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "target_port_closed_other_pages_open_120s",
+      "at": 1796713796.2043571,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 2,
+            "websocket_open": 2,
+            "websocket_closed": 2,
+            "http_transport_closed": 8
+          },
+          "http": {
+            "observed_connections": 7,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6
+            },
+            "idle_distribution": {
+              "active": 1,
+              "1-5m": 6
+            },
+            "closed_idle_distribution": {
+              "5-15m": 6
+            },
+            "request_count_distribution": {
+              "6+": 7
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9771986970684039,
+            "totals": {
+              "opened": 15,
+              "closed": 8,
+              "requests": 630,
+              "range_requests": 0,
+              "static_requests": 328
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.63186454772949,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1,
+              "1-5m": 5
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 7,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9765395894428153,
+            "totals": {
+              "opened": 8,
+              "closed": 0,
+              "requests": 341,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.39511156082153,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1,
+              "1-5m": 5
+            },
+            "closed_idle_distribution": {},
+            "request_count_distribution": {
+              "6+": 7,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9765395894428153,
+            "totals": {
+              "opened": 8,
+              "closed": 0,
+              "requests": 341,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.42819881439209,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "target_port_closed_other_pages_open_300s",
+      "at": 1796713976.226857,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 2,
+            "websocket_open": 2,
+            "websocket_closed": 2,
+            "http_transport_closed": 13
+          },
+          "http": {
+            "observed_connections": 2,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "5-15m": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 11
+            },
+            "request_count_distribution": {
+              "6+": 2
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.96875,
+            "totals": {
+              "opened": 15,
+              "closed": 13,
+              "requests": 631,
+              "range_requests": 0,
+              "static_requests": 328
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.9189293384552,
+            "opened_recent": 0,
+            "closed_recent": 5
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 5
+          },
+          "http": {
+            "observed_connections": 3,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.6666666666666666,
+            "reused_request_ratio": 0.9714285714285714,
+            "totals": {
+              "opened": 8,
+              "closed": 5,
+              "requests": 360,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.6523003578186,
+            "opened_recent": 0,
+            "closed_recent": 5
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 5
+          },
+          "http": {
+            "observed_connections": 3,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.6666666666666666,
+            "reused_request_ratio": 0.9702970297029703,
+            "totals": {
+              "opened": 8,
+              "closed": 5,
+              "requests": 360,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.67051124572754,
+            "opened_recent": 0,
+            "closed_recent": 5
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "navigation",
+      "port": 8280,
+      "ready_seconds": 4.266502699931152,
+      "responses": 297,
+      "browser_connection_ids": 7,
+      "failed_request_count": 2,
+      "http_error_count": 6
+    },
+    {
+      "experiment": "reopened_warm",
+      "at": 1796713980.5245068,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 3,
+            "websocket_open": 3,
+            "websocket_closed": 2,
+            "http_transport_closed": 14
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 6
+            },
+            "closed_idle_distribution": {
+              "5-15m": 12
+            },
+            "request_count_distribution": {
+              "6+": 7,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9739413680781759,
+            "totals": {
+              "opened": 22,
+              "closed": 14,
+              "requests": 925,
+              "range_requests": 0,
+              "static_requests": 485
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.18850040435791,
+            "opened_recent": 7,
+            "closed_recent": 6
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 5
+          },
+          "http": {
+            "observed_connections": 3,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.6666666666666666,
+            "reused_request_ratio": 0.9719626168224299,
+            "totals": {
+              "opened": 8,
+              "closed": 5,
+              "requests": 362,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.915016651153564,
+            "opened_recent": 0,
+            "closed_recent": 5
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 5
+          },
+          "http": {
+            "observed_connections": 3,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.6666666666666666,
+            "reused_request_ratio": 0.9705882352941176,
+            "totals": {
+              "opened": 8,
+              "closed": 5,
+              "requests": 361,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.948479890823364,
+            "opened_recent": 0,
+            "closed_recent": 5
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "normal_reload",
+      "at": 1796713992.073046,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 30,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 4,
+            "websocket_open": 4,
+            "websocket_closed": 3,
+            "http_transport_closed": 15
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "10-30s": 5,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 12
+            },
+            "request_count_distribution": {
+              "6+": 7,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9867109634551495,
+            "totals": {
+              "opened": 23,
+              "closed": 15,
+              "requests": 1221,
+              "range_requests": 0,
+              "static_requests": 642
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.69805145263672,
+            "opened_recent": 8,
+            "closed_recent": 7
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 5
+          },
+          "http": {
+            "observed_connections": 3,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.6666666666666666,
+            "reused_request_ratio": 0.9724770642201835,
+            "totals": {
+              "opened": 8,
+              "closed": 5,
+              "requests": 364,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.41817283630371,
+            "opened_recent": 0,
+            "closed_recent": 5
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 5
+          },
+          "http": {
+            "observed_connections": 3,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.6666666666666666,
+            "reused_request_ratio": 0.9711538461538461,
+            "totals": {
+              "opened": 8,
+              "closed": 5,
+              "requests": 363,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.46766138076782,
+            "opened_recent": 0,
+            "closed_recent": 5
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "forced_reload",
+      "at": 1796714003.6202738,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 30,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 5,
+            "websocket_open": 5,
+            "websocket_closed": 4,
+            "http_transport_closed": 16
+          },
+          "http": {
+            "observed_connections": 8,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "10-30s": 5,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 12
+            },
+            "request_count_distribution": {
+              "6+": 7,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.875,
+            "reused_request_ratio": 0.9911012235817576,
+            "totals": {
+              "opened": 24,
+              "closed": 16,
+              "requests": 1519,
+              "range_requests": 0,
+              "static_requests": 801
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.175716400146484,
+            "opened_recent": 9,
+            "closed_recent": 8
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 5
+          },
+          "http": {
+            "observed_connections": 3,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.6666666666666666,
+            "reused_request_ratio": 0.972972972972973,
+            "totals": {
+              "opened": 8,
+              "closed": 5,
+              "requests": 366,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.921319246292114,
+            "opened_recent": 0,
+            "closed_recent": 5
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 1,
+            "ws_main": 1,
+            "ws_registered": 1,
+            "pages_reported": 1,
+            "users_reported": 1,
+            "workflows_reported": 1,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 5
+          },
+          "http": {
+            "observed_connections": 3,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 1,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1,
+              "websocket": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "0-10s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2,
+              "1": 1
+            },
+            "single_request_connections": 1,
+            "reused_connection_ratio": 0.6666666666666666,
+            "reused_request_ratio": 0.9719626168224299,
+            "totals": {
+              "opened": 8,
+              "closed": 5,
+              "requests": 366,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.96195602416992,
+            "opened_recent": 0,
+            "closed_recent": 5
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "all_pages_closed_30s",
+      "at": 1796714033.659323,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 5,
+            "websocket_open": 5,
+            "websocket_closed": 5,
+            "http_transport_closed": 17
+          },
+          "http": {
+            "observed_connections": 7,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6
+            },
+            "idle_distribution": {
+              "active": 1,
+              "30-60s": 6
+            },
+            "closed_idle_distribution": {
+              "5-15m": 12
+            },
+            "request_count_distribution": {
+              "6+": 7
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9922222222222222,
+            "totals": {
+              "opened": 24,
+              "closed": 17,
+              "requests": 1521,
+              "range_requests": 0,
+              "static_requests": 801
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.1111855506897,
+            "opened_recent": 9,
+            "closed_recent": 4
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 6,
+            "websocket_closed": 1
+          },
+          "http": {
+            "observed_connections": 2,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "30-60s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9821428571428571,
+            "totals": {
+              "opened": 8,
+              "closed": 6,
+              "requests": 368,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.830644845962524,
+            "opened_recent": 0,
+            "closed_recent": 1
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 6,
+            "websocket_closed": 1
+          },
+          "http": {
+            "observed_connections": 2,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "30-60s": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9814814814814815,
+            "totals": {
+              "opened": 8,
+              "closed": 6,
+              "requests": 368,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.86505389213562,
+            "opened_recent": 0,
+            "closed_recent": 1
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "all_pages_closed_120s",
+      "at": 1796714123.6745088,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 5,
+            "websocket_open": 5,
+            "websocket_closed": 5,
+            "http_transport_closed": 17
+          },
+          "http": {
+            "observed_connections": 7,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6
+            },
+            "idle_distribution": {
+              "active": 1,
+              "1-5m": 6
+            },
+            "closed_idle_distribution": {
+              "5-15m": 12
+            },
+            "request_count_distribution": {
+              "6+": 7
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9922308546059934,
+            "totals": {
+              "opened": 24,
+              "closed": 17,
+              "requests": 1522,
+              "range_requests": 0,
+              "static_requests": 801
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.59302759170532,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 6,
+            "websocket_closed": 1
+          },
+          "http": {
+            "observed_connections": 2,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "1-5m": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9823008849557522,
+            "totals": {
+              "opened": 8,
+              "closed": 6,
+              "requests": 369,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.47615957260132,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 6,
+            "websocket_closed": 1
+          },
+          "http": {
+            "observed_connections": 2,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "1-5m": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.981651376146789,
+            "totals": {
+              "opened": 8,
+              "closed": 6,
+              "requests": 369,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 58.49325609207153,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        }
+      ]
+    },
+    {
+      "experiment": "all_pages_closed_300s",
+      "at": 1796714303.6976864,
+      "instances": [
+        {
+          "port": 8280,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 5,
+            "websocket_open": 5,
+            "websocket_closed": 5,
+            "http_transport_closed": 17
+          },
+          "http": {
+            "observed_connections": 7,
+            "idle_http": 6,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 6
+            },
+            "idle_distribution": {
+              "active": 1,
+              "5-15m": 6
+            },
+            "closed_idle_distribution": {
+              "5-15m": 12
+            },
+            "request_count_distribution": {
+              "6+": 7
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9922394678492239,
+            "totals": {
+              "opened": 24,
+              "closed": 17,
+              "requests": 1523,
+              "range_requests": 0,
+              "static_requests": 801
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.88744831085205,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8281,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 6,
+            "websocket_closed": 1
+          },
+          "http": {
+            "observed_connections": 2,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "5-15m": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9824561403508771,
+            "totals": {
+              "opened": 8,
+              "closed": 6,
+              "requests": 370,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.69538712501526,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        },
+        {
+          "port": 8282,
+          "counts": {
+            "ws_tracked": 0,
+            "ws_main": 0,
+            "ws_registered": 0,
+            "pages_reported": 0,
+            "users_reported": 0,
+            "workflows_reported": 0,
+            "video_request_tasks": 0,
+            "audio_request_tasks": 0,
+            "range_request_tasks": 0,
+            "media_streams_exact": null,
+            "running": 0,
+            "queued": 0,
+            "dropped": 0,
+            "monitor_errors": 0,
+            "request_started": 1,
+            "websocket_open": 1,
+            "http_transport_closed": 6,
+            "websocket_closed": 1
+          },
+          "http": {
+            "observed_connections": 2,
+            "idle_http": 1,
+            "active_http": 1,
+            "streaming_http": 0,
+            "websocket": 0,
+            "unknown": 0,
+            "closing": 0,
+            "states": {
+              "processing_http": 1,
+              "idle_http": 1
+            },
+            "idle_distribution": {
+              "active": 1,
+              "5-15m": 1
+            },
+            "closed_idle_distribution": {
+              "5-15m": 5
+            },
+            "request_count_distribution": {
+              "6+": 2
+            },
+            "single_request_connections": 0,
+            "reused_connection_ratio": 1.0,
+            "reused_request_ratio": 0.9818181818181818,
+            "totals": {
+              "opened": 8,
+              "closed": 6,
+              "requests": 370,
+              "range_requests": 0,
+              "static_requests": 171
+            },
+            "dropped": 0,
+            "tracking_complete": true,
+            "completion_adapter": true,
+            "effective_keepalive_timeouts": [
+              3630
+            ],
+            "unknown_identity_connections": 0,
+            "shared_identity_connections": 0,
+            "recent_window_seconds": 59.71310210227966,
+            "opened_recent": 0,
+            "closed_recent": 0
+          }
+        }
+      ]
+    }
+  ],
+  "browser_keepalive": [
+    {
+      "experiment": "frontend_compatibility",
+      "port": 8283,
+      "ready_seconds": 1.040225000004284,
+      "upload_bytes": 12589062,
+      "range_status": 206,
+      "range_bytes": 100,
+      "image_decoded": true,
+      "video_play_and_seek": true,
+      "page_errors": []
+    },
+    {
+      "experiment": "frontend_compatibility",
+      "port": 8284,
+      "ready_seconds": 0.9813016999978572,
+      "upload_bytes": 12589062,
+      "range_status": 206,
+      "range_bytes": 100,
+      "image_decoded": true,
+      "video_play_and_seek": true,
+      "page_errors": []
+    },
+    {
+      "experiment": "idle_frontend",
+      "seconds": 60,
+      "port": 8283,
+      "ws_ready_state": 1,
+      "http": {
+        "observed_connections": 3,
+        "idle_http": 1,
+        "active_http": 1,
+        "streaming_http": 0,
+        "websocket": 1,
+        "unknown": 0,
+        "closing": 0,
+        "states": {
+          "idle_http": 1,
+          "websocket": 1,
+          "processing_http": 1
+        },
+        "idle_distribution": {
+          "0-10s": 1,
+          "active": 1
+        },
+        "closed_idle_distribution": {
+          "1-5m": 6
+        },
+        "request_count_distribution": {
+          "6+": 1,
+          "1": 2
+        },
+        "single_request_connections": 2,
+        "reused_connection_ratio": 0.3333333333333333,
+        "reused_request_ratio": 0.953125,
+        "totals": {
+          "opened": 9,
+          "closed": 6,
+          "requests": 328,
+          "range_requests": 2,
+          "static_requests": 171
+        },
+        "dropped": 0,
+        "tracking_complete": true,
+        "completion_adapter": true,
+        "effective_keepalive_timeouts": [
+          60.0
+        ],
+        "unknown_identity_connections": 1,
+        "shared_identity_connections": 0,
+        "recent_window_seconds": 59.81065511703491,
+        "opened_recent": 1,
+        "closed_recent": 6
+      },
+      "errors": 0
+    },
+    {
+      "experiment": "idle_frontend",
+      "seconds": 60,
+      "port": 8284,
+      "ws_ready_state": 1,
+      "http": {
+        "observed_connections": 8,
+        "idle_http": 6,
+        "active_http": 1,
+        "streaming_http": 0,
+        "websocket": 1,
+        "unknown": 0,
+        "closing": 0,
+        "states": {
+          "idle_http": 6,
+          "websocket": 1,
+          "processing_http": 1
+        },
+        "idle_distribution": {
+          "0-10s": 1,
+          "1-5m": 5,
+          "active": 1
+        },
+        "closed_idle_distribution": {},
+        "request_count_distribution": {
+          "6+": 6,
+          "1": 1,
+          "2-5": 1
+        },
+        "single_request_connections": 1,
+        "reused_connection_ratio": 0.875,
+        "reused_request_ratio": 0.975609756097561,
+        "totals": {
+          "opened": 8,
+          "closed": 0,
+          "requests": 328,
+          "range_requests": 2,
+          "static_requests": 171
+        },
+        "dropped": 0,
+        "tracking_complete": true,
+        "completion_adapter": true,
+        "effective_keepalive_timeouts": [
+          120.0
+        ],
+        "unknown_identity_connections": 0,
+        "shared_identity_connections": 0,
+        "recent_window_seconds": 59.86940360069275,
+        "opened_recent": 0,
+        "closed_recent": 0
+      },
+      "errors": 0
+    },
+    {
+      "experiment": "idle_frontend",
+      "seconds": 180,
+      "port": 8283,
+      "ws_ready_state": 1,
+      "http": {
+        "observed_connections": 3,
+        "idle_http": 1,
+        "active_http": 1,
+        "streaming_http": 0,
+        "websocket": 1,
+        "unknown": 0,
+        "closing": 0,
+        "states": {
+          "idle_http": 1,
+          "websocket": 1,
+          "processing_http": 1
+        },
+        "idle_distribution": {
+          "0-10s": 1,
+          "active": 1
+        },
+        "closed_idle_distribution": {
+          "1-5m": 7
+        },
+        "request_count_distribution": {
+          "6+": 1,
+          "1": 2
+        },
+        "single_request_connections": 2,
+        "reused_connection_ratio": 0.3333333333333333,
+        "reused_request_ratio": 0.9605263157894737,
+        "totals": {
+          "opened": 10,
+          "closed": 7,
+          "requests": 341,
+          "range_requests": 2,
+          "static_requests": 171
+        },
+        "dropped": 0,
+        "tracking_complete": true,
+        "completion_adapter": true,
+        "effective_keepalive_timeouts": [
+          60.0
+        ],
+        "unknown_identity_connections": 1,
+        "shared_identity_connections": 0,
+        "recent_window_seconds": 59.33851337432861,
+        "opened_recent": 1,
+        "closed_recent": 0
+      },
+      "errors": 0
+    },
+    {
+      "experiment": "idle_frontend",
+      "seconds": 180,
+      "port": 8284,
+      "ws_ready_state": 1,
+      "http": {
+        "observed_connections": 3,
+        "idle_http": 1,
+        "active_http": 1,
+        "streaming_http": 0,
+        "websocket": 1,
+        "unknown": 0,
+        "closing": 0,
+        "states": {
+          "idle_http": 1,
+          "websocket": 1,
+          "processing_http": 1
+        },
+        "idle_distribution": {
+          "0-10s": 1,
+          "active": 1
+        },
+        "closed_idle_distribution": {
+          "1-5m": 5
+        },
+        "request_count_distribution": {
+          "6+": 1,
+          "1": 1,
+          "2-5": 1
+        },
+        "single_request_connections": 1,
+        "reused_connection_ratio": 0.6666666666666666,
+        "reused_request_ratio": 0.963855421686747,
+        "totals": {
+          "opened": 8,
+          "closed": 5,
+          "requests": 341,
+          "range_requests": 2,
+          "static_requests": 171
+        },
+        "dropped": 0,
+        "tracking_complete": true,
+        "completion_adapter": true,
+        "effective_keepalive_timeouts": [
+          120.0
+        ],
+        "unknown_identity_connections": 0,
+        "shared_identity_connections": 0,
+        "recent_window_seconds": 59.373637437820435,
+        "opened_recent": 0,
+        "closed_recent": 0
+      },
+      "errors": 0
+    },
+    {
+      "experiment": "idle_frontend",
+      "seconds": 300,
+      "port": 8283,
+      "ws_ready_state": 1,
+      "http": {
+        "observed_connections": 3,
+        "idle_http": 1,
+        "active_http": 1,
+        "streaming_http": 0,
+        "websocket": 1,
+        "unknown": 0,
+        "closing": 0,
+        "states": {
+          "idle_http": 1,
+          "websocket": 1,
+          "processing_http": 1
+        },
+        "idle_distribution": {
+          "0-10s": 1,
+          "active": 1
+        },
+        "closed_idle_distribution": {
+          "1-5m": 8
+        },
+        "request_count_distribution": {
+          "6+": 1,
+          "1": 2
+        },
+        "single_request_connections": 2,
+        "reused_connection_ratio": 0.3333333333333333,
+        "reused_request_ratio": 0.9659090909090909,
+        "totals": {
+          "opened": 11,
+          "closed": 8,
+          "requests": 354,
+          "range_requests": 2,
+          "static_requests": 171
+        },
+        "dropped": 0,
+        "tracking_complete": true,
+        "completion_adapter": true,
+        "effective_keepalive_timeouts": [
+          60.0
+        ],
+        "unknown_identity_connections": 1,
+        "shared_identity_connections": 0,
+        "recent_window_seconds": 58.8260555267334,
+        "opened_recent": 1,
+        "closed_recent": 0
+      },
+      "errors": 0
+    },
+    {
+      "experiment": "idle_frontend",
+      "seconds": 300,
+      "port": 8284,
+      "ws_ready_state": 1,
+      "http": {
+        "observed_connections": 3,
+        "idle_http": 1,
+        "active_http": 1,
+        "streaming_http": 0,
+        "websocket": 1,
+        "unknown": 0,
+        "closing": 0,
+        "states": {
+          "idle_http": 1,
+          "websocket": 1,
+          "processing_http": 1
+        },
+        "idle_distribution": {
+          "0-10s": 1,
+          "active": 1
+        },
+        "closed_idle_distribution": {
+          "1-5m": 5
+        },
+        "request_count_distribution": {
+          "6+": 2,
+          "1": 1
+        },
+        "single_request_connections": 1,
+        "reused_connection_ratio": 0.6666666666666666,
+        "reused_request_ratio": 0.96875,
+        "totals": {
+          "opened": 8,
+          "closed": 5,
+          "requests": 354,
+          "range_requests": 2,
+          "static_requests": 171
+        },
+        "dropped": 0,
+        "tracking_complete": true,
+        "completion_adapter": true,
+        "effective_keepalive_timeouts": [
+          120.0
+        ],
+        "unknown_identity_connections": 0,
+        "shared_identity_connections": 0,
+        "recent_window_seconds": 58.83332085609436,
+        "opened_recent": 0,
+        "closed_recent": 0
+      },
+      "errors": 0
+    },
+    {
+      "experiment": "reload_after_idle",
+      "passed": true
+    },
+    {
+      "experiment": "idle_frontend",
+      "seconds": 900,
+      "port": 8283,
+      "ws_ready_state": 1,
+      "http": {
+        "observed_connections": 3,
+        "idle_http": 1,
+        "active_http": 1,
+        "streaming_http": 0,
+        "websocket": 1,
+        "unknown": 0,
+        "closing": 0,
+        "states": {
+          "idle_http": 1,
+          "websocket": 1,
+          "processing_http": 1
+        },
+        "idle_distribution": {
+          "0-10s": 1,
+          "active": 1
+        },
+        "closed_idle_distribution": {
+          "1-5m": 14
+        },
+        "request_count_distribution": {
+          "6+": 1,
+          "1": 2
+        },
+        "single_request_connections": 2,
+        "reused_connection_ratio": 0.3333333333333333,
+        "reused_request_ratio": 0.9736842105263158,
+        "totals": {
+          "opened": 18,
+          "closed": 15,
+          "requests": 710,
+          "range_requests": 2,
+          "static_requests": 329
+        },
+        "dropped": 0,
+        "tracking_complete": true,
+        "completion_adapter": true,
+        "effective_keepalive_timeouts": [
+          60.0
+        ],
+        "unknown_identity_connections": 1,
+        "shared_identity_connections": 0,
+        "recent_window_seconds": 58.16332006454468,
+        "opened_recent": 1,
+        "closed_recent": 0
+      },
+      "errors": 0
+    },
+    {
+      "experiment": "idle_frontend",
+      "seconds": 900,
+      "port": 8284,
+      "ws_ready_state": 1,
+      "http": {
+        "observed_connections": 3,
+        "idle_http": 1,
+        "active_http": 1,
+        "streaming_http": 0,
+        "websocket": 1,
+        "unknown": 0,
+        "closing": 0,
+        "states": {
+          "idle_http": 1,
+          "websocket": 1,
+          "processing_http": 1
+        },
+        "idle_distribution": {
+          "0-10s": 1,
+          "active": 1
+        },
+        "closed_idle_distribution": {
+          "1-5m": 11
+        },
+        "request_count_distribution": {
+          "6+": 1,
+          "1": 2
+        },
+        "single_request_connections": 2,
+        "reused_connection_ratio": 0.3333333333333333,
+        "reused_request_ratio": 0.985781990521327,
+        "totals": {
+          "opened": 15,
+          "closed": 12,
+          "requests": 710,
+          "range_requests": 2,
+          "static_requests": 329
+        },
+        "dropped": 0,
+        "tracking_complete": true,
+        "completion_adapter": true,
+        "effective_keepalive_timeouts": [
+          120.0
+        ],
+        "unknown_identity_connections": 1,
+        "shared_identity_connections": 0,
+        "recent_window_seconds": 58.1899254322052,
+        "opened_recent": 1,
+        "closed_recent": 0
+      },
+      "errors": 0
+    }
+  ],
+  "ui": {
+    "passed": [
+      "admin_navigation",
+      "eight_instances",
+      "xss_text_only",
+      "page_details",
+      "history_filters",
+      "http_routes",
+      "http_account_filter",
+      "http_trends",
+      "effective_keepalive"
+    ],
+    "page_errors": []
+  },
+  "user_port_regressions": {
+    "cases": [
+      {
+        "case": "four_ports_two_active_two_stale",
+        "passed": true
+      },
+      {
+        "case": "multiple_pages_one_port",
+        "passed": true
+      },
+      {
+        "case": "active_and_history_same_port",
+        "passed": true
+      },
+      {
+        "case": "expired_page_live_ws",
+        "passed": true
+      },
+      {
+        "case": "http_only_no_page_no_ws",
+        "passed": true
+      },
+      {
+        "case": "history_only",
+        "passed": true
+      },
+      {
+        "case": "refresh_new_document_old_heartbeat_not_double_counted",
+        "passed": true
+      },
+      {
+        "case": "colliding_tab_id_older_document_still_reports",
+        "passed": true
+      },
+      {
+        "case": "expired_instance_is_history_not_live",
+        "passed": true
+      },
+      {
+        "case": "refresh_does_not_merge_different_ports",
+        "passed": true
+      }
+    ],
+    "page_errors": []
+  },
+  "limitations": [
+    "Company network forwarding has not been reproduced.",
+    "Existing production HTTP connections cannot be retrospectively authenticated or classified.",
+    "Client/server FD counts in keepalive harness are combined; separate worker pressure tests report server-only FD.",
+    "Browser observations were recorded during incremental development; raw reuse ratios may include upgraded WS.",
+    "No paid generation or production core changes; multi-day stability is not verified."
+  ]
+}

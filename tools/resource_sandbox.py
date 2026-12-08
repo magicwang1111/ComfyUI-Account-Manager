@@ -6,6 +6,7 @@ temporary sandbox for inspection until this command exits.
 import argparse
 import json
 import os
+import hashlib
 from pathlib import Path
 import subprocess
 import sys
@@ -21,6 +22,8 @@ def main():
     parser.add_argument('--port', type=int, default=8280)
     parser.add_argument('--directory', type=Path, required=True)
     parser.add_argument('--media-preview', type=Path, help='Read-only copy of Wan previewVideo.js for isolated media tests')
+    parser.add_argument('--http-keepalive-seconds', type=float,
+                        help='Apply the reviewed core patch ONLY to an isolated server.py copy')
     args = parser.parse_args()
     if args.port in range(8180, 8188): parser.error('Never use production instance ports')
     root = args.directory.resolve()
@@ -77,8 +80,25 @@ NODE_CLASS_MAPPINGS = {'Wan 3.0 API Preview Video': TestPreview}
     command = [args.python, str(args.comfy_root / 'main.py'), '--cpu', '--listen', '127.0.0.1',
                '--port', str(args.port), '--base-directory', str(root), '--user-directory', str(root / 'user'),
                '--disable-all-custom-nodes', '--whitelist-custom-nodes', 'resource_test', '--disable-auto-launch']
+    env = os.environ.copy()
+    if args.http_keepalive_seconds is not None:
+        if not 1 <= args.http_keepalive_seconds <= 86400: parser.error('keepalive must be 1..86400 seconds')
+        shadow = root / 'isolated-core'
+        shadow.mkdir()
+        source = (args.comfy_root / 'server.py').read_bytes()
+        (shadow / 'server.py').write_bytes(source)
+        for name in ('default_workflow.json',):
+            if (args.comfy_root / name).exists(): (shadow / name).write_bytes((args.comfy_root / name).read_bytes())
+        subprocess.run(['git', 'apply', str(ROOT / 'docs/patches/comfyui-http-keepalive.patch')], cwd=shadow, check=True)
+        launcher = root / 'launch-isolated-core.py'
+        launcher.write_text('import runpy,sys\nsys.path[:0] = '+repr([str(shadow),str(args.comfy_root)])+
+            '\nrunpy.run_path('+repr(str(args.comfy_root / 'main.py'))+', run_name="__main__")\n', encoding='utf-8')
+        command[1] = str(launcher)
+        env['COMFYUI_HTTP_KEEPALIVE_SECONDS'] = str(args.http_keepalive_seconds)
+        print(json.dumps({'core_original_sha256':hashlib.sha256(source).hexdigest(),
+                          'isolated_core':str(shadow),'keepalive_seconds':args.http_keepalive_seconds}), flush=True)
     print(json.dumps({'sandbox':str(root),'port':args.port,'generation':'disabled'}), flush=True)
-    raise SystemExit(subprocess.call(command, cwd=args.comfy_root))
+    raise SystemExit(subprocess.call(command, cwd=args.comfy_root, env=env))
 
 
 if __name__ == '__main__': main()
