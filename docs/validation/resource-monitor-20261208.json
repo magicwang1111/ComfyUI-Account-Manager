@@ -1,0 +1,1319 @@
+{
+  "schema": 1,
+  "production_deployed": false,
+  "soak_24_72_hours_completed": false,
+  "frontend": "1.55.18",
+  "aiohttp": "3.13.5",
+  "core_commit": "8f04fd6ecf4a548937971e840af2a985529fab76",
+  "source_sha256": {
+    "resource-browser-20261208-verified.jsonl": "42d719bca5884d28d5a39b578d7b0e119e90131ede2400b2e3308b0b9b75b245",
+    "resource-media-20261208.jsonl": "f9eb2995d5a6cf6d591727d31a2e997136b946f94c7ca6966721c02eed07e539",
+    "resource-linux-20261208.json": "e62c80eb68ff4bced9a328e3ad471c53f0b07e3f6791072e5302945869ef9a98",
+    "resource-blackhole-20261208.json": "566c1c339edf38044e593ca5347e18aa9a82b449fa15bdbe185706d9400efa35",
+    "resource-identity-20261208.json": "0dce43a7972e7690fb58ab85e664ba213636d573d904fde50501103aadc4859d"
+  },
+  "experiments": {
+    "browser": [
+      {
+        "experiment": "A_baseline",
+        "at": 1796707681.0353508,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0
+        }
+      },
+      {
+        "experiment": "A_workflows_1",
+        "at": 1796707693.1140764,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 1,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1
+        }
+      },
+      {
+        "experiment": "A_workflows_5",
+        "at": 1796707704.1947677,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 5,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1
+        }
+      },
+      {
+        "experiment": "A_workflows_10",
+        "at": 1796707715.3009334,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 10,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1
+        }
+      },
+      {
+        "experiment": "A_workflows_20",
+        "at": 1796707726.5212498,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 20,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1
+        }
+      },
+      {
+        "experiment": "A_workflows_30",
+        "at": 1796707737.8106594,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 30,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1
+        }
+      },
+      {
+        "experiment": "A_closed_30s",
+        "at": 1796707767.8323588,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "websocket_closed": 1
+        }
+      },
+      {
+        "experiment": "A_closed_120s",
+        "at": 1796707857.8514524,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "websocket_closed": 1
+        }
+      },
+      {
+        "experiment": "A_closed_300s",
+        "at": 1796708037.8629994,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "websocket_closed": 1
+        }
+      },
+      {
+        "experiment": "D_baseline",
+        "at": 1796708037.864872,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "websocket_closed": 1
+        }
+      },
+      {
+        "experiment": "D_pages_1",
+        "at": 1796708050.0135393,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 30,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 2,
+          "websocket_closed": 1
+        }
+      },
+      {
+        "experiment": "D_pages_5",
+        "at": 1796708065.0460584,
+        "counts": {
+          "ws_tracked": 5,
+          "ws_main": 5,
+          "ws_registered": 5,
+          "pages_reported": 5,
+          "users_reported": 1,
+          "workflows_reported": 150,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 6,
+          "websocket_closed": 1
+        }
+      },
+      {
+        "experiment": "D_pages_10",
+        "at": 1796708080.9775238,
+        "counts": {
+          "ws_tracked": 10,
+          "ws_main": 10,
+          "ws_registered": 10,
+          "pages_reported": 10,
+          "users_reported": 1,
+          "workflows_reported": 300,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 11,
+          "websocket_closed": 1
+        }
+      },
+      {
+        "experiment": "D_pages_20",
+        "at": 1796708101.855843,
+        "counts": {
+          "ws_tracked": 20,
+          "ws_main": 20,
+          "ws_registered": 20,
+          "pages_reported": 20,
+          "users_reported": 1,
+          "workflows_reported": 600,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 21,
+          "websocket_closed": 1
+        }
+      },
+      {
+        "experiment": "D_closed_30s",
+        "at": 1796708132.0158224,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 21,
+          "websocket_closed": 21
+        }
+      },
+      {
+        "experiment": "D_closed_120s",
+        "at": 1796708222.027395,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 21,
+          "websocket_closed": 21
+        }
+      },
+      {
+        "experiment": "D_closed_300s",
+        "at": 1796708402.0445867,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 21,
+          "websocket_closed": 21
+        }
+      },
+      {
+        "experiment": "E_baseline",
+        "at": 1796708402.047411,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 21,
+          "websocket_closed": 21
+        }
+      },
+      {
+        "experiment": "E_refresh_20",
+        "at": 1796708418.6245127,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 42,
+          "websocket_closed": 41
+        }
+      },
+      {
+        "experiment": "E_refresh_40",
+        "at": 1796708434.0523016,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 62,
+          "websocket_closed": 61
+        }
+      },
+      {
+        "experiment": "E_refresh_60",
+        "at": 1796708449.7760344,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 82,
+          "websocket_closed": 81
+        }
+      },
+      {
+        "experiment": "E_refresh_80",
+        "at": 1796708465.4990807,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 102,
+          "websocket_closed": 101
+        }
+      },
+      {
+        "experiment": "E_refresh_100",
+        "at": 1796708482.144237,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 122,
+          "websocket_closed": 121
+        }
+      },
+      {
+        "experiment": "E_closed_30s",
+        "at": 1796708512.223107,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 122,
+          "websocket_closed": 122
+        }
+      },
+      {
+        "experiment": "E_closed_120s",
+        "at": 1796708602.2409172,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 122,
+          "websocket_closed": 122
+        }
+      },
+      {
+        "experiment": "E_closed_300s",
+        "at": 1796708782.2655642,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 122,
+          "websocket_closed": 122
+        }
+      },
+      {
+        "experiment": "F_baseline",
+        "at": 1796708782.2699711,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 122,
+          "websocket_closed": 122
+        }
+      },
+      {
+        "experiment": "F_chromium_offline",
+        "at": 1796708788.264491,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 123,
+          "websocket_closed": 122
+        }
+      },
+      {
+        "experiment": "F_chromium_online",
+        "at": 1796708803.2745268,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 30,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 123,
+          "websocket_closed": 122
+        }
+      },
+      {
+        "experiment": "F_G_closed_30s",
+        "at": 1796708833.2882104,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 123,
+          "websocket_closed": 123
+        }
+      },
+      {
+        "experiment": "F_G_closed_120s",
+        "at": 1796708923.2985892,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 123,
+          "websocket_closed": 123
+        }
+      },
+      {
+        "experiment": "F_G_closed_300s",
+        "at": 1796709103.3158045,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 123,
+          "websocket_closed": 123
+        }
+      }
+    ],
+    "media": [
+      {
+        "experiment": "B_baseline",
+        "at": 1796707897.6553109,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1
+        }
+      },
+      {
+        "experiment": "B_video_workflows_1",
+        "at": 1796707909.3805614,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 2,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "media_response_prepared": 2,
+          "media_request_task_ended": 2
+        }
+      },
+      {
+        "experiment": "B_video_workflows_5",
+        "at": 1796707922.5457354,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 6,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "media_response_prepared": 10,
+          "media_request_task_ended": 10
+        }
+      },
+      {
+        "experiment": "B_video_workflows_10",
+        "at": 1796707936.2351294,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 11,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "media_response_prepared": 20,
+          "media_request_task_ended": 20
+        }
+      },
+      {
+        "experiment": "C_baseline",
+        "at": 1796707936.2381537,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 11,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "media_response_prepared": 20,
+          "media_request_task_ended": 20
+        }
+      },
+      {
+        "experiment": "C_switch_100",
+        "at": 1796707950.5700262,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 11,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "media_response_prepared": 120,
+          "media_request_task_ended": 120
+        }
+      },
+      {
+        "experiment": "C_nodes_removed",
+        "at": 1796707952.5850499,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 11,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "media_response_prepared": 120,
+          "media_request_task_ended": 120
+        }
+      },
+      {
+        "experiment": "B_C_closed_30s",
+        "at": 1796707982.6058109,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "websocket_closed": 1,
+          "media_response_prepared": 120,
+          "media_request_task_ended": 120
+        }
+      },
+      {
+        "experiment": "B_C_closed_120s",
+        "at": 1796708072.618388,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "websocket_closed": 1,
+          "media_response_prepared": 120,
+          "media_request_task_ended": 120
+        }
+      },
+      {
+        "experiment": "B_C_closed_300s",
+        "at": 1796708252.6309202,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1,
+          "websocket_closed": 1,
+          "media_response_prepared": 120,
+          "media_request_task_ended": 120
+        }
+      }
+    ],
+    "linux": [
+      {
+        "experiment": "baseline",
+        "at": 1796707726.593475,
+        "fd_total": 10,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0
+        },
+        "tcp_directions": {
+          "inbound": 0,
+          "outbound": 0,
+          "listen": 1
+        }
+      },
+      {
+        "experiment": "actual_core_duplicate_client_id",
+        "at": 1796707726.5973744,
+        "fd_total": 14,
+        "counts": {
+          "ws_tracked": 2,
+          "ws_main": 2,
+          "ws_registered": 1,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 2
+        },
+        "tcp_directions": {
+          "inbound": 2,
+          "outbound": 2,
+          "listen": 1
+        }
+      },
+      {
+        "experiment": "actual_core_old_closed_new_alive",
+        "at": 1796707726.6202862,
+        "fd_total": 12,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 2,
+          "websocket_closed": 1
+        },
+        "tcp_directions": {
+          "inbound": 1,
+          "outbound": 1,
+          "listen": 1
+        }
+      },
+      {
+        "experiment": "churn",
+        "enabled": false,
+        "cycles": 1000,
+        "elapsed_seconds": 0.5080075480509549,
+        "cpu_seconds": 0.43603329299999993,
+        "active_records": 0,
+        "responses": 0
+      },
+      {
+        "experiment": "churn_enabled_False",
+        "at": 1796707727.131485,
+        "fd_total": 10,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 2,
+          "websocket_closed": 2
+        },
+        "tcp_directions": {
+          "inbound": 0,
+          "outbound": 0,
+          "listen": 1
+        }
+      },
+      {
+        "experiment": "churn",
+        "enabled": true,
+        "cycles": 1000,
+        "elapsed_seconds": 0.5186697840690613,
+        "cpu_seconds": 0.44617092299999994,
+        "active_records": 0,
+        "responses": 0
+      },
+      {
+        "experiment": "churn_enabled_True",
+        "at": 1796707727.6539345,
+        "fd_total": 10,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1002,
+          "websocket_closed": 1002
+        },
+        "tcp_directions": {
+          "inbound": 0,
+          "outbound": 0,
+          "listen": 1
+        }
+      },
+      {
+        "experiment": "aborted_range_requests",
+        "at": 1796707727.890922,
+        "fd_total": 10,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1002,
+          "websocket_closed": 1002,
+          "media_response_prepared": 30,
+          "media_request_task_ended": 30
+        },
+        "tcp_directions": {
+          "inbound": 0,
+          "outbound": 0,
+          "listen": 1
+        }
+      },
+      {
+        "experiment": "closed_after_30s",
+        "at": 1796707756.7225475,
+        "fd_total": 10,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1002,
+          "websocket_closed": 1002,
+          "media_response_prepared": 30,
+          "media_request_task_ended": 30
+        },
+        "tcp_directions": {
+          "inbound": 0,
+          "outbound": 0,
+          "listen": 1
+        }
+      },
+      {
+        "experiment": "closed_after_120s",
+        "at": 1796707843.2380512,
+        "fd_total": 10,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1002,
+          "websocket_closed": 1002,
+          "media_response_prepared": 30,
+          "media_request_task_ended": 30
+        },
+        "tcp_directions": {
+          "inbound": 0,
+          "outbound": 0,
+          "listen": 1
+        }
+      },
+      {
+        "experiment": "closed_after_300s",
+        "at": 1796708015.660057,
+        "fd_total": 10,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 1002,
+          "websocket_closed": 1002,
+          "media_response_prepared": 30,
+          "media_request_task_ended": 30
+        },
+        "tcp_directions": {
+          "inbound": 0,
+          "outbound": 0,
+          "listen": 1
+        }
+      },
+      {
+        "experiment": "tmux_nofile",
+        "old_limits": [
+          1024,
+          1048576
+        ],
+        "new_limits": [
+          8192,
+          1048576
+        ]
+      },
+      {
+        "experiment": "shared_lock",
+        "result": "second_operation_refused"
+      }
+    ],
+    "blackhole": [
+      {
+        "experiment": "silent_loss_baseline",
+        "fd_total": 8,
+        "inbound_tcp": 0,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0
+        }
+      },
+      {
+        "experiment": "silent_loss_reconnected",
+        "fd_total": 11,
+        "inbound_tcp": 2,
+        "counts": {
+          "ws_tracked": 2,
+          "ws_main": 2,
+          "ws_registered": 1,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 2
+        }
+      },
+      {
+        "experiment": "silent_loss_30s",
+        "fd_total": 11,
+        "inbound_tcp": 2,
+        "counts": {
+          "ws_tracked": 2,
+          "ws_main": 2,
+          "ws_registered": 1,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 2
+        }
+      },
+      {
+        "experiment": "silent_loss_120s",
+        "fd_total": 11,
+        "inbound_tcp": 2,
+        "counts": {
+          "ws_tracked": 2,
+          "ws_main": 2,
+          "ws_registered": 1,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 2
+        }
+      },
+      {
+        "experiment": "silent_loss_300s",
+        "fd_total": 11,
+        "inbound_tcp": 2,
+        "counts": {
+          "ws_tracked": 2,
+          "ws_main": 2,
+          "ws_registered": 1,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 2
+        }
+      },
+      {
+        "experiment": "network_restored_server_ping",
+        "fd_total": 10,
+        "inbound_tcp": 1,
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 2,
+          "websocket_abnormal_close": 1
+        }
+      },
+      {
+        "experiment": "silent_loss_test_closed",
+        "fd_total": 8,
+        "inbound_tcp": 0,
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 2,
+          "websocket_closed": 1,
+          "websocket_abnormal_close": 1
+        }
+      }
+    ],
+    "identity": [
+      {
+        "experiment": "identity_first_page",
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 1,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 2,
+          "websocket_closed": 1,
+          "media_response_prepared": 120,
+          "media_request_task_ended": 120
+        },
+        "distinct_page_ids": 1,
+        "distinct_tab_ids": 1,
+        "distinct_browser_ids": 1
+      },
+      {
+        "experiment": "identity_opener_copy",
+        "counts": {
+          "ws_tracked": 2,
+          "ws_main": 2,
+          "ws_registered": 2,
+          "pages_reported": 2,
+          "users_reported": 1,
+          "workflows_reported": 2,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 3,
+          "websocket_closed": 1,
+          "media_response_prepared": 120,
+          "media_request_task_ended": 120
+        },
+        "distinct_page_ids": 2,
+        "distinct_tab_ids": 2,
+        "distinct_browser_ids": 1
+      },
+      {
+        "experiment": "identity_refreshed",
+        "counts": {
+          "ws_tracked": 1,
+          "ws_main": 1,
+          "ws_registered": 1,
+          "pages_reported": 1,
+          "users_reported": 1,
+          "workflows_reported": 1,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 4,
+          "websocket_closed": 3,
+          "media_response_prepared": 120,
+          "media_request_task_ended": 120
+        },
+        "distinct_page_ids": 1,
+        "distinct_tab_ids": 1,
+        "distinct_browser_ids": 1
+      },
+      {
+        "experiment": "identity_closed_30s",
+        "counts": {
+          "ws_tracked": 0,
+          "ws_main": 0,
+          "ws_registered": 0,
+          "pages_reported": 0,
+          "users_reported": 0,
+          "workflows_reported": 0,
+          "video_request_tasks": 0,
+          "audio_request_tasks": 0,
+          "range_request_tasks": 0,
+          "dropped": 0,
+          "monitor_errors": 0,
+          "websocket_open": 4,
+          "websocket_closed": 4,
+          "media_response_prepared": 120,
+          "media_request_task_ended": 120
+        },
+        "distinct_page_ids": 0,
+        "distinct_tab_ids": 0,
+        "distinct_browser_ids": 0
+      }
+    ]
+  }
+}
