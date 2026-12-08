@@ -18,6 +18,38 @@
     function detail(title, data) {
         const el = element('details'); el.append(element('summary', title), element('pre', JSON.stringify(data, null, 2))); return el;
     }
+    const portsText = ports => [...ports].sort((a,b)=>a-b).join(', ') || '无';
+    const liveConnection = c => !c.snapshotStale && c.disconnected_at == null && c.connection_state !== 'closed';
+    const liveWS = c => c.connection_type === 'websocket' && c.connected_at != null && liveConnection(c);
+    const reportedSum = (pages,key) => pages.some(p=>p[key]==null) ? null : pages.reduce((sum,p)=>sum+p[key],0);
+    function heartbeatAge(at) {
+        if(typeof at!=='number')return '未知';
+        const seconds=Math.floor(Date.now()/1000-at);
+        if(seconds<0)return '时钟偏差/未知';
+        return seconds<60?`${seconds} 秒前`:seconds<3600?`${Math.floor(seconds/60)} 分钟前`:`${Math.floor(seconds/3600)} 小时前`;
+    }
+    function classifyPages(pages) {
+        const current=pages.filter(p=>!p.snapshotStale && p.stale===false && !p.left), latest=new Map();
+        for(const p of current) {
+            if(!p.browser_id || !p.tab_id || typeof p.page_loaded_at!=='number')continue;
+            const key=JSON.stringify([p.port,p.browser_id,p.tab_id]),old=latest.get(key);
+            if(!old || p.page_loaded_at>old.page_loaded_at)latest.set(key,p);
+        }
+        for(const p of current) {
+            const newer=latest.get(JSON.stringify([p.port,p.browser_id,p.tab_id]));
+            // Diagnostic refresh correlation only. A still-reporting older document may
+            // be a copied tab with a colliding tab ID, so keep both in that case.
+            p.superseded=!!(newer && newer.page_id!==p.page_id && newer.page_loaded_at>p.page_loaded_at
+                && typeof p.last_heartbeat_at==='number' && p.last_heartbeat_at<=newer.page_loaded_at);
+        }
+        return {active:current.filter(p=>!p.superseded), history:pages.filter(p=>p.snapshotStale || p.stale!==false || p.left || p.superseded)};
+    }
+    function pagesTable(pages, historical=false) {
+        const result=table(['端口','页面','状态','JSON≈','视频/音频元素≈','本页观察到的重连','最后心跳','距今'],pages.map(p=>[
+            p.port,p.page_id,historical?(p.superseded?'同标签较早记录/未知':'疑似离线/未知'):'有上报',p.workflow_count,
+            `${value(p.video_count)}/${value(p.audio_count)}`,p.ws_reconnect_count,date(p.last_heartbeat_at),heartbeatAge(p.last_heartbeat_at)]));
+        result.classList.add(historical?'history-pages':'active-pages');return result;
+    }
     for (let p = 8180; p <= 8187; p++) { const o = element('option', String(p)); o.value = p; $('port').append(o); }
     function render(rows) {
         rows = rows.filter(r => !$('port').value || r.instance_port === Number($('port').value));
@@ -33,38 +65,73 @@
         })));
         const users = new Map();
         function user(id, name) {
-            const key = id || 'unauthenticated';
-            if (!users.has(key)) users.set(key, {id:key, name:name || '未认证', ports:new Set(), pages:[], connections:[], http:[], httpUnknownPorts:new Set()});
+            const key = id == null ? 'unauthenticated' : String(id);
+            if (!users.has(key)) users.set(key, {id:key, name:name || '未认证', activePagePorts:new Set(), wsPorts:new Set(),
+                httpPorts:new Set(), historyPagePorts:new Set(), pages:[], connections:[], http:[], httpUnknownPorts:new Set()});
             return users.get(key);
         }
-        for (const r of rows.filter(r => !r.stale)) {
-            for (const p of r.pages || []) { const u=user(p.authenticated_user_id,p.authenticated_username); u.ports.add(r.instance_port); u.pages.push({...p, port:r.instance_port}); if(!r.http)u.httpUnknownPorts.add(r.instance_port); }
-            for (const c of r.connections || []) { const u=user(c.authenticated_user_id,c.authenticated_username); u.ports.add(r.instance_port); u.connections.push(c); if(!r.http)u.httpUnknownPorts.add(r.instance_port); }
+        for (const r of rows) {
+            for (const p of r.pages || []) { const u=user(p.authenticated_user_id,p.authenticated_username); u.pages.push({...p, port:r.instance_port,snapshotStale:r.stale}); if(r.stale||!r.http)u.httpUnknownPorts.add(r.instance_port); }
+            for (const c of r.connections || []) { const u=user(c.authenticated_user_id,c.authenticated_username); u.connections.push({...c,port:r.instance_port,snapshotStale:r.stale}); if(r.stale||!r.http)u.httpUnknownPorts.add(r.instance_port); }
             for (const c of r.http?.connections || []) {
-                if(c.protocol==='websocket' || c.identity_confidence!=='observed_single')continue;
-                const u=user(c.authenticated_user_ids[0],c.authenticated_usernames[0]);u.ports.add(r.instance_port);u.http.push(c);
+                if(c.protocol==='websocket')continue;
+                for(const [i,id] of (c.authenticated_user_ids||[]).entries()) {
+                    const u=user(id,c.authenticated_usernames?.[i]);u.http.push({...c,port:r.instance_port,snapshotStale:r.stale});if(r.stale)u.httpUnknownPorts.add(r.instance_port);
+                }
             }
         }
+        for(const u of users.values()) {
+            const pages=classifyPages(u.pages);u.activePages=pages.active;u.historyPages=pages.history;
+            u.activeWS=u.connections.filter(liveWS);u.liveHTTP=u.http.filter(liveConnection);
+            u.activePages.forEach(p=>u.activePagePorts.add(p.port));u.historyPages.forEach(p=>u.historyPagePorts.add(p.port));
+            u.activeWS.forEach(c=>u.wsPorts.add(c.port));u.liveHTTP.forEach(c=>u.httpPorts.add(c.port));
+        }
         $('users').replaceChildren();
-        const sorted = [...users.values()].sort((a,b) => b.http.length-a.http.length || b.connections.length-a.connections.length);
+        const sorted = [...users.values()].sort((a,b) => b.liveHTTP.length-a.liveHTTP.length || b.activeWS.length-a.activeWS.length || b.activePages.length-a.activePages.length);
         for (const u of sorted) {
-            const fresh = u.pages.filter(p=>!p.stale), ws = u.connections.filter(c=>c.connection_type==='websocket' && c.connected_at);
+            const fresh=u.activePages, ws=u.activeWS, http=u.liveHTTP;
             const keys = new Map(); ws.forEach(c => { if(c.client_id) { const k=c.instance_port+':'+c.client_id; keys.set(k,(keys.get(k)||0)+1); }});
             const duplicates = [...keys.values()].reduce((sum,n)=>sum+Math.max(0,n-1),0);
-            const workflows = fresh.some(p=>p.workflow_count==null) ? '未知' : fresh.reduce((s,p)=>s+p.workflow_count,0);
-            const media = u.connections.filter(c=>['video','audio'].includes(c.connection_type)).length;
+            const workflows=reportedSum(fresh,'workflow_count');
+            const media = u.connections.filter(c=>liveConnection(c)&&['video','audio'].includes(c.connection_type)).length;
             const httpKnown=u.httpUnknownPorts.size===0;
-            const idle=u.http.filter(c=>c.connection_state==='idle_http').length;
-            const summary = `${u.name} · 端口 ${[...u.ports].join(',')} · 页面≈${fresh.length} · JSON≈${workflows} · WS ${ws.length} · 普通HTTP ${httpKnown?u.http.length:'未知'} / 空闲 ${httpKnown?idle:'未知'}（观察关联） · 重复clientId ${duplicates} · 媒体任务 ${media} · 最长连接 ${Math.round(Math.max(0,...ws.map(c=>c.duration)))}秒`;
-            const el = element('details'); el.append(element('summary',summary));
-            el.append(table(['页面', '状态', 'JSON≈', '视频/音频元素≈', '本页观察到的重连', '心跳'],u.pages.map(p=>[p.page_id,p.stale?'疑似离线/未知':'有上报',p.workflow_count,`${p.video_count}/${p.audio_count}`,p.ws_reconnect_count,date(p.last_heartbeat_at)])));
-            el.append(table(['连接ID','类型','页面关联','clientId','持续秒','最近活动'],u.connections.map(c=>[c.connection_id,c.connection_type,c.page_id||c.page_link||'未知',c.client_id,Math.round(c.duration||0),date(c.last_activity_at)])));
-            const total=u.http.reduce((n,c)=>n+c.request_count,0);
-            el.append(table(['普通HTTP','空闲','静态资源关联','近60秒首次发现','仅一次请求','复用连接占比','复用请求占比'],[[httpKnown?u.http.length:null,httpKnown?idle:null,
-                u.http.filter(c=>Object.keys(c.route_category_counts).some(k=>['javascript','css','font','static','assets','extensions','scripts'].includes(k))).length,
-                u.http.filter(c=>Date.now()/1000-c.first_observed_at<=60).length,u.http.filter(c=>c.request_count===1).length,
-                u.http.length?(u.http.filter(c=>c.request_count>=2).length/u.http.length).toFixed(3):null,total?((total-u.http.length)/total).toFixed(3):null].map(v=>httpKnown?v:null)]));
-            el.append(detail('HTTP 明细（连接曾出现此账号；未认证请求不能追溯归给此账号）',u.http));
+            const idle=http.filter(c=>c.connection_state==='idle_http').length;
+            const connectedWithoutPage=new Set([...u.wsPorts,...u.httpPorts].filter(p=>!u.activePagePorts.has(p)));
+            const el=element('details');el.className='user-entry';el.dataset.userId=u.id;
+            const summary=element('summary');summary.append(element('span',u.name+' · '));
+            const activePorts=element('span','活跃页面端口：'+portsText(u.activePagePorts));activePorts.className='active-page-ports';summary.append(activePorts);
+            summary.append(element('span',` · 页面≈${fresh.length} · JSON≈${value(workflows)}`));
+            if(connectedWithoutPage.size){const hint=element('span',' · 仍有连接，页面状态未知：'+portsText(connectedWithoutPage));hint.className='connection-page-unknown';summary.append(hint);}
+            el.append(summary);
+            const portInfo=element('p');portInfo.className='connection-ports';
+            const wsPorts=element('span','WebSocket 端口：'+portsText(u.wsPorts));wsPorts.className='ws-ports';
+            const httpPorts=element('span','HTTP 关联端口：'+portsText(u.httpPorts));httpPorts.className='http-ports';
+            portInfo.append(wsPorts,element('span',' · '),httpPorts);el.append(portInfo);
+            const oldPorts=element('p','历史页面端口（不含活跃页面端口）：'+portsText(new Set([...u.historyPagePorts].filter(p=>!u.activePagePorts.has(p)))));
+            oldPorts.className='history-page-ports muted';el.append(oldPorts);
+            el.append(element('p',`WS ${ws.length} · 重复clientId ${duplicates} · 媒体任务 ${media} · 最长WS ${Math.round(Math.max(0,...ws.map(c=>c.duration||0)))}秒`));
+            const mediaInfo=element('p',`活跃页面媒体元素≈ 视频 ${value(reportedSum(fresh,'video_count'))} / 音频 ${value(reportedSum(fresh,'audio_count'))}`);
+            mediaInfo.className='active-media-elements';el.append(mediaInfo);
+            const total=http.reduce((n,c)=>n+c.request_count,0);
+            el.append(table(['HTTP关联','空闲关联','静态资源关联','近60秒首次发现','仅一次请求','复用连接占比','复用请求占比'],[[http.length,idle,
+                http.filter(c=>Object.keys(c.route_category_counts).some(k=>['javascript','css','font','static','assets','extensions','scripts'].includes(k))).length,
+                http.filter(c=>Date.now()/1000-c.first_observed_at<=60).length,http.filter(c=>c.request_count===1).length,
+                http.length?(http.filter(c=>c.request_count>=2).length/http.length).toFixed(3):null,total?((total-http.length)/total).toFixed(3):null].map(v=>httpKnown?v:null)]));
+            const allPorts=new Set([...u.activePagePorts,...u.historyPagePorts,...u.connections.map(c=>c.port),...u.http.map(c=>c.port)]);
+            for(const port of [...allPorts].sort((a,b)=>a-b)) {
+                const group=element('div');group.className='user-port-group';group.dataset.port=port;
+                group.append(element('h3',`端口 ${port}`));
+                const active=fresh.filter(p=>p.port===port), history=u.historyPages.filter(p=>p.port===port);
+                if(active.length)group.append(pagesTable(active));
+                const connections=u.connections.filter(c=>c.port===port && liveConnection(c));
+                if(connections.length){const connectionsTable=table(['端口','连接ID','类型','页面关联','clientId','持续秒','最近活动'],connections.map(c=>[port,c.connection_id,c.connection_type,c.page_id||c.page_link||'未知',c.client_id,Math.round(c.duration||0),date(c.last_activity_at)]));connectionsTable.classList.add('ws-connections');group.append(connectionsTable);}
+                const portHTTP=http.filter(c=>c.port===port);
+                if(portHTTP.length)group.append(detail(`HTTP 关联连接明细（${portHTTP.length}；共享连接可能出现在多个账号下）`,portHTTP));
+                if(history.length){const old=element('details');old.className='page-history muted';old.append(element('summary',`历史页面记录（${history.length}；疑似离线/未知）`),pagesTable(history,true));group.append(old);}
+                const closed=[...u.connections,...u.http].filter(c=>c.port===port&&!liveConnection(c));
+                if(closed.length)group.append(detail('历史连接记录（不计活跃）',closed));
+                el.append(group);
+            }
             $('users').append(el);
         }
         if (!sorted.length) $('users').append(element('p','暂无可用账号数据。需启用插件采集并等待页面上报。'));

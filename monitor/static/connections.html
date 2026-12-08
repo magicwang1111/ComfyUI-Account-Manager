@@ -7,7 +7,7 @@
 <select id="hours"><option value="1">最近 1 小时</option><option value="24">最近 24 小时</option><option value="168">最近 7 天</option></select>
 <span id="status" role="status"></span></header>
 <section><h2>实例总览</h2><div class="scroll" id="instances"></div></section>
-<section><h2>用户连接排行</h2><p>只统计未过期快照。页面关联来自客户端声明；同 clientId 多页面时显示关联不明。</p><div id="users"></div></section>
+<section><h2>用户连接排行</h2><p>活跃数量只统计未过期快照与有效页面心跳。历史页面保留在展开详情中，疑似离线不等于已经关闭。页面及刷新关联来自客户端声明。</p><div id="users"></div></section>
 <section><h2>HTTP 连接与路由</h2>
 <p>账号表示服务端认证的观察关联，并非设备唯一所有者。共享及未知连接单独展示；浏览器标识仅为客户端声明。
 空闲表示应用响应已写完且 transport 缓冲为空，不代表客户端已收到全部内容。首次发现不等于 TCP 建立。</p>

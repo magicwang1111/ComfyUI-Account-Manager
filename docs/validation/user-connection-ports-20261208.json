@@ -1,0 +1,45 @@
+{
+  "cases": [
+    {
+      "case": "four_ports_two_active_two_stale",
+      "passed": true
+    },
+    {
+      "case": "multiple_pages_one_port",
+      "passed": true
+    },
+    {
+      "case": "active_and_history_same_port",
+      "passed": true
+    },
+    {
+      "case": "expired_page_live_ws",
+      "passed": true
+    },
+    {
+      "case": "http_only_no_page_no_ws",
+      "passed": true
+    },
+    {
+      "case": "history_only",
+      "passed": true
+    },
+    {
+      "case": "refresh_new_document_old_heartbeat_not_double_counted",
+      "passed": true
+    },
+    {
+      "case": "colliding_tab_id_older_document_still_reports",
+      "passed": true
+    },
+    {
+      "case": "expired_instance_is_history_not_live",
+      "passed": true
+    },
+    {
+      "case": "refresh_does_not_merge_different_ports",
+      "passed": true
+    }
+  ],
+  "page_errors": []
+}
