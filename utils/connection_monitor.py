@@ -14,6 +14,8 @@ from aiohttp import web
 
 from ..monitor.connection_storage import MonitorStorage
 from .resource_metrics import ResourceHistory, sample_process, VIDEO, AUDIO
+from .http_connection_monitor import HTTPConnectionMonitor
+from .http_peaks import HTTPPeaks, light_fd_count, correlate_http
 
 LOG = logging.getLogger(__name__)
 IDENTIFIER = re.compile(r'^[a-zA-Z0-9_-]{1,80}$')
@@ -39,6 +41,12 @@ class ConnectionMonitor:
         self.enabled = True
         self.started = time.time()
         self.page_history = collections.deque(maxlen=362)
+        self.http = (HTTPConnectionMonitor(port, max_records, self.event)
+                     if os.getenv('AM_HTTP_MONITOR_ENABLED', '1') == '1' else None)
+        self.light_interval = max(1, min(5, float(os.getenv('AM_HTTP_SAMPLE_SECONDS', '2'))))
+        self.peaks = HTTPPeaks()
+        self.light_task = None
+        self.last_resource = {}
 
     def event(self, kind, row=None, **extra):
         if len(self.events) == self.events.maxlen: self.dropped += 1
@@ -93,6 +101,7 @@ class ConnectionMonitor:
 
     async def prepared(self, request, response):
         self.guarded(self.on_prepared, request, response)
+        if self.http and self.enabled: self.guarded(self.http.prepared, request, response)
 
     def on_prepared(self, request, response):
         key = request.get('am_monitor_id')
@@ -144,6 +153,9 @@ class ConnectionMonitor:
     def middleware(self):
         @web.middleware
         async def monitor(request, handler):
+            token = self.guarded(self.http.begin, request) if self.http and self.enabled else None
+            if token:
+                asyncio.current_task().add_done_callback(lambda task: self.guarded(self.http.finish, token, task))
             path = request.path.removeprefix('/api')
             ext = Path(request.query.get('filename', '')).suffix.lower()
             kind = ('websocket' if request.headers.get('Upgrade', '').lower() == 'websocket' else
@@ -161,7 +173,16 @@ class ConnectionMonitor:
             except BaseException:
                 if row: row['handler_error'] = True
                 raise
+            finally:
+                if token: self.guarded(self.http.identity, request)
         return monitor
+
+    def identity_middleware(self):
+        @web.middleware
+        async def observe_identity(request, handler):
+            if self.http and self.enabled: self.guarded(self.http.identity, request)
+            return await handler(request)
+        return observe_identity
 
     async def heartbeat(self, request):
         if not request.get('user_id'): raise web.HTTPUnauthorized()
@@ -256,10 +277,13 @@ class ConnectionMonitor:
                   'range_request_tasks': sum(r['range'] for r in active if r['connection_type'] != 'websocket'),
                   'media_streams_exact': None, 'running': running, 'queued': queued,
                   'dropped': self.dropped, 'monitor_errors': self.failures, **self.totals}
+        http = self.guarded(self.http.snapshot) if self.http and self.enabled else None
+        if http and self.failures: http['summary']['tracking_complete'] = False
         return {'at': now, 'instance_port': self.port, 'pid': os.getpid(), 'pages': pages,
                 'connections': active, 'counts': counts, 'enabled': self.enabled,
-                'sample_interval': self.interval, 'tracking_complete': self.dropped == 0,
-                'queue_scope': 'local_process_memory'}
+                'sample_interval': self.interval, 'tracking_complete': self.dropped == 0 and self.failures == 0 and (not http or http['summary']['tracking_complete']),
+                'queue_scope': 'local_process_memory', 'http':http,
+                'http_summary':http['summary'] if http else None, 'peaks':self.peaks.snapshot() if self.http else None}
 
     def alerts(self, snapshot):
         resource = snapshot.get('resource', {})
@@ -303,6 +327,7 @@ class ConnectionMonitor:
                         tcp['classification_evidence'] = 'active_request_fd_and_tuple'
                         break
             state['lifecycle'] = state['resource']['lifecycle']
+            if state.get('http'): correlate_http(state['resource'], state['http'])
             state['resource_summary'] = {k: state['resource'].get(k) for k in
                 ('fd_total', 'fd_soft', 'fd_ratio', 'fd_growth', 'tcp_directions', 'rss_bytes', 'cpu_percent')}
         except (OSError, ValueError, AttributeError):
@@ -311,6 +336,31 @@ class ConnectionMonitor:
         state['alerts'] = self.alerts(state)
         self.storage.write(state, events)
 
+    async def light_loop(self):
+        while True:
+            try:
+                self.http.sweep()
+                fd = await asyncio.to_thread(light_fd_count)
+                signals = self.peaks.observe(fd, self.http, self.last_resource.get('fd_soft'))
+                await asyncio.to_thread(self.storage.light, self.http.lifecycle, self.peaks.snapshot())
+                if signals:
+                    state = self.state()
+                    evidence = {'at':state['at'], 'instance_port':self.port, 'pid':os.getpid(),
+                        'fd_total':fd, 'signals':signals, 'http':state['http'], 'counts':state['counts'],
+                        'peaks':state['peaks'], 'diagnostic_only':True}
+                    await asyncio.to_thread(self.diagnostic, evidence)
+            except Exception:
+                self.failures += 1
+            await asyncio.sleep(self.light_interval)
+
+    def diagnostic(self, evidence):
+        try:
+            evidence['resource'] = sample_process(os.getpid(), self.port)
+            correlate_http(evidence['resource'], evidence['http'])
+        except OSError:
+            evidence['resource'] = {'status':'unavailable'}
+        self.storage.diagnostic(evidence)
+
     async def loop(self):
         while True:
             events = list(self.events)
@@ -318,6 +368,7 @@ class ConnectionMonitor:
             try:
                 state = self.state()
                 await asyncio.to_thread(self.persist, state, events)
+                self.last_resource = state.get('resource', {})
             except Exception:
                 self.failures += 1
                 self.dropped += len(events)
@@ -326,12 +377,17 @@ class ConnectionMonitor:
 
     async def start(self, app):
         self.task = asyncio.create_task(self.loop(), name='account-resource-monitor')
+        if self.http: self.light_task = asyncio.create_task(self.light_loop(), name='account-http-light-sampler')
 
     async def stop(self, app):
         self.enabled = False
         if self.task:
             self.task.cancel()
             with contextlib.suppress(asyncio.CancelledError): await self.task
+        if self.light_task:
+            self.light_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError): await self.light_task
+        if self.http: self.http.clear()
         self.responses.clear()
         self.active.clear()
         self.pages.clear()
@@ -369,6 +425,7 @@ def install_monitor(app, server, port, root, is_admin):
                                 is_admin, int(os.getenv('AM_MONITOR_INTERVAL', '60')),
                                 max(128, min(16384, int(os.getenv('AM_MONITOR_MAX_RECORDS', '4096')))))
     app.middlewares.insert(0, monitor.middleware())
+    if monitor.http: app.middlewares.append(monitor.identity_middleware())
     app.on_response_prepare.append(monitor.prepared)
     app.on_startup.append(monitor.start)
     app.on_cleanup.append(monitor.stop)

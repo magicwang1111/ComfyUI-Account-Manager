@@ -1,9 +1,11 @@
 """Bounded independent telemetry storage; all calls run outside the event loop."""
 import json
+import base64
 import os
 from pathlib import Path
 import sqlite3
 import time
+import zlib
 from contextlib import closing
 
 
@@ -52,7 +54,14 @@ class MonitorStorage:
             db.execute('PRAGMA journal_mode=DELETE')
             db.execute('PRAGMA max_page_count=16384')  # 64 MiB with SQLite's default 4 KiB pages
             db.execute('CREATE TABLE IF NOT EXISTS samples (at REAL PRIMARY KEY, lifecycle TEXT, data TEXT)')
-            summary = {k: snapshot.get(k) for k in ('at', 'instance_port', 'pid', 'lifecycle', 'counts', 'alerts', 'resource_summary')}
+            summary = {k: snapshot.get(k) for k in ('at', 'instance_port', 'pid', 'lifecycle', 'counts', 'alerts', 'resource_summary', 'http_summary', 'peaks')}
+            http = snapshot.get('http')
+            if http:
+                # Reuse this DB. Compress bounded cumulative route counters; never store live
+                # endpoint/connection details in minute history. Old rows remain readable.
+                route_history = {'routes':http['routes'], 'user_routes':http['user_routes'], 'route_families':http.get('route_families')}
+                summary['http_routes_zlib'] = base64.b64encode(zlib.compress(
+                    json.dumps(route_history, ensure_ascii=False).encode(), 3)).decode('ascii')
             minute = int(snapshot['at'] // 60) * 60
             db.execute('INSERT OR REPLACE INTO samples VALUES (?,?,?)',
                        (minute, snapshot.get('lifecycle'), json.dumps(summary)))
@@ -70,11 +79,25 @@ class MonitorStorage:
                 row = json.loads(path.read_text(encoding='utf-8'))
                 if not isinstance(row, dict) or row.get('instance_port') != port: raise ValueError('invalid snapshot')
                 row['stale'] = time.time() - row['at'] > max(stale_seconds, row.get('sample_interval', 60) * 3)
+                light_path = self.root / f'http-light-{port}.json'
+                try:
+                    if light_path.stat().st_size <= 16384:
+                        light = json.loads(light_path.read_text(encoding='utf-8'))
+                        if light['lifecycle'] == row.get('http', {}).get('process_lifecycle_id') and time.time()-light['peaks']['at'] < 15:
+                            row['peaks'] = light['peaks']
+                except (OSError, ValueError, KeyError, TypeError, AttributeError): pass
+                incidents = self.root / f'http-incidents-{port}.json'
+                try:
+                    if incidents.stat().st_size <= 65536: row['http_incidents'] = json.loads(incidents.read_text(encoding='utf-8'))
+                except (OSError, ValueError): pass
             except (OSError, ValueError, KeyError):
                 row = {'instance_port': port, 'stale': True, 'status': 'unknown'}
             row['instance_type'] = 'frontend' if port <= 8183 else 'internal'
             rows.append(row)
         return rows
+
+    def light(self, lifecycle, peaks):
+        atomic_json(self.root / f'http-light-{self.port}.json', {'lifecycle':lifecycle, 'peaks':peaks})
 
     def history(self, hours=1, port=None):
         rows = []
@@ -88,10 +111,36 @@ class MonitorStorage:
                     result = db.execute('SELECT data FROM samples WHERE at IN '
                                         '(SELECT MAX(at) FROM samples WHERE at >= ? GROUP BY CAST(at / ? AS INTEGER)) '
                                         'ORDER BY at', (time.time() - hours * 3600, bucket))
-                    rows.extend(json.loads(r[0]) for r in result)
-            except (sqlite3.Error, ValueError):
+                    for record in result:
+                        row = json.loads(record[0])
+                        packed = row.pop('http_routes_zlib', None)
+                        if packed:
+                            # Bound decompression even if a local file has been corrupted.
+                            decoder = zlib.decompressobj()
+                            raw = decoder.decompress(base64.b64decode(packed), 4 * 1024 * 1024)
+                            if decoder.eof: row['http_routes'] = json.loads(raw)
+                        rows.append(row)
+            except (sqlite3.Error, ValueError, zlib.error):
                 continue
         return rows
+
+    def diagnostic(self, evidence):
+        """Independent bounded files survive a history DB failure. Called off event loop."""
+        path = self.root / f'http-diagnostic-{self.port}-{int(evidence["at"])}.json'
+        atomic_json(path, evidence)
+        index = self.root / f'http-incidents-{self.port}.json'
+        try:
+            recent = json.loads(index.read_text(encoding='utf-8')) if index.stat().st_size <= 65536 else []
+        except (OSError, ValueError): recent = []
+        recent = [r for r in recent if r['at'] >= time.time()-self.retention][-7:]
+        recent.append({k:evidence.get(k) for k in ('at','signals','fd_total','diagnostic_only')})
+        atomic_json(index, recent)
+        paths = sorted(self.root.glob(f'http-diagnostic-{self.port}-*.json'), key=lambda p:p.stat().st_mtime, reverse=True)
+        total = 0
+        for index, item in enumerate(paths):
+            total += item.stat().st_size
+            if index >= 8 or total > self.max_bytes or item.stat().st_mtime < time.time()-self.retention:
+                item.unlink()
 
     def maintenance(self, hours=1, port=None):
         rows = []
