@@ -230,7 +230,20 @@ class ConnectionMonitor:
         pages = [dict(p, stale=p['left'] or now - p['last_heartbeat_at'] > self.interval * 3) for p in self.pages.values()]
         fresh = [p for p in pages if not p['stale']]
         active = [dict(r, duration=now - (r['connected_at'] or r['request_started_at'])) for r in self.active.values()]
-        running, queued = self.server.prompt_queue.get_current_queue_volatile()
+        # The Account Manager replaces get_current_queue_volatile with an
+        # account-filtered distributed query. Read local counts without that
+        # identity context, database I/O, payload copies or blocking the loop.
+        queue = self.server.prompt_queue
+        running = queued = None
+        try:
+            acquired = queue.mutex.acquire(blocking=False)
+            if acquired:
+                try:
+                    running, queued = len(queue.currently_running), len(queue.queue)
+                finally:
+                    queue.mutex.release()
+        except AttributeError:
+            pass  # Unsupported queue adapter: unknown, never invent an idle state.
         counts = {'ws_tracked': sum(r['connected_at'] is not None for r in active if r['connection_type'] == 'websocket'),
                   'ws_main': sum(r['connected_at'] is not None for r in active if r['websocket_role'] == 'main'),
                   'ws_registered': len(self.server.sockets), 'pages_reported': len(fresh),
@@ -241,11 +254,12 @@ class ConnectionMonitor:
                   'video_request_tasks': sum(r['connection_type'] == 'video' for r in active),
                   'audio_request_tasks': sum(r['connection_type'] == 'audio' for r in active),
                   'range_request_tasks': sum(r['range'] for r in active if r['connection_type'] != 'websocket'),
-                  'media_streams_exact': None, 'running': len(running), 'queued': len(queued),
+                  'media_streams_exact': None, 'running': running, 'queued': queued,
                   'dropped': self.dropped, 'monitor_errors': self.failures, **self.totals}
         return {'at': now, 'instance_port': self.port, 'pid': os.getpid(), 'pages': pages,
                 'connections': active, 'counts': counts, 'enabled': self.enabled,
-                'sample_interval': self.interval, 'tracking_complete': self.dropped == 0}
+                'sample_interval': self.interval, 'tracking_complete': self.dropped == 0,
+                'queue_scope': 'local_process_memory'}
 
     def alerts(self, snapshot):
         resource = snapshot.get('resource', {})

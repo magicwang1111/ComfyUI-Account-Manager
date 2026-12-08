@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import sqlite3
 import tempfile
 import time
@@ -259,13 +260,14 @@ class OperatingRuleTests(unittest.TestCase):
             Scheduler(str(Path(root) / 'scheduler.sqlite3'))
             import subprocess
             import sys
+            environment = dict(os.environ, COMFYUI_OPS_LOCK=str(Path(root) / 'test-maintenance.lock'))
             missing = subprocess.run([sys.executable, script, '8180', '--root', root],
-                                     capture_output=True, text=True)
+                                     capture_output=True, text=True, env=environment)
             self.assertNotEqual(0, missing.returncode)
             self.assertIn('--approved-by', missing.stderr)
             if not tool.in_window():
                 outside = subprocess.run([sys.executable, script, '8180', '--root', root, '--approved-by', 'x'],
-                                         capture_output=True, text=True)
+                                         capture_output=True, text=True, env=environment)
                 self.assertNotEqual(0, outside.returncode)
                 self.assertIn('maintenance window', outside.stderr + outside.stdout)
 

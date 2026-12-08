@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import time
 import types
+import threading
 import unittest
 from contextlib import closing
 from unittest.mock import patch
@@ -20,7 +21,8 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.server = types.SimpleNamespace(sockets={}, prompt_queue=types.SimpleNamespace(get_current_queue_volatile=lambda: ([], [])))
+        self.server = types.SimpleNamespace(sockets={}, prompt_queue=types.SimpleNamespace(
+            get_current_queue_volatile=lambda: ([], []), mutex=threading.Lock(), currently_running={}, queue=[]))
         self.monitor = connection.ConnectionMonitor(self.server, 8180, Path(self.temp.name), lambda user: user == 'admin')
         @web.middleware
         async def auth(request, handler):
@@ -41,6 +43,18 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.client.close)
         self.media = Path(self.temp.name) / 'private.mp4'
         self.media.write_bytes(b'0' * (2**20))
+
+    async def test_local_counts_ignore_account_filtered_queue_and_never_block(self):
+        queue = self.server.prompt_queue
+        queue.currently_running[1] = object()
+        queue.queue.append(object())
+        self.assertEqual(self.monitor.state()['counts']['running'], 1)
+        self.assertEqual(self.monitor.state()['counts']['queued'], 1)
+        queue.mutex.acquire()
+        try:
+            self.assertIsNone(self.monitor.state()['counts']['running'])
+        finally:
+            queue.mutex.release()
 
     async def websocket(self, request):
         ws = web.WebSocketResponse()

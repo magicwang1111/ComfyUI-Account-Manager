@@ -54,6 +54,7 @@ def snapshot(root, port):
     path = root / f'instance-{port}.json'
     row = json.loads(path.read_text(encoding='utf-8'))
     if time.time() - row['at'] > int(os.getenv('COMFYUI_SNAPSHOT_MAX_AGE', '130')): raise RuntimeError('stale_monitor_snapshot')
+    if row['counts']['running'] is None or row['counts']['queued'] is None: raise RuntimeError('core_queue_unknown')
     if row['counts']['running'] or row['counts']['queued']: raise RuntimeError('core_queue_busy')
     if row['counts']['video_request_tasks'] or row['counts']['audio_request_tasks']:
         raise RuntimeError('media_transfer_active')
