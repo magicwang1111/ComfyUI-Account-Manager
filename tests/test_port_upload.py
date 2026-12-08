@@ -1,5 +1,6 @@
 """Isolated real aiohttp applications; no model, production account or paid API."""
 import asyncio
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
 import hashlib
 import json
@@ -393,6 +394,25 @@ class CrashTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 if process.is_alive(): process.terminate();await asyncio.to_thread(process.join,5)
                 ready.close()
+
+
+class UploadStoreTests(unittest.TestCase):
+    def test_idle_keeper_retains_sidecars_without_blocking_checkpoint(self):
+        with tempfile.TemporaryDirectory(prefix='am-upload-wal-') as directory:
+            store=uploads.UploadStore(directory,8380)
+            try:
+                store.persist([],[],leases.DEFAULTS)
+                path=Path(directory)/'uploads-8380.sqlite3'
+                self.assertTrue(Path(str(path)+'-wal').exists())
+                self.assertTrue(Path(str(path)+'-shm').exists())
+                with closing(sqlite3.connect(path)) as db:
+                    db.execute('CREATE TABLE test_writer(value INTEGER)')
+                    db.commit()
+                    self.assertEqual(db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0],0)
+                with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+                    self.assertEqual(db.execute('SELECT count(*) FROM uploads').fetchone()[0],0)
+                self.assertFalse(store._keeper.in_transaction)
+            finally: store.close()
 
 
 if __name__=='__main__': unittest.main()

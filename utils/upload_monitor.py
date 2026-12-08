@@ -240,6 +240,12 @@ def observe_multipart(reader, upload, guard):
 class UploadStore:
     def __init__(self, root, port):
         self.root, self.port = Path(root), port
+        self._keeper = None
+
+    def close(self):
+        if self._keeper is not None:
+            self._keeper.close()
+            self._keeper = None
 
     def persist(self, active, completed, config):
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -266,6 +272,18 @@ class UploadStore:
                     [(r['upload_id'],r['started_at'],r['authenticated_user_id'],now,json.dumps(r,ensure_ascii=False)) for r in active+completed])
                 db.execute('DELETE FROM uploads WHERE at<?', (now-config['upload_retention_days']*86400,))
                 db.execute('DELETE FROM uploads WHERE id IN (SELECT id FROM uploads ORDER BY at DESC LIMIT -1 OFFSET 20000)')
+            if self._keeper is None:
+                # Keep WAL sidecars available to the strictly read-only monitor.
+                # No cursor/transaction is retained; writers can still checkpoint.
+                keeper=sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,check_same_thread=False)
+                try:
+                    keeper.execute('PRAGMA query_only=ON')
+                    with contextlib.closing(keeper.execute('SELECT rootpage FROM sqlite_master LIMIT 1')) as cursor:
+                        cursor.fetchall()
+                except Exception:
+                    keeper.close()
+                    raise
+                self._keeper=keeper
             os.chmod(path, 0o600)
 
     def query(self, start, end, owner=None, port=None, limit=2000):
@@ -406,6 +424,7 @@ class UploadMonitor:
             self.task.cancel()
             with contextlib.suppress(asyncio.CancelledError): await self.task
         with contextlib.suppress(OSError,sqlite3.Error): await self.flush()
+        await asyncio.to_thread(self.store.close)
 
     async def query(self, request):
         self.policy.require_admin(request)
