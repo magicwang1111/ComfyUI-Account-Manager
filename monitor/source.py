@@ -9,7 +9,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from .diagnostics import MAX_ERROR, STATES, TERMINAL, cloud_evidence, diagnose
+from .diagnostics import MAX_ERROR, MAX_ERROR_RECORD, STATES, TERMINAL, cloud_evidence, diagnose
 
 REQUIRED = ("sequence", "prompt_id", "owner_id", "status", "submitted_at")
 OPTIONAL = ("ingress_port", "worker_port", "started_at", "finished_at", "wait_round", "heartbeat_at")
@@ -114,7 +114,7 @@ class Source:
         parts += [name if name in columns else f"NULL AS {name}" for name in OPTIONAL]
         parts += ["CASE WHEN disk_wait IS NOT NULL AND disk_wait != '' THEN 1 ELSE 0 END AS disk_wait" if "disk_wait" in columns else "0 AS disk_wait"]
         if errors:
-            parts += [f"substr(error,1,{MAX_ERROR + 1}) AS diagnostic_error" if "error" in columns else "NULL AS diagnostic_error"]
+            parts += [f"CASE WHEN status='failed' THEN substr(error,1,{MAX_ERROR_RECORD + 1}) END AS diagnostic_error" if "error" in columns else "NULL AS diagnostic_error"]
         return ",".join(parts)
 
     def rows(self, db, where, params=(), order="sequence ASC", limit=200):
@@ -182,7 +182,8 @@ class Source:
                         row["diagnostic"] = result
                         continue
                     state = result["message_state"]
-                if row["diagnostic"]["message_state"] != "conflicting":
+                if row["diagnostic"]["message_state"] != "conflicting" and not (
+                        state == "missing" and row["diagnostic"]["message_state"] in ("invalid", "oversized")):
                     row["diagnostic"]["message_state"] = state
         except (OSError, sqlite3.DatabaseError):
             for row in pending.values():

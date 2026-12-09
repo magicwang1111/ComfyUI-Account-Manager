@@ -6,7 +6,7 @@ from contextlib import closing
 import pytest
 
 from monitor.config import Config
-from monitor.diagnostics import diagnose, safe_message
+from monitor.diagnostics import MAX_ERROR_RECORD, diagnose, safe_message
 from monitor.reports import Reports
 from monitor.source import Source
 from monitor.store import Store, SyncEngine
@@ -232,3 +232,41 @@ def test_history_is_protected_from_monitor_writes(tmp_path):
     for suffix in ('-wal', '-shm', '-journal'):
         with pytest.raises(ValueError):
             Config(tmp_path/'scheduler.sqlite3', tmp_path/'users', tmp_path/('history.sqlite3' + suffix)).validate()
+
+
+def test_large_scheduler_record_without_history_restores_short_exception(monitor):
+    scheduler, _, _, store, engine, reports = monitor
+    message = 'Each reference video must be between 2 and 15 seconds.'
+    raw = repr(('execution_error', event(message, node_id='154', exception_type='ValueError',
+        node_type='Wan 3.0 API Reference To Video', current_inputs={'video': 'private-input-' * 4500})))
+    assert 16384 < len(raw) < MAX_ERROR_RECORD
+    insert_job(scheduler, 'large', status='failed', error=raw)
+    assert engine.tick(now=1000)['ok']
+    result = reports.job('large', {})
+    assert result['error_message'] == message and result['node_id'] == '154'
+    assert result['exception_type'] == 'ValueError'
+    with closing(store.connect()) as db:
+        assert 'private-input' not in '\n'.join(db.iterdump())
+        # Simulate an exhausted record from the earlier parser.
+        db.execute("UPDATE jobs SET error_message=NULL,message_state='missing',diagnostic_attempts=3 WHERE prompt_id='large'")
+        db.execute("DELETE FROM monitor_meta WHERE key='error_record_version'")
+        db.commit()
+    Store(store.path)
+    with closing(store.connect()) as db:
+        assert db.execute("SELECT diagnostic_attempts FROM jobs WHERE prompt_id='large'").fetchone()[0] == 0
+    engine.reconcile_seconds = 999999
+    assert engine.tick(now=1040)['ok']
+    assert reports.job('large', {})['error_message'] == message
+    Store(store.path)
+    with closing(store.connect()) as db:
+        assert db.execute("SELECT diagnostic_attempts FROM jobs WHERE prompt_id='large'").fetchone()[0] == 1
+
+
+def test_oversized_record_is_not_reported_as_missing_and_message_limit_stays(monitor):
+    scheduler, _, _, _, engine, reports = monitor
+    raw = repr(('execution_error', event(current_inputs={'video': 'x' * MAX_ERROR_RECORD})))
+    insert_job(scheduler, 'oversized', status='failed', error=raw)
+    assert engine.tick(now=1000)['ok']
+    result = reports.job('oversized', {})
+    assert result['error_message'] is None and result['message_state'] == 'oversized'
+    assert safe_message('word ' * 4000)[1] == 'hidden'

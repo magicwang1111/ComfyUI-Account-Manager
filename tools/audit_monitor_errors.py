@@ -26,12 +26,13 @@ def main():
     parser.add_argument('--monitor', required=True)
     parser.add_argument('--limit', type=int, default=3)
     parser.add_argument('--reason', help='Optional existing monitor reason_code filter')
+    parser.add_argument('--prompt-id', help='Exact task ID to investigate')
     args = parser.parse_args()
     started = time.monotonic()
     with closing(connect(args.scheduler)) as scheduler, closing(connect(args.history)) as history, closing(connect(args.monitor)) as monitor:
-        samples = monitor.execute("SELECT prompt_id,reason_code FROM jobs WHERE status='failed' AND (? IS NULL OR reason_code=?) ORDER BY finished_at DESC LIMIT ?", (args.reason, args.reason, max(1, min(args.limit, 30)))).fetchall()
+        samples = monitor.execute("SELECT prompt_id,reason_code FROM jobs WHERE status='failed' AND (? IS NULL OR reason_code=?) AND (? IS NULL OR prompt_id=?) ORDER BY finished_at DESC LIMIT ?", (args.reason, args.reason, args.prompt_id, args.prompt_id, max(1, min(args.limit, 30)))).fetchall()
         for sample in samples:
-            row = scheduler.execute('SELECT prompt_id,owner_id,ingress_port,worker_port,finished_at,length(error) AS error_length,substr(error,1,65536) AS error FROM scheduler_jobs WHERE prompt_id=?', (sample['prompt_id'],)).fetchone()
+            row = scheduler.execute('SELECT prompt_id,owner_id,ingress_port,worker_port,finished_at,length(error) AS error_length,substr(error,1,262145) AS error FROM scheduler_jobs WHERE prompt_id=?', (sample['prompt_id'],)).fetchone()
             if not row:
                 print(json.dumps({'prompt_id': sample['prompt_id'], 'scheduler_present': False}))
                 continue

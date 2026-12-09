@@ -74,6 +74,12 @@ class Store:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
             db.execute("CREATE INDEX IF NOT EXISTS jobs_diagnostic_backfill ON jobs(status,diagnostic_attempts,sequence DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS jobs_message_state ON jobs(status,message_state)")
+            version = db.execute("SELECT value FROM monitor_meta WHERE key='error_record_version'").fetchone()
+            if not version or version[0] != "2":
+                db.execute("UPDATE jobs SET diagnostic_attempts=0,diagnostic_checked_at=NULL "
+                           "WHERE status='failed' AND error_message IS NULL AND message_state IN ('missing','invalid','oversized')")
+                db.execute("INSERT INTO monitor_meta VALUES('error_record_version','2') "
+                           "ON CONFLICT(key) DO UPDATE SET value=excluded.value")
             db.commit()
 
     def connect(self):

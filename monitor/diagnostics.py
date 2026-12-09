@@ -8,6 +8,7 @@ TERMINAL = ("completed", "failed", "cancelled", "worker_lost")
 ACTIVE = ("queued", "running", "waiting")
 STATES = ACTIVE + TERMINAL
 MAX_ERROR = 16384
+MAX_ERROR_RECORD = 262144
 REASONS = {
     "gemini_no_image": ("Gemini 未返回图片", "检查模型返回信息、输入图片和提示词。"),
     "connection_failed": ("服务连接失败", "检查目标服务是否在线及网络连接。"),
@@ -55,6 +56,7 @@ MESSAGE_STATES = {
     "conflicting": "错误记录归属或最终执行轮次无法确认。",
     "hidden": "错误内容无法安全分离，已隐藏。",
     "pending": "等待共享历史同步，将自动补查。",
+    "oversized": "调度错误记录过长，无法完整解析；共享历史未提供可用异常消息。",
 }
 
 
@@ -132,7 +134,7 @@ def _literal(text):
 
 
 def _events(raw):
-    if not isinstance(raw, str) or len(raw) > MAX_ERROR:
+    if not isinstance(raw, str) or len(raw) > MAX_ERROR_RECORD:
         return []
     values = [_literal(raw)]
     if values[0] is None:
@@ -233,7 +235,7 @@ def diagnose(status, raw=None, wait_round=0, *, context=None, events=None, sourc
                           exception_type=_allowed(str(event.get("exception_type", "")).rsplit(".", 1)[-1], EXCEPTION_TYPES),
                           error_message=message, message_state=message_state)
         elif raw:
-            result["message_state"] = "invalid"
+            result["message_state"] = "oversized" if len(raw) > MAX_ERROR_RECORD else "invalid"
     result.update(reason_code=reason, summary=REASONS[reason][0], suggestion=REASONS[reason][1])
     if status == "failed" and reason == "unknown":
         result["summary"] = "节点执行失败" if result["error_message"] else "未找到可展示的错误消息"

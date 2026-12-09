@@ -41,3 +41,11 @@ WSL/Linux 使用与 Windows 相同的 aiohttp 3.13.5，全部 120 passed、19 su
 - 登录页正常，匿名任务 API 返回 401。正式管理员登录后的 UI 未冒用账号验证；完整界面及复制验收来自隔离合成环境，生产数据通过同一 Reports 层和只读数据库核验。
 
 回退可恢复首次备份中的 unit 后 daemon-reload 并重启独立监控；如需恢复监控库，应先停止监控并使用该目录的 `monitor.sqlite3`。不要把监控备份覆盖到调度库或历史库。
+
+## 长调度错误记录修复
+
+任务 `2bee127b-5d81-46a5-9500-dee88125f545` 的调度错误为 56,868 字符，其中节点输入占 53,588 字符，实际异常只有 55 字符。原 16 KiB 整记录读取上限导致无法解析，共享历史又无该任务，因而被误报为消息缺失。已确认节点 #154、Wan 3.0 API Reference To Video、ValueError，消息为 `Each reference video must be between 2 and 15 seconds.`。
+
+整记录解析上限独立调整为 256 KiB，只读取失败任务错误；异常消息自身的 16 KiB 检查上限、2048 字符展示上限及脱敏规则保留。超出整记录上限且历史无法补充时显示“记录过长”，损坏记录保留解析失败说明，不再归入无记录。升级通过 monitor_meta 一次性重置此前缺失/解析失败记录的补查计数，重复启动不重复重置，不修改来源数据库。
+
+此补丁 Windows 121 passed、1 Linux skip、19 subtests passed；Linux 122 passed、19 subtests passed。新增回归覆盖长节点输入、短异常恢复、输入不入缓存、已耗尽记录重新补查和迁移幂等。
