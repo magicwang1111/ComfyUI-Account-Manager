@@ -5,6 +5,7 @@ import sys
 import tempfile
 import json
 import time
+from types import SimpleNamespace
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -211,6 +212,18 @@ class FakeBlob:
 
 
 class WanAdapterTests(unittest.TestCase):
+    def test_happywan_fingerprint_distinguishes_models_and_preserves_legacy(self):
+        request = SimpleNamespace(prompt="demo", resolution="480P", duration=2, ratio="16:9",
+                                  audio=False, reference_task_type="auto", return_last_frame=False, file_infos=[])
+        legacy = wan_adapter.WanAdapter._fingerprint(request, [], "happywan")
+        request.model = "happywan-preview"
+        self.assertEqual(legacy, wan_adapter.WanAdapter._fingerprint(request, [], "happywan"))
+        request.model = "happywan"
+        standard = wan_adapter.WanAdapter._fingerprint(request, [], "happywan")
+        request.model = "happywan-prime"
+        prime = wan_adapter.WanAdapter._fingerprint(request, [], "happywan")
+        self.assertEqual(3, len({legacy, standard, prime}))
+
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)

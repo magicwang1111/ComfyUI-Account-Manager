@@ -109,7 +109,7 @@ class FakeProvider:
                 video_url = (f"{provider.base_url}{VIDEO_PATH}{task_id}.mp4" if provider.video
                              else f"https://cdn.example/{task_id}.mp4")
                 output = {"video_url": video_url}
-                if provider.payloads and (provider.payloads[0] or {}).get("model") == "happywan-preview":
+                if provider.payloads and (provider.payloads[0] or {}).get("model") in {"happywan-preview", "happywan", "happywan-prime"}:
                     output.update(task_status=status, last_frame_url=f"{provider.base_url}/last.jpg")
                     return self._reply(200, {"output": output})
                 self._reply(200, {"task_id": task_id, "status": status, "output": output})

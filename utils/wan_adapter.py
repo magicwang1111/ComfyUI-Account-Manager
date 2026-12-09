@@ -522,7 +522,7 @@ class WanAdapter:
             "file_infos": list(getattr(request, "file_infos", None) or []),
         }
         if provider == "happywan":
-            payload.update(model="happywan-preview", ratio=request.ratio, audio=request.audio,
+            payload.update(model=getattr(request, "model", "happywan-preview"), ratio=request.ratio, audio=request.audio,
                            reference_task_type=request.reference_task_type, return_last_frame=request.return_last_frame)
         else:
             payload.update(model=request.model_version, ratio=request.aspect_ratio, negative=request.negative_prompt,

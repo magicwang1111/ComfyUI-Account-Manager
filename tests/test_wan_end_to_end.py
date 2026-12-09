@@ -404,7 +404,7 @@ class HappyWanEndToEndTests(WanFixture):
         config = self.adapter._package.config
         settings = config.OpcConfig(api_key="local", base_url=self.provider.base_url + "/v1",
                                     poll_interval=1, request_timeout=10, max_wait_seconds=3600)
-        patch.object(happy, "load_json_config", return_value={}).start()
+        patch.object(happy, "load_json_config", return_value={"provider": "bailian"}).start()
         patch.object(happy, "load_bailian_config", return_value=settings).start()
         patch.object(config, "load_json_config", return_value={"provider": "opc"}).start()
         patch.object(config, "load_bailian_config", return_value=settings).start()
@@ -442,6 +442,9 @@ class HappyWanEndToEndTests(WanFixture):
         self.assertTrue(waiting, first.status_messages)
         self.assertEqual([], TextSink.values)
         self.assertEqual("happywan", self.ledger.by_prompt("parent")[0]["provider"])
+        self.assertEqual(self.graph["wan"]["inputs"].get("model", "happywan"), self.provider.payloads[0]["model"])
+        happy = importlib.import_module("wan3_e2e.happywan_nodes")
+        patch.object(happy, "load_json_config", return_value={"provider": "opc"}).start()
         self.attach_worker("second")
         self.provider.task_status = "RUNNING"
         self.assertEqual(1, self.poller.run_once()["waiting"])
@@ -457,6 +460,10 @@ class HappyWanEndToEndTests(WanFixture):
         refs = json.loads(self.ledger.by_prompt("parent")[0]["result_refs"])
         self.assertEqual("req-task-1", refs["request_id"])
         self.assertEqual(1, self.provider.posts)
+
+    def test_prime_resume_on_another_worker(self):
+        self.graph["wan"]["inputs"]["model"] = "happywan-prime"
+        self.check_resume()
 
     def check_media(self, kind, inputs):
         happy = importlib.import_module("wan3_e2e.happywan_nodes")
