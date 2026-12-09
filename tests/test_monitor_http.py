@@ -64,6 +64,37 @@ async def signin(client, state, password, username='admin'):
 
 
 @pytest.mark.asyncio
+async def test_failure_message_api_is_admin_only_bounded_and_not_exported(tmp_path):
+    client, state, records, password = await client_for(tmp_path)
+    try:
+        assert (await client.get('/api/jobs/safe-id')).status == 401
+        assert (await signin(client, state, password)).status == 200
+        message = 'An unfamiliar error occurred. ' * 40
+        with sqlite3.connect(state.config.scheduler) as db:
+            db.execute('UPDATE scheduler_jobs SET error=?', (json.dumps(['execution_error', {
+                'exception_message': message + ' API_KEY=must-not-leak', 'exception_type': 'RuntimeError'}]),))
+        state.syncer.reconcile_seconds = 0
+        state.syncer.tick()
+        detail = await (await client.get('/api/jobs/safe-id')).json()
+        assert detail['error_message'] == message.rstrip()
+        assert detail['exception_type'] == 'RuntimeError'
+        listing = await (await client.get('/api/jobs')).json()
+        row = listing['items'][0]
+        assert 'error_message' not in row and len(row['error_preview']) <= 241
+        overview = await (await client.get('/api/overview')).text()
+        exported = await (await client.get('/api/export.csv')).text()
+        users_exported = await (await client.get('/api/export.csv?kind=users')).text()
+        assert 'An unfamiliar error' not in exported
+        assert 'An unfamiliar error' not in users_exported and 'error_preview' not in users_exported
+        assert 'must-not-leak' not in json.dumps(detail) + json.dumps(listing) + overview + exported
+        records['a']['admin'] = False
+        state.config.users.write_text(json.dumps(records), encoding='utf-8')
+        assert (await client.get('/api/jobs/safe-id')).status in (401, 403)
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
 async def test_connection_page_reuses_admin_security_and_redacted_snapshots(tmp_path):
     client, state, records, password = await client_for(tmp_path)
     try:

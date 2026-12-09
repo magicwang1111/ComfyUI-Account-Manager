@@ -8,7 +8,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .diagnostics import REASONS, STATES, TERMINAL
+from .diagnostics import MESSAGE_STATES, REASONS, STATES, TERMINAL
 from .source import MAX_TIMESTAMP, safe_job_times
 
 ATTRIBUTION = "归属账号，实际操作者未记录。执行端口仅为调度库最新可确认值，不代表完整执行路径。"
@@ -67,7 +67,7 @@ def _duration(row, end):
     return delta if math.isfinite(delta) and delta >= 0 else None
 
 
-def present(row, accounts):
+def present(row, accounts, detail=False):
     row = safe_job_times(dict(row))
     uid = row["owner_id"]
     account = accounts.get(uid)
@@ -75,6 +75,11 @@ def present(row, accounts):
                deleted_user=account is None, queue_seconds=_duration(row, "started_at"),
                total_seconds=_duration(row, "finished_at") if row.get("status") in TERMINAL else None,
                attribution_note=ATTRIBUTION)
+    message = row.pop("error_message", None)
+    row["error_preview"] = message[:240] + ("…" if len(message) > 240 else "") if message else None
+    row["message_note"] = MESSAGE_STATES.get(row.get("message_state"))
+    if detail:
+        row["error_message"] = message
     return row
 
 
@@ -223,7 +228,7 @@ class Reports:
     def job(self, prompt_id, accounts):
         with closing(self.connect()) as db:
             row = db.execute("SELECT * FROM jobs WHERE prompt_id=?", (prompt_id,)).fetchone()
-        return present(row, accounts) if row else None
+        return present(row, accounts, detail=True) if row else None
 
     def users(self, params, accounts, occupancy=None):
         limit = integer(params.get("limit", 50), "limit", 1, 200)

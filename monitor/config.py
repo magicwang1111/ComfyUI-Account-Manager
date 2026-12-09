@@ -34,22 +34,25 @@ class Config:
     connection_dir: Path = None
     upload_dir: Path = None
     admin_bridge_key: Path = None
+    history: Path = None
 
     def validate(self):
         self.scheduler = Path(self.scheduler).resolve()
         self.users = Path(self.users).resolve()
         self.database = Path(self.database).resolve()
-        protected = [self.scheduler, self.users]
+        self.history = Path(self.history).resolve() if self.history else self.scheduler.with_name('history.sqlite3')
+        protected = [self.scheduler, self.users, self.history]
         # Include hard links and SQLite sidecar names, not just path spelling.
         for source in protected:
             if self.database == source or (self.database.exists() and source.exists()
                                            and self.database.samefile(source)):
                 raise ValueError('监控库不能与调度库或账号文件相同')
-        for suffix in ('-wal', '-shm', '-journal'):
-            sidecar = Path(str(self.scheduler) + suffix)
-            if self.database == sidecar or (self.database.exists() and sidecar.exists()
-                                            and self.database.samefile(sidecar)):
-                raise ValueError('监控库不能覆盖调度库附属文件')
+        for source in (self.scheduler, self.history):
+            for suffix in ('-wal', '-shm', '-journal'):
+                sidecar = Path(str(source) + suffix)
+                if self.database == sidecar or (self.database.exists() and sidecar.exists()
+                                                and self.database.samefile(sidecar)):
+                    raise ValueError('监控库不能覆盖来源库附属文件')
         if not 1 <= self.port <= 65535 or not self.ports or len(set(self.ports)) != len(self.ports):
             raise ValueError('端口配置无效')
         if any(not 1 <= p <= 65535 for p in self.ports):
@@ -99,6 +102,7 @@ def parse_args(argv=None):
                             ('database', '独立 monitor.sqlite3 路径')]:
         parser.add_argument('--' + name, type=Path, required=True, help=help_text)
     parser.add_argument('--host', default='127.0.0.1')
+    parser.add_argument('--history', type=Path, help='只读共享历史，默认调度库同级 history.sqlite3')
     parser.add_argument('--connection-dir', type=Path, help='插件连接快照目录（默认调度库同级 resource-monitor）')
     parser.add_argument('--upload-dir', type=Path, help='上传监控只读来源，默认调度库同级 upload-monitor')
     parser.add_argument('--admin-bridge-key', type=Path, help='只读管理委派密钥，默认调度库同级 admin_bridge.key')

@@ -1892,3 +1892,6 @@ th {
   min-height: 480px;
   border: 0;
 }
+.error-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.error-message { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--line); border-radius: 8px; max-height: 360px; overflow: auto; user-select: text; }
+.error-detail { margin: 16px 0; }

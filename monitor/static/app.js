@@ -6,6 +6,7 @@
   const labels = {completed: "成功", failed: "失败", cancelled: "已取消", worker_lost: "实例失联", queued: "排队中", running: "执行中", waiting: "等待恢复", online: "在线", idle: "空闲", busy: "执行中", offline: "离线", heartbeat_timeout: "心跳超时", stale: "心跳超时", process_exited: "进程退出", exited: "进程退出", unknown: "未知", unregistered: "未注册", identity_conflict: "身份待核对", conflict: "待核对", draining: "排空中", maintenance: "维护中", polling: "云端处理中", receiving: "接收结果", succeeded: "调用成功", submitting: "正在提交", submission_unknown: "提交结果待核实", staged: "已记录意图", ready: "待提交", cancel_requested: "请求取消", terminal: "已结束"};
   const reasons = {workflow_parameters: "工作流参数错误", missing_input: "节点输入缺失", api_auth: "API 鉴权失败", api_rate_limit: "API 限流", api_quota: "API 额度不足", cloud_failed: "云端生成失败", service_error: "服务返回错误（结果待核实）", network_timeout: "网络请求超时", memory: "内存不足", vram: "显存不足", disk: "磁盘空间不足", worker_lost: "实例失联", cancelled: "任务取消", unknown: "未知异常", conflicting: "多条线索需核对"};
   const colors = ["#4caa85", "#71a0d0", "#d58a7b", "#ceb278", "#a090bf", "#78b0b4"];
+  Object.assign(reasons, {gemini_no_image: "Gemini 未返回图片", connection_failed: "服务连接失败", invalid_image: "图片输入无效"});
   const state = {view: "overview", session: null, timezone: "Asia/Shanghai", interval: 5000, busy: false, generation: 0, requestIds: {jobs: 0, users: 0, trends: 0}, names: new Map(), jobParams: {}, userParams: {}, trendParams: {}, cursors: [null], jobPage: 0, nextCursor: null, userPage: 1, recentStatus: "terminal", recentOwner: "", recent: [], pendingRecent: null, detailId: null, detailReturn: null, snapshot: null, overviewChartAt: 0, toastTimer: null};
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -102,6 +103,7 @@
       if (!active && !job.finished_at) time.append(el("span", "table-sub", "未记录结束时间"));
       const ports = el("div", "nowrap mono", `${safeValue(job.ingress_port)} → ${safeValue(job.worker_port)}`);
       const summary = el("div", "summary-cell"); summary.append(el("span", null, job.summary || (job.status === "completed" ? "执行完成" : active ? "当前调度状态" : "未记录明确原因")));
+      if (job.error_preview || job.message_note) summary.append(el("span", "error-preview table-sub", job.error_preview || job.message_note));
       const more = button("查看详情 →", () => openDetail(job.prompt_id)); more.style.marginTop = "3px"; summary.append(more);
       return [time, ownerLink(job), badge(job.status), ports, el("span", "nowrap", duration(active ? job.observed_seconds : job.total_seconds)), summary, jobLink(job)];
     });
@@ -180,11 +182,11 @@
     $("host-detail-table").replaceChildren(table(["资源 / 监测路径", "总容量", "已使用", "可用", "使用率"], [["内存", bytes(host.memory_total), bytes(host.memory_used), bytes(host.memory_available), pct(host.memory_percent)], ["Swap", bytes(host.swap_total), bytes(host.swap_used), host.swap_total != null && host.swap_used != null ? bytes(host.swap_total - host.swap_used) : "—", pct(host.swap_percent)], ...disks.map(volume => [volume.path, bytes(volume.total), bytes(volume.used), bytes(volume.free), pct(volume.percent)])]));
     jobsTable($("active-jobs"), snapshot.active_jobs || [], true);
   }
-  function recentFingerprint(rows) { return JSON.stringify(rows.map(row => [row.prompt_id, row.status, row.finished_at, row.summary])); }
+  function recentFingerprint(rows) { return JSON.stringify(rows.map(row => [row.prompt_id, row.status, row.finished_at, row.summary, row.error_preview, row.message_state])); }
   function applyRecent(rows, force = false) {
     if (!force && (state.detailId || $("recent-jobs").scrollTop > 5) && state.recent.length && recentFingerprint(rows) !== recentFingerprint(state.recent)) {
-      state.pendingRecent = rows; const previous = new Map(state.recent.map(row => [row.prompt_id, `${row.status}:${row.finished_at}:${row.summary}`]));
-      const count = rows.filter(row => previous.get(row.prompt_id) !== `${row.status}:${row.finished_at}:${row.summary}`).length;
+      state.pendingRecent = rows; const previous = new Map(state.recent.map(row => [row.prompt_id, recentFingerprint([row])]));
+      const count = rows.filter(row => previous.get(row.prompt_id) !== recentFingerprint([row])).length;
       $("recent-new").textContent = `${count || 1} 条记录新增或更新 · 点击更新列表（保留当前浏览位置）`; $("recent-new").hidden = false; return;
     }
     if (recentFingerprint(rows) !== recentFingerprint(state.recent) || !$("recent-jobs").children.length) jobsTable($("recent-jobs"), rows);
@@ -436,12 +438,21 @@
       const content = $("detail-content"); content.replaceChildren(); const top = el("div", "detail-status"); top.append(badge(job.status), el("span", "muted", `核对 ${date(job.last_checked_at)}`)); content.append(top, el("p", "detail-id mono", job.prompt_id));
       const actions = el("div", "detail-actions");
       const diagnostic = {prompt_id: job.prompt_id, owner_id: job.owner_id, username: job.username, status: job.status, submitted_at: job.submitted_at, started_at: job.started_at, finished_at: job.finished_at, ingress_port: job.ingress_port, worker_port: job.worker_port, wait_round: job.wait_round, reason_code: job.reason_code, node_id: job.node_id, node_type: job.node_type, provider: job.provider, error_code: job.error_code, summary: job.summary, suggestion: job.suggestion, diagnostic_source: job.diagnostic_source, last_checked_at: job.last_checked_at};
+      Object.assign(diagnostic, {error_message: job.error_message, message_state: job.message_state, exception_type: job.exception_type});
       actions.append(button("⧉ 复制任务 ID", () => copy(job.prompt_id), "button"), button("⧉ 复制脱敏诊断", () => copy(JSON.stringify(diagnostic, null, 2)), "button"), button("查看该用户历史 →", () => goOwner(job.owner_id, job.username), "button")); content.append(actions);
       const diagnosis = el("div", `diagnosis${job.status === "completed" ? " success" : ""}`); diagnosis.append(el("p", null, job.summary || (job.status === "completed" ? "执行完成" : "未记录明确原因"))); if (job.suggestion) diagnosis.append(el("p", "suggestion", job.suggestion)); content.append(diagnosis);
+      if (job.status === "failed") {
+        const error = el("section", "error-detail"); error.append(el("h3", null, "错误消息"));
+        if (job.error_message) {
+          error.append(button("⧉ 复制错误消息", () => copy(job.error_message), "button"), el("pre", "error-message", job.error_message));
+          if (job.message_state === "redacted") error.append(el("p", "table-sub", "消息中的敏感内容已脱敏。"));
+        } else error.append(el("p", null, job.message_note || "未找到可展示的错误消息。"));
+        content.append(error);
+      }
       content.append(detailSection("任务归属与执行", [["归属账号", ownerLink(job)], ["用户 ID", job.owner_id], ["提交端口", job.ingress_port], ["可确认执行端口", job.worker_port], ["挂起 / 恢复轮次", job.wait_round], ["最终执行结果", labels[job.status] || "未知"]]));
       content.append(el("p", "evidence-note", job.attribution_note || "归属账号可核实，实际操作者未记录。执行端口仅为最新已知记录，不代表多轮执行的完整分布。"));
       content.append(detailSection("时间信息", [["提交时间", date(job.submitted_at, true)], ["首次执行时间", date(job.started_at, true)], ["结束时间", date(job.finished_at, true)], ["首次排队耗时", duration(job.queue_seconds)], ["端到端耗时", duration(job.total_seconds)], ["最近核对时间", date(job.last_checked_at, true)]]));
-      content.append(detailSection("诊断依据", [["失败节点编号", job.node_id], ["可确认节点类型", job.node_type], ["可确认供应商", job.provider], ["异常类别", reasons[job.reason_code] || job.reason_code], ["错误代码", job.error_code], ["诊断来源", job.diagnostic_source]]));
+      content.append(detailSection("诊断依据", [["失败节点编号", job.node_id], ["可确认节点类型", job.node_type], ["可确认供应商", job.provider], ["异常类别", reasons[job.reason_code] || job.reason_code], ["异常类型", job.exception_type], ["错误代码", job.error_code], ["诊断来源", {"scheduler_jobs.error:execution_error": "调度任务错误记录", "history.status.messages:execution_error": "ComfyUI 共享执行历史"}[job.diagnostic_source] || job.diagnostic_source]]));
       const cloud = el("section", "detail-section"); cloud.append(el("h3", null, "云端调用线索"));
       if (job.cloud_calls?.length) job.cloud_calls.forEach(call => { const card = el("div", "cloud-call"); const head = el("div"); head.append(el("b", null, `节点 ${safeValue(call.node_id)} · ${safeValue(call.provider)}`), badge(call.state)); card.append(head, el("div", null, `供应商状态：${labels[call.provider_state] || safeValue(call.provider_state)}`)); if (call.summary || call.suggestion || call.hint) card.append(el("p", null, [call.summary, call.suggestion, call.hint].filter(Boolean).join(" "))); if (["submitting", "submission_unknown"].includes(call.state)) card.append(el("p", null, "先核实云端记录及结果，避免重复提交产生费用。")); cloud.append(card); });
       else cloud.append(el("p", "evidence-note", job.cloud_calls_unavailable || job.cloud_calls_available === false ? "云端调用来源暂不可用，任务调度结果仍可查看。" : "未发现可核实的云端调用记录，不据此推断供应商或失败原因。"));

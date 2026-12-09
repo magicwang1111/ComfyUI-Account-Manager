@@ -54,7 +54,7 @@ class Runtime:
         self.administration = AdminBridge(config.admin_bridge_key or config.scheduler.parent/'admin_bridge.key',
                                          [p for p in config.ports if p>=8184]+[p for p in config.ports if p<8184])
         self.auth = Auth(config.users, config.session_hours)
-        self.source = Source(config.scheduler)
+        self.source = Source(config.scheduler, config.history)
         self.store = Store(config.database)
         self.reports = Reports(self.store)
         self.collector = Collector(self.source, config)
@@ -395,6 +395,13 @@ async def export_csv(request):
         writer.writerow(['generated_at_utc', time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())])
         writer.writerow(columns)
         for row in rows:
+            if kind == 'users':
+                row = dict(row)
+                for key in ('last_job', 'last_abnormal'):
+                    if isinstance(row.get(key), dict):
+                        row[key] = {name: value for name, value in row[key].items() if name not in (
+                            'error_preview', 'message_note', 'message_state', 'exception_type',
+                            'diagnostic_attempts', 'diagnostic_checked_at')}
             writer.writerow([csv_value(row.get(key)) for key in columns])
         return output.getvalue().encode('utf-8-sig')
     body = await state.work(encode)

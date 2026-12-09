@@ -1,6 +1,7 @@
 """Read-only, bounded projections of the existing shared scheduler database."""
 
 import hashlib
+import json
 import math
 import os
 import sqlite3
@@ -8,7 +9,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from .diagnostics import MAX_ERROR, STATES, TERMINAL, cloud_evidence
+from .diagnostics import MAX_ERROR, STATES, TERMINAL, cloud_evidence, diagnose
 
 REQUIRED = ("sequence", "prompt_id", "owner_id", "status", "submitted_at")
 OPTIONAL = ("ingress_port", "worker_port", "started_at", "finished_at", "wait_round", "heartbeat_at")
@@ -40,8 +41,10 @@ class SourceError(RuntimeError):
 
 
 class Source:
-    def __init__(self, path):
+    def __init__(self, path, history=None):
         self.path = Path(path).resolve()
+        self.history_path = Path(history).resolve() if history else self.path.with_name("history.sqlite3")
+        self._history = None
         self._keeper = None
         self._keeper_identity = None
 
@@ -73,6 +76,9 @@ class Source:
             self._keeper.close()
             self._keeper = None
             self._keeper_identity = None
+        if self._history is not None:
+            self._history.close()
+            self._history = None
 
     def identity(self):
         stat = self.path.stat()
@@ -115,6 +121,70 @@ class Source:
         if not ids:
             return []
         return self.rows(db, "prompt_id IN (" + ",".join("?" for _ in ids) + ")", tuple(ids), limit=len(ids))
+
+    def diagnose_rows(self, rows):
+        """One bounded history lookup per sync batch, never on a page request."""
+        pending = {}
+        for row in rows:
+            result = diagnose(row["status"], row.get("diagnostic_error"), row.get("wait_round") or 0, context=row)
+            row["diagnostic"] = result
+            if row["status"] == "failed" and row.get("history_check", True) and not result["error_message"] and result["message_state"] != "hidden":
+                pending[row["prompt_id"]] = row
+        if not pending:
+            return
+        try:
+            if self._history is None:
+                self._history = Source(self.history_path)
+            self._history.keep_open()
+            with closing(self._history.connect()) as db:
+                # Project only event evidence; workflow, outputs and traceback never
+                # cross this read boundary. json_valid isolates corrupt old rows.
+                marks = ','.join('?' for _ in pending)
+                found = db.execute(f"""
+                    SELECT prompt_id,owner_id,json_valid(data) AS valid,
+                        CASE WHEN json_valid(data) THEN json_extract(data,'$.status.status_str') END AS state,
+                        CASE WHEN json_valid(data) THEN (
+                            SELECT json_group_array(json_object(
+                                'prompt_id',substr(json_extract(event,'$[1].prompt_id'),1,256),
+                                'timestamp',json_extract(event,'$[1].timestamp'),
+                                'node_id',substr(json_extract(event,'$[1].node_id'),1,64),
+                                'node_type',substr(json_extract(event,'$[1].node_type'),1,160),
+                                'exception_type',substr(json_extract(event,'$[1].exception_type'),1,160),
+                                'exception_message',substr(json_extract(event,'$[1].exception_message'),1,{MAX_ERROR + 1}),
+                                'status_code',substr(json_extract(event,'$[1].status_code'),1,8),
+                                'error_code',substr(json_extract(event,'$[1].error_code'),1,8),
+                                'code',substr(json_extract(event,'$[1].code'),1,8),
+                                'provider',substr(json_extract(event,'$[1].provider'),1,32)))
+                            FROM (SELECT value AS event FROM json_each(data,'$.status.messages')
+                                WHERE type='array' AND json_extract(CASE WHEN type='array' THEN value ELSE '[]' END,'$[0]')='execution_error'
+                                LIMIT 33)
+                        ) END AS events
+                    FROM history WHERE prompt_id IN ({marks})
+                """, tuple(pending)).fetchall()
+            found = {entry["prompt_id"]: entry for entry in found}
+            for prompt_id, row in pending.items():
+                entry = found.get(prompt_id)
+                if entry is None:
+                    state = "missing"
+                elif entry["owner_id"] != row["owner_id"]:
+                    state = "conflicting"
+                elif not entry["valid"]:
+                    state = "invalid"
+                elif entry["state"] != "error":
+                    state = "conflicting"
+                else:
+                    result = diagnose("failed", context=row, events=json.loads(entry["events"] or '[]'),
+                                      source="history.status.messages:execution_error")
+                    if result["error_message"] or result["message_state"] == "hidden":
+                        row["diagnostic"] = result
+                        continue
+                    state = result["message_state"]
+                if row["diagnostic"]["message_state"] != "conflicting":
+                    row["diagnostic"]["message_state"] = state
+        except (OSError, sqlite3.DatabaseError):
+            for row in pending.values():
+                if row["diagnostic"]["message_state"] != "conflicting":
+                    row["diagnostic"]["message_state"] = "unavailable"
 
     def snapshot(self):
         with closing(self.connect()) as db:

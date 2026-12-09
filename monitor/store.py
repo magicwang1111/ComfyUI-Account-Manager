@@ -18,7 +18,15 @@ JOB_COLUMNS = (
     "reason_code", "summary", "node_id", "node_type", "provider", "error_code",
     "suggestion", "diagnostic_source", "last_checked_at", "source_missing",
     "invalid_queue_time", "invalid_duration_time",
+    "error_message", "message_state", "exception_type", "diagnostic_attempts", "diagnostic_checked_at",
 )
+DIAGNOSTIC_COLUMNS = ("reason_code", "summary", "node_id", "node_type", "provider", "error_code",
+                      "suggestion", "diagnostic_source", "error_message", "message_state", "exception_type")
+
+
+def same_failure(old, row):
+    return old and row["status"] == old["status"] == "failed" and all(
+        row.get(key) == old.get(key) for key in ("owner_id", "finished_at", "wait_round"))
 
 
 class Store:
@@ -59,6 +67,13 @@ class Store:
             for column in ("invalid_queue_time", "invalid_duration_time"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+            for column, kind in (("error_message", "TEXT"), ("message_state", "TEXT"),
+                                 ("exception_type", "TEXT"), ("diagnostic_attempts", "INTEGER NOT NULL DEFAULT 0"),
+                                 ("diagnostic_checked_at", "REAL")):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
+            db.execute("CREATE INDEX IF NOT EXISTS jobs_diagnostic_backfill ON jobs(status,diagnostic_attempts,sequence DESC)")
+            db.execute("CREATE INDEX IF NOT EXISTS jobs_message_state ON jobs(status,message_state)")
             db.commit()
 
     def connect(self):
@@ -77,6 +92,8 @@ class Store:
         with closing(self.connect()) as db:
             state = self.read_state(db)
             count, first, last = db.execute("SELECT COUNT(*),MIN(submitted_at),MAX(submitted_at) FROM jobs").fetchone()
+            error_counts = {row[0] or "unchecked": row[1] for row in db.execute(
+                "SELECT message_state,COUNT(*) FROM jobs WHERE status='failed' GROUP BY message_state")}
         return {
             "imported": count, "historical_total": state.get("historical_total"),
             "backfill_complete": bool(state.get("backfill_complete")),
@@ -86,6 +103,7 @@ class Store:
             "last_full_reconcile_at": state.get("last_full_reconcile_at"),
             "database_bytes": self.path.stat().st_size,
             "partial": not state.get("backfill_complete", False) or bool(state.get("error_code")),
+            "error_backfill": error_counts,
         }
 
     @staticmethod
@@ -101,7 +119,16 @@ class Store:
             row = {key: raw.get(key) for key in JOB_COLUMNS}
             row["wait_round"] = max(0, int(raw.get("wait_round") or 0))
             row["disk_wait"] = int(bool(raw.get("disk_wait")))
-            row.update(diagnose(raw["status"], raw.get("diagnostic_error"), row["wait_round"]))
+            row.update(raw.get("diagnostic") or diagnose(raw["status"], raw.get("diagnostic_error"), row["wait_round"], context=raw))
+            old = raw.get("cached")
+            same = same_failure(old, row)
+            attempted = raw.get("history_check", False) and row["status"] == "failed"
+            row["diagnostic_attempts"] = ((old.get("diagnostic_attempts") or 0) if same else 0) + int(attempted)
+            row["diagnostic_checked_at"] = now if attempted else old.get("diagnostic_checked_at") if same else None
+            if same and not row["error_message"] and (old.get("error_message") or not attempted):
+                row.update({key: old.get(key) for key in DIAGNOSTIC_COLUMNS})
+            if row["status"] == "failed" and row["message_state"] == "missing" and row["diagnostic_attempts"] < 3:
+                row["message_state"] = "pending"
             row.update(last_checked_at=now, source_missing=0)
             values.append(tuple(row.get(key) for key in JOB_COLUMNS))
         names = ",".join(JOB_COLUMNS)
@@ -157,6 +184,10 @@ class SyncEngine:
                 (self.batch_size,))]
             reconcile = now - state.get("last_reconcile_at", 0) >= self.reconcile_seconds
             old = []
+            error_backfill = [dict(row) for row in local.execute(
+                "SELECT * FROM jobs WHERE status='failed' AND error_message IS NULL AND diagnostic_attempts<3 "
+                "AND (diagnostic_checked_at IS NULL OR diagnostic_checked_at<=?) "
+                "ORDER BY diagnostic_attempts,sequence DESC LIMIT ?", (now - 30, self.batch_size))]
             if reconcile:
                 old = [dict(row) for row in local.execute(
                     "SELECT prompt_id,sequence FROM jobs WHERE sequence>? ORDER BY sequence LIMIT ?",
@@ -189,7 +220,7 @@ class SyncEngine:
                 if backfill:
                     state["backfill_before"] = backfill[-1]["sequence"]
                 state["backfill_complete"] = len(backfill) < self.batch_size
-            ids = list(dict.fromkeys(unresolved + lost + [row["prompt_id"] for row in old]))
+            ids = list(dict.fromkeys(unresolved + lost + [row["prompt_id"] for row in old + error_backfill]))
             checked = []
             for offset in range(0, len(ids), self.batch_size):
                 checked.extend(self.source.by_ids(source, ids[offset:offset + self.batch_size]))
@@ -207,10 +238,26 @@ class SyncEngine:
         if self.source.identity() != identity:
             raise SourceError("source_changed")
 
-        rows = {row["prompt_id"]: row for row in active + new + backfill + checked}
+        rows = {row["prompt_id"]: row for row in error_backfill + active + new + backfill + checked}
         with closing(self.store.connect()) as local:
+            ids = list(rows)
+            cached = {}
+            for offset in range(0, len(ids), self.batch_size):
+                batch = ids[offset:offset + self.batch_size]
+                cached.update((r["prompt_id"], dict(r)) for r in local.execute(
+                    "SELECT * FROM jobs WHERE prompt_id IN (" + ','.join('?' for _ in batch) + ')', batch))
+            for row in rows.values():
+                previous = cached.get(row["prompt_id"])
+                row["cached"] = previous
+                same = same_failure(previous, row)
+                row["history_check"] = not same or (not previous.get("error_message") and
+                    previous["diagnostic_attempts"] < 3 and (previous["diagnostic_checked_at"] is None or
+                    previous["diagnostic_checked_at"] <= now - 30))
+            values = list(rows.values())
+            for offset in range(0, len(values), self.batch_size):
+                self.source.diagnose_rows(values[offset:offset + self.batch_size])
             with local:
-                self.store.upsert(local, list(rows.values()), now)
+                self.store.upsert(local, values, now)
                 local.executemany("UPDATE jobs SET source_missing=1,last_checked_at=? WHERE prompt_id=?",
                                   [(now, prompt_id) for prompt_id in missing])
                 self.store.put_state(local, state)

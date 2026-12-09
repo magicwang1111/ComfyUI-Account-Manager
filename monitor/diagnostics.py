@@ -1,4 +1,4 @@
-"""Conservative evidence extraction. Arbitrary source strings never leave this module."""
+"""Final failure evidence, sanitized before entering the monitor cache."""
 
 import ast
 import json
@@ -9,6 +9,9 @@ ACTIVE = ("queued", "running", "waiting")
 STATES = ACTIVE + TERMINAL
 MAX_ERROR = 16384
 REASONS = {
+    "gemini_no_image": ("Gemini 未返回图片", "检查模型返回信息、输入图片和提示词。"),
+    "connection_failed": ("服务连接失败", "检查目标服务是否在线及网络连接。"),
+    "invalid_image": ("图片输入无效", "检查输入图片的格式与内容。"),
     "workflow_parameters": ("工作流参数错误", "检查节点参数的类型和取值。"),
     "missing_input": ("节点输入缺失", "检查对应节点的必填输入与连接。"),
     "api_auth": ("API 鉴权失败", "核对供应商账号权限及凭据有效性；不要将凭据粘贴到诊断信息中。"),
@@ -32,7 +35,7 @@ NODE_TYPES = frozenset({
     "KSampler", "KSamplerAdvanced", "CLIPTextEncode", "VAEDecode", "VAEEncode",
     "SaveImage", "LoadImage", "CheckpointLoaderSimple", "APIRecovery",
     "WanVideo", "WanVideoAPI", "WanVideoSampler", "Seedance", "SeedanceVideo",
-    "Gemini", "GeminiAPI", "GeminiImage", "GeminiImageGeneration",
+    "Gemini", "GeminiAPI", "GeminiImage", "GeminiImageGeneration", "Gemini Image Generation",
     "VHS_VideoCombine", "EmptyLatentImage", "LoraLoader",
     "HappyWan Preview Text To Video", "HappyWan Preview Frame To Video",
     "HappyWan Preview Reference To Video", "Wan 3.0 API Text To Video",
@@ -42,6 +45,68 @@ NODE_TYPES = frozenset({
 PROVIDERS = frozenset({"ark", "seedance", "wan", "dashscope", "aliyun", "gemini", "google", "fal", "kling", "vidu", "veo", "happywan", "opc", "bailian", "kuaizi", "vapeur", "seedance_ark"})
 PROVIDER_STATES = frozenset({"pending", "queued", "running", "processing", "succeeded", "success", "completed", "failed", "error", "cancelled", "canceled", "submitted", "unknown", "done", "finished"})
 CLOUD_STATES = frozenset({"staged", "ready", "submitting", "polling", "receiving", "succeeded", "failed", "submission_unknown", "cancel_requested", "cancelled"})
+EXCEPTION_TYPES = frozenset({"RuntimeError", "ValueError", "TypeError", "KeyError", "IndexError",
+    "OSError", "IOError", "MemoryError", "OutOfMemoryError", "TimeoutError", "ReadTimeout",
+    "ConnectTimeout", "ConnectionError", "HTTPError", "AuthenticationError", "RateLimitError"})
+MESSAGE_STATES = {
+    "missing": "未找到历史错误记录：调度记录和共享历史均未提供异常消息。",
+    "unavailable": "共享历史暂时不可用。",
+    "invalid": "错误记录格式不完整，无法解析。",
+    "conflicting": "错误记录归属或最终执行轮次无法确认。",
+    "hidden": "错误内容无法安全分离，已隐藏。",
+    "pending": "等待共享历史同步，将自动补查。",
+}
+
+
+def safe_message(value):
+    if not isinstance(value, str) or not value.strip():
+        return None, "missing"
+    if len(value) > MAX_ERROR:
+        return None, "hidden"
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", "", value).strip()
+    original = text
+    # Structured payloads, prompts and tracebacks cannot be separated reliably.
+    text = re.split(r'(?i)(?:\{|\[\s*[\{\"\x27]|<\s*(?:script|html|iframe)\b|traceback\s*\(|(?:prompt|negative_prompt|request[ _-]?body|response[ _-]?body|payload|current_inputs|inputs|headers|提示词|请求体)[\s\"\x27]*[:=])', text, maxsplit=1)[0].rstrip()
+    text = re.split(r'''(?ix)(?:authorization|proxy-authorization|api[ _-]?key|access[ _-]?key|access[ _-]?token|refresh[ _-]?token|token|secret|password|cookie|signature|credential)[\s"']*[:=]''', text, maxsplit=1)[0].rstrip()
+    text = re.sub(r'(?i)\b(?:bearer|basic)\s+[^\s,;]+', '[已脱敏]', text)
+    text = re.sub(r'(?i)\b(?:https?|s3|oss|file)://[^\s<>"\x27]+', '[链接已隐藏]', text)
+    text = re.sub(r'(?i)(?:[a-z]:[\\/]|\\\\)[^\n,;"\x27]+|(?<![\w:])/[^\s,;"\x27]+', '[路径已隐藏]', text)
+    text = re.sub(r'(?i)\b(?:sk-|AIza|secret[-_]|token[-_])[a-z0-9_.-]+', '[已脱敏]', text)
+    text = re.sub(r'\b[A-Za-z0-9_+/=-]{24,}\b', '[长标识已隐藏]', text)
+    if not text:
+        return None, "hidden"
+    state = "redacted" if text != original else "available"
+    if len(text) > 2048:
+        return text[:2037] + "\n[消息已截断]", "truncated"
+    return text, state
+
+
+def final_event(events, context=None, history=False):
+    if not events:
+        return None, "missing"
+    if len(events) > 32:
+        return None, "conflicting"
+    if len(events) > 1:
+        times = [e.get("timestamp") for e in events]
+        if any(not isinstance(t, (int, float)) or not 0 <= t <= 253402128000000 for t in times) or len(set(times)) != len(times):
+            return None, "conflicting"
+        event = max(events, key=lambda e: e["timestamp"])
+    else:
+        event = events[0]
+    if event.get("node_type") == "APIRecovery":
+        return None, "conflicting"
+    if context:
+        if event.get("prompt_id") is not None and event["prompt_id"] != context["prompt_id"]:
+            return None, "conflicting"
+        stamp = event.get("timestamp")
+        # History is shared across attempts. Require the final failure timestamp,
+        # not started_at (which the scheduler retains from the first attempt).
+        if history:
+            finished = context.get("finished_at")
+            if (not isinstance(stamp, (int, float)) or not 0 <= stamp <= 253402128000000
+                    or finished is None or not -1 <= finished - stamp / 1000 <= 5):
+                return None, "conflicting"
+    return event, None
 
 
 def safe_node(value):
@@ -90,15 +155,14 @@ def _events(raw):
                 events.append(value)
             elif isinstance(value.get("messages"), list):
                 pending.append((value["messages"], depth + 1))
-    return events[:32]
+    return events
 
 
 def _classify(event):
     kind = str(event.get("exception_type", ""))[:160].lower()
     message = str(event.get("exception_message", ""))[:4096].lower()
-    code = event.get("status_code", event.get("error_code", event.get("code")))
-    # Only numeric HTTP codes may be displayed. Pattern recognition is used solely
-    # to select static templates, never to echo the matched exception text.
+    code = next((event.get(key) for key in ("status_code", "error_code", "code") if event.get(key) is not None), None)
+    # Classification is independent of the separately sanitized error message.
     code = str(code) if isinstance(code, (str, int)) else ""
     if not re.fullmatch(r"[45]\d\d", code):
         found = re.search(r"(?:http(?: status)?|status(?:_code)?|error code|response(?: status)?)\s*[:= ]\s*([45]\d\d)\b", message)
@@ -118,12 +182,19 @@ def _classify(event):
         reason = "api_auth"
     elif "insufficient_quota" in message or "insufficient balance" in message or "quota exhausted" in message:
         reason = "api_quota"
-    elif code == "429" or "ratelimiterror" in kind or "rate limit" in message or "too many requests" in message:
+    elif code == "429" or "ratelimiterror" in kind or "rate limit" in message or "too many requests" in message or "429 resource_exhausted" in message:
+        code = code or ("429" if "429" in message else None)
         reason = "api_rate_limit"
     elif "timeout" in kind or "timed out" in message or "request timeout" in message:
         reason = "network_timeout"
     elif "generation failed" in message or "cloud generation failed" in message:
         reason = "cloud_failed"
+    elif "gemini did not generate an image for this request" in message:
+        reason = "gemini_no_image"
+    elif "connection refused" in message:
+        reason = "connection_failed"
+    elif "invalid image" in message:
+        reason = "invalid_image"
     elif code and int(code) >= 500:
         reason = "service_error"
     else:
@@ -131,10 +202,11 @@ def _classify(event):
     return reason, code
 
 
-def diagnose(status, raw=None, wait_round=0):
+def diagnose(status, raw=None, wait_round=0, *, context=None, events=None, source="scheduler_jobs.error:execution_error"):
     result = {"reason_code": None, "summary": "状态待核对", "node_id": None, "node_type": None,
               "provider": None, "error_code": None, "suggestion": None,
-              "diagnostic_source": "scheduler_jobs.status"}
+              "diagnostic_source": "scheduler_jobs.status", "error_message": None,
+              "message_state": None, "exception_type": None}
     if status not in STATES:
         return result
     if status == "completed":
@@ -146,18 +218,25 @@ def diagnose(status, raw=None, wait_round=0):
         return result
     reason = status if status in ("cancelled", "worker_lost") else "unknown"
     if status == "failed":
-        events = _events(raw)
-        classified = [(event, *_classify(event)) for event in events]
-        known = {r for _, r, _ in classified if r != "unknown"}
-        if len(known) > 1:
+        parsed = _events(raw) if events is None else events
+        event, message_state = final_event(parsed, context, history=source.startswith("history"))
+        result["message_state"] = message_state or "missing"
+        if message_state == "conflicting":
             reason = "conflicting"
-        elif classified:
-            event, reason, code = next((v for v in classified if v[1] != "unknown"), classified[0])
+        elif event is not None:
+            reason, code = _classify(event)
+            message, message_state = safe_message(event.get("exception_message"))
             result.update(node_id=safe_node(event.get("node_id")),
                           node_type=_allowed(event.get("node_type"), NODE_TYPES),
                           provider=_allowed(event.get("provider"), PROVIDERS),
-                          error_code=code, diagnostic_source="scheduler_jobs.error:execution_error")
+                          error_code=code, diagnostic_source=source,
+                          exception_type=_allowed(str(event.get("exception_type", "")).rsplit(".", 1)[-1], EXCEPTION_TYPES),
+                          error_message=message, message_state=message_state)
+        elif raw:
+            result["message_state"] = "invalid"
     result.update(reason_code=reason, summary=REASONS[reason][0], suggestion=REASONS[reason][1])
+    if status == "failed" and reason == "unknown":
+        result["summary"] = "节点执行失败" if result["error_message"] else "未找到可展示的错误消息"
     return result
 
 
