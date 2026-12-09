@@ -151,6 +151,10 @@ class Runtime:
             self.source.keep_open()
         except (OSError, sqlite3.Error):
             pass  # Normal sync reports availability and retries the next tick.
+        try:
+            self.source.keep_history_open()
+        except (OSError, sqlite3.DatabaseError):
+            pass  # Optional history may be absent or between WAL sidecar lifetimes.
         return self.syncer.tick()
 
     async def start(self, app):

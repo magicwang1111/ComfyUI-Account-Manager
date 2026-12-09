@@ -10,6 +10,8 @@
 
 首次启动幂等增加可空消息字段和补查索引。旧失败任务按最近优先、现有 `--batch-size` 分批补查，独立于新任务游标，可中断续跑。缺失消息最多自动检查 3 次，间隔至少 30 秒。之后保留缺失、来源不可用、格式损坏、内容隐藏或轮次冲突的具体说明。管理员可在确认来源恢复后，停止监控并仅将相应监控 `jobs` 行的 `diagnostic_attempts=0, diagnostic_checked_at=NULL`，再启动以重新补查；不修改调度库或历史库。
 
+来源暂不可用不消耗“无记录”的 3 次检查额度，保持至少 30 秒的间隔重试。同步线程主动保持历史只读连接；发布脚本在重启期间持有另一个空闲只读连接，避免 WAL/SHM 最后关闭后被移除、受保护服务无法重新创建的窗口。
+
 同一失败记录的有效安全消息不会因来源清理而丢失。所有者、结束时间、恢复轮次或最终状态改变时，重新诊断；成功、取消、等待和运行状态不保留旧错误。`sync.error_backfill` 按消息状态返回当前失败记录数量，不是累计尝试次数。
 
 ## 展示边界
@@ -22,8 +24,8 @@
 
 复用 `tools/validate_monitor.py --out PATH` 执行监控回归。新增 `tests/test_monitor_errors.py` 覆盖分类与未知消息、跨端口历史、迟到记录、错误轮次、脱敏、迁移重跑、缓存保留及成功覆盖。`tests/monitor_errors_browser.py` 只接受本机 `tools/monitor_demo.py` 合成环境，可用 `--channel msedge` 选择已安装浏览器。
 
-2026-12-09：Windows 回归 118 passed、1 Linux skip、19 subtests passed；真实浏览器 9 个场景通过，页面脚本错误 0。生产只读抽查 8 条 unknown 和 2 条超时任务，均有同 ID、同所有者且内容一致的调度错误与共享历史，其中 9 条跨端口。抽查只输出是否存在及时间差，不输出私密消息。
+2026-12-09：Windows 回归 119 passed、1 Linux skip、19 subtests passed；真实浏览器 9 个场景通过，页面脚本错误 0。生产只读抽查 8 条 unknown 和 2 条超时任务，均有同 ID、同所有者且内容一致的调度错误与共享历史，其中 9 条跨端口。抽查只输出是否存在及时间差，不输出私密消息。
 
-WSL/Linux 使用与 Windows 相同的 aiohttp 3.13.5，全部 119 passed、19 subtests passed，包括真实 Linux 服务启停及只读数据库测试。全量套件中的既有插件上传测试依赖 `aiohttp.streams.AsyncStreamReaderMixin`，在独立监控服务使用的 aiohttp 3.14.5 下不能收集；本次未修改插件上传模块或服务器依赖，部署时另核验独立监控服务启动与同步。
+WSL/Linux 使用与 Windows 相同的 aiohttp 3.13.5，全部 120 passed、19 subtests passed，包括真实 Linux 服务启停及只读数据库测试。全量套件中的既有插件上传测试依赖 `aiohttp.streams.AsyncStreamReaderMixin`，在独立监控服务使用的 aiohttp 3.14.5 下不能收集；本次未修改插件上传模块或服务器依赖，部署时另核验独立监控服务启动与同步。
 
 `tools/audit_monitor_errors.py` 可重复执行上述只读核对。`tools/deploy_monitor.py` 校验发布包 SHA256、预期旧版本及解包路径，备份监控库和 unit，仅切换独立监控服务，检查匿名访问拒绝、同步恢复及原 ComfyUI 进程身份；失败时回退 unit。升级无新依赖，不执行工作流或调用付费生成接口。

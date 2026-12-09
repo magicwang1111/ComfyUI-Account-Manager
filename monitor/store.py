@@ -123,7 +123,7 @@ class Store:
             old = raw.get("cached")
             same = same_failure(old, row)
             attempted = raw.get("history_check", False) and row["status"] == "failed"
-            row["diagnostic_attempts"] = ((old.get("diagnostic_attempts") or 0) if same else 0) + int(attempted)
+            row["diagnostic_attempts"] = ((old.get("diagnostic_attempts") or 0) if same else 0) + int(attempted and row["message_state"] != "unavailable")
             row["diagnostic_checked_at"] = now if attempted else old.get("diagnostic_checked_at") if same else None
             if same and not row["error_message"] and (old.get("error_message") or not attempted):
                 row.update({key: old.get(key) for key in DIAGNOSTIC_COLUMNS})

@@ -209,6 +209,22 @@ def test_late_history_retry_and_missing_state(monitor):
     assert reports.job('missing', {})['diagnostic_attempts'] == 3
 
 
+def test_unavailable_history_does_not_exhaust_missing_record_retries(monitor):
+    scheduler, history, source, _, engine, reports = monitor
+    insert_job(scheduler, 'late', status='failed')
+    source.history_path = history.with_name('temporarily-unavailable.sqlite3')
+    for now in (1000, 1040, 1080, 1120):
+        assert engine.tick(now=now)['ok']
+    assert reports.job('late', {})['message_state'] == 'unavailable'
+    assert reports.job('late', {})['diagnostic_attempts'] == 0
+    assert not source.history_path.exists()
+    source.close()
+    source.history_path = history
+    save_history(history, 'late')
+    assert engine.tick(now=1160)['ok']
+    assert reports.job('late', {})['error_message'] == GEMINI
+
+
 def test_history_is_protected_from_monitor_writes(tmp_path):
     history = tmp_path / 'history.sqlite3'
     with pytest.raises(ValueError):

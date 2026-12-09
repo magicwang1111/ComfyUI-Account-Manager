@@ -85,6 +85,9 @@ def main():
     activated_at = time.time()
     if UNIT.read_bytes() != original:
         raise RuntimeError('Unit changed during deployment')
+    # Bridge the last-close WAL sidecar gap while the protected service restarts.
+    history_keeper = read_database(SCHEDULER.with_name('history.sqlite3'))
+    history_keeper.execute('SELECT rootpage FROM sqlite_master LIMIT 1').fetchall()
     try:
         shutil.copy2(candidate, UNIT)
         run('systemctl', 'daemon-reload')
@@ -118,6 +121,8 @@ def main():
         run('systemctl', 'daemon-reload')
         run('systemctl', 'restart', 'comfy-monitor')
         raise
+    finally:
+        history_keeper.close()
     result = {'revision': args.revision, 'previous': args.previous, 'backup': str(backup),
               'backup_seconds': round(backup_seconds, 3), 'workers_unchanged': len(after),
               'sync_error': state.get('error_code'), 'last_success_at': state.get('last_success_at'),

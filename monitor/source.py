@@ -80,6 +80,11 @@ class Source:
             self._history.close()
             self._history = None
 
+    def keep_history_open(self):
+        if self._history is None:
+            self._history = Source(self.history_path)
+        self._history.keep_open()
+
     def identity(self):
         stat = self.path.stat()
         # No credentials or user-specific path is exposed in API sync metadata.
@@ -133,9 +138,7 @@ class Source:
         if not pending:
             return
         try:
-            if self._history is None:
-                self._history = Source(self.history_path)
-            self._history.keep_open()
+            self.keep_history_open()
             with closing(self._history.connect()) as db:
                 # Project only event evidence; workflow, outputs and traceback never
                 # cross this read boundary. json_valid isolates corrupt old rows.
