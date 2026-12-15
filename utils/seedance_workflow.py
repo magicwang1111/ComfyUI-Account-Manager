@@ -96,6 +96,7 @@ class SeedanceWorkflow(WanWorkflow):
         return self._answer(call, checkpoint)
 
     def _answer(self, call, checkpoint):
+        self._require_call_owner(call)
         state = call["state"]
         if state == "succeeded":
             refs = result_refs(call)

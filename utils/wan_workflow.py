@@ -279,8 +279,14 @@ class WanWorkflow:
             return None
         return self._answer(call, checkpoint)
 
+    def _require_call_owner(self, call):
+        owner = self.sessions._local_owner(call["prompt_id"])
+        if not owner or owner != call["owner_id"]:
+            raise PermissionError("Cloud call does not belong to this execution")
+
     def _answer(self, call, checkpoint):
         """Return a VideoResult the node can unpack, or a waiting one."""
+        self._require_call_owner(call)
         state = call["state"]
         if state == "succeeded":
             refs = _refs(call)

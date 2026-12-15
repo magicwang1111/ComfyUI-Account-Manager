@@ -295,6 +295,15 @@ class WanWorkflowTests(unittest.TestCase):
         self.enter()
         self.assertIsNone(self.workflow.replay())
 
+    def test_other_tenant_cannot_replay_or_clean_up_cloud_call(self):
+        self.enter()
+        self.ledger.stage(prompt_id="p1", owner_id="other", node_id="22", list_index=0,
+                          operation_index=0, provider="opc", adapter_version="1", request_fingerprint="fp")
+        with self.assertRaises(PermissionError):
+            self.workflow.replay()
+        self.assertFalse(self.adapter.cleaned)
+        self.assertFalse(self.adapter.submitted)
+
     def test_a_finished_media_call_cleans_up_its_uploads(self):
         checkpoint = self.enter()
         call = self.ledger.stage(
