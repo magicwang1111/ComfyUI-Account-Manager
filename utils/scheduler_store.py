@@ -62,7 +62,7 @@ class SchedulerStore:
         }
         self.busy_timeout_ms = max(1000, int(busy_timeout_ms))
         self.disk_budget = None
-        self._log_line_cache: dict[str, tuple[int, int]] = {}
+        self._log_line_cache: dict[str, tuple[tuple[int, int], int, int]] = {}
         self._log_line_cache_lock = threading.Lock()
         os.makedirs(os.path.dirname(os.path.abspath(self.database)), exist_ok=True)
         self._initialize()
@@ -334,6 +334,24 @@ class SchedulerStore:
                 connection.execute("ROLLBACK")
                 raise
 
+    def _lost_log_positions(self, db, *, port=None, stale_before=None):
+        """Read candidate log ranges without a SQLite writer reservation."""
+        rows = db.execute("""
+            SELECT j.prompt_id,j.claim_id,j.log_file,j.log_start_offset
+            FROM scheduler_jobs j LEFT JOIN scheduler_workers w
+              ON w.port=j.worker_port AND w.active_prompt_id=j.prompt_id
+            WHERE j.status=? AND j.log_file IS NOT NULL AND (
+              j.worker_port=? OR w.last_heartbeat < ? OR
+              (w.port IS NULL AND COALESCE(j.heartbeat_at,j.started_at) < ?))
+            LIMIT 64
+        """, (RUNNING, port, stale_before, time.time() - 600 if port is None else None)).fetchall()
+        positions = {}
+        for row in rows:
+            _, offset, line = self._log_position(row["log_file"])
+            if offset is not None and offset >= (row["log_start_offset"] or 0):
+                positions[row["prompt_id"], row["claim_id"]] = offset, line
+        return positions
+
     def register_worker(
         self, port: int, pid: int, resource_class: str = "default",
         *, worker_epoch=None, started_at=None
@@ -341,8 +359,10 @@ class SchedulerStore:
         now = time.time()
         resource_class = str(resource_class or "default")
         with closing(self._connect()) as connection:
+            positions = self._lost_log_positions(connection, port=port)
             connection.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 old = connection.execute(
                     "SELECT pid, active_prompt_id, worker_epoch, registered_at, claim_id FROM scheduler_workers WHERE port = ?",
                     (int(port),),
@@ -361,13 +381,8 @@ class SchedulerStore:
                         else:
                             raise WorkerReplaced(port)
                 if old and old["active_prompt_id"] and (old["pid"] != int(pid) or worker_epoch):
-                    active_job = connection.execute(
-                        "SELECT log_file FROM scheduler_jobs WHERE prompt_id = ?",
-                        (old["active_prompt_id"],),
-                    ).fetchone()
-                    _, log_end_offset, log_end_line = self._log_position(
-                        active_job["log_file"] if active_job else ""
-                    )
+                    log_end_offset, log_end_line = positions.get(
+                        (old["active_prompt_id"], old["claim_id"]), (None, None))
                     connection.execute(
                         """
                         UPDATE scheduler_jobs
@@ -446,8 +461,10 @@ class SchedulerStore:
         resource_class = str(resource_class or "default")
         lost = []
         with closing(self._connect()) as connection:
+            positions = self._lost_log_positions(connection, stale_before=now - max(1, int(stale_seconds)))
             connection.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 self._worker(connection, port, pid, worker_epoch)
                 connection.execute(
                     """
@@ -485,13 +502,8 @@ class SchedulerStore:
                 ).fetchall()
                 for worker in stale:
                     prompt_id = worker["active_prompt_id"]
-                    active_job = connection.execute(
-                        "SELECT log_file FROM scheduler_jobs WHERE prompt_id = ?",
-                        (prompt_id,),
-                    ).fetchone()
-                    _, log_end_offset, log_end_line = self._log_position(
-                        active_job["log_file"] if active_job else ""
-                    )
+                    log_end_offset, log_end_line = positions.get(
+                        (worker["active_prompt_id"], worker["claim_id"]), (None, None))
                     updated = connection.execute(
                         """
                         UPDATE scheduler_jobs
@@ -519,14 +531,14 @@ class SchedulerStore:
                         "UPDATE scheduler_workers SET active_prompt_id = NULL, claim_id = NULL WHERE port = ?",
                         (worker["port"],),
                     )
-                lost.extend(self._reap_orphaned_jobs(connection, now))
+                lost.extend(self._reap_orphaned_jobs(connection, now, positions))
                 connection.execute("COMMIT")
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
         return lost
 
-    def _reap_orphaned_jobs(self, connection, now: float, grace_seconds: float = 600) -> list[str]:
+    def _reap_orphaned_jobs(self, connection, now: float, positions, grace_seconds: float = 600) -> list[str]:
         """Close RUNNING jobs that no worker claims any more.
 
         A job is written as RUNNING and attached to its worker in one
@@ -542,7 +554,7 @@ class SchedulerStore:
         """
         rows = connection.execute(
             """
-            SELECT job.prompt_id, job.log_file
+            SELECT job.prompt_id, job.claim_id
             FROM scheduler_jobs AS job
             WHERE job.status = ?
               AND COALESCE(job.heartbeat_at, job.started_at) < ?
@@ -550,13 +562,13 @@ class SchedulerStore:
                   SELECT 1
                   FROM scheduler_workers AS worker
                   WHERE worker.active_prompt_id = job.prompt_id
-              )
+              ) LIMIT 64
             """,
             (RUNNING, now - max(0, float(grace_seconds))),
         ).fetchall()
         reaped = []
         for row in rows:
-            _, log_end_offset, log_end_line = self._log_position(row["log_file"])
+            log_end_offset, log_end_line = positions.get((row["prompt_id"], row["claim_id"]), (None, None))
             updated = connection.execute(
                 """
                 UPDATE scheduler_jobs
@@ -580,11 +592,13 @@ class SchedulerStore:
 
     def _line_at_offset(self, path: str, offset: int) -> int:
         with self._log_line_cache_lock:
-            cached_offset, newline_count = self._log_line_cache.get(path, (0, 0))
-            if cached_offset > offset:
-                cached_offset, newline_count = 0, 0
             try:
                 with open(path, "rb") as log:
+                    info = os.fstat(log.fileno())
+                    identity = (info.st_dev, info.st_ino)
+                    cached, cached_offset, newline_count = self._log_line_cache.get(path, (None, 0, 0))
+                    if cached != identity or cached_offset > offset:
+                        cached_offset, newline_count = 0, 0
                     log.seek(cached_offset)
                     remaining = offset - cached_offset
                     while remaining:
@@ -596,7 +610,7 @@ class SchedulerStore:
                         remaining -= len(chunk)
             except OSError:
                 return 1
-            self._log_line_cache[path] = (cached_offset, newline_count)
+            self._log_line_cache[path] = (identity, cached_offset, newline_count)
             return newline_count + 1
 
     def _log_position(
@@ -626,6 +640,7 @@ class SchedulerStore:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 worker = self._worker(connection, port, pid, worker_epoch)
                 if worker and worker["quarantine_reason"]:
                     connection.execute("COMMIT")

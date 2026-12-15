@@ -430,6 +430,26 @@ class SchedulerStoreTests(unittest.TestCase):
         self.store.register_worker(8183, 402)
         self.assertIsNone(self.store.claim(8183, 402))
 
+    def test_slow_log_scan_does_not_hold_writer_or_reap_refreshed_worker(self):
+        from unittest.mock import patch
+        log = Path(self.temp_dir.name) / "worker.log"
+        log.write_text("first")
+        self.store.enqueue(queue_item(0, "active"), "user", 8180)
+        self.store.claim(8180, 10, log_file=str(log))
+        with closing(self.store._connect()) as db:
+            db.execute("UPDATE scheduler_workers SET last_heartbeat=1")
+        original = self.store._log_position
+
+        def refresh(path):
+            with closing(sqlite3.connect(self.database, timeout=0)) as db, db:
+                db.execute("UPDATE scheduler_workers SET last_heartbeat=?", (time.time(),))
+            return original(path)
+
+        with patch.object(self.store, "_log_position", side_effect=refresh) as read:
+            self.assertEqual(self.store.heartbeat(8181, 11, 60), [])
+            read.assert_called_once()
+        self.assertEqual(self.store.get_job("active")["status"], "running")
+
     def test_stale_worker_closes_the_job_log_range(self):
         log_path = os.path.join(self.temp_dir.name, "lost-worker.log")
         with open(log_path, "wb") as log_file:
