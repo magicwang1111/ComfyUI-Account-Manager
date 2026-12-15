@@ -398,6 +398,20 @@ class AccessControl:
             started = time.monotonic()
             while True:
                 if self._claim_blocked or (self._worker_heartbeat and self._worker_heartbeat.quarantine_reason):
+                    if (not self._claim_blocked and not self._active_claim
+                            and os.getenv("AM_WORKER_PROBE") == "1"
+                            and time.monotonic() >= getattr(self, "_next_probe", 0)):
+                        self._next_probe = time.monotonic() + 1
+                        try:
+                            import nodes
+                            from .recovery_probe import poll
+                            proof = poll(self._worker_heartbeat, nodes.NODE_CLASS_MAPPINGS)
+                            if proof:
+                                self._proof_id = proof[1]
+                                return proof
+                        except Exception:
+                            logger.exception("Recovery probe unavailable")
+                            self._next_probe = time.monotonic() + 10
                     if timeout is not None and time.monotonic() - started >= timeout:
                         return None
                     time.sleep(0.2)
@@ -477,6 +491,14 @@ class AccessControl:
         process_item=None,
     ):
         """Mark a user-specific queue task as done."""
+        if isinstance(item_id, tuple) and item_id is getattr(self, "_proof_id", None):
+            self._proof_id = None
+            try:
+                from .recovery_probe import finish
+                finish(self._worker_heartbeat, item_id[1], history_result, status)
+            except Exception:
+                logger.exception("Recovery probe completion failed")
+            return
         queue = self.__prompt_queue
         with queue.mutex:
             wrapped = queue.currently_running.get(item_id)
