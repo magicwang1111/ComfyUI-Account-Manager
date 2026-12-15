@@ -265,6 +265,9 @@ class WorkflowTests(unittest.TestCase):
         access._current_user = contextvars.ContextVar("test_user", default=None)
         access.set_current_user_id("alice", True)
         access._claim_blocked = False
+        access._claims = {}
+        access._finishing = set()
+        access._AccessControl__history_store = History(self.root / "result.db")
         access.agent_workflow = self.coordinator
         access.instance_port = 8180
         access.scheduler = self.scheduler
@@ -275,7 +278,6 @@ class WorkflowTests(unittest.TestCase):
         access._AccessControl__prompt_queue = queue
         access._persist_history_assets = Mock()
         access._index_history_assets = Mock()
-        access._save_history_item = Mock()
         return access, queue
 
     def test_queue_completion_suspends_without_publishing_false_success_history(self):
@@ -306,13 +308,52 @@ class WorkflowTests(unittest.TestCase):
         self.assertIsNone(access.get_current_user_id())
         self.assertEqual(queue.currently_running, {})
         self.assertEqual(queue.history, {})
-        access._save_history_item.assert_not_called()
+        self.assertFalse(access._AccessControl__history_store.load(10))
         self.assertIsNone(self.store.claim())
         self.assertEqual(self.scheduler.get_job('parent')['status'], 'worker_lost')
         self.enqueue('probe')
         self.assertEqual(self.scheduler.claim(8180, 8180)[1], 'probe')
         self.scheduler.complete('probe', 8180, True)
         self.assertEqual(self.scheduler.get_job('probe')['status'], 'completed')
+
+    def test_late_completion_is_private_and_does_not_publish(self):
+        access, queue = self.queue_fixture()
+        access.cloud_archive = Mock()
+        access.delivery_retry = Mock()
+        self.enqueue()
+        wrapped, claim = self.scheduler.claim(8180, 100, with_claim=True)
+        queue.currently_running[1] = wrapped
+        access._claims[1] = claim
+        with patch("time.time", return_value=10**10):
+            self.scheduler.heartbeat(8181, 101, 60)
+        with self.assertLogs("ComfyUI-Account-Manager", "WARNING"):
+            access.user_queue_task_done(1, {}, execution.PromptQueue.ExecutionStatus("success", True, []))
+        access.user_queue_task_done(1, {}, None)
+        self.assertFalse(queue.history)
+        self.assertFalse(access._AccessControl__history_store.load(10))
+        access._persist_history_assets.assert_not_called()
+        access.delivery_retry.record_success.assert_not_called()
+        access.cloud_archive.enqueue_completion.assert_not_called()
+        self.assertFalse(access._claim_blocked)
+        self.assertEqual(self.scheduler.get_job("parent")["status"], "worker_lost")
+
+    def test_failed_history_staging_blocks_success_and_releases_mutex(self):
+        access, queue = self.queue_fixture()
+        self.enqueue()
+        wrapped, claim = self.scheduler.claim(8180, 100, with_claim=True)
+        queue.currently_running[1] = wrapped
+        access._claims[1] = claim
+        def fail(*args):
+            self.assertFalse(queue.mutex._is_owned())
+            raise OSError("disk full")
+        with patch.object(access._AccessControl__history_store, "stage", side_effect=fail) as stage:
+            with self.assertLogs("ComfyUI-Account-Manager", "ERROR"):
+                access.user_queue_task_done(1, {}, None)
+        stage.assert_called_once()
+        self.assertTrue(access._claim_blocked)
+        self.assertEqual(self.scheduler.get_job("parent")["status"], "running")
+        self.assertFalse(queue.history)
+        self.assertFalse(queue.currently_running)
 
     def test_unknown_wait_blocks_claims_without_false_success(self):
         for result in (None, False, ValueError('unexpected'), OSError('storage')):

@@ -297,7 +297,10 @@ class WanEndToEndTests(WanFixture):
         access.server = self.server
         access.agent_workflow = self.dispatcher
         access.cloud_archive = None
-        access._save_history_item = lambda key: None
+        access._claims = {}
+        access._finishing = set()
+        access._AccessControl__history_store = importlib.import_module("e2e_am.history_store").HistoryStore(
+            self.root / "result.db")
         access._persist_history_assets = lambda *args: None
         access._index_history_assets = lambda *args: None
         patch.object(access_module, "INSTANCE_LOG_FILE", "").start()

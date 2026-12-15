@@ -58,11 +58,11 @@ class AgentWorkflow:
         checkpoint.waiting = True
         return self.store.get(task_id)
 
-    def suspend(self, prompt_id, port):
+    def suspend(self, prompt_id, port, **ownership):
         tasks = self.store.workflow_tasks(prompt_id)
         if not tasks:
             return False
-        self.scheduler.suspend(prompt_id, port)
+        self.scheduler.suspend(prompt_id, port, **ownership)
         # Queue activation follows the durable workflow suspension. Reconciliation
         # repairs a process exit between these two transactions.
         self.store.activate_workflow(prompt_id)

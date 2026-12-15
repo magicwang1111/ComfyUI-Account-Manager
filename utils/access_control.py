@@ -56,6 +56,8 @@ class AccessControl:
         self.delivery_retry = None
         self._worker_heartbeat = None
         self._claim_blocked = False
+        self._claims = {}
+        self._finishing = set()
 
         self._current_user = contextvars.ContextVar("user_id", default=None)
         self.__current_user_id = None
@@ -407,6 +409,7 @@ class AccessControl:
                         os.getpid(),
                         self.worker_resource_class,
                         INSTANCE_LOG_FILE,
+                        with_claim=True,
                         worker_epoch=self._worker_heartbeat.registration_epoch if self._worker_heartbeat else None,
                     )
                 except WorkerReplaced:
@@ -423,6 +426,7 @@ class AccessControl:
                     )
                     wrapped_item = None
                 if wrapped_item is not None:
+                    wrapped_item, claim_id = wrapped_item
                     user_id = self._queue_item_user_id(wrapped_item)
                     self.set_current_user_id(user_id, True)
                     set_current_job(wrapped_item[1])
@@ -431,6 +435,7 @@ class AccessControl:
                         self.__prompt_queue.currently_running[item_id] = copy.deepcopy(
                             wrapped_item
                         )
+                        self._claims[item_id] = claim_id
                         self.__prompt_queue.task_counter += 1
                     self.server.queue_updated()
                     self._observe_worker("executing")
@@ -464,114 +469,111 @@ class AccessControl:
         process_item=None,
     ):
         """Mark a user-specific queue task as done."""
-        self._observe_worker("callback")
-        cloud_completion = None
-        with self.__prompt_queue.mutex:
-            wrapped_prompt = self.__prompt_queue.currently_running.pop(item_id)
-            prompt = self._unwrap_queue_item(wrapped_prompt)
-            user_id = self._queue_item_user_id(wrapped_prompt)
-
-            succeeded = status is None or status.status_str == 'success'
-            waiting = status is not None and any(event == 'execution_waiting' for event, _ in status.messages)
-            if succeeded and waiting:
-                try:
-                    if not self.agent_workflow or not self.agent_workflow.suspend(prompt[1], self.instance_port):
-                        raise RuntimeError("No provider accepted the workflow wait")
-                except SuspensionConflict as conflict:
-                    logger.warning("Skipped late suspension port=%s prompt=%s status=%s",
-                                   self.instance_port, prompt[1], conflict.status)
-                except Exception:
-                    self._claim_blocked = True
-                    self._observe_worker("blocked")
-                    logger.exception("Blocked claims after uncertain suspension port=%s prompt=%s",
-                                     self.instance_port, prompt[1])
-                finally:
-                    clear_current_job(prompt[1])
-                    self.set_current_user_id(None, True)
-                    try:
-                        self.server.queue_updated()
-                    except Exception:
-                        logger.exception("Queue notification failed after suspension")
+        queue = self.__prompt_queue
+        with queue.mutex:
+            wrapped = queue.currently_running.get(item_id)
+            if wrapped is None or item_id in self._finishing:
                 return
-            if self.agent_workflow is not None and not succeeded:
-                self.agent_workflow.cancel_staged(prompt[1])
-
-            if len(self.__prompt_queue.history) >= MAXIMUM_HISTORY_SIZE:
-                self.__prompt_queue.history.pop(next(iter(self.__prompt_queue.history)))
-
-            status_dict: Optional[dict] = None
-            if status is not None:
-                status_dict = copy.deepcopy(status._asdict())
-
-            if process_item is not None:
-                prompt = process_item(prompt)
-
-            self.__prompt_queue.history[prompt[1]] = {
-                "prompt": prompt,
-                "outputs": {},
-                "status": status_dict,
-                "user_id": user_id,
-            }
-            self.__prompt_queue.history[prompt[1]].update(history_result)
-            self._persist_history_assets(prompt[1], user_id)
-            self._index_history_assets(prompt[1], user_id)
-            self._save_history_item(prompt[1])
+            self._finishing.add(item_id)
+            claim_id = self._claims.get(item_id)
+        self._observe_worker("callback")
+        try:
+            self._finish_item(wrapped, history_result, status, process_item, claim_id)
+        except Exception:
+            if not self.scheduler:
+                raise
+            self._claim_blocked = True
+            self._observe_worker("blocked")
+            logger.exception("Blocked claims after uncertain callback port=%s prompt=%s",
+                             self.instance_port, wrapped[1])
+        finally:
+            with queue.mutex:
+                self._finishing.discard(item_id)
+                self._claims.pop(item_id, None)
+                queue.currently_running.pop(item_id, None)
             if self.scheduler:
-                status_text = getattr(status, "status_str", "success") if status else "success"
-                messages = getattr(status, "messages", []) if status else []
-                if INSTANCE_LOG_FILE:
-                    time.sleep(0.5)
-                for attempt in range(3):
-                    try:
-                        self.scheduler.complete(
-                            prompt[1],
-                            self.instance_port,
-                            succeeded=status_text == "success",
-                            error="\n".join(str(message) for message in messages),
-                            log_file=INSTANCE_LOG_FILE,
-                        )
-                        break
-                    except Exception:
-                        if attempt == 2:
-                            logger.exception(
-                                "Failed to complete distributed task %s", prompt[1]
-                            )
-                        else:
-                            time.sleep(0.2 * (attempt + 1))
-                delivery_retry = getattr(self, "delivery_retry", None)
-                if delivery_retry is not None:
-                    try:
-                        if status_text == "success":
-                            delivery_retry.record_success(prompt[1])
-                        else:
-                            delivery_retry.record_failure(prompt[1], messages)
-                    except Exception:
-                        logger.exception("Failed to record delivery state for %s", prompt[1])
-                if self.cloud_archive:
-                    cloud_completion = {
-                        "prompt_id": prompt[1],
-                        "owner_id": user_id,
-                        "worker_port": self.instance_port,
-                        "generation_status": (
-                            "completed" if status_text == "success" else "failed"
-                        ),
-                        "history_item": self.__prompt_queue.history[prompt[1]],
-                        "finished_at": time.time(),
-                    }
-                clear_current_job(prompt[1])
-            self.server.queue_updated()
-        if cloud_completion:
+                clear_current_job(wrapped[1])
+                self.set_current_user_id(None, True)
             try:
-                self.cloud_archive.enqueue_completion(**cloud_completion)
+                self.server.queue_updated()
             except Exception:
-                logger.exception(
-                    "Failed to enqueue cloud archive for %s",
-                    cloud_completion["prompt_id"],
-                )
-        if self.scheduler and self.scheduler.disk_budget is not None:
-            self.scheduler.disk_budget.notify()
+                logger.exception("Queue notification failed after callback")
 
-    def _index_history_assets(self, prompt_id: str, user_id: str) -> None:
+    def _finish_item(self, wrapped, history_result, status, process_item, claim_id):
+        prompt = self._unwrap_queue_item(wrapped)
+        prompt_id = prompt[1]
+        user_id = self._queue_item_user_id(wrapped)
+        succeeded = status is None or status.status_str == 'success'
+        messages = status.messages if status is not None else []
+        if succeeded and any(event == 'execution_waiting' for event, _ in messages):
+            try:
+                ownership = {"claim_id": claim_id} if claim_id else {}
+                if not self.agent_workflow or not self.agent_workflow.suspend(
+                        prompt_id, self.instance_port, **ownership):
+                    raise RuntimeError("No provider accepted the workflow wait")
+            except SuspensionConflict as conflict:
+                logger.warning("Skipped late suspension port=%s prompt=%s status=%s",
+                               self.instance_port, prompt_id, conflict.status)
+            return
+
+        item = {
+            "prompt": process_item(prompt) if process_item else prompt,
+            "outputs": {},
+            "status": copy.deepcopy(status._asdict()) if status is not None else None,
+            "user_id": user_id,
+        }
+        item.update(history_result)
+        if self.scheduler:
+            if claim_id:
+                if self.__history_store is None:
+                    raise RuntimeError("Persistent history unavailable for claimed result")
+                self.__history_store.stage(claim_id, prompt_id, item)
+            if INSTANCE_LOG_FILE:
+                time.sleep(0.5)
+            accepted = self.scheduler.complete(
+                prompt_id, self.instance_port, succeeded=succeeded,
+                error="\n".join(str(message) for message in messages),
+                log_file=INSTANCE_LOG_FILE, claim_id=claim_id,
+            )
+            if not accepted:
+                logger.warning("Held late result port=%s prompt=%s", self.instance_port, prompt_id)
+                return
+
+        if self.agent_workflow is not None and not succeeded:
+            self.agent_workflow.cancel_staged(prompt_id)
+        self._persist_history_assets(prompt_id, user_id, item)
+        self._index_history_assets(prompt_id, user_id, item)
+        if self.__history_store:
+            try:
+                self.__history_store.save(prompt_id, item, MAXIMUM_HISTORY_SIZE)
+            except Exception:
+                if self.scheduler:
+                    raise
+                logger.exception("Failed to persist local history for %s", prompt_id)
+        with self.__prompt_queue.mutex:
+            history = self.__prompt_queue.history
+            if len(history) >= MAXIMUM_HISTORY_SIZE:
+                history.pop(next(iter(history)))
+            history[prompt_id] = item
+        if self.scheduler:
+            delivery_retry = getattr(self, "delivery_retry", None)
+            if delivery_retry is not None:
+                if succeeded:
+                    delivery_retry.record_success(prompt_id)
+                else:
+                    delivery_retry.record_failure(prompt_id, messages)
+            if self.cloud_archive:
+                self.cloud_archive.enqueue_completion(
+                    prompt_id=prompt_id, owner_id=user_id, worker_port=self.instance_port,
+                    generation_status="completed" if succeeded else "failed",
+                    history_item=item, finished_at=time.time(),
+                )
+            if claim_id:
+                self.__history_store.acknowledge(claim_id, prompt_id, user_id)
+            if self.scheduler.disk_budget is not None:
+                self.scheduler.disk_budget.notify()
+
+    def _index_history_assets(self, prompt_id: str, user_id: str, history_item) -> None:
         if not self.scheduler:
             return
 
@@ -597,12 +599,12 @@ class AccessControl:
                     visit(child)
 
         try:
-            history_item = self.__prompt_queue.history.get(prompt_id, {})
             visit(history_item.get("outputs", {}))
         except Exception:
             logger.exception("Failed to index distributed assets for %s", prompt_id)
+            raise
 
-    def _persist_history_assets(self, prompt_id: str, user_id: str) -> None:
+    def _persist_history_assets(self, prompt_id: str, user_id: str, history_item) -> None:
         if not user_id:
             return
         try:
@@ -610,10 +612,10 @@ class AccessControl:
                 f"{self._get_user_path_prefix(user_id)}/history_assets/{prompt_id}"
             )
             source_paths = self._get_registered_temp_paths(
-                self.__prompt_queue.history[prompt_id], user_id
+                history_item, user_id
             )
             persisted_assets = persist_temp_assets(
-                self.__prompt_queue.history[prompt_id],
+                history_item,
                 self.__get_temp_directory(),
                 self.__get_output_directory(),
                 self._get_user_slug(user_id),
@@ -624,6 +626,8 @@ class AccessControl:
                 self._register_history_assets(persisted_assets, prompt_id, user_id)
         except Exception:
             logger.exception("Failed to persist temporary assets for %s", prompt_id)
+            if self.scheduler:
+                raise
 
     @staticmethod
     def _get_registered_temp_paths(history_item: dict, user_id: str) -> dict[str, str]:
@@ -711,18 +715,6 @@ class AccessControl:
                     reference["id"], user_id, prompt_id, self.instance_port,
                     dict(reference, file_path=path),
                 )
-
-    def _save_history_item(self, prompt_id: str) -> None:
-        if not self.__history_store:
-            return
-        try:
-            self.__history_store.save(
-                prompt_id,
-                self.__prompt_queue.history[prompt_id],
-                MAXIMUM_HISTORY_SIZE,
-            )
-        except Exception:
-            logger.exception("Failed to persist history item %s", prompt_id)
 
     def _load_persisted_history(self) -> None:
         if not self.__history_store:

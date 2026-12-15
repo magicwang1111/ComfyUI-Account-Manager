@@ -324,11 +324,11 @@ class WanWorkflow:
     def has_prompt(self, prompt_id):
         return bool(self.enabled and self._calls(prompt_id))
 
-    def suspend(self, prompt_id, port):
+    def suspend(self, prompt_id, port, **ownership):
         job = self.scheduler.get_job(prompt_id)
         if not self.has_prompt(prompt_id) and not (job and job.get('disk_wait')):
             return False
-        self.scheduler.suspend(prompt_id, port)
+        self.scheduler.suspend(prompt_id, port, **ownership)
         return True
 
     def cancel_staged(self, prompt_id):
@@ -453,9 +453,9 @@ class WorkflowDispatcher:
                 return checkpoint
         return None
 
-    def suspend(self, prompt_id, port):
+    def suspend(self, prompt_id, port, **ownership):
         for provider in self.providers:
-            if provider.suspend(prompt_id, port):
+            if provider.suspend(prompt_id, port, **ownership):
                 return True
         return False
 
