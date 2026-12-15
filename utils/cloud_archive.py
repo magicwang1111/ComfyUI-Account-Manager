@@ -227,10 +227,14 @@ class CloudArchiveStore:
         database = self.database
         if readonly:
             database = f"file:{os.path.abspath(database)}?mode=ro"
+        factory = sqlite3.Connection
+        if __package__ and os.getenv("AM_SQLITE_METRICS") == "1":
+            from .sqlite_metrics import TimedConnection
+            factory = TimedConnection
         connection = sqlite3.connect(
             database,
             timeout=self.busy_timeout_ms / 1000,
-            isolation_level=None,
+            factory=factory, isolation_level=None,
             uri=readonly,
         )
         connection.row_factory = sqlite3.Row

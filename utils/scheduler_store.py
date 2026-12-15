@@ -72,10 +72,14 @@ class SchedulerStore:
             pass
 
     def _connect(self) -> sqlite3.Connection:
+        factory = sqlite3.Connection
+        if __package__ and os.getenv("AM_SQLITE_METRICS") == "1":
+            from .sqlite_metrics import TimedConnection
+            factory = TimedConnection
         connection = sqlite3.connect(
             self.database,
             timeout=self.busy_timeout_ms / 1000,
-            isolation_level=None,
+            factory=factory, isolation_level=None,
         )
         connection.row_factory = sqlite3.Row
         connection.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
@@ -1219,6 +1223,10 @@ class WorkerHeartbeat:
         self._last_success = self._last_error = None
         self._failures = 0
         self._next_warning = 0.0
+        self.metrics_snapshot = None
+        if __package__ and os.getenv("AM_SQLITE_METRICS") == "1":
+            from .sqlite_metrics import snapshot
+            self.metrics_snapshot = snapshot
         self._stop = threading.Event()
         self._thread = threading.Thread(
             target=self._run,

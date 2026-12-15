@@ -39,7 +39,10 @@ def start_worker_observer(worker, root, interval=5):
         next_warning = 0
         while True:
             try:
-                atomic_json(path, dict(worker.snapshot(), lifecycle=lifecycle))
+                sample_data = dict(worker.snapshot(), lifecycle=lifecycle)
+                if worker.metrics_snapshot:
+                    sample_data["sqlite"] = worker.metrics_snapshot()
+                atomic_json(path, sample_data)
             except OSError as error:
                 if time.monotonic() >= next_warning:
                     next_warning = time.monotonic() + 60

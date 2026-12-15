@@ -93,10 +93,14 @@ class CloudCallStore:
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
+        factory = sqlite3.Connection
+        if __package__ and os.getenv("AM_SQLITE_METRICS") == "1":
+            from .sqlite_metrics import TimedConnection
+            factory = TimedConnection
         connection = sqlite3.connect(
             self.database,
             timeout=self.busy_timeout_ms / 1000,
-            isolation_level=None,
+            factory=factory, isolation_level=None,
         )
         connection.row_factory = sqlite3.Row
         connection.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
