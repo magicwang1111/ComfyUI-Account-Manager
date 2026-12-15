@@ -169,7 +169,61 @@ def recovery_decision(state, *, healthy, pids, listening, now, failures=3, max_a
     return 'start_exited_instance', state
 
 
+def worker_evidence(path, port, pid, now, proc=Path('/proc')):
+    """A stale file or reused PID cannot establish thread death."""
+    try:
+        sample = json.loads(path.read_text(encoding='utf-8'))
+        ticks = (proc / str(pid) / 'stat').read_text().rsplit(')', 1)[1].split()[19]
+        epoch = sample['worker_epoch']
+        if (sample['schema_version'] != 1 or sample['port'] != port or sample['pid'] != pid
+                or sample['lifecycle'] != f'{pid}:{ticks}' or not 0 <= now - sample['at'] <= 15
+                or not isinstance(epoch, str) or len(epoch) != 32
+                or any(c not in '0123456789abcdef' for c in epoch)):
+            return 'unknown', None
+        if sample['thread'] in ('dead', 'identity_conflict'):
+            return sample['thread'], epoch
+        if sample['thread'] == 'alive':
+            return ('blocked' if sample['phase'] == 'blocked' else 'alive'), epoch
+        if sample['thread'] == 'unobserved':
+            return ('startup_timeout' if now - sample['started_at'] >= 300 else 'starting'), epoch
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError):
+        pass
+    return 'unknown', None
+
+
+def observe_workers(args):
+    """Read-only with respect to workers, scheduling and restart budgets."""
+    path = args.state_dir / 'worker-observations.json'
+    try:
+        previous = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(previous, dict):
+            previous = {}
+    except (OSError, ValueError):
+        previous = {}
+    processes = metrics.process_ids()
+    for port in args.ports:
+        pids = processes.get(port, [])
+        file = args.monitor_dir / f'worker-{port}.json'
+        if len(pids) != 1 or not file.exists():
+            status, epoch = 'unknown', None
+        else:
+            status, epoch = worker_evidence(file, port, pids[0], time.time())
+        identity = [status, epoch]
+        if previous.get(str(port)) != identity:
+            record(args.report, event='worker_observation', port=port, thread=status,
+                   worker_epoch=epoch, would_isolate=status in ('dead', 'blocked', 'identity_conflict'),
+                   dry_run=args.dry_run)
+            previous[str(port)] = identity
+    if previous and not args.dry_run:
+        storage.atomic_json(path, previous)
+
+
 def watchdog(args):
+    if os.getenv('AM_WORKER_OBSERVE') == '1':
+        try:
+            observe_workers(args)
+        except OSError as error:
+            print(f'Worker observation unavailable errno={error.errno}', file=sys.stderr)
     path = args.state_dir / 'watchdog.json'
     try: states = json.loads(path.read_text(encoding='utf-8'))
     except FileNotFoundError: states = {}
@@ -215,7 +269,7 @@ def watchdog(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['daily', 'watchdog'])
+    parser.add_argument('mode', choices=['daily', 'watchdog', 'observe-workers'])
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--manager', type=Path, default=Path('/mnt/Comfyui-admin/manage_comfyui.sh'))
     parser.add_argument('--monitor-dir', type=Path, default=Path(os.getenv('AM_MONITOR_DIR', ROOT / 'resource-monitor')))
@@ -236,7 +290,9 @@ def main():
     if min(args.failures, args.max_attempts, args.backoff, args.startup_seconds) <= 0: parser.error('positive limits required')
     args.report = args.report or args.state_dir / f'{args.mode}.jsonl'
     for signum in (signal.SIGTERM, signal.SIGINT): signal.signal(signum, rolling._raise_on_signal)
-    if args.dry_run:
+    if args.mode == 'observe-workers':
+        observe_workers(args)
+    elif args.dry_run:
         (daily if args.mode == 'daily' else watchdog)(args)
     else:
         with rolling.operation_lock(): (daily if args.mode == 'daily' else watchdog)(args)

@@ -100,6 +100,37 @@ class OperationsTests(unittest.TestCase):
         state=json.loads((self.root/'watchdog.json').read_text())
         self.assertEqual(len(state['8180']['attempts']),1)
 
+    def test_thread_evidence_requires_matching_fresh_lifecycle(self):
+        process = self.root / '123'
+        process.mkdir()
+        (process / 'stat').write_text('123 (worker) ' + '0 ' * 19 + '42')
+        path = self.root / 'worker-8180.json'
+        sample = dict(schema_version=1, port=8180, pid=123, lifecycle='123:42', at=100,
+                      worker_epoch='a' * 32, thread='dead')
+        for changes, expected in [({}, 'dead'), ({'at': 80}, 'unknown'),
+                                  ({'lifecycle': '123:41'}, 'unknown'), ({'pid': 124}, 'unknown'),
+                                  ({'thread': 'alive', 'phase': 'blocked'}, 'blocked'),
+                                  ({'thread': 'unobserved', 'started_at': 99}, 'starting')]:
+            path.write_text(json.dumps(dict(sample, **changes)))
+            self.assertEqual(ops.worker_evidence(path, 8180, 123, 100, self.root)[0], expected)
+
+    def test_dead_worker_reported_once_even_when_http_and_heartbeat_pass(self):
+        self.args.ports = [8180]
+        (self.root / 'worker-8180.json').write_text('{}')
+        with patch.dict(ops.os.environ, AM_WORKER_OBSERVE='1'), \
+             patch.object(ops.metrics, 'process_ids', return_value={8180: [123]}), \
+             patch.object(ops.rolling, 'http_health', return_value=(True, '401')), \
+             patch.object(ops.rolling, 'heartbeat_fresh', return_value=True), \
+             patch.object(ops, 'port_open', return_value=True), \
+             patch.object(ops, 'worker_evidence', return_value=('dead', 'a' * 32)), \
+             patch.object(ops.subprocess, 'run') as command:
+            ops.watchdog(self.args)
+            ops.watchdog(self.args)
+            command.assert_not_called()
+        event = json.loads(self.args.report.read_text())
+        self.assertEqual(event['thread'], 'dead')
+        self.assertTrue(event['would_isolate'])
+
     def test_watchdog_respects_operator_pause(self):
         self.args.ports=[8180];self.args.failures=1
         with closing(sqlite3.connect(self.database)) as db, db:db.execute('INSERT INTO scheduler_draining_workers VALUES (8180)')
