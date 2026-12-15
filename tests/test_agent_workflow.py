@@ -196,6 +196,24 @@ class WorkflowTests(unittest.TestCase):
         self.assertIsNone(checkpoint_api.current_checkpoint())
         self.assertIn('execution_waiting', [event for event, _ in self.server.events])
 
+    def test_qwen_agent_pauses_and_restores_without_duplicate_submission(self):
+        with patch.dict(core_nodes.NODE_CLASS_MAPPINGS, {'ComfyUI-LLM Qwen Agent': llm.QwenAgentNode}), \
+                patch.object(llm, 'resolve_bailian_config', return_value={'timeout': 10}):
+            self.prompt['agent']['class_type'] = 'ComfyUI-LLM Qwen Agent'
+            self.prompt['agent']['inputs'].update(agent_model='qwen4-max', video_fps=0)
+            self.enqueue()
+            first = self.execute()
+            self.assertTrue(first.success, first.status_messages)
+            self.assertTrue(self.workflow.suspend('parent', 8180))
+            task = self.complete_agent()
+            self.assertEqual(task['job']['agent_provider'], 'bailian')
+            second = self.execute(port=8181)
+            self.assertTrue(second.success, second.status_messages)
+            self.assertEqual(Source.calls, 1)
+            self.assertEqual(len(Sink.values), 1)
+            self.assertEqual(len(self.store.workflow_tasks('parent')), 1)
+            self.worker.assert_not_called()
+
     def test_resume_works_with_node_cache_disabled(self):
         self.enqueue()
         first = self.execute(cache_type=execution.CacheType.NONE)
