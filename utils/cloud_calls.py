@@ -262,6 +262,7 @@ class CloudCallStore:
             JOIN scheduler_workers w ON w.port=j.worker_port AND w.active_prompt_id=j.prompt_id
                 AND w.claim_id=j.claim_id AND w.worker_epoch IS j.worker_epoch
             WHERE c.call_id=? AND j.prompt_id=? AND j.claim_id=? AND j.status='running'
+              AND w.quarantine_reason IS NULL
         """, (call_id, *claim)).fetchone():
             raise StaleLease("Queue claim no longer authorizes a paid request")
 

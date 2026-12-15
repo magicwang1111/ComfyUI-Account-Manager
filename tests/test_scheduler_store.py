@@ -335,6 +335,25 @@ class SchedulerStoreTests(unittest.TestCase):
         worker.observe("claim")
         self.assertEqual(worker.snapshot()["thread"], "identity_conflict")
 
+    def test_dead_consumer_quarantine_survives_registration(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, AM_WORKER_OWNERSHIP="1", AM_WORKER_ISOLATE="1"):
+            worker = scheduler_store.WorkerHeartbeat(self.store, 8180, 5, 60)
+        self.store.register_worker(8180, worker.pid, worker_epoch=worker.worker_epoch, started_at=10)
+        thread = threading.Thread(target=worker.observe, args=("claim",))
+        thread.start()
+        thread.join()
+        self.assertEqual(worker.snapshot()["quarantine_reason"], "dead")
+        worker._beat()
+        self.assertEqual(self.store.quarantine_reason(8180), "dead")
+        self.store.register_worker(8180, worker.pid, worker_epoch="next", started_at=20)
+        self.store.enqueue(queue_item(1, "probe"), "alice", 8180)
+        self.assertIsNone(self.store.claim(8180, worker.pid, worker_epoch="next"))
+        self.assertNotIn(8180, self.store.idle_worker_ports("default"))
+        self.assertNotIn(8180, self.store.worker_ports())
+        self.assertFalse(self.store.quarantine(8180, worker.pid, worker.worker_epoch, "blocked"))
+        self.assertEqual(self.store.quarantine_reason(8180), "dead")
+
     def test_worker_file_updates_while_sqlite_is_locked(self):
         path = module_path.parents[1] / "monitor" / "connection_storage.py"
         spec = importlib.util.spec_from_file_location("worker_storage", path)

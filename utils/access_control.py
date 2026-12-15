@@ -397,7 +397,7 @@ class AccessControl:
                 self._observe_worker("claim")
             started = time.monotonic()
             while True:
-                if self._claim_blocked:
+                if self._claim_blocked or (self._worker_heartbeat and self._worker_heartbeat.quarantine_reason):
                     if timeout is not None and time.monotonic() - started >= timeout:
                         return None
                     time.sleep(0.2)
@@ -465,6 +465,8 @@ class AccessControl:
 
     def active_claim(self):
         """Read without queue mutex from the ledger write transaction."""
+        if self._worker_heartbeat and self._worker_heartbeat.quarantine_reason:
+            return None
         return None if self._claim_blocked else self._active_claim
 
     def user_queue_task_done(

@@ -187,6 +187,8 @@ class SchedulerStore:
                         PRIMARY KEY(prompt_id, claim_id, worker_port))
                 """)
                 self._ensure_column(connection, "scheduler_workers", "registered_at", "REAL")
+                self._ensure_column(connection, "scheduler_workers", "quarantine_reason", "TEXT")
+                self._ensure_column(connection, "scheduler_workers", "quarantine_epoch", "TEXT")
                 self._ensure_column(connection, "scheduler_jobs", "log_file", "TEXT")
                 self._ensure_column(connection, "scheduler_jobs", "disk_wait", "TEXT")
                 self._ensure_column(
@@ -408,7 +410,7 @@ class SchedulerStore:
     @staticmethod
     def _worker(connection, port, pid, worker_epoch):
         worker = connection.execute(
-            "SELECT pid, worker_epoch, active_prompt_id FROM scheduler_workers WHERE port=?", (port,)
+            "SELECT pid, worker_epoch, active_prompt_id, quarantine_reason FROM scheduler_workers WHERE port=?", (port,)
         ).fetchone()
         if worker is None:
             if worker_epoch:
@@ -416,6 +418,21 @@ class SchedulerStore:
         elif worker["pid"] != int(pid) or worker["worker_epoch"] != worker_epoch:
             raise WorkerReplaced(port)
         return worker
+
+    def quarantine(self, port, pid, worker_epoch, reason):
+        if not worker_epoch or reason not in ("dead", "blocked", "identity_conflict"):
+            raise ValueError("Invalid worker quarantine")
+        with closing(self._connect()) as db:
+            return db.execute(
+                "UPDATE scheduler_workers SET quarantine_reason=?, quarantine_epoch=? "
+                "WHERE port=? AND pid=? AND worker_epoch=? AND quarantine_reason IS NULL",
+                (reason, worker_epoch, port, pid, worker_epoch),
+            ).rowcount == 1
+
+    def quarantine_reason(self, port):
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT quarantine_reason FROM scheduler_workers WHERE port=?", (port,)).fetchone()
+            return row[0] if row else None
 
     def heartbeat(
         self,
@@ -610,6 +627,9 @@ class SchedulerStore:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 worker = self._worker(connection, port, pid, worker_epoch)
+                if worker and worker["quarantine_reason"]:
+                    connection.execute("COMMIT")
+                    return None
                 if worker and worker["active_prompt_id"]:
                     active = connection.execute(
                         "SELECT status FROM scheduler_jobs WHERE prompt_id = ?",
@@ -1083,7 +1103,7 @@ class SchedulerStore:
                 """
                 SELECT port
                 FROM scheduler_workers
-                WHERE last_heartbeat >= ?
+                WHERE last_heartbeat >= ? AND quarantine_reason IS NULL
                 ORDER BY port
                 """,
                 (cutoff,),
@@ -1099,7 +1119,7 @@ class SchedulerStore:
                 FROM scheduler_workers AS worker
                 LEFT JOIN scheduler_jobs AS active
                   ON active.prompt_id = worker.active_prompt_id AND active.status = ?
-                WHERE worker.last_heartbeat >= ?
+                WHERE worker.last_heartbeat >= ? AND worker.quarantine_reason IS NULL
                   AND active.prompt_id IS NULL
                   AND (worker.resource_class = 'default' OR ? = 'default'
                        OR worker.resource_class = ?)
@@ -1171,6 +1191,9 @@ class WorkerHeartbeat:
         self.pid = os.getpid()
         self.worker_epoch = uuid.uuid4().hex
         self.registration_epoch = self.worker_epoch if os.getenv("AM_WORKER_OWNERSHIP") == "1" else None
+        self.isolation_enabled = bool(self.registration_epoch and os.getenv("AM_WORKER_ISOLATE") == "1")
+        self.quarantine_reason = None
+        self._persisted = False
         self.started_at = time.time()
         self._lock = threading.Lock()
         self._consumer = None
@@ -1191,6 +1214,8 @@ class WorkerHeartbeat:
     def start(self) -> None:
         self.store.register_worker(self.port, self.pid, self.resource_class,
                                    worker_epoch=self.registration_epoch, started_at=self.started_at)
+        self.quarantine_reason = self.store.quarantine_reason(self.port)
+        self._persisted = bool(self.quarantine_reason)
         self._thread.start()
 
     def stop(self) -> None:
@@ -1203,6 +1228,8 @@ class WorkerHeartbeat:
                 self._consumer = thread
             if self._consumer is not thread:
                 self._conflict = True
+                if self.isolation_enabled:
+                    self.quarantine_reason = self.quarantine_reason or "identity_conflict"
             else:
                 self._phase = phase
 
@@ -1221,7 +1248,13 @@ class WorkerHeartbeat:
                 status = "dead"
                 if self._dead_at is None:
                     self._dead_at = now
+            if self.isolation_enabled and not self.quarantine_reason:
+                if status in ("dead", "identity_conflict"):
+                    self.quarantine_reason = status
+                elif self._phase == "blocked":
+                    self.quarantine_reason = "blocked"
             return dict(schema_version=1, port=self.port, pid=self.pid, worker_epoch=self.worker_epoch,
+                        quarantine_reason=self.quarantine_reason,
                         started_at=self.started_at, at=now, sequence=self._sequence, thread=status,
                         phase=self._phase, last_alive=self._last_alive, dead_at=self._dead_at,
                         heartbeat_success=self._last_success, heartbeat_error=self._last_error,
@@ -1229,6 +1262,11 @@ class WorkerHeartbeat:
 
     def _beat(self):
         try:
+            if self.isolation_enabled:
+                self.snapshot()
+                if self.quarantine_reason and not self._persisted:
+                    self._persisted = self.store.quarantine(
+                        self.port, self.pid, self.registration_epoch, self.quarantine_reason)
             self.store.heartbeat(self.port, self.pid, self.stale_seconds, self.resource_class,
                                  worker_epoch=self.registration_epoch)
         except Exception as error:
