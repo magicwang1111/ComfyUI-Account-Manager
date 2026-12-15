@@ -1,6 +1,8 @@
 """Read-only process and host observation, independent of ComfyUI imports."""
 
 import copy
+import json
+import re
 import os
 import time
 from pathlib import Path
@@ -8,6 +10,25 @@ from pathlib import Path
 import psutil
 
 from .connection_storage import worker_evidence
+
+
+def recovery_status(root, port, now):
+    if not root:
+        return None
+    try:
+        path = Path(root) / f"recovery-{port}.json"
+        if path.stat().st_size > 2048:
+            return None
+        event = json.loads(path.read_text(encoding="utf-8"))
+        phase, reason = event["phase"], event["reason"]
+        if (event["port"] == port and 0 <= now - event["at"] <= 420
+                and phase in ("confirming", "blocked", "would_restart", "stopping",
+                              "starting_replacement", "probing", "verified")
+                and re.fullmatch("[a-zA-Z_]{0,64}", reason)):
+            return {"phase": phase, "reason": reason, "at": event["at"]}
+    except (ValueError, TypeError, KeyError, OSError):
+        pass
+    return None
 
 
 class Collector:
@@ -183,7 +204,8 @@ class Collector:
             if root and worker and row["identity_verified"]:
                 thread, _ = worker_evidence(Path(root) / f"worker-{port}.json", port, worker["pid"], now)
             isolated = bool(worker and worker.get("quarantine_reason"))
-            row.update(worker_thread=thread, quarantined=isolated if worker else None)
+            row.update(worker_thread=thread, quarantined=isolated if worker else None,
+                       recovery=recovery_status(root, port, now))
             if isolated or thread in ("dead", "identity_conflict", "blocked", "startup_timeout"):
                 message = "故障隔离中" if isolated else "执行线程异常，请核对"
                 if row["connection"] == "online":

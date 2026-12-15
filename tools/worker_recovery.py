@@ -150,6 +150,9 @@ class Controller:
             self.ops.record(self.args.report, event="worker_recovery", port=port,
                             phase=phase, reason=reason, worker_epoch=key[2])
             state["event"] = key
+            state["refresh"] = 0
+        if time.time() - state.get("refresh", 0) >= 120:
+            state["refresh"] = time.time()
             self.ops.storage.atomic_json(self.args.monitor_dir / f"recovery-{port}.json",
                                          dict(port=port, phase=phase, reason=reason, at=time.time()))
 
@@ -164,7 +167,7 @@ class Controller:
                 candidates.append((port, sample))
             elif (s.get("event") or [None])[0] == "blocked" and (
                     not sample or sample.get("quarantine_reason")):
-                continue
+                self.event(port, "blocked", s["event"][1])
             else:
                 self.event(port, "confirming" if s["sample"] else (sample or {}).get("status", "unknown"))
         self.save()

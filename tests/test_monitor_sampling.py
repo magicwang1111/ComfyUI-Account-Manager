@@ -321,6 +321,18 @@ def test_eight_instances_cpu_warmup_read_failure_and_recovery(tmp_path):
     assert collector.sample()['instance_counts']['idle'] == 8
 
 
+def test_recovery_status_is_bounded_and_expires(tmp_path):
+    collector, _, _, now = make_collector(tmp_path)
+    collector.config.connection_dir = tmp_path
+    path = tmp_path / "recovery-8180.json"
+    path.write_text('{"port":8180,"phase":"blocked","reason":"cloud_call","at":100}')
+    assert collector.sample()["instances"][0]["recovery"]["reason"] == "cloud_call"
+    now[0] += 421
+    assert collector.sample()["instances"][0]["recovery"] is None
+    path.write_text('{"port":8180,"phase":"blocked","reason":"/private/data","at":521}')
+    assert collector.sample()["instances"][0]["recovery"] is None
+
+
 def test_quarantined_online_instance_is_never_shown_idle(tmp_path):
     collector, source, system, now = make_collector(tmp_path)
     collector.config.connection_dir = tmp_path

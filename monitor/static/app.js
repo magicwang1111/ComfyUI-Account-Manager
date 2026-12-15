@@ -130,6 +130,11 @@
       else job.textContent = instance.work_state === "idle" ? "等待接收新任务" : "当前任务 —";
       const foot = el("div", "instance-foot"); foot.append(el("span", null, `PID ${safeValue(instance.pid)}`), el("span", null, `心跳 ${instance.heartbeat_age == null ? "—" : `${num(instance.heartbeat_age, 1)} 秒`}`));
       if (instance.worker_thread && instance.worker_thread !== "unknown") foot.append(badge(instance.worker_thread));
+      if (instance.recovery) {
+        const phases = {confirming: "复核线程", blocked: "恢复受阻", would_restart: "模拟可重启", stopping: "正在停机", starting_replacement: "启动新进程", probing: "验证执行能力", verified: "恢复验证通过"};
+        const {phase, reason} = instance.recovery;
+        if (phases[phase]) foot.append(el("span", null, [phases[phase], reason].filter(Boolean).join(" · ")));
+      }
       if (instance.draining) foot.append(badge("draining"));
       else if (instance.draining === null) foot.append(el("span", null, "维护标记未知"));
       card.append(head, metrics, job, foot);
