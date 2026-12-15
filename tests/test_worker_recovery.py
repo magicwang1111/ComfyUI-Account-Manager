@@ -142,11 +142,17 @@ class RecoveryTests(unittest.TestCase):
             run.assert_called_once_with(["bash", str(manager), "start", "8182"], timeout=45, check=False)
 
     def test_pidfd_only_stops_owned_dummy(self):
-        if sys.platform != "linux":
-            # Platforms without pidfd must fail before any attempt or signal.
+        if not hasattr(os, "pidfd_open"):
+            # Some Linux builds omit pidfd_open. Verify refusal locally and
+            # require the real process test under a capable system interpreter.
             with self.assertRaises(AttributeError):
                 self.c.stop(self.identity, "test", [])
             self.assertFalse(self.c.path.exists())
+            if sys.platform == "linux":
+                interpreter = Path("/usr/bin/python3")
+                self.assertFalse(interpreter.samefile(sys.executable), "system Python lacks pidfd_open")
+                subprocess.run([str(interpreter), "-B", "-m", "unittest", self.id()],
+                               cwd=ops.ROOT, check=True, timeout=45)
             return
         self.args.root = self.root / "custom_nodes" / "plugin"
         self.args.root.mkdir(parents=True)
