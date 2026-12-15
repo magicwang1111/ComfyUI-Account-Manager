@@ -131,14 +131,22 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(self.monitor.events), 8)
         self.assertGreater(self.monitor.dropped, 0)
         with patch.object(self.monitor.storage, 'write', side_effect=OSError('disk full')):
-            self.monitor.interval = .01
+            # Wait for the worker thread to finish the failed write before
+            # removing the patch. Keep the next sample outside this test.
+            self.monitor.interval = 60
             task = asyncio.create_task(self.monitor.loop())
-            await asyncio.sleep(.03)
-            self.assertGreater(self.monitor.failures, 0)
-            ws = await self.client.ws_connect('/ws', headers={'X-Test-User':'alice'})
-            await ws.close()
-            task.cancel()
-            with self.assertRaises(asyncio.CancelledError): await task
+            try:
+                async def wait_for_failure():
+                    while not self.monitor.failures:
+                        await asyncio.sleep(.01)
+                await asyncio.wait_for(wait_for_failure(), timeout=5)
+                self.assertGreater(self.monitor.failures, 0)
+                ws = await self.client.ws_connect('/ws', headers={'X-Test-User':'alice'})
+                await ws.close()
+            finally:
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
         self.monitor.enabled = False
         ws = await self.client.ws_connect('/ws', headers={'X-Test-User':'alice'})
         self.assertFalse(self.monitor.active)
