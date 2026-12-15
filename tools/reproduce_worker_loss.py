@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 
 def run(instances=8, hold=0, delay=65, stage="suspend", seed=42):
-    if instances < 2 or min(hold, delay) < 0:
+    if instances < 2 or min(hold, delay) < 0 or not all(map(math.isfinite, (hold, delay))):
         raise ValueError("need at least two instances and non-negative delays")
     spec = importlib.util.spec_from_file_location(
         "isolated_scheduler", Path(__file__).resolve().parents[1] / "utils" / "scheduler_store.py")
@@ -77,10 +77,15 @@ def run(instances=8, hold=0, delay=65, stage="suspend", seed=42):
                 if stage == "suspend":
                     store.suspend("test", worker)
                 elif stage == "complete":
-                    store.complete("test", worker, True)
+                    if not store.complete("test", worker, True):
+                        record("rejected", reason="late_completion")
+                        return
                 else:
                     store.register_worker(worker, 99999)
                     store.heartbeat(worker, worker, 60)
+            except (scheduler.SuspensionConflict, scheduler.WorkerReplaced) as exc:
+                record("rejected", reason=type(exc).__name__)
+                return
             except Exception as exc:
                 record("exception", error=type(exc).__name__)
                 return
@@ -92,7 +97,12 @@ def run(instances=8, hold=0, delay=65, stage="suspend", seed=42):
         with closing(sqlite3.connect(db)) as conn:
             pid = conn.execute("SELECT pid FROM scheduler_workers WHERE port=?", (worker,)).fetchone()[0]
         waits.sort()
-        return {"events": events, "state": store.get_job("test")["status"], "pid": pid,
+        state = store.get_job("test")["status"]
+        rejected = stage == "heartbeat" or delay > 60
+        expected = "worker_lost" if rejected else ("waiting" if stage == "suspend" else "completed")
+        passed = (state == expected and events[-1]["event"] == ("rejected" if rejected else "returned")
+                  and pid == (99999 if stage == "heartbeat" else worker))
+        return {"passed": passed, "stage": stage, "events": events, "state": state, "pid": pid,
                 "heartbeat_attempts": len(waits), "heartbeat_ms": {
                     p: round(waits[math.ceil(len(waits) * p / 100) - 1] * 1000, 2)
                     for p in (50, 95, 99)}, "callback_returned": events[-1]["event"] == "returned"}
@@ -105,4 +115,6 @@ if __name__ == "__main__":
     parser.add_argument("--delay", type=float, default=65, help="logical heartbeat age in seconds")
     parser.add_argument("--stage", choices=("suspend", "complete", "heartbeat"), default="suspend")
     parser.add_argument("--seed", type=int, default=42)
-    print(json.dumps(run(**vars(parser.parse_args())), indent=2))
+    result = run(**vars(parser.parse_args()))
+    print(json.dumps(result, indent=2))
+    raise SystemExit(0 if result["passed"] else 1)
