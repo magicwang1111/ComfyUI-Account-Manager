@@ -52,6 +52,30 @@ class HistoryStore:
                     "CREATE INDEX IF NOT EXISTS history_owner_id ON history(owner_id)"
                 )
 
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS pending_history (
+                        claim_id TEXT PRIMARY KEY,
+                        prompt_id TEXT NOT NULL,
+                        owner_id TEXT NOT NULL,
+                        created_at REAL NOT NULL,
+                        data TEXT NOT NULL
+                    )
+                """)
+
+    def stage(self, claim_id, prompt_id, item):
+        """Keep a private recovery copy until publication is acknowledged."""
+        data = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
+        with closing(self._connect()) as db, db:
+            db.execute("INSERT INTO pending_history VALUES (?,?,?,?,?)",
+                       (claim_id, prompt_id, item.get("user_id") or "", time.time(), data))
+
+    def acknowledge(self, claim_id, prompt_id, owner_id):
+        with closing(self._connect()) as db, db:
+            return db.execute(
+                "DELETE FROM pending_history WHERE claim_id=? AND prompt_id=? AND owner_id=?",
+                (claim_id, prompt_id, owner_id or ""),
+            ).rowcount == 1
+
     def load(self, max_items: int) -> dict:
         with closing(self._connect()) as connection:
             rows = connection.execute(

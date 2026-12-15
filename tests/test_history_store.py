@@ -32,6 +32,15 @@ class HistoryStoreTests(unittest.TestCase):
             "user_id": owner_id,
         }
 
+    def test_staged_result_stays_private_across_restart(self):
+        self.store.stage("claim", "one", self.item("alice", 1))
+        restored = HistoryStore(self.database)
+        self.assertEqual(restored.load(10), {})
+        self.assertFalse(restored.acknowledge("claim", "one", "other"))
+        self.assertFalse(restored.acknowledge("old", "one", "alice"))
+        self.assertTrue(restored.acknowledge("claim", "one", "alice"))
+        self.assertFalse(restored.acknowledge("claim", "one", "alice"))
+
     def test_history_survives_new_store_instance(self):
         self.store.save("one", self.item("user-a", 1), 10)
 
