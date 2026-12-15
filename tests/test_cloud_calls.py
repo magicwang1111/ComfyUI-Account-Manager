@@ -94,6 +94,24 @@ class CloudCallStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.begin_submission(call_id, "replacement")
 
+    def test_claim_loss_during_preparation_stops_paid_send(self):
+        from pathlib import Path
+        import importlib.util
+        path = Path(__file__).parents[1] / "utils" / "scheduler_store.py"
+        spec = importlib.util.spec_from_file_location("claim_scheduler", path)
+        scheduler = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(scheduler)
+        jobs = scheduler.SchedulerStore(self.database)
+        jobs.enqueue((0, "p1", {}, {}, [], {}), "user-a", 8180)
+        _, claim = jobs.claim(8180, 100, with_claim=True)
+        self.store.active_claim = lambda: ("p1", claim)
+        call_id = self.stage()["call_id"]
+        self.store.begin_submission(call_id, "sender")
+        jobs.register_worker(8180, 200)
+        with self.assertRaises(cloud_calls.StaleLease):
+            self.store.mark_posting(call_id, "sender")
+        self.assertEqual(self.store.get(call_id)["submit_phase"], cloud_calls.PHASE_PREPARING)
+
     def test_submission_phases_follow_the_paid_request(self):
         call = self.stage()
         self.assertEqual(cloud_calls.PHASE_PREPARING,

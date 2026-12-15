@@ -57,6 +57,7 @@ class AccessControl:
         self._worker_heartbeat = None
         self._claim_blocked = False
         self._claims = {}
+        self._active_claim = None
         self._finishing = set()
 
         self._current_user = contextvars.ContextVar("user_id", default=None)
@@ -436,6 +437,7 @@ class AccessControl:
                             wrapped_item
                         )
                         self._claims[item_id] = claim_id
+                        self._active_claim = (wrapped_item[1], claim_id)
                         self.__prompt_queue.task_counter += 1
                     self.server.queue_updated()
                     self._observe_worker("executing")
@@ -460,6 +462,10 @@ class AccessControl:
             self.__prompt_queue.task_counter += 1
             self.server.queue_updated()
             return (self._unwrap_queue_item(item), i)
+
+    def active_claim(self):
+        """Read without queue mutex from the ledger write transaction."""
+        return None if self._claim_blocked else self._active_claim
 
     def user_queue_task_done(
         self,
@@ -490,6 +496,8 @@ class AccessControl:
             with queue.mutex:
                 self._finishing.discard(item_id)
                 self._claims.pop(item_id, None)
+                if self.scheduler and self._active_claim == (wrapped[1], claim_id):
+                    self._active_claim = None
                 queue.currently_running.pop(item_id, None)
             if self.scheduler:
                 clear_current_job(wrapped[1])

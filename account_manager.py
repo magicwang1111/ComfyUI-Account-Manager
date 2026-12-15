@@ -179,6 +179,8 @@ if scheduler:
         os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'), checkpoint_registry,
         on_round=_after_round, attribute=attribute_api_calls_to,
     )
+    if cloud_calls_store is not None and scheduler is not None:
+        cloud_calls_store.active_claim = access_control.active_claim
     if wan_workflow is not None:
         instance.account_manager_wan_workflow = wan_workflow
     if seedance_workflow is not None:

@@ -298,6 +298,8 @@ class WanEndToEndTests(WanFixture):
         access.agent_workflow = self.dispatcher
         access.cloud_archive = None
         access._claims = {}
+        access._active_claim = None
+        self.ledger.active_claim = access.active_claim
         access._finishing = set()
         access._AccessControl__history_store = importlib.import_module("e2e_am.history_store").HistoryStore(
             self.root / "result.db")

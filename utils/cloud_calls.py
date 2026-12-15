@@ -88,6 +88,7 @@ class CloudCallStore:
         self.database = os.fspath(database)
         self.busy_timeout_ms = max(1000, int(busy_timeout_ms))
         self.lease_seconds = max(30, int(lease_seconds))
+        self.active_claim = None
         os.makedirs(os.path.dirname(os.path.abspath(self.database)), exist_ok=True)
         self._initialize()
 
@@ -251,6 +252,19 @@ class CloudCallStore:
 
     # -- submission ------------------------------------------------------
 
+    def _authorize_send(self, db, call_id):
+        if self.active_claim is None:
+            return
+        claim = self.active_claim()
+        if not claim or not db.execute("""
+            SELECT 1 FROM scheduler_cloud_calls c
+            JOIN scheduler_jobs j ON j.prompt_id=c.prompt_id AND j.owner_id=c.owner_id
+            JOIN scheduler_workers w ON w.port=j.worker_port AND w.active_prompt_id=j.prompt_id
+                AND w.claim_id=j.claim_id AND w.worker_epoch IS j.worker_epoch
+            WHERE c.call_id=? AND j.prompt_id=? AND j.claim_id=? AND j.status='running'
+        """, (call_id, *claim)).fetchone():
+            raise StaleLease("Queue claim no longer authorizes a paid request")
+
     def begin_submission(self, call_id: str, lease_owner: str) -> dict:
         """Write the intent to POST, bump the generation, and take the lease.
 
@@ -266,6 +280,7 @@ class CloudCallStore:
                 ).fetchone()
                 if not row:
                     raise KeyError(f"unknown cloud call {call_id}")
+                self._authorize_send(connection, call_id)
                 if row["state"] != STAGED:
                     raise ValueError(
                         f"调用已进入 {row['state']}，不允许重新提交付费请求"
@@ -296,6 +311,8 @@ class CloudCallStore:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                self._authorize_send(connection, call_id)
+                now = time.time()
                 guard = "" if generation is None else " AND generation = ?"
                 params = () if generation is None else (int(generation),)
                 changed = connection.execute(

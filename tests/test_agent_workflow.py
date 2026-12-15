@@ -266,6 +266,7 @@ class WorkflowTests(unittest.TestCase):
         access.set_current_user_id("alice", True)
         access._claim_blocked = False
         access._claims = {}
+        access._active_claim = None
         access._finishing = set()
         access._AccessControl__history_store = History(self.root / "result.db")
         access.agent_workflow = self.coordinator
