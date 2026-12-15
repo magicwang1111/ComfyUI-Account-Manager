@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Repeated install upgrades only our four units; keeps local config and history.
+# Repeated install upgrades only our managed units; keeps local config and history.
 set -euo pipefail
 action="${1:-check}"
 shift || true
@@ -9,10 +9,10 @@ root="${COMFYUI_PLUGIN_ROOT:-/mnt/ComfyUI/custom_nodes/ComfyUI-Account-Manager}"
 python="${COMFYUI_PYTHON:-/mnt/miniconda/envs/comfyui/bin/python}"
 config="${COMFYUI_OPS_ENV:-/mnt/Comfyui-admin/resource-ops.env}"
 unit_dir=/etc/systemd/system
-units=(comfyui-daily-maintenance.service comfyui-daily-maintenance.timer comfyui-resource-watchdog.service comfyui-resource-watchdog.timer)
+units=(comfyui-daily-maintenance.service comfyui-daily-maintenance.timer comfyui-resource-watchdog.service comfyui-resource-watchdog.timer comfyui-worker-recovery.service comfyui-worker-recovery.timer)
 case "$action" in
 check)
-  systemctl list-timers --all --no-pager comfyui-daily-maintenance.timer comfyui-resource-watchdog.timer
+  systemctl list-timers --all --no-pager comfyui-daily-maintenance.timer comfyui-resource-watchdog.timer comfyui-worker-recovery.timer
   systemd-analyze calendar '*-*-* 00:00:00 Asia/Shanghai'
   "$python" "$root/tools/resource_observer.py" resources
   exit 0;;
@@ -31,9 +31,9 @@ if (( ! apply )); then
 fi
 [[ "$action" == render || $EUID -eq 0 ]] || { echo 'root required for installing units' >&2; exit 1; }
 if [[ "$action" == uninstall ]]; then
-  systemctl disable --now comfyui-daily-maintenance.timer comfyui-resource-watchdog.timer
+  systemctl disable --now comfyui-daily-maintenance.timer comfyui-resource-watchdog.timer comfyui-worker-recovery.timer
   # Wait for an active maintenance operation to finish; never interrupt it here.
-  if systemctl is-active --quiet comfyui-daily-maintenance.service || systemctl is-active --quiet comfyui-resource-watchdog.service; then
+  if systemctl is-active --quiet comfyui-daily-maintenance.service || systemctl is-active --quiet comfyui-resource-watchdog.service || systemctl is-active --quiet comfyui-worker-recovery.service; then
     echo 'An operation is active; rerun uninstall after it finishes' >&2; exit 1
   fi
   for unit in "${units[@]}"; do rm -f -- "/etc/systemd/system/$unit"; done
@@ -57,10 +57,16 @@ set -a
 source "$config"
 set +a
 [[ "$action" == render || -n "${COMFYUI_MAINTENANCE_APPROVED_BY:-}" ]] || { echo 'Set the approved recurring policy owner in resource-ops.env before enabling timers' >&2; exit 1; }
-for mode in daily watchdog; do
+for mode in daily watchdog worker-recovery; do
   name=comfyui-daily-maintenance
   extra=''
   [[ "$mode" == watchdog ]] && { name=comfyui-resource-watchdog; extra='--ports 8180,8181,8182,8183,8184,8185,8186,8187'; }
+  timeout=7h
+  if [[ "$mode" == worker-recovery ]]; then
+    name=comfyui-worker-recovery
+    extra='--ports 8180,8181,8182,8183,8184,8185,8186,8187'
+    timeout=450
+  fi
   cat > "$unit_dir/$name.service" <<EOF
 [Unit]
 Description=ComfyUI safe $mode operation
@@ -72,10 +78,12 @@ ExecStart=$python $root/tools/resource_ops.py $mode --root $root $extra
 UMask=0077
 Nice=10
 IOSchedulingClass=idle
-TimeoutStartSec=7h
+TimeoutStartSec=$timeout
 EOF
   if [[ "$mode" == daily ]]; then
     schedule='OnCalendar=*-*-* 00:00:00 Asia/Shanghai'
+  elif [[ "$mode" == worker-recovery ]]; then
+    schedule=$'OnBootSec=300\nOnUnitInactiveSec=10'
   else
     schedule=$'OnBootSec=180\nOnUnitInactiveSec=60'
   fi
@@ -93,5 +101,6 @@ done
 systemd-analyze verify "${units[@]/#/$unit_dir/}"
 [[ "$action" == render ]] && exit 0
 systemctl daemon-reload
+# Worker recovery requires separate operator activation, including simulation.
 systemctl enable --now comfyui-daily-maintenance.timer comfyui-resource-watchdog.timer
 echo 'Installed. Review timer status and structured reports; see operations guide.'
