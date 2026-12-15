@@ -372,6 +372,27 @@ class SchedulerStoreTests(unittest.TestCase):
         worker._beat()
         self.assertEqual(worker.snapshot()["heartbeat_failures"], 0)
 
+    def test_old_round_cannot_publish_or_clear_new_claim(self):
+        store = self.store
+        store.enqueue(queue_item(1, "job"), "alice", 8180)
+        _, first = store.claim(8180, 100, with_claim=True)
+        store.suspend("job", 8180, claim_id=first)
+        with self.assertRaises(scheduler_store.SuspensionConflict):
+            store.suspend("job", 8180, claim_id=first)
+        self.assertTrue(store.resume("job", expected_round=1))
+        _, second = store.claim(8180, 100, with_claim=True)
+        self.assertNotEqual(first, second)
+        with self.assertRaises(scheduler_store.SuspensionConflict):
+            store.suspend("job", 8180, claim_id=first)
+        for _ in range(2):
+            self.assertFalse(store.complete("job", 8180, True, claim_id=first))
+        self.assertFalse(store.complete("job", 8181, True, claim_id=second))
+        self.assertEqual(store.get_job("job")["status"], "running")
+        with closing(store._connect()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM scheduler_late_results").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT claim_id FROM scheduler_workers").fetchone()[0], second)
+        self.assertTrue(store.complete("job", 8180, True, claim_id=second))
+
     def test_stale_worker_marks_job_lost_without_requeue(self):
         self.store.enqueue(queue_item(1, "lost"), "user-a", 8180)
         self.store.register_worker(8181, 400)
@@ -384,6 +405,7 @@ class SchedulerStoreTests(unittest.TestCase):
             )
         lost = self.store.heartbeat(8182, 401, stale_seconds=60)
         self.assertEqual(["lost"], lost)
+        self.assertFalse(self.store.complete("lost", 8181, True))
         self.assertEqual(WORKER_LOST, self.store.get_job("lost")["status"])
 
         self.store.register_worker(8183, 402)

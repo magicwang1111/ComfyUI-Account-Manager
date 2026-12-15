@@ -177,7 +177,15 @@ class SchedulerStore:
                     "resource_class",
                     "TEXT NOT NULL DEFAULT 'default'",
                 )
-                self._ensure_column(connection, "scheduler_workers", "worker_epoch", "TEXT")
+                for table in ("scheduler_jobs", "scheduler_workers"):
+                    self._ensure_column(connection, table, "worker_epoch", "TEXT")
+                    self._ensure_column(connection, table, "claim_id", "TEXT")
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS scheduler_late_results(
+                        prompt_id TEXT NOT NULL, claim_id TEXT NOT NULL, worker_port INTEGER NOT NULL,
+                        reported_status TEXT NOT NULL, received_at REAL NOT NULL,
+                        PRIMARY KEY(prompt_id, claim_id, worker_port))
+                """)
                 self._ensure_column(connection, "scheduler_workers", "registered_at", "REAL")
                 self._ensure_column(connection, "scheduler_jobs", "log_file", "TEXT")
                 self._ensure_column(connection, "scheduler_jobs", "disk_wait", "TEXT")
@@ -334,7 +342,7 @@ class SchedulerStore:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 old = connection.execute(
-                    "SELECT pid, active_prompt_id, worker_epoch, registered_at FROM scheduler_workers WHERE port = ?",
+                    "SELECT pid, active_prompt_id, worker_epoch, registered_at, claim_id FROM scheduler_workers WHERE port = ?",
                     (int(port),),
                 ).fetchone()
                 if old and old["worker_epoch"]:
@@ -363,7 +371,8 @@ class SchedulerStore:
                         UPDATE scheduler_jobs
                         SET status = ?, finished_at = ?, error = ?,
                             log_end_offset = ?, log_end_line = ?
-                        WHERE prompt_id = ? AND status = ?
+                        WHERE prompt_id = ? AND status = ? AND worker_port = ?
+                            AND worker_epoch IS ? AND claim_id IS ?
                         """,
                         (
                             WORKER_LOST,
@@ -372,7 +381,7 @@ class SchedulerStore:
                             log_end_offset,
                             log_end_line,
                             old["active_prompt_id"],
-                            RUNNING,
+                            RUNNING, int(port), old["worker_epoch"], old["claim_id"],
                         ),
                     )
                 connection.execute(
@@ -384,6 +393,7 @@ class SchedulerStore:
                         pid = excluded.pid,
                         worker_epoch = excluded.worker_epoch,
                         registered_at = excluded.registered_at,
+                        claim_id = NULL,
                         active_prompt_id = NULL,
                         last_heartbeat = excluded.last_heartbeat,
                         resource_class = excluded.resource_class
@@ -442,14 +452,15 @@ class SchedulerStore:
                       AND prompt_id = (
                           SELECT active_prompt_id
                           FROM scheduler_workers
-                          WHERE port = ?
+                          WHERE port = ? AND worker_epoch IS scheduler_jobs.worker_epoch
+                            AND claim_id IS scheduler_jobs.claim_id AND port=scheduler_jobs.worker_port
                       )
                     """,
                     (now, RUNNING, int(port)),
                 )
                 stale = connection.execute(
                     """
-                    SELECT port, active_prompt_id
+                    SELECT port, active_prompt_id, worker_epoch, claim_id
                     FROM scheduler_workers
                     WHERE last_heartbeat < ? AND active_prompt_id IS NOT NULL
                     """,
@@ -469,7 +480,8 @@ class SchedulerStore:
                         UPDATE scheduler_jobs
                         SET status = ?, finished_at = ?, error = ?,
                             log_end_offset = ?, log_end_line = ?
-                        WHERE prompt_id = ? AND status = ?
+                        WHERE prompt_id = ? AND status = ? AND worker_port = ?
+                            AND worker_epoch IS ? AND claim_id IS ?
                         """,
                         (
                             WORKER_LOST,
@@ -479,12 +491,15 @@ class SchedulerStore:
                             log_end_line,
                             prompt_id,
                             RUNNING,
+                            worker["port"],
+                            worker["worker_epoch"],
+                            worker["claim_id"],
                         ),
                     ).rowcount
                     if updated:
                         lost.append(prompt_id)
                     connection.execute(
-                        "UPDATE scheduler_workers SET active_prompt_id = NULL WHERE port = ?",
+                        "UPDATE scheduler_workers SET active_prompt_id = NULL, claim_id = NULL WHERE port = ?",
                         (worker["port"],),
                     )
                 lost.extend(self._reap_orphaned_jobs(connection, now))
@@ -585,7 +600,7 @@ class SchedulerStore:
         pid: int,
         resource_class: str = "default",
         log_file: str = "",
-        *, worker_epoch=None,
+        *, worker_epoch=None, with_claim=False,
     ) -> Optional[tuple]:
         """Claim the first eligible job and return its ComfyUI queue tuple."""
         now = time.time()
@@ -655,15 +670,18 @@ class SchedulerStore:
                     connection.execute("COMMIT")
                     return None
 
+                claim_id = uuid.uuid4().hex if with_claim else None
                 updated = connection.execute(
                     """
                     UPDATE scheduler_jobs
-                    SET status = ?, worker_port = ?, started_at = COALESCE(started_at, ?), heartbeat_at = ?,
+                    SET claim_id = ?, worker_epoch = ?, status = ?, worker_port = ?, started_at = COALESCE(started_at, ?), heartbeat_at = ?,
                         log_file = ?, log_start_offset = ?, log_end_offset = NULL,
                         log_start_line = ?, log_end_line = NULL
                     WHERE prompt_id = ? AND status = ?
                     """,
                     (
+                        claim_id,
+                        worker_epoch,
                         RUNNING,
                         int(port),
                         now,
@@ -681,18 +699,20 @@ class SchedulerStore:
                 connection.execute(
                     """
                     INSERT INTO scheduler_workers(
-                        port, pid, active_prompt_id, last_heartbeat, resource_class
-                    ) VALUES (?, ?, ?, ?, ?)
+                        port, pid, active_prompt_id, last_heartbeat, resource_class, claim_id
+                    ) VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT(port) DO UPDATE SET
                         pid = excluded.pid,
                         active_prompt_id = excluded.active_prompt_id,
+                        claim_id = excluded.claim_id,
                         last_heartbeat = excluded.last_heartbeat,
                         resource_class = excluded.resource_class
                     """,
-                    (int(port), int(pid), row["prompt_id"], now, resource_class),
+                    (int(port), int(pid), row["prompt_id"], now, resource_class, claim_id),
                 )
                 connection.execute("COMMIT")
-                return self._decode_item(row["payload"]) + (row["owner_id"],)
+                item = self._decode_item(row["payload"]) + (row["owner_id"],)
+                return (item, claim_id) if with_claim else item
             except Exception:
                 if connection.in_transaction:
                     connection.execute("ROLLBACK")
@@ -705,7 +725,8 @@ class SchedulerStore:
         succeeded: bool,
         error: str = "",
         log_file: str = "",
-    ) -> None:
+        *, claim_id=None,
+    ) -> bool:
         now = time.time()
         status = COMPLETED if succeeded else FAILED
         log_path, log_offset, log_line = self._log_position(log_file)
@@ -734,13 +755,16 @@ class SchedulerStore:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                connection.execute(
+                changed = connection.execute(
                     """
                     UPDATE scheduler_jobs
                     SET status = ?, finished_at = ?, error = ?,
                         log_file = COALESCE(log_file, ?),
                         log_end_offset = ?, log_end_line = ?
-                    WHERE prompt_id = ? AND status IN (?, ?)
+                    WHERE prompt_id = ? AND status = ? AND worker_port = ? AND claim_id IS ?
+                      AND EXISTS (SELECT 1 FROM scheduler_workers w WHERE w.port=scheduler_jobs.worker_port
+                          AND w.active_prompt_id=scheduler_jobs.prompt_id AND w.claim_id IS scheduler_jobs.claim_id
+                          AND w.worker_epoch IS scheduler_jobs.worker_epoch)
                     """,
                     (
                         status,
@@ -751,9 +775,17 @@ class SchedulerStore:
                         log_line,
                         prompt_id,
                         RUNNING,
-                        WORKER_LOST,
+                        int(worker_port),
+                        claim_id,
                     ),
-                )
+                ).rowcount
+                if not changed:
+                    connection.execute(
+                        "INSERT OR IGNORE INTO scheduler_late_results VALUES (?,?,?,?,?)",
+                        (prompt_id, claim_id or "", int(worker_port), status, now),
+                    )
+                    connection.execute("COMMIT")
+                    return False
                 if excerpt is not None:
                     connection.execute(
                         """
@@ -791,12 +823,13 @@ class SchedulerStore:
                 connection.execute(
                     """
                     UPDATE scheduler_workers
-                    SET active_prompt_id = NULL, last_heartbeat = ?
+                    SET active_prompt_id = NULL, claim_id = NULL, last_heartbeat = ?
                     WHERE port = ? AND active_prompt_id = ?
                     """,
                     (now, int(worker_port), prompt_id),
                 )
                 connection.execute("COMMIT")
+                return True
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
@@ -955,25 +988,32 @@ class SchedulerStore:
             ).fetchone()
         return dict(row) if row else None
 
-    def suspend(self, prompt_id: str, port: int) -> None:
+    def suspend(self, prompt_id: str, port: int, *, claim_id=None) -> None:
         with closing(self._connect()) as connection:
             connection.execute('BEGIN IMMEDIATE')
             try:
                 changed = connection.execute(
                     "UPDATE scheduler_jobs SET status=?,worker_port=NULL,heartbeat_at=NULL,"
                     "wait_round=COALESCE(wait_round,0)+1 "
-                    "WHERE prompt_id=? AND status=? AND worker_port=?",
-                    (WAITING, prompt_id, RUNNING, port),
+                    "WHERE prompt_id=? AND status=? AND worker_port=? AND claim_id IS ? "
+                    "AND EXISTS (SELECT 1 FROM scheduler_workers w WHERE w.port=scheduler_jobs.worker_port "
+                    "AND w.active_prompt_id=scheduler_jobs.prompt_id AND w.claim_id IS scheduler_jobs.claim_id "
+                    "AND w.worker_epoch IS scheduler_jobs.worker_epoch)",
+                    (WAITING, prompt_id, RUNNING, port, claim_id),
                 ).rowcount
                 if not changed:
                     row = connection.execute(
-                        'SELECT status FROM scheduler_jobs WHERE prompt_id=?', (prompt_id,)
+                        'SELECT status,claim_id FROM scheduler_jobs WHERE prompt_id=?', (prompt_id,)
                     ).fetchone()
+                    if row and claim_id and row["claim_id"] != claim_id:
+                        raise SuspensionConflict("superseded")
+                    if row and claim_id and row["status"] == WAITING:
+                        raise SuspensionConflict("already_waiting")
                     if row and row["status"] in (WORKER_LOST, CANCELLED):
                         raise SuspensionConflict(row["status"])
                     raise ValueError('Cannot suspend a workflow that is not running on this worker')
                 connection.execute(
-                    'UPDATE scheduler_workers SET active_prompt_id=NULL WHERE port=? AND active_prompt_id=?',
+                    'UPDATE scheduler_workers SET active_prompt_id=NULL,claim_id=NULL WHERE port=? AND active_prompt_id=?',
                     (port, prompt_id),
                 )
                 connection.execute('COMMIT')
