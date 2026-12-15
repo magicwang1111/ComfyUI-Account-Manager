@@ -170,7 +170,9 @@ if scheduler:
         # dispatcher decides, so a prompt that also waits for another
         # provider is not woken while that one is still running.
         try:
-            access_control.agent_workflow.resume_ready()
+            dispatcher_ready = access_control.agent_workflow
+            if dispatcher_ready is not None:
+                dispatcher_ready.resume_ready()
         except Exception:
             # The poller loop must survive; the next round retries.
             logging.getLogger(__name__).exception('Cloud call resume pass failed')
