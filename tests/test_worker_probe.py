@@ -24,8 +24,10 @@ class ProbeTests(unittest.TestCase):
         store = scheduler.SchedulerStore(str(Path(temp.name) / "test.sqlite3"), 6)
         self.db = self.enterContext(closing(store._connect()))
         self.db.execute("CREATE TABLE scheduler_draining_workers(port INTEGER PRIMARY KEY)")
-        store.register_worker(8182, 123, worker_epoch="old")
-        store.quarantine(8182, 123, "old", "dead")
+        # The prior worker must have exited. Low PIDs can belong to live kernel threads.
+        exited_pid = 2**31 - 1  # Outside Linux pid_max, representable as pid_t.
+        store.register_worker(8182, exited_pid, worker_epoch="old")
+        store.quarantine(8182, exited_pid, "old", "dead")
         w = self.worker = scheduler.WorkerHeartbeat(store, 8182, 60, 120)
         w.start()
         self.addCleanup(w.stop)
