@@ -318,12 +318,17 @@ def worker_main(root, port, provider_url, stale_seconds):
 
     stop = threading.Event()
     pid = os.getpid()
-    scheduler.register_worker(port, pid)
+    import uuid
+    epoch = uuid.uuid4().hex
+    scheduler.register_worker(port, pid, worker_epoch=epoch, started_at=time.time())
+    active = None
+    ledger.active_claim = agent_workflow.active_claim = lambda: active
+    conflict = imp("load_am.scheduler_store").SuspensionConflict
 
     def heartbeats():
         while not stop.wait(2):
             try:
-                scheduler.heartbeat(port, pid, stale_seconds)
+                scheduler.heartbeat(port, pid, stale_seconds, worker_epoch=epoch)
             except sqlite3.OperationalError as error:
                 emit(kind="lock", where="heartbeat", error=str(error), at=time.time())
 
@@ -350,32 +355,42 @@ def worker_main(root, port, provider_url, stale_seconds):
         try:
             dispatcher.reconcile()
             claim_started = time.time()
-            item = scheduler.claim(port, pid)
+            claim = scheduler.claim(port, pid, with_claim=True, worker_epoch=epoch)
         except sqlite3.OperationalError as error:
             emit(kind="lock", where="claim", error=str(error), at=time.time())
             time.sleep(0.2)
             continue
-        if item is None:
+        if claim is None:
             time.sleep(0.2)
             continue
+        item, claim_id = claim
         prompt_id = item[1]
+        active = (prompt_id, claim_id)
         started = time.time()
         executor.execute(copy.deepcopy(item[2]), prompt_id, item[3], item[4])
         waiting = any(event == "execution_waiting" for event, _ in executor.status_messages)
         if executor.success and waiting:
-            dispatcher.suspend(prompt_id, port)
-            outcome = "waiting"
+            try:
+                if not dispatcher.suspend(prompt_id, port, claim_id=claim_id):
+                    raise RuntimeError("Unmanaged wait")
+                outcome = "waiting"
+            except conflict:
+                outcome = "late"
         else:
-            if not executor.success:
-                dispatcher.cancel_staged(prompt_id)
-            # Same order as the queue: history (with delivered outputs) first.
-            history.save(prompt_id, dict(executor.history_result or {"outputs": {}, "meta": {}},
-                                         status={"status_str": "success" if executor.success else "error"},
-                                         user_id=(scheduler.get_job(prompt_id) or {}).get("owner_id", "")), 1000)
-            scheduler.complete(prompt_id, port, executor.success,
-                               error=json.dumps(executor.status_messages[-1:], default=str)[:2000])
-            storage.notify()
-            outcome = "completed" if executor.success else "failed"
+            result = dict(executor.history_result or {"outputs": {}, "meta": {}},
+                          status={"status_str": "success" if executor.success else "error"}, user_id=item[6])
+            history.stage(claim_id, prompt_id, result)
+            accepted = scheduler.complete(prompt_id, port, executor.success, claim_id=claim_id,
+                                          error=json.dumps(executor.status_messages[-1:], default=str)[:2000])
+            outcome = "late"
+            if accepted:
+                if not executor.success:
+                    dispatcher.cancel_staged(prompt_id)
+                history.save(prompt_id, result, 1000)
+                history.acknowledge(claim_id, prompt_id, item[6])
+                storage.notify()
+                outcome = "completed" if executor.success else "failed"
+        active = None
         emit(kind="claim", prompt_id=prompt_id, port=port, claimed=started, claim_latency=started - claim_started,
              released=time.time(), outcome=outcome)
     stop.set()
