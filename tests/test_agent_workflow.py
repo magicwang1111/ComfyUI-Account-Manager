@@ -1,6 +1,7 @@
 """Run with the ComfyUI Python environment; all generation is simulated locally."""
 
 import asyncio
+import contextvars
 import copy
 import importlib
 import json
@@ -258,10 +259,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(Sink.values), 1)
         self.assertEqual(len(self.store.workflow_tasks('parent')), 2)
 
-    def test_queue_completion_suspends_without_publishing_false_success_history(self):
+    def queue_fixture(self):
         access_module = importlib.import_module('workflow_am_tests.access_control')
         access = access_module.AccessControl.__new__(access_module.AccessControl)
-        access.agent_workflow = self.workflow
+        access._current_user = contextvars.ContextVar("test_user", default=None)
+        access.set_current_user_id("alice", True)
+        access._claim_blocked = False
+        access.agent_workflow = self.coordinator
         access.instance_port = 8180
         access.scheduler = self.scheduler
         access.cloud_archive = None
@@ -272,6 +276,11 @@ class WorkflowTests(unittest.TestCase):
         access._persist_history_assets = Mock()
         access._index_history_assets = Mock()
         access._save_history_item = Mock()
+        return access, queue
+
+    def test_queue_completion_suspends_without_publishing_false_success_history(self):
+        access_module = importlib.import_module('workflow_am_tests.access_control')
+        access, queue = self.queue_fixture()
         self.enqueue()
         first = self.execute()
         wrapped = (0, 'parent', self.prompt, {}, ['agent', 'sink'], {}, 'alice')
@@ -283,6 +292,48 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(queue.currently_running, {})
         self.assertEqual(self.scheduler.get_job('parent')['status'], 'waiting')
         self.assertIsNotNone(self.store.claim())
+
+    def test_lost_parent_does_not_activate_and_next_job_completes(self):
+        access, queue = self.queue_fixture()
+        self.enqueue()
+        first = self.execute()
+        queue.currently_running[0] = (0, 'parent', self.prompt, {}, [], {}, 'alice')
+        with patch('time.time', return_value=10**10):
+            self.assertEqual(self.scheduler.heartbeat(8181, 101, 60), ['parent'])
+        status = execution.PromptQueue.ExecutionStatus('success', True, first.status_messages)
+        access.user_queue_task_done(0, first.history_result, status)
+        self.assertFalse(access._claim_blocked)
+        self.assertIsNone(access.get_current_user_id())
+        self.assertEqual(queue.currently_running, {})
+        self.assertEqual(queue.history, {})
+        access._save_history_item.assert_not_called()
+        self.assertIsNone(self.store.claim())
+        self.assertEqual(self.scheduler.get_job('parent')['status'], 'worker_lost')
+        self.enqueue('probe')
+        self.assertEqual(self.scheduler.claim(8180, 8180)[1], 'probe')
+        self.scheduler.complete('probe', 8180, True)
+        self.assertEqual(self.scheduler.get_job('probe')['status'], 'completed')
+
+    def test_unknown_wait_blocks_claims_without_false_success(self):
+        for result in (None, False, ValueError('unexpected'), OSError('storage')):
+            provider = None if result is None else Mock()
+            if isinstance(result, Exception):
+                provider.suspend.side_effect = result
+            elif provider is not None:
+                provider.suspend.return_value = result
+            access, queue = self.queue_fixture()
+            access.agent_workflow = provider
+            queue.currently_running[0] = (0, 'parent', self.prompt, {}, [], {}, 'alice')
+            status = execution.PromptQueue.ExecutionStatus('success', True, [('execution_waiting', {})])
+            with self.assertLogs('ComfyUI-Account-Manager', 'ERROR'):
+                access.user_queue_task_done(0, {}, status)
+            self.assertTrue(access._claim_blocked)
+            self.assertIsNone(access.get_current_user_id())
+            self.assertEqual(queue.currently_running, {})
+            self.assertEqual(queue.history, {})
+            with patch.object(self.scheduler, 'claim') as claim:
+                self.assertIsNone(access.user_queue_get(timeout=0))
+                claim.assert_not_called()
 
     def test_completed_workflow_leaves_cleanup_to_reference_checked_collector(self):
         self.enqueue()

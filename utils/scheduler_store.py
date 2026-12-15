@@ -17,6 +17,14 @@ WORKER_LOST = "worker_lost"
 TERMINAL_STATES = (COMPLETED, FAILED, CANCELLED, WORKER_LOST)
 
 
+class SuspensionConflict(RuntimeError):
+    """A terminal job cannot activate staged work."""
+
+    def __init__(self, status):
+        super().__init__(status)
+        self.status = status
+
+
 def is_sqlite_busy(error: BaseException) -> bool:
     """Return whether an SQLite error is a transient writer-contention error."""
     return isinstance(error, sqlite3.OperationalError) and any(
@@ -922,6 +930,11 @@ class SchedulerStore:
                     (WAITING, prompt_id, RUNNING, port),
                 ).rowcount
                 if not changed:
+                    row = connection.execute(
+                        'SELECT status FROM scheduler_jobs WHERE prompt_id=?', (prompt_id,)
+                    ).fetchone()
+                    if row and row["status"] in (WORKER_LOST, CANCELLED):
+                        raise SuspensionConflict(row["status"])
                     raise ValueError('Cannot suspend a workflow that is not running on this worker')
                 connection.execute(
                     'UPDATE scheduler_workers SET active_prompt_id=NULL WHERE port=? AND active_prompt_id=?',

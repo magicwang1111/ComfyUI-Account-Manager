@@ -18,7 +18,7 @@ from .users_db import UsersDB
 from .config import INSTANCE_LOG_FILE
 from .history_assets import iter_temp_references, persist_temp_assets
 from .history_store import HistoryStore
-from .scheduler_store import SchedulerStore, WorkerHeartbeat, is_sqlite_busy
+from .scheduler_store import SchedulerStore, SuspensionConflict, WorkerHeartbeat, is_sqlite_busy
 from .api_audit import clear_current_job, set_current_job
 
 
@@ -49,6 +49,7 @@ class AccessControl:
         # Records download failures of paid results so they can be retried.
         self.delivery_retry = None
         self._worker_heartbeat = None
+        self._claim_blocked = False
 
         self._current_user = contextvars.ContextVar("user_id", default=None)
         self.__current_user_id = None
@@ -385,6 +386,11 @@ class AccessControl:
         if self.scheduler:
             started = time.monotonic()
             while True:
+                if self._claim_blocked:
+                    if timeout is not None and time.monotonic() - started >= timeout:
+                        return None
+                    time.sleep(0.2)
+                    continue
                 try:
                     if self.agent_workflow is not None:
                         self.agent_workflow.reconcile()
@@ -449,15 +455,29 @@ class AccessControl:
             prompt = self._unwrap_queue_item(wrapped_prompt)
             user_id = self._queue_item_user_id(wrapped_prompt)
 
-            if self.agent_workflow is not None:
-                succeeded = status is None or status.status_str == 'success'
-                waiting = status is not None and any(event == 'execution_waiting' for event, _ in status.messages)
-                if succeeded and waiting and self.agent_workflow.suspend(prompt[1], self.instance_port):
+            succeeded = status is None or status.status_str == 'success'
+            waiting = status is not None and any(event == 'execution_waiting' for event, _ in status.messages)
+            if succeeded and waiting:
+                try:
+                    if not self.agent_workflow or not self.agent_workflow.suspend(prompt[1], self.instance_port):
+                        raise RuntimeError("No provider accepted the workflow wait")
+                except SuspensionConflict as conflict:
+                    logger.warning("Skipped late suspension port=%s prompt=%s status=%s",
+                                   self.instance_port, prompt[1], conflict.status)
+                except Exception:
+                    self._claim_blocked = True
+                    logger.exception("Blocked claims after uncertain suspension port=%s prompt=%s",
+                                     self.instance_port, prompt[1])
+                finally:
                     clear_current_job(prompt[1])
-                    self.server.queue_updated()
-                    return
-                if not succeeded:
-                    self.agent_workflow.cancel_staged(prompt[1])
+                    self.set_current_user_id(None, True)
+                    try:
+                        self.server.queue_updated()
+                    except Exception:
+                        logger.exception("Queue notification failed after suspension")
+                return
+            if self.agent_workflow is not None and not succeeded:
+                self.agent_workflow.cancel_staged(prompt[1])
 
             if len(self.__prompt_queue.history) >= MAXIMUM_HISTORY_SIZE:
                 self.__prompt_queue.history.pop(next(iter(self.__prompt_queue.history)))
