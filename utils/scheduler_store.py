@@ -1,4 +1,6 @@
 import json
+import logging
+import uuid
 import os
 import sqlite3
 import threading
@@ -1093,6 +1095,17 @@ class WorkerHeartbeat:
         self.stale_seconds = max(self.interval_seconds * 2, int(stale_seconds))
         self.resource_class = str(resource_class or "default")
         self.pid = os.getpid()
+        self.worker_epoch = uuid.uuid4().hex
+        self.started_at = time.time()
+        self._lock = threading.Lock()
+        self._consumer = None
+        self._conflict = False
+        self._phase = "unobserved"
+        self._last_alive = self._dead_at = None
+        self._sequence = 0
+        self._last_success = self._last_error = None
+        self._failures = 0
+        self._next_warning = 0.0
         self._stop = threading.Event()
         self._thread = threading.Thread(
             target=self._run,
@@ -1107,16 +1120,54 @@ class WorkerHeartbeat:
     def stop(self) -> None:
         self._stop.set()
 
+    def observe(self, phase):
+        thread = threading.current_thread()
+        with self._lock:
+            if self._consumer is None and phase == "claim":
+                self._consumer = thread
+            if self._consumer is not thread:
+                self._conflict = True
+            else:
+                self._phase = phase
+
+    def snapshot(self):
+        with self._lock:
+            now = time.time()
+            self._sequence += 1
+            if self._conflict:
+                status = "identity_conflict"
+            elif self._consumer is None:
+                status = "unobserved"
+            elif self._consumer.is_alive():
+                status = "alive"
+                self._last_alive = now
+            else:
+                status = "dead"
+                if self._dead_at is None:
+                    self._dead_at = now
+            return dict(schema_version=1, port=self.port, pid=self.pid, worker_epoch=self.worker_epoch,
+                        started_at=self.started_at, at=now, sequence=self._sequence, thread=status,
+                        phase=self._phase, last_alive=self._last_alive, dead_at=self._dead_at,
+                        heartbeat_success=self._last_success, heartbeat_error=self._last_error,
+                        heartbeat_failures=self._failures)
+
+    def _beat(self):
+        try:
+            self.store.heartbeat(self.port, self.pid, self.stale_seconds, self.resource_class)
+        except Exception as error:
+            code = getattr(error, "sqlite_errorname", None) or type(error).__name__
+            with self._lock:
+                self._failures += 1
+                self._last_error = code
+            if time.monotonic() >= self._next_warning:
+                self._next_warning = time.monotonic() + 60
+                logging.getLogger(__name__).warning("Heartbeat failed port=%s code=%s", self.port, code)
+        else:
+            with self._lock:
+                self._last_success = time.time()
+                self._failures = 0
+                self._last_error = None
+
     def _run(self) -> None:
         while not self._stop.wait(self.interval_seconds):
-            try:
-                self.store.heartbeat(
-                    self.port,
-                    self.pid,
-                    self.stale_seconds,
-                    self.resource_class,
-                )
-            except Exception:
-                # The queue operations surface database failures to ComfyUI;
-                # heartbeat errors remain retryable and must not kill the worker.
-                pass
+            self._beat()

@@ -292,6 +292,66 @@ class SchedulerStoreTests(unittest.TestCase):
         self.assertTrue(self.store.cancel("a", "user-a", admin=False))
         self.assertEqual(CANCELLED, self.store.get_job("a")["status"])
 
+    def test_observer_tracks_actual_thread_and_heartbeat_independently(self):
+        worker = scheduler_store.WorkerHeartbeat(self.store, 8180, 5, 60)
+        self.assertEqual(worker.snapshot()["thread"], "unobserved")
+        ready, release = threading.Event(), threading.Event()
+
+        def consume():
+            worker.observe("claim")
+            ready.set()
+            release.wait(5)
+
+        thread = threading.Thread(target=consume)
+        thread.start()
+        self.assertTrue(ready.wait(2))
+        self.assertEqual(worker.snapshot()["thread"], "alive")
+        release.set()
+        thread.join(2)
+        worker._beat()
+        snap = worker.snapshot()
+        self.assertEqual(snap["thread"], "dead")
+        self.assertIsNotNone(snap["heartbeat_success"])
+        self.assertEqual(worker.snapshot()["dead_at"], snap["dead_at"])
+        worker.observe("claim")
+        self.assertEqual(worker.snapshot()["thread"], "identity_conflict")
+
+    def test_worker_file_updates_while_sqlite_is_locked(self):
+        path = module_path.parents[1] / "monitor" / "connection_storage.py"
+        spec = importlib.util.spec_from_file_location("worker_storage", path)
+        storage = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(storage)
+        worker = scheduler_store.WorkerHeartbeat(self.store, 8180, 5, 60)
+        root = Path(self.temp_dir.name)
+        with closing(self.store._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            worker.observe("claim")
+            observer = storage.start_worker_observer(worker, root, 0.01)
+            try:
+                deadline = time.monotonic() + 3
+                while not (root / "worker-8180.json").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+            finally:
+                worker.stop()
+                observer.join(2)
+            snapshot = json.loads((root / "worker-8180.json").read_text())
+            self.assertEqual(snapshot["thread"], "alive")
+            self.assertEqual(snapshot["worker_epoch"], worker.worker_epoch)
+            self.assertFalse(observer.is_alive())
+
+    def test_failed_heartbeat_is_rate_limited_and_recovers(self):
+        from unittest.mock import patch
+        worker = scheduler_store.WorkerHeartbeat(self.store, 8180, 5, 60)
+        with patch.object(self.store, "heartbeat", side_effect=sqlite3.OperationalError("secret")):
+            with self.assertLogs(scheduler_store.__name__, "WARNING") as logs:
+                worker._beat()
+                worker._beat()
+        self.assertEqual(len(logs.output), 1)
+        self.assertNotIn("secret", logs.output[0])
+        self.assertEqual(worker.snapshot()["heartbeat_failures"], 2)
+        worker._beat()
+        self.assertEqual(worker.snapshot()["heartbeat_failures"], 0)
+
     def test_stale_worker_marks_job_lost_without_requeue(self):
         self.store.enqueue(queue_item(1, "lost"), "user-a", 8180)
         self.store.register_worker(8181, 400)

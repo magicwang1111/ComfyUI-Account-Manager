@@ -26,6 +26,12 @@ logger = logging.getLogger("ComfyUI-Account-Manager")
 
 
 class AccessControl:
+    _worker_heartbeat = None
+
+    def _observe_worker(self, phase):
+        if self._worker_heartbeat is not None:
+            self._worker_heartbeat.observe(phase)
+
     def __init__(
         self,
         users_db: UsersDB,
@@ -384,6 +390,8 @@ class AccessControl:
     def user_queue_get(self, timeout=None):
         """Get an item from the user-specific queue."""
         if self.scheduler:
+            if not self._claim_blocked:
+                self._observe_worker("claim")
             started = time.monotonic()
             while True:
                 if self._claim_blocked:
@@ -419,6 +427,7 @@ class AccessControl:
                         )
                         self.__prompt_queue.task_counter += 1
                     self.server.queue_updated()
+                    self._observe_worker("executing")
                     return (self._unwrap_queue_item(wrapped_item), item_id)
                 if timeout is not None and time.monotonic() - started >= timeout:
                     return None
@@ -449,6 +458,7 @@ class AccessControl:
         process_item=None,
     ):
         """Mark a user-specific queue task as done."""
+        self._observe_worker("callback")
         cloud_completion = None
         with self.__prompt_queue.mutex:
             wrapped_prompt = self.__prompt_queue.currently_running.pop(item_id)
@@ -466,6 +476,7 @@ class AccessControl:
                                    self.instance_port, prompt[1], conflict.status)
                 except Exception:
                     self._claim_blocked = True
+                    self._observe_worker("blocked")
                     logger.exception("Blocked claims after uncertain suspension port=%s prompt=%s",
                                      self.instance_port, prompt[1])
                 finally:

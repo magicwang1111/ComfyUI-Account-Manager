@@ -102,6 +102,11 @@ access_control = AccessControl(
     worker_resource_class=WORKER_RESOURCE_CLASS,
     cloud_archive=cloud_archive,
 )
+if os.getenv("AM_WORKER_OBSERVE") == "1" and access_control._worker_heartbeat is not None:
+    from .monitor.connection_storage import start_worker_observer
+    start_worker_observer(access_control._worker_heartbeat,
+                          Path(os.getenv("AM_MONITOR_DIR", str(Path(__file__).parent / "resource-monitor"))))
+
 jwt_auth = JWTAuth(
     users_db, access_control, logger, SECRET_KEY, TOKEN_EXPIRE_MINUTES, TOKEN_ALGORITHM
 )

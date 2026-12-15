@@ -23,6 +23,36 @@ def atomic_json(path, data):
         temp.unlink(missing_ok=True)
 
 
+def start_worker_observer(worker, root, interval=5):
+    """Keep thread evidence independent of HTTP sampling and SQLite waits."""
+    import logging
+    import time
+
+    try:
+        ticks = Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19]
+        lifecycle = f"{os.getpid()}:{ticks}"
+    except (OSError, IndexError, UnicodeError):
+        lifecycle = None
+
+    def sample():
+        path = root / f"worker-{worker.port}.json"
+        next_warning = 0
+        while True:
+            try:
+                atomic_json(path, dict(worker.snapshot(), lifecycle=lifecycle))
+            except OSError as error:
+                if time.monotonic() >= next_warning:
+                    next_warning = time.monotonic() + 60
+                    logging.getLogger(__name__).warning("Worker snapshot failed port=%s errno=%s",
+                                                        worker.port, error.errno)
+            if worker._stop.wait(interval):
+                return
+
+    thread = threading.Thread(target=sample, daemon=True, name=f"worker-observer-{worker.port}")
+    thread.start()
+    return thread
+
+
 class MonitorStorage:
     def __init__(self, root, port, retention_days=7, max_bytes=32 * 1024 * 1024):
         self.root = Path(root).resolve()
