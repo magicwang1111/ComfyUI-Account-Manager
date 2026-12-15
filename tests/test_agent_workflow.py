@@ -487,6 +487,21 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(Source.calls, 1)
         self.assertEqual(len(self.store.workflow_tasks('parent')), 1)
 
+    def test_stale_agent_activation_is_fenced_by_owner_and_claim(self):
+        self.enqueue()
+        _, claim = self.scheduler.claim(8180, 100, with_claim=True)
+        for owner, token in (("alice", "old"), ("bob", claim), ("alice", claim)):
+            self.store.create(owner, token, {"workflow_prompt_id": "parent", "workflow_claim_id": token},
+                              staged=True)
+        activate = lambda: self.store.activate_workflow("parent", self.scheduler.database)
+        self.assertEqual(activate(), 0)
+        self.scheduler.suspend("parent", 8180, claim_id=claim)
+        self.assertEqual(activate(), 1)
+        self.assertEqual(activate(), 0)
+        task = self.store.claim()
+        self.assertEqual(task["owner"], "alice")
+        self.assertEqual(task["job"]["workflow_claim_id"], claim)
+
     def test_activation_recovers_after_exit_between_suspend_and_activate(self):
         self.enqueue()
         self.execute()

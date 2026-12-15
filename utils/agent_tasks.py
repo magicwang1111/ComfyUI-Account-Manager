@@ -85,10 +85,19 @@ class AgentTaskStore:
                 query += " AND COALESCE(json_extract(job, '$.workflow_finished'), 0)=0"
             return [self.decode(row) for row in db.execute(query, args)]
 
-    def activate_workflow(self, prompt_id):
+    def activate_workflow(self, prompt_id, scheduler_database):
+        """A stale reconcile pass cannot activate tasks from another claim."""
         with closing(self.connect()) as db, db:
-            db.execute("UPDATE agent_tasks SET state='queued',updated=? WHERE state='staged' "
-                       "AND json_extract(job, '$.workflow_prompt_id')=?", (time.time(), prompt_id))
+            db.execute("ATTACH DATABASE ? AS scheduler", (str(scheduler_database),))
+            return db.execute("""
+                UPDATE agent_tasks SET state='queued',updated=?
+                WHERE state='staged' AND json_extract(job, '$.workflow_prompt_id')=?
+                  AND EXISTS (
+                    SELECT 1 FROM scheduler.scheduler_jobs j
+                    WHERE j.prompt_id=? AND j.owner_id=agent_tasks.owner AND j.status='waiting'
+                      AND j.claim_id IS json_extract(agent_tasks.job, '$.workflow_claim_id')
+                  )
+            """, (time.time(), prompt_id, prompt_id)).rowcount
 
     def finish_workflow(self, prompt_id):
         with closing(self.connect()) as db, db:

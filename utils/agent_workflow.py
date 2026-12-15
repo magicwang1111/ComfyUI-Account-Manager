@@ -18,6 +18,7 @@ class AgentWorkflow:
         self.root = Path(root)
         self.last_reconcile = 0
         self.registry = None
+        self.active_claim = None
 
     def checkpoint(self, prompt_id, prompt):
         if not any(node.get('class_type') in ('ComfyUI-LLM Agent SDK', 'ComfyUI-LLM Qwen Agent') for node in prompt.values()):
@@ -52,6 +53,11 @@ class AgentWorkflow:
 
     def submit(self, job):
         prompt_id, node_key, _, checkpoint = self.context()
+        if self.active_claim is not None:
+            claim = self.active_claim()
+            if not claim or claim[0] != prompt_id:
+                raise RuntimeError("No active queue claim for this Agent task")
+            job['workflow_claim_id'] = claim[1]
         job['workflow_prompt_id'] = prompt_id
         job['workflow_node_key'] = node_key
         task_id = self.routes.create_from_node(prompt_id, node_key, job, staged=True)
@@ -65,7 +71,7 @@ class AgentWorkflow:
         self.scheduler.suspend(prompt_id, port, **ownership)
         # Queue activation follows the durable workflow suspension. Reconciliation
         # repairs a process exit between these two transactions.
-        self.store.activate_workflow(prompt_id)
+        self.store.activate_workflow(prompt_id, self.scheduler.database)
         return True
 
     def reconcile(self):
@@ -89,7 +95,8 @@ class AgentWorkflow:
                 # Activation repairs a process exit between suspend and
                 # activate. Whether the prompt resumes is decided by the
                 # workflow coordinator, which also asks the other providers.
-                self.store.activate_workflow(prompt_id)
+                if any(task["state"] == "staged" for task in tasks):
+                    self.store.activate_workflow(prompt_id, self.scheduler.database)
 
     def wait_state(self, prompt_id):
         """None if this prompt has no Agent tasks, else 'pending' or 'ready'.

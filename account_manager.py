@@ -160,6 +160,7 @@ if scheduler:
     agent_workflow = AgentWorkflow(agent_routes, os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'))
     checkpoint_registry = CheckpointRegistry(SCHEDULER_FILE)
     agent_workflow.registry = checkpoint_registry
+    agent_workflow.active_claim = access_control.active_claim
     instance.account_manager_agent_workflow = agent_workflow
 
     # Wan and Seedance submit/collect: each off unless this deployment turns
