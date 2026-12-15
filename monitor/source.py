@@ -198,7 +198,10 @@ class Source:
             required = {"port", "pid", "active_prompt_id", "last_heartbeat"}
             if required - columns:
                 raise SourceError("missing_columns:" + ",".join(sorted(required - columns)))
-            workers = [dict(row) for row in db.execute("SELECT port,pid,active_prompt_id,last_heartbeat FROM scheduler_workers")]
+            fields = "port,pid,active_prompt_id,last_heartbeat"
+            if "quarantine_reason" in columns:
+                fields += ",quarantine_reason"
+            workers = [dict(row) for row in db.execute(f"SELECT {fields} FROM scheduler_workers")]
             if any(safe_timestamp(row["last_heartbeat"]) is None for row in workers):
                 raise SourceError("invalid_source_timestamps")
             draining_columns = self.columns(db, "scheduler_draining_workers")

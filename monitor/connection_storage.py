@@ -209,3 +209,25 @@ class MonitorStorage:
                             if r['at'] >= time.time() - hours * 3600)
             except (OSError, ValueError, KeyError, TypeError): continue
         return rows
+
+
+def worker_evidence(path, port, pid, now, proc=Path('/proc')):
+    """A stale file or reused PID cannot establish thread death."""
+    try:
+        sample = json.loads(path.read_text(encoding='utf-8'))
+        ticks = (proc / str(pid) / 'stat').read_text().rsplit(')', 1)[1].split()[19]
+        epoch = sample['worker_epoch']
+        if (sample['schema_version'] != 1 or sample['port'] != port or sample['pid'] != pid
+                or sample['lifecycle'] != f'{pid}:{ticks}' or not 0 <= now - sample['at'] <= 15
+                or not isinstance(epoch, str) or len(epoch) != 32
+                or any(c not in '0123456789abcdef' for c in epoch)):
+            return 'unknown', None
+        if sample['thread'] in ('dead', 'identity_conflict'):
+            return sample['thread'], epoch
+        if sample['thread'] == 'alive':
+            return ('blocked' if sample['phase'] == 'blocked' else 'alive'), epoch
+        if sample['thread'] == 'unobserved':
+            return ('startup_timeout' if now - sample['started_at'] >= 300 else 'starting'), epoch
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError):
+        pass
+    return 'unknown', None

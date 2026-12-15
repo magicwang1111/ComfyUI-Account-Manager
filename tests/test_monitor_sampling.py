@@ -321,6 +321,19 @@ def test_eight_instances_cpu_warmup_read_failure_and_recovery(tmp_path):
     assert collector.sample()['instance_counts']['idle'] == 8
 
 
+def test_quarantined_online_instance_is_never_shown_idle(tmp_path):
+    collector, source, system, now = make_collector(tmp_path)
+    collector.config.connection_dir = tmp_path
+    source.data["workers"][0]["quarantine_reason"] = "dead"
+    with patch("monitor.collector.worker_evidence", return_value=("dead", "epoch")):
+        snapshot = collector.sample()
+    row = snapshot["instances"][0]
+    assert row["connection"] == "online"
+    assert row["worker_thread"] == "dead"
+    assert row["quarantined"] and row["work_state"] != "idle"
+    assert any(a["code"] == "WORKER_8180" for a in snapshot["alerts"])
+
+
 def test_truncated_source_never_means_idle_or_complete(tmp_path):
     collector, source, _, _ = make_collector(tmp_path)
     source.data['partial'] = True

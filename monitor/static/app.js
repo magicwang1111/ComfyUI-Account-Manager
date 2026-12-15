@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id);
   const workbenchViews = {resources: ['资源与连接监控', '连接、页面与服务器资源状态。'], administration: ['端口访问管理', '管理全局策略、用户额度与端口租约。'], uploads: ['素材上传监控', '查看上传速度、历史记录与异常诊断。']};
   const views = {overview: ["监控总览", "实例运行、服务器负载与每一次任务结果，一览无余。"], jobs: ["运行记录", "从结果追溯任务，按用户、端口与异常类别查询。"], users: ["用户统计", "以稳定用户 ID 归属，了解每位用户的任务使用情况。"], trends: ["使用趋势", "区分提交批次与结束吞吐，按时间观察变化。"], instances: ["实例详情", "进程、心跳与任务共同确认的实时状态。"]};
-  const labels = {completed: "成功", failed: "失败", cancelled: "已取消", worker_lost: "实例失联", queued: "排队中", running: "执行中", waiting: "等待恢复", online: "在线", idle: "空闲", busy: "执行中", offline: "离线", heartbeat_timeout: "心跳超时", stale: "心跳超时", process_exited: "进程退出", exited: "进程退出", unknown: "未知", unregistered: "未注册", identity_conflict: "身份待核对", conflict: "待核对", draining: "排空中", maintenance: "维护中", polling: "云端处理中", receiving: "接收结果", succeeded: "调用成功", submitting: "正在提交", submission_unknown: "提交结果待核实", staged: "已记录意图", ready: "待提交", cancel_requested: "请求取消", terminal: "已结束"};
+  const labels = {alive: "线程存活", dead: "线程退出", blocked: "领取已阻断", starting: "尚未观测", startup_timeout: "启动待核对", completed: "成功", failed: "失败", cancelled: "已取消", worker_lost: "实例失联", queued: "排队中", running: "执行中", waiting: "等待恢复", online: "在线", idle: "空闲", busy: "执行中", offline: "离线", heartbeat_timeout: "心跳超时", stale: "心跳超时", process_exited: "进程退出", exited: "进程退出", unknown: "未知", unregistered: "未注册", identity_conflict: "身份待核对", conflict: "待核对", draining: "排空中", maintenance: "维护中", polling: "云端处理中", receiving: "接收结果", succeeded: "调用成功", submitting: "正在提交", submission_unknown: "提交结果待核实", staged: "已记录意图", ready: "待提交", cancel_requested: "请求取消", terminal: "已结束"};
   const reasons = {workflow_parameters: "工作流参数错误", missing_input: "节点输入缺失", api_auth: "API 鉴权失败", api_rate_limit: "API 限流", api_quota: "API 额度不足", cloud_failed: "云端生成失败", service_error: "服务返回错误（结果待核实）", network_timeout: "网络请求超时", memory: "内存不足", vram: "显存不足", disk: "磁盘空间不足", worker_lost: "实例失联", cancelled: "任务取消", unknown: "未知异常", conflicting: "多条线索需核对"};
   const colors = ["#4caa85", "#71a0d0", "#d58a7b", "#ceb278", "#a090bf", "#78b0b4"];
   Object.assign(reasons, {gemini_no_image: "Gemini 未返回图片", connection_failed: "服务连接失败", invalid_image: "图片输入无效"});
@@ -129,6 +129,7 @@
       if (instance.prompt_id) { const name = state.names.get(String(instance.owner_id)) || instance.username || instance.owner_id; job.append(button(safeValue(name), () => goOwner(instance.owner_id, name)), document.createTextNode(" · "), button(String(instance.prompt_id).slice(0, 10), () => openDetail(instance.prompt_id), "link mono")); }
       else job.textContent = instance.work_state === "idle" ? "等待接收新任务" : "当前任务 —";
       const foot = el("div", "instance-foot"); foot.append(el("span", null, `PID ${safeValue(instance.pid)}`), el("span", null, `心跳 ${instance.heartbeat_age == null ? "—" : `${num(instance.heartbeat_age, 1)} 秒`}`));
+      if (instance.worker_thread && instance.worker_thread !== "unknown") foot.append(badge(instance.worker_thread));
       if (instance.draining) foot.append(badge("draining"));
       else if (instance.draining === null) foot.append(el("span", null, "维护标记未知"));
       card.append(head, metrics, job, foot);
@@ -137,8 +138,8 @@
     }); target.replaceChildren(grid);
   }
   function detailedInstances(instances) {
-    const rows = instances.map(row => [el("b", "mono", row.port), badge(row.connection), badge(row.work_state), row.draining === null ? "未知" : row.draining ? badge("draining") : "—", row.pid, pct(row.cpu_percent), bytes(row.rss_bytes), duration(row.heartbeat_age), row.prompt_id ? jobLink(row) : "—", row.owner_id ? ownerLink(row) : "—", duration(row.observed_seconds), row.anomaly || "—"]);
-    const wrap = el("div", "table-container"); wrap.append(table(["端口", "连接状态", "工作状态", "维护标记", "PID", "CPU / 单核", "RSS 内存", "心跳延迟", "当前任务", "归属账号", "观测执行下限", "异常提示"], rows, "instance-detail-table")); $("instances-detail").replaceChildren(wrap);
+    const rows = instances.map(row => [el("b", "mono", row.port), badge(row.connection), badge(row.work_state), badge(row.worker_thread), row.draining === null ? "未知" : row.draining ? badge("draining") : "—", row.pid, pct(row.cpu_percent), bytes(row.rss_bytes), duration(row.heartbeat_age), row.prompt_id ? jobLink(row) : "—", row.owner_id ? ownerLink(row) : "—", duration(row.observed_seconds), row.anomaly || "—"]);
+    const wrap = el("div", "table-container"); wrap.append(table(["端口", "连接状态", "工作状态", "执行线程", "维护标记", "PID", "CPU / 单核", "RSS 内存", "心跳延迟", "当前任务", "归属账号", "观测执行下限", "异常提示"], rows, "instance-detail-table")); $("instances-detail").replaceChildren(wrap);
   }
   function renderOverview(snapshot) {
     state.snapshot = snapshot; const host = snapshot.host || {}; const counts = snapshot.counts || {}; const instances = snapshot.instances || [];

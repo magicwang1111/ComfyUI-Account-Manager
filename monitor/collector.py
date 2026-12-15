@@ -7,6 +7,8 @@ from pathlib import Path
 
 import psutil
 
+from .connection_storage import worker_evidence
+
 
 class Collector:
     def __init__(self, source, config, *, clock=time.time, system=psutil):
@@ -174,6 +176,21 @@ class Collector:
                                    observed_seconds=self._age(key, now, continuous))
                     else:
                         row['anomaly'] = '运行任务与实例指针不一致，忙闲待核对'
+            root = getattr(self.config, "connection_dir", None)
+            if root is None and getattr(self.config, "scheduler", None):
+                root = Path(self.config.scheduler).parent / "resource-monitor"
+            thread = "unknown"
+            if root and worker and row["identity_verified"]:
+                thread, _ = worker_evidence(Path(root) / f"worker-{port}.json", port, worker["pid"], now)
+            isolated = bool(worker and worker.get("quarantine_reason"))
+            row.update(worker_thread=thread, quarantined=isolated if worker else None)
+            if isolated or thread in ("dead", "identity_conflict", "blocked", "startup_timeout"):
+                message = "故障隔离中" if isolated else "执行线程异常，请核对"
+                if row["connection"] == "online":
+                    if row["work_state"] == "idle":
+                        row["work_state"] = "unknown"
+                    row["anomaly"] = ("在线但不可接单" if isolated else "在线但接单状态异常") + " · " + message
+                alerts.append(dict(code="WORKER_" + str(port), port=port, message=message))
             # Maintenance suppresses only expected offline notices, never resource
             # warnings or genuine identity conflicts.
             offline = row['connection'] in ('unregistered', 'process_exited', 'heartbeat_timeout')
