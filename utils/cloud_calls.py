@@ -180,6 +180,8 @@ class CloudCallStore:
                     (prompt_id, node_id, int(list_index), int(operation_index)),
                 ).fetchone()
                 if existing:
+                    if existing["owner_id"] != (owner_id or "") or existing["provider"] != provider:
+                        raise CloudCallConflict("Call owner or provider does not match")
                     if existing["request_fingerprint"] != request_fingerprint:
                         connection.execute("ROLLBACK")
                         raise CloudCallConflict(
@@ -214,8 +216,6 @@ class CloudCallStore:
                 )
                 connection.execute("COMMIT")
                 return self.get(call_id)
-            except CloudCallConflict:
-                raise
             except Exception:
                 if connection.in_transaction:
                     connection.execute("ROLLBACK")
@@ -266,7 +266,7 @@ class CloudCallStore:
                 ).fetchone()
                 if not row:
                     raise KeyError(f"unknown cloud call {call_id}")
-                if row["state"] in SUBMITTED_STATES or row["state"] == SUBMISSION_UNKNOWN:
+                if row["state"] != STAGED:
                     raise ValueError(
                         f"调用已进入 {row['state']}，不允许重新提交付费请求"
                     )
@@ -303,8 +303,10 @@ class CloudCallStore:
                     UPDATE scheduler_cloud_calls
                     SET submit_phase = ?, lease_expires_at = ?, updated_at = ?
                     WHERE call_id = ? AND state = ? AND lease_owner = ?
+                      AND submit_phase = ? AND lease_expires_at > ?
                     """ + guard,
-                    (PHASE_POSTING, now + self.lease_seconds, now, call_id, SUBMITTING, str(lease_owner))
+                    (PHASE_POSTING, now + self.lease_seconds, now, call_id, SUBMITTING,
+                     str(lease_owner), PHASE_PREPARING, now)
                     + params,
                 ).rowcount
                 if not changed:

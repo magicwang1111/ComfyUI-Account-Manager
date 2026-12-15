@@ -73,6 +73,27 @@ class CloudCallStoreTests(unittest.TestCase):
         settled = store.reconcile_interrupted()
         self.assertEqual(cloud_calls.SUBMISSION_UNKNOWN, settled[0]["state"])
 
+    def test_stage_refuses_different_owner_or_provider(self):
+        self.stage()
+        for fields in (dict(owner_id="user-b"), dict(provider="other")):
+            with self.assertRaises(cloud_calls.CloudCallConflict):
+                self.stage(**fields)
+
+    def test_concurrent_senders_have_one_preparation_and_one_post(self):
+        from concurrent.futures import ThreadPoolExecutor
+        call_id = self.stage()["call_id"]
+        def attempt(action):
+            try:
+                action(call_id, "same-process")
+                return 1
+            except ValueError:
+                return 0
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for action in (self.store.begin_submission, self.store.mark_posting):
+                self.assertEqual(sum(pool.map(attempt, [action] * 8)), 1)
+        with self.assertRaises(ValueError):
+            self.store.begin_submission(call_id, "replacement")
+
     def test_submission_phases_follow_the_paid_request(self):
         call = self.stage()
         self.assertEqual(cloud_calls.PHASE_PREPARING,
