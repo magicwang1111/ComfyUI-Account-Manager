@@ -1,7 +1,11 @@
 """Host-local worker recovery. Invoked under the shared resource operations lock."""
 import json
 import os
+import select
+import signal
+import socket
 import sqlite3
+import subprocess
 import time
 from contextlib import closing
 from pathlib import Path
@@ -158,6 +162,9 @@ class Controller:
             s["sample"], confirmed = confirm(s.get("sample"), sample)
             if confirmed:
                 candidates.append((port, sample))
+            elif (s.get("event") or [None])[0] == "blocked" and (
+                    not sample or sample.get("quarantine_reason")):
+                continue
             else:
                 self.event(port, "confirming" if s["sample"] else (sample or {}).get("status", "unknown"))
         self.save()
@@ -174,5 +181,120 @@ class Controller:
                 self.event(port, "blocked", type(error).__name__)
             self.save()
 
+    @staticmethod
+    def available(port):
+        # A failed TCP connection alone does not establish that bind will work.
+        try:
+            with socket.socket() as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sock.bind(("0.0.0.0", port))
+                return True
+        except OSError:
+            return False
+
     def act(self, identity, lifecycle, attempts):
-        self.event(identity[0], "would_restart")
+        port, pid, epoch = identity
+        if self.args.dry_run or os.getenv("AM_WORKER_RECOVERY") != "1":
+            self.event(port, "would_restart")
+            return
+        require(str(port) in os.getenv("AM_WORKER_RECOVERY_PORTS", "").split(",")
+                and os.getenv("AM_WORKER_RECOVERY_APPROVED_BY", "").strip(), "approval_required")
+        require(self.args.manager.resolve(strict=True) == Path("/mnt/Comfyui-admin/manage_comfyui.sh"),
+                "manager_path")
+        self.probe = self.ops.load("worker_probe", self.ops.ROOT / "utils/recovery_probe.py")
+        self.deadline = time.monotonic() + 360
+        self.stop(identity, lifecycle, attempts)
+        self.peers(port)
+        with connect(self.db) as db:
+            # Old heartbeat may now be stale. Check ownership and pauses again.
+            require(db.execute("""SELECT 1 FROM scheduler_workers WHERE port=? AND pid=?
+                    AND worker_epoch=? AND quarantine_reason='dead' AND quarantine_epoch=?
+                    AND active_prompt_id IS NULL AND claim_id IS NULL""", (*identity, epoch)).fetchone()
+                    and not db.execute("SELECT 1 FROM scheduler_draining_workers").fetchone(),
+                    "registration_or_pause")
+        require(not self.ops.metrics.process_ids().get(port) and not self.ops.port_open(port) and self.available(port),
+                "port_occupied")
+        require(time.monotonic() < self.deadline - 45, "startup_timeout")
+        self.event(port, "starting_replacement")
+        result = subprocess.run(["bash", str(self.args.manager), "start", str(port)],
+                                timeout=45, check=False)
+        require(result.returncode == 0, "start_failed")
+        self.verify(identity)
+        self.event(port, "verified")
+
+    def stop(self, identity, lifecycle, attempts):
+        port, pid, epoch = identity
+        fd = os.pidfd_open(pid)
+        try:
+            poller = select.poll()
+            poller.register(fd, select.POLLIN)
+            proc = Path("/proc") / str(pid)
+            argv = (proc / "cmdline").read_bytes().decode().split("\0")
+            require(argv.count("main.py") == 1 and argv.count("--port") == 1
+                    and argv[argv.index("--port") + 1] == str(port)
+                    and (proc / "cwd" / "main.py").samefile(self.args.root.resolve().parents[1] / "main.py"),
+                    "unexpected_process")
+            with connect(self.db, True) as db:
+                db.execute("BEGIN IMMEDIATE")
+                self.target(identity, lifecycle)
+                idle(db, self.args.root, identity, epoch)
+                require(not poller.poll(0), "process_exited")
+                self.state[str(port)]["attempts"] = attempts + [time.time()]
+                self.event(port, "stopping")
+                self.save()
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+                db.commit()
+            require(poller.poll(30000), "stop_timeout")
+        finally:
+            os.close(fd)
+
+    def verify(self, old):
+        port, old_pid, old_epoch = old
+        identity = nonce = first = None
+        while time.monotonic() < self.deadline:
+            time.sleep(2)
+            processes = self.ops.metrics.process_ids()
+            require(len(processes.get(port, [])) <= 1, "duplicate_process")
+            sample = self.sample(port, processes)
+            if not sample or sample["status"] == "starting":
+                require(identity is None, "lost_replacement")
+                continue
+            current = port, sample["pid"], sample["worker_epoch"]
+            require(current[1] != old_pid and current[2] != old_epoch
+                    and (identity is None or current == identity)
+                    and sample["status"] == "alive" and sample["quarantine_reason"] == "dead"
+                    and sample.get("probe_enabled") is True, "unexpected_replacement")
+            identity = current
+            if not self.ops.rolling.http_health(port, timeout=2)[0]:
+                continue
+            with connect(self.db) as db:
+                heartbeat = idle(db, self.args.root, identity, old_epoch)
+                if first is None:
+                    first = heartbeat
+                    continue
+                if heartbeat <= first:
+                    continue
+                if nonce:
+                    row = db.execute("SELECT state FROM scheduler_worker_probes WHERE nonce=?", (nonce,)).fetchone()
+                    require(row and row[0] in ("requested", "claimed", "succeeded"), "probe_failed")
+                    if row[0] != "succeeded":
+                        continue
+            if nonce:
+                self.peers(port)
+                fresh = self.sample(port, self.ops.metrics.process_ids())
+                require(fresh and fresh["status"] == "alive" and fresh["pid"] == identity[1]
+                        and fresh["worker_epoch"] == identity[2] and fresh["quarantine_reason"] == "dead"
+                        and self.ops.rolling.http_health(port, timeout=2)[0], "replacement_changed")
+            require(time.monotonic() < self.deadline, "verification_timeout")
+            with connect(self.db, True) as db:
+                db.execute("BEGIN IMMEDIATE")
+                idle(db, self.args.root, identity, old_epoch)
+                if nonce:
+                    self.probe.release(db, identity, nonce)
+                    db.commit()
+                    return
+                nonce = self.probe.request(db, identity, old_epoch,
+                                           time.time() + self.deadline - time.monotonic())
+                db.commit()
+                self.event(port, "probing")
+        raise Blocked("verification_timeout")

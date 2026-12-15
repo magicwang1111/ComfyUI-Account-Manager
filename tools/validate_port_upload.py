@@ -28,7 +28,7 @@ def main():
             command=[sys.executable,str(ROOT/'tools/validate_monitor.py'),'--out',str(args.out.resolve().with_suffix('.monitor.txt'))]
         result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=300)
         row={'suite':suite,'exit_code':result.returncode,'seconds':time.perf_counter()-start,'output':(result.stdout+result.stderr)[-16000:]}
-        if 'Ran 0 tests' in row['output'] or (args.release_preflight and suite in PREFLIGHT_MODULES and 'skipped' in row['output']):
+        if 'Ran 0 tests' in row['output'] or (args.release_preflight and suite in PREFLIGHT_MODULES and 'skipped' in row['output'].strip().split('\n')[-1]):
             row['exit_code']=1
         results.append(row);print(f'{suite}: {result.returncode} ({row["seconds"]:.1f}s)',flush=True)
     args.out.parent.mkdir(parents=True,exist_ok=True)

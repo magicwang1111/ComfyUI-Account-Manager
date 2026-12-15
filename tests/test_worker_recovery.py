@@ -8,9 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from .resource_test_support import module, ops
+import os
+import subprocess
+import sys
 
-r = module("recovery", "tools/worker_recovery.py")
+from tools import resource_ops as ops
+from tools import worker_recovery as r
 
 
 class RecoveryTests(unittest.TestCase):
@@ -88,6 +91,80 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual("would_restart", self.c.state["8182"]["event"][0])
                 self.assertEqual(3, ops.record.call_count)
                 self.assertNotIn("attempts", json.loads(self.c.path.read_text())["8182"])
+
+    def test_verify_replacement(self):
+        self.c.probe = ops.load("test_probe", ops.ROOT / "utils/recovery_probe.py")
+        self.c.deadline = time.monotonic() + 10
+        self.c.state["8182"] = {}
+        self.db.execute("UPDATE scheduler_workers SET pid=13,worker_epoch='new'")
+        new = dict(self.sample, pid=13, worker_epoch="new", status="alive")
+        updates = []
+
+        def beat(_):
+            self.db.execute("UPDATE scheduler_workers SET last_heartbeat=?", (time.time(),))
+            updates.append(1)
+            if len(updates) == 3:
+                self.assertEqual("requested", self.db.execute("SELECT state FROM scheduler_worker_probes").fetchone()[0])
+                self.db.execute("UPDATE scheduler_worker_probes SET state='succeeded'")
+
+        with patch.object(self.c, "sample", return_value=new), patch.object(self.c, "peers"), patch.object(
+                r.time, "sleep", side_effect=beat):
+            self.c.verify(self.identity)
+        self.assertEqual(3, len(updates))
+        self.assertIsNone(self.db.execute("SELECT quarantine_reason FROM scheduler_workers").fetchone()[0])
+
+    def test_reused_generation_and_timeout(self):
+        self.c.deadline = time.monotonic() + 10
+        with patch.object(self.c, "sample", return_value=self.sample), patch.object(r.time, "sleep"):
+            with self.assertRaisesRegex(r.Blocked, "unexpected_replacement"):
+                self.c.verify(self.identity)
+        self.c.deadline = time.monotonic()
+        with self.assertRaisesRegex(r.Blocked, "verification_timeout"):
+            self.c.verify(self.identity)
+        self.assertEqual("dead", self.db.execute("SELECT quarantine_reason FROM scheduler_workers").fetchone()[0])
+
+    def test_start_only_after_exit(self):
+        manager = Path("/mnt/Comfyui-admin/manage_comfyui.sh")
+        self.args.manager = manager
+        self.args.dry_run = False
+        self.c.state["8182"] = {}
+        with patch.dict(os.environ, AM_WORKER_RECOVERY="1", AM_WORKER_RECOVERY_PORTS="8182",
+                        AM_WORKER_RECOVERY_APPROVED_BY="test"), patch.object(self.c, "stop"), patch.object(
+                self.c, "peers"), patch.object(self.c, "verify"), patch.object(r.subprocess, "run") as run, patch.object(
+                type(manager), "resolve", autospec=True, side_effect=lambda p, **kw: p):
+            with self.assertRaisesRegex(r.Blocked, "port_occupied"):
+                self.c.act(self.identity, "12:34", [])
+            run.assert_not_called()
+            ops.metrics.process_ids.return_value = {}
+            run.return_value.returncode = 0
+            with patch.object(ops, "port_open", return_value=False), patch.object(self.c, "available", return_value=True):
+                self.c.act(self.identity, "12:34", [])
+            run.assert_called_once_with(["bash", str(manager), "start", "8182"], timeout=45, check=False)
+
+    def test_pidfd_only_stops_owned_dummy(self):
+        if sys.platform != "linux":
+            # Platforms without pidfd must fail before any attempt or signal.
+            with self.assertRaises(AttributeError):
+                self.c.stop(self.identity, "test", [])
+            self.assertFalse(self.c.path.exists())
+            return
+        self.args.root = self.root / "custom_nodes" / "plugin"
+        self.args.root.mkdir(parents=True)
+        (self.root / "main.py").write_text("import time; time.sleep(30)")
+        with subprocess.Popen([sys.executable, "main.py", "--port", "8182"], cwd=self.root) as child:
+            try:
+                self.db.execute("UPDATE scheduler_workers SET pid=?", (child.pid,))
+                self.c.state["8182"] = {}
+                with patch.object(self.c, "target"), patch.object(r, "idle"):
+                    with self.assertRaisesRegex(r.Blocked, "unexpected_process"):
+                        self.c.stop((8181, child.pid, "old"), "test", [])
+                    self.assertIsNone(child.poll())
+                    self.c.stop((8182, child.pid, "old"), "test", [])
+                    self.assertEqual(-15, child.wait(timeout=3))
+                    self.assertEqual(1, len(r.read(self.c.path)["8182"]["attempts"]))
+            finally:
+                if child.poll() is None:
+                    child.terminate()
 
     def test_multiple_dead(self):
         self.args.ports.append(8183)

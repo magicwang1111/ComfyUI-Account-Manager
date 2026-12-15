@@ -273,6 +273,9 @@ def restart_one(database, port, root, deadline, pid, restart=None, is_ready=None
 # module stubs that would leak into the others.
 PREFLIGHT_MODULES = (
     'test_wan_end_to_end',
+    'test_worker_probe',
+    'test_worker_recovery',
+    'test_resource_operations',
     'test_submission_faults',
     'test_wan_workflow',
     'test_wan_adapter',
