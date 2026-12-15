@@ -19,6 +19,10 @@ WORKER_LOST = "worker_lost"
 TERMINAL_STATES = (COMPLETED, FAILED, CANCELLED, WORKER_LOST)
 
 
+class WorkerReplaced(RuntimeError):
+    """A newer process owns this port."""
+
+
 class SuspensionConflict(RuntimeError):
     """A terminal job cannot activate staged work."""
 
@@ -173,6 +177,8 @@ class SchedulerStore:
                     "resource_class",
                     "TEXT NOT NULL DEFAULT 'default'",
                 )
+                self._ensure_column(connection, "scheduler_workers", "worker_epoch", "TEXT")
+                self._ensure_column(connection, "scheduler_workers", "registered_at", "REAL")
                 self._ensure_column(connection, "scheduler_jobs", "log_file", "TEXT")
                 self._ensure_column(connection, "scheduler_jobs", "disk_wait", "TEXT")
                 self._ensure_column(
@@ -319,7 +325,8 @@ class SchedulerStore:
                 raise
 
     def register_worker(
-        self, port: int, pid: int, resource_class: str = "default"
+        self, port: int, pid: int, resource_class: str = "default",
+        *, worker_epoch=None, started_at=None
     ) -> None:
         now = time.time()
         resource_class = str(resource_class or "default")
@@ -327,10 +334,23 @@ class SchedulerStore:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 old = connection.execute(
-                    "SELECT pid, active_prompt_id FROM scheduler_workers WHERE port = ?",
+                    "SELECT pid, active_prompt_id, worker_epoch, registered_at FROM scheduler_workers WHERE port = ?",
                     (int(port),),
                 ).fetchone()
-                if old and old["pid"] != int(pid) and old["active_prompt_id"]:
+                if old and old["worker_epoch"]:
+                    if old["worker_epoch"] == worker_epoch and old["pid"] == int(pid):
+                        connection.execute("COMMIT")
+                        return
+                    if not worker_epoch or started_at is None or started_at <= old["registered_at"]:
+                        raise WorkerReplaced(port)
+                    if old["pid"] != int(pid) and os.name == "posix":
+                        try:
+                            os.kill(old["pid"], 0)
+                        except ProcessLookupError:
+                            pass
+                        else:
+                            raise WorkerReplaced(port)
+                if old and old["active_prompt_id"] and (old["pid"] != int(pid) or worker_epoch):
                     active_job = connection.execute(
                         "SELECT log_file FROM scheduler_jobs WHERE prompt_id = ?",
                         (old["active_prompt_id"],),
@@ -358,20 +378,34 @@ class SchedulerStore:
                 connection.execute(
                     """
                     INSERT INTO scheduler_workers(
-                        port, pid, active_prompt_id, last_heartbeat, resource_class
-                    ) VALUES (?, ?, NULL, ?, ?)
+                        port, pid, active_prompt_id, last_heartbeat, resource_class, worker_epoch, registered_at
+                    ) VALUES (?, ?, NULL, ?, ?, ?, ?)
                     ON CONFLICT(port) DO UPDATE SET
                         pid = excluded.pid,
+                        worker_epoch = excluded.worker_epoch,
+                        registered_at = excluded.registered_at,
                         active_prompt_id = NULL,
                         last_heartbeat = excluded.last_heartbeat,
                         resource_class = excluded.resource_class
                     """,
-                    (int(port), int(pid), now, resource_class),
+                    (int(port), int(pid), now, resource_class, worker_epoch, started_at or now),
                 )
                 connection.execute("COMMIT")
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
+
+    @staticmethod
+    def _worker(connection, port, pid, worker_epoch):
+        worker = connection.execute(
+            "SELECT pid, worker_epoch, active_prompt_id FROM scheduler_workers WHERE port=?", (port,)
+        ).fetchone()
+        if worker is None:
+            if worker_epoch:
+                raise WorkerReplaced(port)
+        elif worker["pid"] != int(pid) or worker["worker_epoch"] != worker_epoch:
+            raise WorkerReplaced(port)
+        return worker
 
     def heartbeat(
         self,
@@ -379,6 +413,7 @@ class SchedulerStore:
         pid: int,
         stale_seconds: int,
         resource_class: str = "default",
+        *, worker_epoch=None,
     ) -> list[str]:
         now = time.time()
         resource_class = str(resource_class or "default")
@@ -386,6 +421,7 @@ class SchedulerStore:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                self._worker(connection, port, pid, worker_epoch)
                 connection.execute(
                     """
                     INSERT INTO scheduler_workers(
@@ -549,6 +585,7 @@ class SchedulerStore:
         pid: int,
         resource_class: str = "default",
         log_file: str = "",
+        *, worker_epoch=None,
     ) -> Optional[tuple]:
         """Claim the first eligible job and return its ComfyUI queue tuple."""
         now = time.time()
@@ -557,10 +594,7 @@ class SchedulerStore:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                worker = connection.execute(
-                    "SELECT active_prompt_id FROM scheduler_workers WHERE port = ?",
-                    (int(port),),
-                ).fetchone()
+                worker = self._worker(connection, port, pid, worker_epoch)
                 if worker and worker["active_prompt_id"]:
                     active = connection.execute(
                         "SELECT status FROM scheduler_jobs WHERE prompt_id = ?",
@@ -1096,6 +1130,7 @@ class WorkerHeartbeat:
         self.resource_class = str(resource_class or "default")
         self.pid = os.getpid()
         self.worker_epoch = uuid.uuid4().hex
+        self.registration_epoch = self.worker_epoch if os.getenv("AM_WORKER_OWNERSHIP") == "1" else None
         self.started_at = time.time()
         self._lock = threading.Lock()
         self._consumer = None
@@ -1114,7 +1149,8 @@ class WorkerHeartbeat:
         )
 
     def start(self) -> None:
-        self.store.register_worker(self.port, self.pid, self.resource_class)
+        self.store.register_worker(self.port, self.pid, self.resource_class,
+                                   worker_epoch=self.registration_epoch, started_at=self.started_at)
         self._thread.start()
 
     def stop(self) -> None:
@@ -1153,7 +1189,8 @@ class WorkerHeartbeat:
 
     def _beat(self):
         try:
-            self.store.heartbeat(self.port, self.pid, self.stale_seconds, self.resource_class)
+            self.store.heartbeat(self.port, self.pid, self.stale_seconds, self.resource_class,
+                                 worker_epoch=self.registration_epoch)
         except Exception as error:
             code = getattr(error, "sqlite_errorname", None) or type(error).__name__
             with self._lock:

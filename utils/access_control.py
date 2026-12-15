@@ -18,7 +18,7 @@ from .users_db import UsersDB
 from .config import INSTANCE_LOG_FILE
 from .history_assets import iter_temp_references, persist_temp_assets
 from .history_store import HistoryStore
-from .scheduler_store import SchedulerStore, SuspensionConflict, WorkerHeartbeat, is_sqlite_busy
+from .scheduler_store import SchedulerStore, SuspensionConflict, WorkerHeartbeat, WorkerReplaced, is_sqlite_busy
 from .api_audit import clear_current_job, set_current_job
 
 
@@ -407,7 +407,13 @@ class AccessControl:
                         os.getpid(),
                         self.worker_resource_class,
                         INSTANCE_LOG_FILE,
+                        worker_epoch=self._worker_heartbeat.registration_epoch if self._worker_heartbeat else None,
                     )
+                except WorkerReplaced:
+                    self._claim_blocked = True
+                    self._observe_worker("blocked")
+                    logger.error("Worker registration replaced on port %s", self.instance_port)
+                    continue
                 except Exception as error:
                     if not is_sqlite_busy(error):
                         raise

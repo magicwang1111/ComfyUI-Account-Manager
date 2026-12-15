@@ -228,6 +228,23 @@ class SchedulerStoreTests(unittest.TestCase):
         self.assertIn("abandoned", lost)
         self.assertEqual(WORKER_LOST, self.store.get_job("abandoned")["status"])
 
+    def test_old_worker_cannot_reclaim_reused_pid_or_overwrite_registration(self):
+        store = self.store
+        store.register_worker(8180, 100, worker_epoch="old", started_at=10)
+        store.register_worker(8180, 100, worker_epoch="new", started_at=20)
+        store.enqueue(queue_item(1, "new-job"), "alice", 8180)
+        store.claim(8180, 100, worker_epoch="new")
+        store.register_worker(8180, 100, worker_epoch="new", started_at=20)
+        for action in (lambda: store.heartbeat(8180, 100, 60, worker_epoch="old"),
+                       lambda: store.claim(8180, 100, worker_epoch="old"),
+                       lambda: store.register_worker(8180, 100, worker_epoch="old", started_at=10),
+                       lambda: store.heartbeat(8180, 101, 60)):
+            with self.assertRaises(scheduler_store.WorkerReplaced):
+                action()
+        with closing(store._connect()) as db:
+            row = db.execute("SELECT worker_epoch,active_prompt_id FROM scheduler_workers").fetchone()
+            self.assertEqual(tuple(row), ("new", "new-job"))
+
     def test_heartbeat_refreshes_the_running_job(self):
         self.store.register_worker(8180, 100, resource_class="api")
         self.store.enqueue(queue_item(0, "beating"), "user-a", 8180)
@@ -294,6 +311,8 @@ class SchedulerStoreTests(unittest.TestCase):
 
     def test_observer_tracks_actual_thread_and_heartbeat_independently(self):
         worker = scheduler_store.WorkerHeartbeat(self.store, 8180, 5, 60)
+        worker.registration_epoch = worker.worker_epoch
+        self.store.register_worker(8180, worker.pid, worker_epoch=worker.worker_epoch)
         self.assertEqual(worker.snapshot()["thread"], "unobserved")
         ready, release = threading.Event(), threading.Event()
 
@@ -342,6 +361,7 @@ class SchedulerStoreTests(unittest.TestCase):
     def test_failed_heartbeat_is_rate_limited_and_recovers(self):
         from unittest.mock import patch
         worker = scheduler_store.WorkerHeartbeat(self.store, 8180, 5, 60)
+        self.store.register_worker(8180, worker.pid)
         with patch.object(self.store, "heartbeat", side_effect=sqlite3.OperationalError("secret")):
             with self.assertLogs(scheduler_store.__name__, "WARNING") as logs:
                 worker._beat()
