@@ -255,7 +255,7 @@ def watchdog(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=['daily', 'watchdog', 'observe-workers'])
+    parser.add_argument('mode', choices=['daily', 'watchdog', 'observe-workers', 'worker-recovery'])
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--manager', type=Path, default=Path('/mnt/Comfyui-admin/manage_comfyui.sh'))
     parser.add_argument('--monitor-dir', type=Path, default=Path(os.getenv('AM_MONITOR_DIR', ROOT / 'resource-monitor')))
@@ -276,7 +276,11 @@ def main():
     if min(args.failures, args.max_attempts, args.backoff, args.startup_seconds) <= 0: parser.error('positive limits required')
     args.report = args.report or args.state_dir / f'{args.mode}.jsonl'
     for signum in (signal.SIGTERM, signal.SIGINT): signal.signal(signum, rolling._raise_on_signal)
-    if args.mode == 'observe-workers':
+    if args.mode == 'worker-recovery':
+        recovery = load('worker_recovery', ROOT / 'tools/worker_recovery.py')
+        with rolling.operation_lock():
+            recovery.Controller(args, sys.modules[__name__]).tick()
+    elif args.mode == 'observe-workers':
         observe_workers(args)
     elif args.dry_run:
         (daily if args.mode == 'daily' else watchdog)(args)

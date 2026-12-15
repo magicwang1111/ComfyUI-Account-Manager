@@ -1278,6 +1278,7 @@ class WorkerHeartbeat:
                     self.quarantine_reason = "blocked"
             return dict(schema_version=1, port=self.port, pid=self.pid, worker_epoch=self.worker_epoch,
                         quarantine_reason=self.quarantine_reason,
+                        probe_enabled=self.isolation_enabled and os.getenv("AM_WORKER_PROBE") == "1",
                         started_at=self.started_at, at=now, sequence=self._sequence, thread=status,
                         phase=self._phase, last_alive=self._last_alive, dead_at=self._dead_at,
                         heartbeat_success=self._last_success, heartbeat_error=self._last_error,

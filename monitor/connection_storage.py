@@ -218,6 +218,13 @@ def worker_evidence(path, port, pid, now, proc=Path('/proc')):
     """A stale file or reused PID cannot establish thread death."""
     try:
         sample = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return 'unknown', None
+    return validate_worker(sample, port, pid, now, proc)
+
+
+def validate_worker(sample, port, pid, now, proc=Path('/proc')):
+    try:
         ticks = (proc / str(pid) / 'stat').read_text().rsplit(')', 1)[1].split()[19]
         epoch = sample['worker_epoch']
         if (sample['schema_version'] != 1 or sample['port'] != port or sample['pid'] != pid
