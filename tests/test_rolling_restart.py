@@ -44,6 +44,7 @@ class DrainTests(unittest.TestCase):
             self.assertIsNone(store.claim(8180, 1))
             self.assertEqual(store.get_job('queued')['status'], 'queued')
             drain(database, [8180], False)
+            store.register_worker(8180, 2)
             self.assertIsNotNone(store.claim(8180, 2))
 
 
@@ -67,7 +68,7 @@ class RollingRestartTests(unittest.TestCase):
         def restart():
             seen.append(drained(self.database))
             self.store.enqueue((0, 'during', {}, {}, [], {}), 'user', 8181)
-            self.assertIsNotNone(self.store.claim(8181, 2181), 'other ports keep serving')
+            self.assertIsNotNone(self.store.claim(8181, 9181), 'other ports keep serving')
 
         self.restart(8180, restart=restart)
 
@@ -116,7 +117,7 @@ class RollingRestartTests(unittest.TestCase):
 
     def test_waiting_for_a_busy_port_times_out_without_interrupting_it(self):
         self.store.enqueue((0, 'busy', {}, {}, [], {}), 'user', 8180)
-        self.assertIsNotNone(self.store.claim(8180, 1180))
+        self.assertIsNotNone(self.store.claim(8180, 9180))
         restarted = []
 
         with self.assertRaises(RuntimeError):
@@ -127,7 +128,7 @@ class RollingRestartTests(unittest.TestCase):
 
     def test_an_idle_port_goes_first(self):
         self.store.enqueue((0, 'busy', {}, {}, [], {}), 'user', 8180)
-        self.store.claim(8180, 1180)
+        self.store.claim(8180, 9180)
         self.assertEqual(8181, tool.next_port(self.database, [8180, 8181]))
 
     def test_a_wrong_checkout_aborts_before_anything_is_paused(self):

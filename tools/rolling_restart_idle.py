@@ -64,12 +64,21 @@ def drain_workers(database, ports, enabled):
             db.executemany('DELETE FROM scheduler_draining_workers WHERE port=?', [(p,) for p in ports])
 
 
+def quarantined(db, port):
+    columns = {row[1] for row in db.execute("PRAGMA table_info(scheduler_workers)")}
+    return "quarantine_reason" in columns and bool(db.execute(
+        "SELECT 1 FROM scheduler_workers WHERE port=? AND quarantine_reason IS NOT NULL",
+        (port,)).fetchone())
+
+
 def stop_idle(database, port, expected_pid=None):
     with closing(sqlite3.connect(database, timeout=15, isolation_level=None)) as db:
         db.execute('BEGIN IMMEDIATE')
         try:
             if db.execute("SELECT 1 FROM scheduler_jobs WHERE status='running' AND worker_port=?",
                           (port,)).fetchone():
+                return False
+            if quarantined(db, port):
                 return False
             worker = db.execute('SELECT pid FROM scheduler_workers WHERE port=?', (port,)).fetchone()
             if worker:
@@ -100,6 +109,8 @@ def ready(database, port, since, logs):
     except OSError:
         return False
     with closing(sqlite3.connect(database, timeout=15)) as db:
+        if quarantined(db, port):
+            return False
         row = db.execute('SELECT last_heartbeat FROM scheduler_workers WHERE port=?', (port,)).fetchone()
     if not row or row[0] < since:
         return False
@@ -364,6 +375,8 @@ def http_health(port, timeout=5, opener=urllib.request.urlopen):
 
 def heartbeat_fresh(database, port, max_age=30):
     with closing(sqlite3.connect(database, timeout=15)) as db:
+        if quarantined(db, port):
+            return False
         row = db.execute("SELECT last_heartbeat FROM scheduler_workers WHERE port=?", (port,)).fetchone()
     return bool(row and time.time() - row[0] <= max_age)
 

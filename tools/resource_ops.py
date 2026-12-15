@@ -43,6 +43,8 @@ def safe_database(database, port):
     """
     with closing(sqlite3.connect(f'{Path(database).resolve().as_uri()}?mode=ro', uri=True, timeout=2)) as db:
         db.execute('PRAGMA query_only=ON')
+        if rolling.quarantined(db, port):
+            return False, 'worker_quarantined'
         if db.execute("SELECT 1 FROM scheduler_jobs WHERE status IN ('running','queued','waiting') LIMIT 1").fetchone():
             return False, 'active_or_queued_scheduler_work'
         if db.execute("SELECT 1 FROM scheduler_cloud_calls WHERE state NOT IN ('succeeded','failed','cancelled') LIMIT 1").fetchone():
@@ -249,6 +251,9 @@ def watchdog(args):
         if decision == 'start_exited_instance' and not args.dry_run:
             # Respect operator-owned pauses, not just this tool's file lock.
             with closing(sqlite3.connect(f'{database.resolve().as_uri()}?mode=ro', uri=True, timeout=2)) as db:
+                if rolling.quarantined(db, port):
+                    record(args.report, event='worker_quarantine_skip', port=port)
+                    continue
                 if db.execute('SELECT 1 FROM scheduler_draining_workers WHERE port=?', (port,)).fetchone():
                     record(args.report, event='maintenance_pause_skip', port=port)
                     continue

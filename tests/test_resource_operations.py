@@ -131,6 +131,23 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(event['thread'], 'dead')
         self.assertTrue(event['would_isolate'])
 
+    def test_quarantine_blocks_daily_rolling_and_exit_recovery(self):
+        self.args.ports = [8180]
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("ALTER TABLE scheduler_workers ADD COLUMN quarantine_reason TEXT")
+            db.execute("INSERT INTO scheduler_workers VALUES(8180,123,?,'dead')", (time.time(),))
+        self.assertEqual(ops.safe_database(self.database, 8180), (False, 'worker_quarantined'))
+        self.assertFalse(ops.rolling.heartbeat_fresh(self.database, 8180))
+        self.assertFalse(ops.rolling.stop_idle(self.database, 8180))
+        with patch.object(ops.metrics, 'process_ids', return_value={}), patch.object(
+                ops, 'port_open', return_value=False), patch.object(
+                ops.rolling, 'http_health', return_value=(False, 'exited')), patch.object(
+                ops.subprocess, 'run') as command:
+            for _ in range(4):
+                ops.watchdog(self.args)
+            command.assert_not_called()
+        self.assertIn('worker_quarantine_skip', self.args.report.read_text())
+
     def test_watchdog_respects_operator_pause(self):
         self.args.ports=[8180];self.args.failures=1
         with closing(sqlite3.connect(self.database)) as db, db:db.execute('INSERT INTO scheduler_draining_workers VALUES (8180)')
