@@ -187,6 +187,9 @@ class CheckpointStorage:
             return 'unknown_owner'
         if job['status'] not in ('completed', 'cancelled', 'failed'):
             return 'job_' + job['status']
+        if db.execute("SELECT 1 FROM histories.sqlite_master WHERE type='table' AND name='pending_history'").fetchone():
+            if db.execute("SELECT 1 FROM histories.pending_history WHERE prompt_id=? LIMIT 1", (prompt_id,)).fetchone():
+                return 'pending_history'
         if db.execute('SELECT 1 FROM scheduler_workers WHERE active_prompt_id=?', (prompt_id,)).fetchone():
             return 'worker_reference'
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}

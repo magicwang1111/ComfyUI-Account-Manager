@@ -62,6 +62,8 @@ class HistoryStore:
                     )
                 """)
 
+                connection.execute("CREATE INDEX IF NOT EXISTS pending_history_prompt ON pending_history(prompt_id)")
+
     def stage(self, claim_id, prompt_id, item):
         """Keep a private recovery copy until publication is acknowledged."""
         data = json.dumps(item, ensure_ascii=False, separators=(",", ":"))

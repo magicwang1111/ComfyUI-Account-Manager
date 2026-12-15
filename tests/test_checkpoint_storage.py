@@ -66,6 +66,14 @@ class StorageTests(unittest.TestCase):
             self.assertTrue(self.storage.reserve(db, prompt_id))
             db.execute('COMMIT')
 
+    def test_pending_history_holds_checkpoints_until_acknowledged(self):
+        directory = self.job("pending")
+        self.history.stage("claim", "pending", {"user_id": "user"})
+        self.assertEqual(self.storage.collect_one("pending")["reason"], "pending_history")
+        self.assertTrue(directory.exists())
+        self.assertTrue(self.history.acknowledge("claim", "pending", "user"))
+        self.assertEqual(self.storage.collect_one("pending")["reclaimed"], 1024)
+
     def test_terminal_policy_and_dry_run(self):
         for state, allowed in [('completed', True), ('cancelled', True), ('failed', False),
                                ('waiting', False), ('running', False), ('queued', False), ('worker_lost', False)]:
