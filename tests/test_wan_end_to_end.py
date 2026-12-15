@@ -14,6 +14,8 @@ so mixed Agent + Wan prompts resume through the real coordinator.
 """
 
 import copy
+import contextvars
+import threading
 import importlib
 import importlib.util
 import io
@@ -279,6 +281,65 @@ class WanFixture(unittest.TestCase):
 
 
 class WanEndToEndTests(WanFixture):
+    def test_late_suspension_then_local_probe(self):
+        """Set AM_LOSS_ROUNDS=100 for the repeated T01 gate."""
+        access_module = importlib.import_module("e2e_am.access_control")
+        queue = types.SimpleNamespace(mutex=threading.RLock(), currently_running={}, history={}, task_counter=0)
+        self.server.prompt_queue = queue
+        self.server.queue_updated = lambda: None
+        access = access_module.AccessControl.__new__(access_module.AccessControl)
+        access._AccessControl__prompt_queue = queue
+        access._current_user = contextvars.ContextVar("test_user", default=None)
+        access._claim_blocked = False
+        access.scheduler = self.scheduler
+        access.worker_resource_class = "default"
+        access.instance_port = 8180
+        access.server = self.server
+        access.agent_workflow = self.dispatcher
+        access.cloud_archive = None
+        access._save_history_item = lambda key: None
+        access._persist_history_assets = lambda *args: None
+        access._index_history_assets = lambda *args: None
+        patch.object(access_module, "INSTANCE_LOG_FILE", "").start()
+        rounds = int(os.environ.get("AM_LOSS_ROUNDS", "1"))
+        self.assertGreater(rounds, 0)
+        # Tiny fixtures retain reservations for lost jobs until collection.
+        self.storage.job_bytes = self.storage.delivery_bytes = 1024 * 1024
+        for kind in ("agent", "wan"):
+            for index in range(rounds):
+                key = f"{kind}-{index}"
+                before = self.provider.posts
+                if kind == "agent":
+                    prompt = {"source": {"class_type": "E2ESource", "inputs": {}}, "agent": self.agent_node()}
+                    prompt.update(self.wan_nodes_for(["agent", 1]))
+                else:
+                    prompt = self.wan_nodes_for("test")
+                self.enqueue(prompt, ["preview"], key)
+                item, token = access.user_queue_get(timeout=1)
+                self.assertEqual(item[1], key)
+                executor = execution.PromptExecutor(self.server, cache_type=execution.CacheType.CLASSIC,
+                                                    cache_args={"ram": 0, "ram_inactive": 0})
+                executor.execute(copy.deepcopy(item[2]), key, item[3], item[4])
+                self.assertTrue(executor.success)
+                self.assertIn("execution_waiting", [event for event, _ in executor.status_messages])
+                self.assertEqual(self.provider.posts, before + int(kind == "wan"))
+                with patch("time.time", return_value=10**10):
+                    self.assertEqual(self.scheduler.heartbeat(8181, 101, 60), [key])
+                status = execution.PromptQueue.ExecutionStatus("success", True, executor.status_messages)
+                with self.assertLogs("ComfyUI-Account-Manager", "WARNING"):
+                    access.user_queue_task_done(token, executor.history_result, status)
+                self.assertNotIn(key, queue.history)
+                self.assertFalse(queue.currently_running)
+                self.assertEqual(self.scheduler.get_job(key)["status"], "worker_lost")
+                self.assertIsNone(self.agents.claim())
+                probe = "probe-" + key
+                self.enqueue({}, [], probe)
+                item, token = access.user_queue_get(timeout=1)
+                self.assertEqual(item[1], probe)
+                access.user_queue_task_done(token, {}, execution.PromptQueue.ExecutionStatus("success", True, []))
+                self.assertEqual(self.scheduler.get_job(probe)["status"], "completed")
+                self.assertEqual(self.provider.posts, before + int(kind == "wan"))
+
     def test_wan_video_is_submitted_once_waited_off_worker_and_delivered(self):
         self.enqueue(self.wan_nodes_for("a cat"), ["preview"])
 
