@@ -31,7 +31,7 @@ class RecoveryTests(unittest.TestCase):
             CREATE TABLE scheduler_draining_workers(port);
             CREATE TABLE scheduler_jobs(status);
             CREATE TABLE scheduler_cloud_calls(state);
-            CREATE TABLE scheduler_cloud_tasks(cloud_status);
+            CREATE TABLE scheduler_cloud_tasks(cloud_status,manifest_upload_status,artifact_count,completed_at);
             CREATE TABLE scheduler_api_recovery(state);
             ATTACH '""" + (root / "history.sqlite3").as_posix() + """' AS h;
             CREATE TABLE h.pending_history(id);
@@ -68,7 +68,7 @@ class RecoveryTests(unittest.TestCase):
     def test_idle(self):
         for table, value in (("scheduler_draining_workers", 8182), ("scheduler_jobs", "waiting"),
                              ("scheduler_cloud_calls", "submission_unknown"), ("scheduler_cloud_calls", None),
-                             ("scheduler_api_recovery", "pending"), ("scheduler_cloud_tasks", "uploading"),
+                             ("scheduler_api_recovery", "pending"),
                              ("agent_tasks", "running"), ("pending_history", 1)):
             self.db.execute(f"INSERT INTO {table} VALUES(?)", (value,))
             with self.assertRaises(r.Blocked):
@@ -77,6 +77,23 @@ class RecoveryTests(unittest.TestCase):
         self.assertTrue(r.idle(self.db, self.root, self.identity, "old"))
         with self.assertRaises(r.Blocked):
             r.idle(self.db, self.root, self.identity, "other")
+
+    def test_archive_requires_settled_manifest_even_when_empty(self):
+        for values in (("uploading", "uploaded", 1, 100), ("no_artifacts", "pending", 0, None),
+                       ("no_artifacts", "uploaded", 1, 100), ("no_artifacts", "uploaded", 0, None),
+                       ("no_artifacts", None, 0, 100), ("cloud_failed", "uploading", 1, None)):
+            self.db.execute("INSERT INTO scheduler_cloud_tasks VALUES(?,?,?,?)", values)
+            with self.assertRaisesRegex(r.Blocked, "cloud_upload"):
+                r.idle(self.db, self.root, self.identity, "old")
+            self.db.execute("DELETE FROM scheduler_cloud_tasks")
+        self.db.execute("INSERT INTO scheduler_cloud_tasks VALUES('no_artifacts','uploaded',0,100)")
+        self.assertTrue(r.idle(self.db, self.root, self.identity, "old"))
+
+    def test_missing_signal_support_never_consumes_budget(self):
+        with patch.object(r.signal, "pidfd_send_signal", None, create=True):
+            with self.assertRaisesRegex(r.Blocked, "pidfd_unavailable"):
+                self.c.stop(self.identity, "test", [])
+        self.assertFalse(self.c.path.exists())
 
     def test_simulation_dedup_and_peers(self):
         with patch.object(self.c, "sample", return_value=self.sample), patch.object(self.c, "target"):
@@ -145,7 +162,7 @@ class RecoveryTests(unittest.TestCase):
         if not hasattr(os, "pidfd_open"):
             # Some Linux builds omit pidfd_open. Verify refusal locally and
             # require the real process test under a capable system interpreter.
-            with self.assertRaises(AttributeError):
+            with self.assertRaisesRegex(r.Blocked, "pidfd_unavailable"):
                 self.c.stop(self.identity, "test", [])
             self.assertFalse(self.c.path.exists())
             if sys.platform == "linux":

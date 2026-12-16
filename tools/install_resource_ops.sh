@@ -57,13 +57,20 @@ set -a
 source "$config"
 set +a
 [[ "$action" == render || -n "${COMFYUI_MAINTENANCE_APPROVED_BY:-}" ]] || { echo 'Set the approved recurring policy owner in resource-ops.env before enabling timers' >&2; exit 1; }
+recovery_python="${AM_WORKER_RECOVERY_PYTHON:-/usr/bin/python3}"
+[[ "$recovery_python" == /* && -x "$recovery_python" && "$recovery_python" != *' '* ]] || {
+  echo 'Invalid recovery Python path' >&2; exit 1;
+}
+"$recovery_python" -I -B -c 'import os,signal,sqlite3,select; fd=os.pidfd_open(os.getpid()); signal.pidfd_send_signal(fd,0); os.close(fd)'
 for mode in daily watchdog worker-recovery; do
+  interpreter=$python
   name=comfyui-daily-maintenance
   extra=''
   [[ "$mode" == watchdog ]] && { name=comfyui-resource-watchdog; extra='--ports 8180,8181,8182,8183,8184,8185,8186,8187'; }
   timeout=7h
   if [[ "$mode" == worker-recovery ]]; then
     name=comfyui-worker-recovery
+    interpreter=$recovery_python
     extra='--ports 8180,8181,8182,8183,8184,8185,8186,8187'
     timeout=450
   fi
@@ -74,7 +81,7 @@ After=network.target
 [Service]
 Type=oneshot
 EnvironmentFile=$config
-ExecStart=$python $root/tools/resource_ops.py $mode --root $root $extra
+ExecStart=$interpreter $root/tools/resource_ops.py $mode --root $root $extra
 UMask=0077
 Nice=10
 IOSchedulingClass=idle

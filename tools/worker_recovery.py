@@ -62,7 +62,13 @@ def idle(db, root, identity, old_epoch):
         ("scheduler_busy", "scheduler_jobs WHERE coalesce(status,'') NOT IN ('completed','failed','cancelled','worker_lost')"),
         ("cloud_call", "scheduler_cloud_calls WHERE coalesce(state,'') NOT IN ('succeeded','failed','cancelled')"),
         ("api_recovery", "scheduler_api_recovery WHERE coalesce(state,'') NOT IN ('ignored','recovered','failed')"),
-        ("cloud_upload", "scheduler_cloud_tasks WHERE coalesce(cloud_status,'') NOT IN ('cloud_completed','cloud_failed')"),
+        # Empty tasks start as no_artifacts before the private manifest is sent.
+        # Only the acknowledged, empty terminal form is safe to ignore.
+        ("cloud_upload", """scheduler_cloud_tasks WHERE
+            coalesce(cloud_status,'') NOT IN ('cloud_completed','cloud_failed','no_artifacts')
+            OR coalesce(manifest_upload_status,'') NOT IN ('uploaded','failed')
+            OR (cloud_status='no_artifacts' AND (manifest_upload_status<>'uploaded'
+                OR coalesce(artifact_count,-1)<>0 OR completed_at IS NULL))"""),
     )
     for reason, query in checks:
         require(not db.execute("SELECT 1 FROM " + query + " LIMIT 1",
@@ -227,6 +233,8 @@ class Controller:
 
     def stop(self, identity, lifecycle, attempts):
         port, pid, epoch = identity
+        require(callable(getattr(os, "pidfd_open", None))
+                and callable(getattr(signal, "pidfd_send_signal", None)), "pidfd_unavailable")
         fd = os.pidfd_open(pid)
         try:
             poller = select.poll()
