@@ -15,6 +15,18 @@ UsersDB = users_db_module.UsersDB
 
 
 class UsersDBTests(unittest.TestCase):
+    def test_login_snapshot_never_changes_shared_cache(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "users.json"
+            db = UsersDB(path)
+            self.assertFalse(db.has_accounts())
+            path.write_text('{"user": {}}')
+            self.assertTrue(db.has_accounts())
+            self.assertEqual({}, db.users)
+            path.write_text('{')
+            with self.assertRaises(json.JSONDecodeError):
+                db.has_accounts()
+
     def test_concurrent_writers_do_not_drop_accounts(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             database = os.path.join(temp_dir, "users.json")

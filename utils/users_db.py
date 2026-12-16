@@ -33,6 +33,14 @@ class UsersDB:
                 return hashlib.sha256(file_data).hexdigest()
         return ""
 
+    def has_accounts(self) -> bool:
+        """Read a standalone snapshot off the HTTP loop without mutating the user cache."""
+        try:
+            with open(self.database, encoding="utf-8") as handle:
+                return bool(json.load(handle))
+        except FileNotFoundError:
+            return False
+
     def load_users(self) -> dict:
         """Load users from the database if it has changed."""
         current_hash = self.calculate_file_hash()

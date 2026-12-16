@@ -236,6 +236,22 @@ class OperatingRuleTests(unittest.TestCase):
                                           sleep=lambda s: None, clock=iter(range(0, 1000, 5)).__next__)
         self.assertEqual(4, stuck, "long-lived websockets do not block forever")
 
+    def test_listener_and_imports_alone_do_not_finish_startup(self):
+        from pathlib import Path
+        from unittest.mock import patch, MagicMock
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / 'test.sqlite3'
+            Scheduler(str(db)).register_worker(8180, 1)
+            logs = Path(tmp) / '8180'
+            logs.mkdir()
+            (logs / 'startup.log').write_text(
+                'seconds: /mnt/ComfyUI/custom_nodes/ComfyUI-Account-Manager\\n'
+                'seconds: /mnt/ComfyUI/custom_nodes/ComfyUI-Wan3.0-API')
+            with patch.object(tool.socket, 'create_connection', return_value=MagicMock()), patch.object(
+                    tool, 'http_health', side_effect=[(False, 'TimeoutError'), (True, 'ok')]):
+                self.assertFalse(tool.ready(db, 8180, 0, Path(tmp)))
+                self.assertTrue(tool.ready(db, 8180, 0, Path(tmp)))
+
     def test_a_restarted_instance_that_degrades_stops_the_rollout(self):
         database = tempfile.mkdtemp() + '/s.sqlite3'
         store = Scheduler(database)

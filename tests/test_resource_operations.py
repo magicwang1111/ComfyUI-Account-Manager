@@ -44,6 +44,25 @@ class OperationsTests(unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM scheduler_draining_workers').fetchone()[0],0)
 
+    def test_loop_delay_and_fresh_evidence_only(self):
+        pulse = ops.storage.LoopPulse()
+        loop = types.SimpleNamespace(call_later=lambda *args: None)
+        self.assertEqual({}, pulse.snapshot())
+        with patch.object(time, "monotonic", side_effect=[10, 16, 16, 17, 80]):
+            pulse.beat(loop)
+            self.assertEqual(6000, pulse.snapshot()["loop_age_ms"])
+            pulse.beat(loop)
+            self.assertEqual(5000, pulse.snapshot()["recent_loop_delay_ms"])
+            self.assertNotIn("recent_loop_delay_ms", pulse.snapshot())
+        path = self.root / "worker-8180.json"
+        path.write_text(json.dumps(dict(at=time.time(), loop_age_ms=6000, payload="secret")))
+        with patch.object(ops.metrics, "process_ids", return_value={8180: [123]}), patch.object(
+                ops.storage, "validate_worker", side_effect=[("unknown", None), ("alive", "a"*32)]):
+            self.assertEqual({}, ops.failure_evidence(self.args, 8180))
+            evidence = ops.failure_evidence(self.args, 8180)
+            self.assertEqual(6000, evidence["loop_age_ms"])
+            self.assertNotIn("payload", evidence)
+
     def test_busy_daily_never_stops_or_starts(self):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("INSERT INTO scheduler_jobs VALUES ('queued',8180)")

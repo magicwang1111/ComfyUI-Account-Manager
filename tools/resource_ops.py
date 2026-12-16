@@ -85,6 +85,25 @@ def maintenance_marker(args, port, phase):
     storage.atomic_json(path, rows)
 
 
+def failure_evidence(args, port):
+    """Include only numeric diagnostics from a fresh, process-bound snapshot."""
+    try:
+        pids = metrics.process_ids().get(port, [])
+        if len(pids) != 1:
+            return {}
+        data = json.loads((args.monitor_dir / f'worker-{port}.json').read_text(encoding='utf-8'))
+        status, epoch = storage.validate_worker(data, port, pids[0], time.time())
+        if not epoch:
+            return {}
+        result = {'thread': status, 'sample_age_ms': int((time.time() - data['at']) * 1000)}
+        for key in ('loop_age_ms', 'recent_loop_delay_ms', 'heartbeat_failures'):
+            if type(data.get(key)) is int and data[key] >= 0:
+                result[key] = data[key]
+        return result
+    except (OSError, ValueError, TypeError, KeyError):
+        return {}
+
+
 def daily(args):
     if not args.dry_run and not args.approved_by: raise SystemExit('Daily maintenance needs explicit policy approval (--approved-by)')
     if not 0 <= datetime.now(ZoneInfo('Asia/Shanghai')).hour < 7:
@@ -149,7 +168,8 @@ def daily(args):
             record(args.report, event='restart_verified', port=port, resource=resource)
             maintenance_marker(args, port, 'restart_verified')
         except Exception as error:
-            record(args.report, event='maintenance_stopped', port=port, reason=type(error).__name__ + ':' + str(error)[:160])
+            record(args.report, event='maintenance_stopped', port=port, evidence=failure_evidence(args, port),
+                   reason=type(error).__name__ + ':' + str(error)[:160])
             raise SystemExit(1)
         finally:
             rolling.release_drain(database, port, owner)
@@ -228,7 +248,8 @@ def watchdog(args):
         if pids and len(pids) == 1:
             live = metrics.sample_process(pids[0], port)
             decision = 'starting' if live['uptime_seconds'] < args.startup_seconds else 'alive_unhealthy_alert'
-        record(args.report, event=decision, port=port, health=detail, pids=pids, dry_run=args.dry_run)
+        record(args.report, event=decision, port=port, health=detail, pids=pids, dry_run=args.dry_run,
+               evidence=failure_evidence(args, port) if decision == 'alive_unhealthy_alert' else {})
         if decision == 'start_exited_instance' and not args.dry_run:
             # Respect operator-owned pauses, not just this tool's file lock.
             with closing(sqlite3.connect(f'{database.resolve().as_uri()}?mode=ro', uri=True, timeout=2)) as db:

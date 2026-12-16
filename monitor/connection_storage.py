@@ -23,7 +23,43 @@ def atomic_json(path, data):
         temp.unlink(missing_ok=True)
 
 
-def start_worker_observer(worker, root, interval=5):
+class LoopPulse:
+    """Sample aiohttp progress independently of HTTP traffic and worker activity."""
+    def __init__(self):
+        self.last = None
+        self.recent = None
+        self.handle = None
+
+    def beat(self, loop):
+        import time
+        now = time.monotonic()
+        if self.last is not None and now - self.last >= 2:
+            self.recent = (now, now - self.last - 1)
+        self.last = now
+        self.handle = loop.call_later(1, self.beat, loop)
+
+    async def start(self, app):
+        import asyncio
+        self.beat(asyncio.get_running_loop())
+
+    async def stop(self, app):
+        if self.handle:
+            self.handle.cancel()
+        self.last = self.recent = None
+
+    def snapshot(self):
+        import time
+        last, recent = self.last, self.recent
+        if last is None:
+            return {}
+        now = time.monotonic()
+        data = {"loop_age_ms": max(0, int((now - last) * 1000))}
+        if recent and now - recent[0] <= 60:
+            data["recent_loop_delay_ms"] = int(recent[1] * 1000)
+        return data
+
+
+def start_worker_observer(worker, root, interval=5, pulse=None):
     """Keep thread evidence independent of HTTP sampling and SQLite waits."""
     import logging
     import time
@@ -40,6 +76,8 @@ def start_worker_observer(worker, root, interval=5):
         while True:
             try:
                 sample_data = dict(worker.snapshot(), lifecycle=lifecycle)
+                if pulse is not None:
+                    sample_data.update(pulse.snapshot())
                 if worker.metrics_snapshot:
                     sample_data["sqlite"] = worker.metrics_snapshot()
                 atomic_json(path, sample_data)

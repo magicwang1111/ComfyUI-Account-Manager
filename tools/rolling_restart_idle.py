@@ -123,7 +123,12 @@ def ready(database, port, since, logs):
             raise RuntimeError(f'{plugin} import failed on {port}')
         if f'seconds: /mnt/ComfyUI/custom_nodes/{plugin}' not in content:
             return False
-    return True
+    # A listening socket can precede a responsive aiohttp loop. Keep the
+    # existing startup deadline and require both routes before stabilisation.
+    ok, detail = http_health(port)
+    if not ok:
+        print(f"{port}: HTTP startup check pending ({detail})", flush=True)
+    return ok
 
 
 def _claims_table(db):

@@ -103,9 +103,13 @@ access_control = AccessControl(
     cloud_archive=cloud_archive,
 )
 if os.getenv("AM_WORKER_OBSERVE") == "1" and access_control._worker_heartbeat is not None:
-    from .monitor.connection_storage import start_worker_observer
+    from .monitor.connection_storage import LoopPulse, start_worker_observer
+    pulse = LoopPulse()
+    app.on_startup.append(pulse.start)
+    app.on_cleanup.append(pulse.stop)
     start_worker_observer(access_control._worker_heartbeat,
-                          Path(os.getenv("AM_MONITOR_DIR", str(Path(__file__).parent / "resource-monitor"))))
+                          Path(os.getenv("AM_MONITOR_DIR", str(Path(__file__).parent / "resource-monitor"))),
+                          pulse=pulse)
 
 jwt_auth = JWTAuth(
     users_db, access_control, logger, SECRET_KEY, TOKEN_EXPIRE_MINUTES, TOKEN_ALGORITHM
@@ -328,7 +332,11 @@ async def post_register(request: web.Request) -> web.Response:
 
 @routes.get("/login")
 async def get_login(request: web.Request) -> web.Response:
-    if not users_db.load_users():
+    try:
+        registered = await asyncio.to_thread(users_db.has_accounts)
+    except (OSError, ValueError):
+        raise web.HTTPServiceUnavailable(reason="Account database unavailable")
+    if not registered:
         return web.HTTPFound("/register")
 
     token = jwt_auth.get_token_from_request(request)
