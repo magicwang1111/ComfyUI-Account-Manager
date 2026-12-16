@@ -373,6 +373,39 @@ class CloudArchiveTests(unittest.TestCase):
         self.assertEqual(first["id"], second["id"])
         self.assertEqual(2, second["attempt_count"])
 
+    def test_stale_artifact_results_cannot_replace_success(self):
+        self.add_job()
+        manager = self.manager()
+        store = manager.store
+        (self.output / "result.png").write_bytes(b"png")
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", self.history_item("result.png"), 200)
+        old = store.claim_artifact("same-worker", 2, lease_seconds=0)
+        key, expired = old["id"], old["lease_owner"]
+        self.assertFalse(store.renew_artifact_lease(key, expired))
+        current = store.claim_artifact("same-worker", 2)
+        self.assertNotEqual(expired, current["lease_owner"])
+        with self.assertLogs(level="WARNING"):
+            self.assertFalse(store.artifact_succeeded(key, {}, claim_id=expired))
+            manager._upload_artifact(current)
+            self.assertFalse(store.artifact_failed(key, "late", 3, claim_id=expired))
+            self.assertFalse(store.artifact_source_missing(key, "late", claim_id=expired))
+        self.assertEqual(cloud.UPLOADED, store.artifacts("prompt-1")[0]["upload_status"])
+        self.assertEqual(1, store.task("prompt-1")["uploaded_count"])
+
+    def test_stale_manifest_results_cannot_replace_success(self):
+        self.add_job()
+        manager = self.manager()
+        store = manager.store
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", {}, 200)
+        expired = store.claim_manifest("old", 3, 2, lease_seconds=0)["manifest_lease_owner"]
+        self.assertFalse(store.renew_manifest_lease("prompt-1", expired))
+        current = store.claim_manifest("new", 3, 2)
+        with self.assertLogs(level="WARNING"):
+            self.assertFalse(store.manifest_succeeded("prompt-1", {}, claim_id=expired))
+            manager._upload_manifest(current)
+            self.assertFalse(store.manifest_failed("prompt-1", "late", 3, claim_id=expired))
+        self.assertEqual(cloud.UPLOADED, store.task("prompt-1")["manifest_upload_status"])
+
     def test_same_artifact_reference_can_be_archived_for_two_prompts(self):
         self.add_job("prompt-1")
         self.add_job("prompt-2")

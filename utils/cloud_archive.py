@@ -4,6 +4,7 @@ import hashlib
 import io
 import ipaddress
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -477,7 +478,7 @@ class CloudArchiveStore:
                         lease_owner=?, lease_expires_at=?, updated_at=?
                     WHERE id=?
                     """,
-                    (UPLOADING, claimant, now + lease_seconds, now, row["id"]),
+                    (UPLOADING, f"{claimant}:{uuid.uuid4().hex}", now + lease_seconds, now, row["id"]),
                 )
                 connection.execute(
                     "UPDATE scheduler_cloud_tasks SET cloud_status=?, updated_at=? WHERE prompt_id=?",
@@ -492,17 +493,20 @@ class CloudArchiveStore:
                 connection.execute("ROLLBACK")
                 raise
 
-    def artifact_succeeded(self, artifact_id: int, result: dict) -> None:
-        now = time.time()
+    def artifact_succeeded(self, artifact_id: int, result: dict, *, claim_id: str) -> bool:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 row = connection.execute(
-                    "SELECT prompt_id FROM scheduler_cloud_artifacts WHERE id=?",
-                    (artifact_id,),
+                    "SELECT prompt_id FROM scheduler_cloud_artifacts WHERE id=? "
+                    "AND upload_status=? AND lease_owner=? AND lease_expires_at>?",
+                    (artifact_id, UPLOADING, claim_id, now),
                 ).fetchone()
                 if not row:
-                    return
+                    connection.execute("ROLLBACK")
+                    logging.getLogger(__name__).warning("Ignored stale artifact_succeeded for %s", artifact_id)
+                    return False
                 connection.execute(
                     """
                     UPDATE scheduler_cloud_artifacts
@@ -525,21 +529,25 @@ class CloudArchiveStore:
                 )
                 self._refresh_counts(connection, row["prompt_id"], now)
                 connection.execute("COMMIT")
+                return True
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
 
-    def artifact_failed(self, artifact_id: int, error: str, max_attempts: int) -> None:
-        now = time.time()
+    def artifact_failed(self, artifact_id: int, error: str, max_attempts: int, *, claim_id: str) -> bool:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 row = connection.execute(
-                    "SELECT prompt_id, attempt_count FROM scheduler_cloud_artifacts WHERE id=?",
-                    (artifact_id,),
+                    "SELECT prompt_id, attempt_count FROM scheduler_cloud_artifacts WHERE id=? "
+                    "AND upload_status=? AND lease_owner=? AND lease_expires_at>?",
+                    (artifact_id, UPLOADING, claim_id, now),
                 ).fetchone()
                 if not row:
-                    return
+                    connection.execute("ROLLBACK")
+                    logging.getLogger(__name__).warning("Ignored stale artifact_failed for %s", artifact_id)
+                    return False
                 attempts = int(row["attempt_count"])
                 terminal = attempts >= int(max_attempts)
                 delay = RETRY_DELAYS[min(max(0, attempts - 1), len(RETRY_DELAYS) - 1)]
@@ -560,22 +568,25 @@ class CloudArchiveStore:
                 )
                 self._refresh_counts(connection, row["prompt_id"], now)
                 connection.execute("COMMIT")
+                return True
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
 
-    def artifact_source_missing(self, artifact_id: int, error: str) -> None:
-        now = time.time()
+    def artifact_source_missing(self, artifact_id: int, error: str, *, claim_id: str) -> bool:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 row = connection.execute(
-                    "SELECT prompt_id FROM scheduler_cloud_artifacts WHERE id=?",
-                    (artifact_id,),
+                    "SELECT prompt_id FROM scheduler_cloud_artifacts WHERE id=? "
+                    "AND upload_status=? AND lease_owner=? AND lease_expires_at>?",
+                    (artifact_id, UPLOADING, claim_id, now),
                 ).fetchone()
                 if not row:
-                    connection.execute("COMMIT")
-                    return
+                    connection.execute("ROLLBACK")
+                    logging.getLogger(__name__).warning("Ignored stale artifact_source_missing for %s", artifact_id)
+                    return False
                 connection.execute(
                     """
                     UPDATE scheduler_cloud_artifacts
@@ -587,6 +598,7 @@ class CloudArchiveStore:
                 )
                 self._refresh_counts(connection, row["prompt_id"], now)
                 connection.execute("COMMIT")
+                return True
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
@@ -600,9 +612,9 @@ class CloudArchiveStore:
                 """
                 UPDATE scheduler_cloud_artifacts
                 SET lease_expires_at=?, updated_at=?
-                WHERE id=? AND upload_status=? AND lease_owner=?
+                WHERE id=? AND upload_status=? AND lease_owner=? AND lease_expires_at>?
                 """,
-                (now + lease_seconds, now, artifact_id, UPLOADING, claimant),
+                (now + lease_seconds, now, artifact_id, UPLOADING, claimant, now),
             ).rowcount
         return bool(changed)
 
@@ -639,10 +651,10 @@ class CloudArchiveStore:
         concurrency: int,
         lease_seconds: int = 1800,
     ):
-        now = time.time()
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 active_artifacts = connection.execute(
                     """
                     SELECT COUNT(*) FROM scheduler_cloud_artifacts
@@ -691,7 +703,7 @@ class CloudArchiveStore:
                         manifest_lease_owner=?, manifest_lease_expires_at=?, updated_at=?
                     WHERE prompt_id=?
                     """,
-                    (UPLOADING, claimant, now + lease_seconds, now, row["prompt_id"]),
+                    (UPLOADING, f"{claimant}:{uuid.uuid4().hex}", now + lease_seconds, now, row["prompt_id"]),
                 )
                 claimed = connection.execute(
                     "SELECT * FROM scheduler_cloud_tasks WHERE prompt_id=?",
@@ -703,17 +715,20 @@ class CloudArchiveStore:
                 connection.execute("ROLLBACK")
                 raise
 
-    def manifest_succeeded(self, prompt_id: str, result: dict) -> None:
-        now = time.time()
+    def manifest_succeeded(self, prompt_id: str, result: dict, *, claim_id: str) -> bool:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 task = connection.execute(
-                    "SELECT artifact_count, failed_count FROM scheduler_cloud_tasks WHERE prompt_id=?",
-                    (prompt_id,),
+                    "SELECT artifact_count, failed_count FROM scheduler_cloud_tasks WHERE prompt_id=? "
+                    "AND manifest_upload_status=? AND manifest_lease_owner=? AND manifest_lease_expires_at>?",
+                    (prompt_id, UPLOADING, claim_id, now),
                 ).fetchone()
                 if not task:
-                    return
+                    connection.execute("ROLLBACK")
+                    logging.getLogger(__name__).warning("Ignored stale manifest_succeeded for %s", prompt_id)
+                    return False
                 if int(task["artifact_count"] or 0) == 0:
                     status = NO_ARTIFACTS
                 elif int(task["failed_count"] or 0) > 0:
@@ -740,21 +755,25 @@ class CloudArchiveStore:
                     ),
                 )
                 connection.execute("COMMIT")
+                return True
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
 
-    def manifest_failed(self, prompt_id: str, error: str, max_attempts: int) -> None:
-        now = time.time()
+    def manifest_failed(self, prompt_id: str, error: str, max_attempts: int, *, claim_id: str) -> bool:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
                 task = connection.execute(
-                    "SELECT manifest_attempt_count FROM scheduler_cloud_tasks WHERE prompt_id=?",
-                    (prompt_id,),
+                    "SELECT manifest_attempt_count FROM scheduler_cloud_tasks WHERE prompt_id=? "
+                    "AND manifest_upload_status=? AND manifest_lease_owner=? AND manifest_lease_expires_at>?",
+                    (prompt_id, UPLOADING, claim_id, now),
                 ).fetchone()
                 if not task:
-                    return
+                    connection.execute("ROLLBACK")
+                    logging.getLogger(__name__).warning("Ignored stale manifest_failed for %s", prompt_id)
+                    return False
                 attempts = int(task["manifest_attempt_count"])
                 terminal = attempts >= int(max_attempts)
                 delay = RETRY_DELAYS[min(max(0, attempts - 1), len(RETRY_DELAYS) - 1)]
@@ -777,6 +796,7 @@ class CloudArchiveStore:
                     ),
                 )
                 connection.execute("COMMIT")
+                return True
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
@@ -791,9 +811,9 @@ class CloudArchiveStore:
                 UPDATE scheduler_cloud_tasks
                 SET manifest_lease_expires_at=?, updated_at=?
                 WHERE prompt_id=? AND manifest_upload_status=?
-                  AND manifest_lease_owner=?
+                  AND manifest_lease_owner=? AND manifest_lease_expires_at>?
                 """,
-                (now + lease_seconds, now, prompt_id, UPLOADING, claimant),
+                (now + lease_seconds, now, prompt_id, UPLOADING, claimant, now),
             ).rowcount
         return bool(changed)
 
@@ -1408,11 +1428,13 @@ class CloudArchiveManager:
             self.config.staging_dir,
             self.config.server_id,
             artifact["prompt_id"],
-            f"{int(artifact['ordinal']):03d}-{sanitize_filename(artifact['filename'])}",
+            f"{artifact['lease_owner'].rsplit(':', 1)[-1]}-{int(artifact['ordinal']):03d}-{sanitize_filename(artifact['filename'])}",
         )
 
     @contextmanager
     def _lease_heartbeat(self, renew: Callable[[], bool]):
+        if not renew():
+            raise RuntimeError("Cloud archive lease expired before upload")
         stopped = threading.Event()
 
         def run():
@@ -1432,16 +1454,18 @@ class CloudArchiveManager:
             thread.join(timeout=2)
 
     def _upload_artifact(self, artifact: dict) -> None:
+        staging = None
+        claim_id = artifact["lease_owner"]
         try:
             reference = json.loads(artifact.get("reference_data") or "null")
             if is_input_reference(reference):
                 # Old queue rows remain auditable. Do not publish input bytes.
-                self.store.artifact_source_missing(artifact["id"], "input_reference_excluded")
+                self.store.artifact_source_missing(artifact["id"], "input_reference_excluded", claim_id=claim_id)
                 return
             path = artifact.get("source_path")
             mime_type = artifact.get("mime_type") or "application/octet-stream"
             if artifact["source_kind"] == "remote_url":
-                path = self._artifact_staging_path(artifact)
+                path = staging = self._artifact_staging_path(artifact)
                 if not os.path.isfile(path):
                     download_path = path + ".download.tmp"
                     try:
@@ -1463,7 +1487,7 @@ class CloudArchiveManager:
             digest = file_sha256(path)
             with self._lease_heartbeat(
                 lambda: self.store.renew_artifact_lease(
-                    artifact["id"], self.claimant
+                    artifact["id"], claim_id
                 )
             ):
                 result = self.backend.upload_file(
@@ -1481,14 +1505,10 @@ class CloudArchiveManager:
                     "etag": result.get("etag"),
                     "oss_crc64": result.get("oss_crc64"),
                 },
+                claim_id=claim_id,
             )
-            if artifact["source_kind"] == "remote_url":
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
         except FileNotFoundError as error:
-            self.store.artifact_source_missing(artifact["id"], str(error))
+            self.store.artifact_source_missing(artifact["id"], str(error), claim_id=claim_id)
             self._log_exception(
                 "Cloud artifact source is missing for %s #%s",
                 artifact["prompt_id"],
@@ -1496,13 +1516,25 @@ class CloudArchiveManager:
             )
         except Exception as error:
             self.store.artifact_failed(
-                artifact["id"], str(error), self.config.max_attempts
+                artifact["id"], str(error), self.config.max_attempts, claim_id=claim_id
             )
             self._log_exception(
                 "Cloud artifact upload failed for %s #%s",
                 artifact["prompt_id"],
                 artifact["ordinal"],
             )
+
+        finally:
+            if staging:
+                self._remove_staging(staging)
+
+    def _remove_staging(self, path):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            self._log_exception("Failed to remove archive staging file %s", path)
 
     def _desired_status(self, task: dict) -> str:
         if int(task.get("artifact_count") or 0) == 0:
@@ -1513,11 +1545,12 @@ class CloudArchiveManager:
 
     def _upload_manifest(self, task: dict) -> None:
         prompt_id = task["prompt_id"]
+        claim_id = task["manifest_lease_owner"]
         staging = os.path.join(
             self.config.staging_dir,
             self.config.server_id,
             prompt_id,
-            "manifest.json.gz.tmp",
+            f"{claim_id.rsplit(':', 1)[-1]}-manifest.json.gz.tmp",
         )
         try:
             desired = self._desired_status(task)
@@ -1526,7 +1559,7 @@ class CloudArchiveManager:
                 manifest, staging, self.config.manifest_max_bytes
             )
             with self._lease_heartbeat(
-                lambda: self.store.renew_manifest_lease(prompt_id, self.claimant)
+                lambda: self.store.renew_manifest_lease(prompt_id, claim_id)
             ):
                 self.backend.upload_file(
                     task["manifest_object_key"],
@@ -1536,13 +1569,11 @@ class CloudArchiveManager:
                     sha256=file_result["sha256"],
                     private=True,
                 )
-            self.store.manifest_succeeded(prompt_id, file_result)
-            try:
-                os.remove(staging)
-            except OSError:
-                pass
+            self.store.manifest_succeeded(prompt_id, file_result, claim_id=claim_id)
         except Exception as error:
             self.store.manifest_failed(
-                prompt_id, str(error), self.config.max_attempts
+                prompt_id, str(error), self.config.max_attempts, claim_id=claim_id
             )
             self._log_exception("Cloud manifest upload failed for %s", prompt_id)
+        finally:
+            self._remove_staging(staging)
