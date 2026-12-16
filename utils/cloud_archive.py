@@ -19,7 +19,6 @@ import uuid
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
 
@@ -1366,10 +1365,13 @@ class CloudArchiveManager:
 
     def _run(self) -> None:
         while not self._stop.wait(1):
-            try:
-                if time.time() >= self._next_reconcile_at:
+            if time.time() >= self._next_reconcile_at:
+                try:
                     self._reconcile_terminal_jobs()
-                    self._next_reconcile_at = time.time() + 30
+                except Exception:
+                    self._log_exception("Cloud archive reconciliation failed")
+                self._next_reconcile_at = time.time() + 30
+            try:
                 if not (
                     os.getenv("OSS_ACCESS_KEY_ID")
                     and os.getenv("OSS_ACCESS_KEY_SECRET")

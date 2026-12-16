@@ -445,6 +445,27 @@ class CloudArchiveTests(unittest.TestCase):
         manager._upload_next()
         self.assertEqual(1, manager.store.task("prompt-1")["uploaded_count"])
 
+    def test_reconciliation_error_does_not_block_queued_uploads(self):
+        self.add_job()
+        manager = self.manager()
+        (self.output / "result.png").write_bytes(b"png")
+        item = self.history_item("result.png")
+        self.history.save("prompt-1", item, 100)
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", item, 200)
+        with (
+            patch.dict(os.environ, OSS_ACCESS_KEY_ID="test", OSS_ACCESS_KEY_SECRET="test"),
+            patch.object(cloud.time, "time", return_value=manager.store.task("prompt-1")["updated_at"] + 1) as now,
+            patch.object(manager._stop, "wait", side_effect=[False, False, True]) as wait,
+            patch.object(manager, "_reconcile_terminal_jobs", side_effect=sqlite3.OperationalError("locked")) as scan,
+        ):
+            manager._run()
+            scan.assert_called_once()
+            now.return_value += 30
+            wait.side_effect = [False, True]
+            manager._run()
+            self.assertEqual(2, scan.call_count)
+        self.assertEqual([False, True], [call[-1] for call in manager.backend.calls])
+
     def test_reconciliation_resumes_across_restarts_and_overlaps_delayed_commits(self):
         self.add_job("historical")
         with patch.object(cloud.time, "time", return_value=1000):
