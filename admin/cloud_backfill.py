@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import sys
+import time
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -57,6 +58,10 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--until", type=parse_time)
     result.add_argument("--limit", type=int)
     result.add_argument("--retry-cloud-failed", action="store_true")
+    result.add_argument("--review-inputs", action="store_true",
+                        help="Audit failed archives for input previews. Defaults to read-only.")
+    result.add_argument("--apply-input-repair", action="store_true",
+                        help="With --review-inputs and explicit prompt IDs, requeue private manifests only.")
     return result
 
 
@@ -82,7 +87,7 @@ def select_jobs(database: str, args) -> list[dict]:
         conditions.append("COALESCE(job.finished_at, job.submitted_at) <= ?")
         params.append(args.until)
     where = "WHERE " + " AND ".join(conditions) if conditions else ""
-    with closing(sqlite3.connect(database)) as connection:
+    with closing(sqlite3.connect(Path(database).resolve().as_uri() + "?mode=ro", uri=True)) as connection:
         connection.row_factory = sqlite3.Row
         cloud_table = has_cloud_table(connection)
         cloud_join = (
@@ -96,7 +101,7 @@ def select_jobs(database: str, args) -> list[dict]:
             else "NULL AS cloud_status, NULL AS manifest_upload_status"
         )
         sql = f"""
-            SELECT job.*, {cloud_columns}
+            SELECT job.prompt_id,job.status,job.owner_id,job.worker_port,job.finished_at,job.submitted_at, {cloud_columns}
             FROM scheduler_jobs job
             {cloud_join}
             {where}
@@ -150,6 +155,48 @@ def build_config(module, config: dict):
     )
 
 
+def review_inputs(module, db, prompt_id, server_id, apply=False):
+    """Caller owns a snapshot or an immediate write transaction. Keep original ordinals and evidence."""
+    if not db.in_transaction:
+        raise ValueError("transaction required")
+    task = db.execute("""SELECT c.* FROM scheduler_cloud_tasks c JOIN scheduler_jobs j
+        ON j.prompt_id=c.prompt_id AND j.owner_id=c.owner_id
+        WHERE c.prompt_id=? AND c.server_id=? AND c.cloud_status='cloud_failed'
+        AND c.manifest_upload_status='uploaded' AND c.manifest_lease_owner IS NULL
+        AND j.status='completed' AND c.generation_status='completed'""", (prompt_id, server_id)).fetchone()
+    if not task:
+        return "not_eligible"
+    rows = db.execute("SELECT * FROM scheduler_cloud_artifacts WHERE prompt_id=?", (prompt_id,)).fetchall()
+    if len(rows) != task["artifact_count"]:
+        return "count_mismatch"
+    excluded = []
+    for row in rows:
+        if row["server_id"] != server_id or row["lease_owner"] is not None:
+            return "identity_or_lease"
+        try:
+            ref = json.loads(row["reference_data"] or "null")
+        except (TypeError, ValueError):
+            return "invalid_reference"
+        if module.is_input_reference(ref):
+            if row["source_kind"] != "local_output" or row["upload_status"] != module.SOURCE_MISSING:
+                return "input_needs_review"
+            excluded.append(row["id"])
+        elif row["upload_status"] != module.UPLOADED or not row["sha256"] or not row["size_bytes"]:
+            return "unverified_output"
+    if not excluded or len(excluded) != task["failed_count"] or len(rows)-len(excluded) != task["uploaded_count"]:
+        return "count_mismatch"
+    if not apply:
+        return "manifest_only"
+    now = time.time()
+    db.executemany("""UPDATE scheduler_cloud_artifacts SET upload_status='excluded_input', updated_at=?
+                      WHERE id=? AND upload_status='source_missing'""", [(now, i) for i in excluded])
+    module.CloudArchiveStore._refresh_counts(db, prompt_id, now)
+    db.execute("""UPDATE scheduler_cloud_tasks SET cloud_status='pending', manifest_upload_status='pending',
+        manifest_attempt_count=0, manifest_next_attempt_at=?, completed_at=NULL, updated_at=?
+        WHERE prompt_id=?""", (now, now, prompt_id))
+    return "manifest_queued"
+
+
 def main() -> int:
     args = parser().parse_args()
     if not (args.prompt_id or args.since is not None or args.until is not None or args.limit):
@@ -159,6 +206,10 @@ def main() -> int:
     if args.since is not None and args.until is not None and args.since > args.until:
         parser().error("--since must not be later than --until")
 
+    if args.apply_input_repair and (not args.review_inputs or not args.prompt_id or args.dry_run):
+        parser().error("--apply-input-repair requires --review-inputs and --prompt-id, without --dry-run")
+    if args.review_inputs and args.retry_cloud_failed:
+        parser().error("input review cannot retry media uploads")
     module = load_cloud_module()
     raw_config = load_json(PLUGIN_DIR / "config.json")
     cloud_config = build_config(module, raw_config)
@@ -169,6 +220,21 @@ def main() -> int:
     jobs = select_jobs(scheduler_db, args)
     if not jobs:
         print("No matching scheduler jobs.")
+        return 0
+
+    if args.review_inputs:
+        mode = "rw" if args.apply_input_repair else "ro"
+        with closing(sqlite3.connect(Path(scheduler_db).resolve().as_uri() + "?mode=" + mode,
+                                     uri=True, timeout=2)) as db:
+            db.row_factory = sqlite3.Row
+            for job in jobs:
+                prompt_id = job["prompt_id"]
+                if args.apply_input_repair and prompt_id not in args.prompt_id:
+                    raise ValueError("unexpected prompt")
+                with db:
+                    db.execute("BEGIN IMMEDIATE" if args.apply_input_repair else "BEGIN")
+                    result = review_inputs(module, db, prompt_id, cloud_config.server_id, args.apply_input_repair)
+                print(f"{prompt_id} action={result}")
         return 0
 
     store = None if args.dry_run else module.CloudArchiveStore(scheduler_db)

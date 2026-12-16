@@ -252,6 +252,46 @@ class CloudArchiveTests(unittest.TestCase):
         row = manager.store.artifacts("prompt-1")[0]
         self.assertEqual(cloud.SOURCE_MISSING, row["upload_status"])
 
+    def test_manifest_only_repair_is_idempotent_and_refuses_real_missing_output(self):
+        backfill = load_module("backfill_test", ROOT / "admin" / "cloud_backfill.py")
+        self.add_job()
+        item = self.history_item("final.mp4")
+        item["outputs"]["1"]["images"].append({"filename": "missing.mp4", "type": "output"})
+        self.history.save("prompt-1", item, 100)
+        (self.output / "final.mp4").write_bytes(b"verified")
+        backend = FakeBackend()
+        manager = self.manager(backend)
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", item, 200)
+        for _ in range(2):
+            manager._upload_artifact(manager.store.claim_artifact("worker", 2))
+        manager._upload_manifest(manager.store.claim_manifest("worker", 3, 2))
+        with closing(sqlite3.connect(self.scheduler_db)) as db:
+            db.row_factory = sqlite3.Row
+
+            def review(apply):
+                with db:
+                    db.execute("BEGIN IMMEDIATE" if apply else "BEGIN")
+                    return backfill.review_inputs(cloud, db, "prompt-1", self.config.server_id, apply)
+
+            self.assertEqual("unverified_output", review(True))
+            with db:
+                db.execute("UPDATE scheduler_cloud_artifacts SET reference_data=? WHERE upload_status=?",
+                           (json.dumps({"type": "input", "filename": "missing.mp4"}), cloud.SOURCE_MISSING))
+            changes = db.total_changes
+            self.assertEqual("manifest_only", review(False))
+            self.assertEqual(changes, db.total_changes)
+            self.assertEqual("manifest_queued", review(True))
+            self.assertEqual("not_eligible", review(True))
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", self.history_item("changed.mp4"), 200)
+        self.assertEqual("final.mp4", manager.store.artifacts("prompt-1")[0]["filename"])
+        self.assertIsNone(manager.store.claim_artifact("worker", 2))
+        manager._upload_manifest(manager.store.claim_manifest("worker", 3, 2))
+        task = manager.store.task("prompt-1")
+        self.assertEqual((cloud.CLOUD_COMPLETED, 1, 0),
+                         (task["cloud_status"], task["artifact_count"], task["failed_count"]))
+        self.assertEqual(2, len(manager.store.artifacts("prompt-1")))
+        self.assertEqual(3, len(backend.calls))
+
     def test_exactly_three_outer_failures_are_terminal(self):
         self.add_job()
         source = self.output / "result.png"

@@ -30,7 +30,8 @@ CLOUD_COMPLETED = "cloud_completed"
 CLOUD_FAILED = "cloud_failed"
 NO_ARTIFACTS = "no_artifacts"
 SOURCE_MISSING = "source_missing"
-TERMINAL_ARTIFACT_STATES = (UPLOADED, CLOUD_FAILED, SOURCE_MISSING)
+EXCLUDED_INPUT = "excluded_input"
+TERMINAL_ARTIFACT_STATES = (UPLOADED, CLOUD_FAILED, SOURCE_MISSING, EXCLUDED_INPUT)
 RETRY_DELAYS = (30, 120)
 
 
@@ -339,6 +340,16 @@ class CloudArchiveStore:
                 ).fetchone()
                 if existing and existing["server_id"] != config.server_id:
                     raise RuntimeError("prompt_id already belongs to another cloud server_id")
+                if existing:
+                    # Filtering inputs can shift ordinals. Preserve previously assigned
+                    # object keys, checksums and leases across duplicate completion callbacks.
+                    previous = connection.execute(
+                        "SELECT reference_data FROM scheduler_cloud_artifacts WHERE prompt_id=?",
+                        (prompt_id,),
+                    )
+                    if any(is_input_reference(json.loads(row[0] or "null")) for row in previous):
+                        connection.execute("COMMIT")
+                        return
                 connection.execute(
                     """
                     INSERT INTO scheduler_cloud_tasks(
@@ -599,7 +610,7 @@ class CloudArchiveStore:
     def _refresh_counts(connection, prompt_id: str, now: float) -> None:
         counts = connection.execute(
             """
-            SELECT COUNT(*) total,
+            SELECT SUM(CASE WHEN upload_status != 'excluded_input' THEN 1 ELSE 0 END) total,
                    SUM(CASE WHEN upload_status='uploaded' THEN 1 ELSE 0 END) uploaded,
                    SUM(CASE WHEN upload_status IN ('cloud_failed','source_missing') THEN 1 ELSE 0 END) failed
             FROM scheduler_cloud_artifacts WHERE prompt_id=?
@@ -663,7 +674,7 @@ class CloudArchiveStore:
                       AND NOT EXISTS (
                           SELECT 1 FROM scheduler_cloud_artifacts artifact
                           WHERE artifact.prompt_id=task.prompt_id
-                            AND artifact.upload_status NOT IN ('uploaded','cloud_failed','source_missing')
+                            AND artifact.upload_status NOT IN ('uploaded','cloud_failed','source_missing','excluded_input')
                       )
                     ORDER BY task.created_at
                     LIMIT 1
@@ -1113,7 +1124,7 @@ class ManifestExporter:
                 "attempt_count": row["attempt_count"],
                 "last_error": row["last_error"],
             }
-            for row in artifact_rows
+            for row in artifact_rows if row["upload_status"] != EXCLUDED_INPUT
         ]
         manifest = {
             "schema_version": 1,
