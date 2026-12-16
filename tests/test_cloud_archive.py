@@ -529,6 +529,77 @@ class CloudArchiveTests(unittest.TestCase):
             self.assertEqual(1, self.manager()._reconcile_terminal_jobs())
             self.assertEqual(0, restarted._reconcile_terminal_jobs())
 
+    def test_late_history_replaces_uploaded_empty_manifest_after_restart(self):
+        with patch.object(cloud.time, "time", return_value=100):
+            manager = self.manager()
+        self.add_job()
+        self.assertEqual(1, manager._reconcile_terminal_jobs())
+        manager._upload_next()
+        self.assertEqual(cloud.UPLOADED, manager.store.task("prompt-1")["manifest_upload_status"])
+
+        (self.output / "late.png").write_bytes(b"png")
+        self.history.save("prompt-1", self.history_item("late.png"), 100)
+        restarted = self.manager(manager.backend)
+        self.assertEqual(1, restarted._reconcile_terminal_jobs())
+        self.assertEqual(0, restarted._reconcile_terminal_jobs())
+        restarted._upload_next()
+        restarted._upload_next()
+        self.assertEqual(0, restarted._reconcile_terminal_jobs())
+        restarted._upload_next()
+        self.assertEqual(3, len(manager.backend.calls))
+        manifest = json.loads(gzip.decompress(manager.backend.objects[self.config.manifest_key("prompt-1")]))
+        self.assertEqual("uploaded", manifest["artifacts"][0]["upload_status"])
+        self.assertEqual(cloud.CLOUD_COMPLETED, restarted.store.task("prompt-1")["cloud_status"])
+
+    def test_completion_after_empty_manifest_requeues_once(self):
+        self.add_job()
+        manager = self.manager()
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", {}, 200)
+        manager._upload_next()
+        item = self.history_item("late.png")
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", item, 200)
+        task = manager.store.task("prompt-1")
+        self.assertEqual(cloud.PENDING, task["manifest_upload_status"])
+        self.assertIsNone(task["manifest_sha256"])
+        self.assertIsNone(task["completed_at"])
+        self.assertEqual(0, task["manifest_attempt_count"])
+        claimed = manager.store.claim_artifact("worker", 2)
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", {}, 200)
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", item, 200)
+        self.assertEqual(1, manager.store.task("prompt-1")["artifact_count"])
+        self.assertEqual(claimed["lease_owner"], manager.store.artifacts("prompt-1")[0]["lease_owner"])
+
+    def test_recheck_pages_past_empty_history_without_blocking_new_jobs(self):
+        with patch.object(cloud.time, "time", return_value=100):
+            manager = self.manager()
+        for prompt in ("a", "b"):
+            self.add_job(prompt)
+        self.assertEqual(2, manager._reconcile_terminal_jobs())
+        self.history.save("a", self.history_item(), 100)
+        self.history.save("b", self.history_item("late.png"), 100)
+        self.add_job("c")
+        with closing(sqlite3.connect(self.scheduler_db)) as db, db:
+            db.execute("UPDATE scheduler_jobs SET finished_at=? WHERE prompt_id='c'", (cloud.time.time(),))
+        self.assertEqual(1, manager._reconcile_terminal_jobs(limit=1))
+        self.assertIsNotNone(manager.store.task("c"))
+        self.assertEqual(1, manager._reconcile_terminal_jobs(limit=1))
+        self.assertEqual(1, manager.store.task("b")["artifact_count"])
+        self.assertEqual(0, manager.store.task("a")["artifact_count"])
+
+    def test_recheck_waits_for_active_empty_manifest(self):
+        self.add_job()
+        manager = self.manager()
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", {}, 200)
+        active = manager.store.claim_manifest("worker", 3, 2)
+        item = self.history_item("late.png")
+        self.history.save("prompt-1", item, 100)
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", item, 200)
+        self.assertEqual(0, manager._reconcile_terminal_jobs())
+        self.assertEqual(active["manifest_lease_owner"], manager.store.task("prompt-1")["manifest_lease_owner"])
+        manager._upload_manifest(active)
+        self.assertEqual(1, manager._reconcile_terminal_jobs())
+        self.assertEqual(cloud.PENDING, manager.store.task("prompt-1")["manifest_upload_status"])
+
     def test_failed_reconciliation_keeps_previous_position(self):
         with patch.object(cloud.time, "time", return_value=100):
             manager = self.manager()

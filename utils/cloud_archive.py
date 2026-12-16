@@ -286,6 +286,9 @@ class CloudArchiveStore:
                 );
                 CREATE INDEX IF NOT EXISTS scheduler_cloud_tasks_status
                     ON scheduler_cloud_tasks(cloud_status, updated_at);
+                CREATE INDEX IF NOT EXISTS scheduler_cloud_empty_tasks
+                    ON scheduler_cloud_tasks(server_id, prompt_id)
+                    WHERE artifact_count=0 AND cloud_status='no_artifacts';
 
                 CREATE INDEX IF NOT EXISTS scheduler_cloud_manifest_lease
                     ON scheduler_cloud_tasks(manifest_upload_status, manifest_lease_expires_at);
@@ -344,21 +347,32 @@ class CloudArchiveStore:
         artifacts: list[dict],
         *,
         only_if_missing: bool = False,
-    ) -> None:
+    ) -> bool:
         now = time.time()
         manifest_key = config.manifest_key(prompt_id)
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 existing = connection.execute(
-                    "SELECT server_id FROM scheduler_cloud_tasks WHERE prompt_id = ?",
+                    "SELECT server_id, artifact_count, cloud_status, manifest_upload_status "
+                    "FROM scheduler_cloud_tasks WHERE prompt_id = ?",
                     (prompt_id,),
                 ).fetchone()
                 if existing and existing["server_id"] != config.server_id:
                     raise RuntimeError("prompt_id already belongs to another cloud server_id")
-                if existing and only_if_missing:
+                # Recheck under the write lock in case a callback or another worker won.
+                fill_empty = (
+                    existing is not None and existing["artifact_count"] == 0
+                    and existing["cloud_status"] == NO_ARTIFACTS and bool(artifacts)
+                )
+                # Completion saves history before enqueueing. Let the next scan
+                # repair an active manifest rather than racing its object write.
+                if fill_empty and existing["manifest_upload_status"] == UPLOADING:
                     connection.execute("COMMIT")
-                    return
+                    return False
+                if existing and not fill_empty and (only_if_missing or not artifacts):
+                    connection.execute("COMMIT")
+                    return False
                 if existing:
                     # Filtering inputs can shift ordinals. Preserve previously assigned
                     # object keys, checksums and leases across duplicate completion callbacks.
@@ -368,7 +382,19 @@ class CloudArchiveStore:
                     )
                     if any(is_input_reference(json.loads(row[0] or "null")) for row in previous):
                         connection.execute("COMMIT")
-                        return
+                        return False
+                if fill_empty:
+                    connection.execute(
+                        """
+                        UPDATE scheduler_cloud_tasks
+                        SET cloud_status=?, manifest_upload_status=?, manifest_attempt_count=0,
+                            manifest_next_attempt_at=?, manifest_lease_owner=NULL,
+                            manifest_lease_expires_at=NULL, manifest_size_bytes=NULL,
+                            manifest_sha256=NULL, completed_at=NULL, last_error=NULL
+                        WHERE prompt_id=?
+                        """,
+                        (PENDING, PENDING, now, prompt_id),
+                    )
                 connection.execute(
                     """
                     INSERT INTO scheduler_cloud_tasks(
@@ -447,6 +473,7 @@ class CloudArchiveStore:
                         ),
                     )
                 connection.execute("COMMIT")
+                return True
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
@@ -1333,6 +1360,7 @@ class CloudArchiveManager:
         self._credentials_warning_logged = False
         self._media_streak = 0
         self._next_reconcile_at = 0.0
+        self._empty_after = ""
         if config.enabled:
             self.store.enable_reconciliation(config.server_id, time.time())
         self.claimant = f"{config.server_id}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
@@ -1447,7 +1475,7 @@ class CloudArchiveManager:
             jobs = scheduler.execute(
                 """
                 SELECT job.prompt_id, job.owner_id, job.worker_port, job.status,
-                       COALESCE(job.finished_at, job.submitted_at) finished_at
+                       COALESCE(job.finished_at, job.submitted_at) finished_at, 0 AS recheck
                 FROM scheduler_jobs job
                 LEFT JOIN scheduler_cloud_tasks cloud
                   ON cloud.prompt_id=job.prompt_id
@@ -1459,10 +1487,28 @@ class CloudArchiveManager:
                 """,
                 (start, end, limit),
             ).fetchall()
+            # Page independently so missing history cannot block new jobs or age
+            # out of the five-minute overlap. Never reopen excluded input rows.
+            empty = scheduler.execute(
+                """
+                SELECT cloud.prompt_id, cloud.owner_id, cloud.worker_port,
+                       cloud.generation_status AS status,
+                       COALESCE(job.finished_at, job.submitted_at) finished_at, 1 AS recheck
+                FROM scheduler_cloud_tasks cloud
+                JOIN scheduler_jobs job ON job.prompt_id=cloud.prompt_id
+                WHERE cloud.server_id=? AND cloud.prompt_id>?
+                  AND cloud.artifact_count=0 AND cloud.cloud_status='no_artifacts'
+                  AND cloud.manifest_upload_status!='uploading'
+                  AND NOT EXISTS (SELECT 1 FROM scheduler_cloud_artifacts a WHERE a.prompt_id=cloud.prompt_id)
+                ORDER BY cloud.prompt_id LIMIT ?
+                """,
+                (self.config.server_id, self._empty_after, limit + 1),
+            ).fetchall()
         history_by_prompt = {}
-        if jobs and os.path.isfile(self.history_database):
+        candidates = jobs + empty[:limit]
+        if candidates and os.path.isfile(self.history_database):
             with closing(sqlite3.connect(self.history_database)) as history:
-                for job in jobs:
+                for job in candidates:
                     row = history.execute(
                         "SELECT data FROM history WHERE prompt_id=?",
                         (job["prompt_id"],),
@@ -1478,10 +1524,12 @@ class CloudArchiveManager:
                     )
 
         registered = 0
-        for job in jobs:
+        for job in candidates:
             item = history_by_prompt.get(job["prompt_id"], {})
             artifacts = discover_artifacts(item, self.output_dir, self.temp_dir)
-            self.store.enqueue_task(
+            if job["recheck"] and not artifacts:
+                continue
+            registered += self.store.enqueue_task(
                 self.config,
                 job["prompt_id"],
                 job["owner_id"] or "",
@@ -1491,7 +1539,7 @@ class CloudArchiveManager:
                 artifacts,
                 only_if_missing=True,
             )
-            registered += 1
+        self._empty_after = empty[limit - 1]["prompt_id"] if len(empty) > limit else ""
         # A full batch may have more jobs with the same timestamp. Existing rows
         # are excluded on the next pass. Never move backwards across workers.
         until = jobs[-1]["finished_at"] if len(jobs) == limit else end
