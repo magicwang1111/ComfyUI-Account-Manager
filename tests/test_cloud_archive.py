@@ -425,6 +425,26 @@ class CloudArchiveTests(unittest.TestCase):
         manager._upload_manifest(retry)
         self.assertEqual(cloud.NO_ARTIFACTS, store.task("prompt-1")["cloud_status"])
 
+    def test_ready_manifest_gets_a_turn_under_media_backlog(self):
+        manager = self.manager()
+        (self.output / "result.png").write_bytes(b"png")
+        for number in range(6):
+            prompt = f"media-{number}"
+            self.add_job(prompt)
+            manager.enqueue_completion(prompt, "owner-1", 6009, "completed", self.history_item("result.png"), 200)
+        for _ in range(6):
+            manager._upload_next()
+        self.assertEqual([False, False, False, False, True, False], [call[-1] for call in manager.backend.calls])
+
+    def test_media_still_runs_when_no_manifest_is_ready(self):
+        self.add_job()
+        manager = self.manager()
+        (self.output / "result.png").write_bytes(b"png")
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", self.history_item("result.png"), 200)
+        manager._media_streak = 4
+        manager._upload_next()
+        self.assertEqual(1, manager.store.task("prompt-1")["uploaded_count"])
+
     def test_same_artifact_reference_can_be_archived_for_two_prompts(self):
         self.add_job("prompt-1")
         self.add_job("prompt-2")

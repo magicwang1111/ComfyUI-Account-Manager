@@ -1294,6 +1294,7 @@ class CloudArchiveManager:
         self._stop = threading.Event()
         self._thread = None
         self._credentials_warning_logged = False
+        self._media_streak = 0
         self._next_reconcile_at = 0.0
         self._archive_started_at = time.time()
         self.claimant = f"{config.server_id}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
@@ -1364,22 +1365,29 @@ class CloudArchiveManager:
                     self._stop.wait(10)
                     continue
                 self._credentials_warning_logged = False
-                artifact = self.store.claim_artifact(
-                    self.claimant, self.config.upload_concurrency
-                )
-                if artifact:
-                    self._upload_artifact(artifact)
-                    continue
-                task = self.store.claim_manifest(
-                    self.claimant,
-                    self.config.max_attempts,
-                    self.config.upload_concurrency,
-                )
-                if task:
-                    self._upload_manifest(task)
+                self._upload_next()
             except Exception:
                 self._log_exception("Unexpected cloud archive worker error")
                 self._stop.wait(2)
+
+    def _upload_next(self) -> None:
+        # Prefer a ready manifest after four media claims. Keep unused capacity available.
+        manifest_first = self._media_streak >= 4
+        for manifest in (manifest_first, not manifest_first):
+            if manifest:
+                task = self.store.claim_manifest(
+                    self.claimant, self.config.max_attempts, self.config.upload_concurrency
+                )
+                if task:
+                    self._media_streak = 0
+                    self._upload_manifest(task)
+                    return
+            else:
+                artifact = self.store.claim_artifact(self.claimant, self.config.upload_concurrency)
+                if artifact:
+                    self._media_streak += 1
+                    self._upload_artifact(artifact)
+                    return
 
     def _reconcile_terminal_jobs(self, limit: int = 20) -> int:
         with closing(sqlite3.connect(self.scheduler_database)) as scheduler:
