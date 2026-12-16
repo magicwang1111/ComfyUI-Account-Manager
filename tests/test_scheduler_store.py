@@ -634,6 +634,15 @@ class SchedulerStoreTests(unittest.TestCase):
                 item[2] = {"1": {"class_type": node_type}}
                 self.assertEqual("gpu", store.classify_item(tuple(item)))
 
+    def test_each_sparkvsr_node_requires_gpu(self):
+        config = json.loads((Path(__file__).parents[1] / "config.json").read_text(encoding="utf-8"))
+        store = SchedulerStore(self.database, gpu_node_types=config["gpu_node_types"])
+        for suffix in ("Model", "KSampler", "PreRefer", "SRModel"):
+            with self.subTest(suffix=suffix):
+                item = list(queue_item(1, "sparkvsr"))
+                item[2] = {"41:26": {"class_type": f"SparkVSR_SM_{suffix}"}}
+                self.assertEqual("gpu", store.classify_item(tuple(item)))
+
     def test_sparkvsr_subgraph_runs_only_on_gpu_workers(self):
         config_path = Path(__file__).parents[1] / "config.json"
         configured_types = json.loads(config_path.read_text(encoding="utf-8"))[
