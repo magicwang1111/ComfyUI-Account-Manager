@@ -110,7 +110,15 @@ def _safe_join(root: str, subfolder: str, filename: str) -> Optional[str]:
     return candidate
 
 
+def is_input_reference(value) -> bool:
+    return isinstance(value, dict) and str(value.get("type") or "").strip().lower() == "input"
+
+
 def _walk_outputs(value, visit: Callable[[object, str], None], path: str = "outputs") -> None:
+    # UI previews can embed input assets (and their URLs) among node outputs.
+    # Never resolve these against output_dir, even if the same filename exists.
+    if is_input_reference(value):
+        return
     visit(value, path)
     if isinstance(value, dict):
         for key, child in value.items():
@@ -1395,6 +1403,11 @@ class CloudArchiveManager:
 
     def _upload_artifact(self, artifact: dict) -> None:
         try:
+            reference = json.loads(artifact.get("reference_data") or "null")
+            if is_input_reference(reference):
+                # Old queue rows remain auditable. Do not publish input bytes.
+                self.store.artifact_source_missing(artifact["id"], "input_reference_excluded")
+                return
             path = artifact.get("source_path")
             mime_type = artifact.get("mime_type") or "application/octet-stream"
             if artifact["source_kind"] == "remote_url":

@@ -163,6 +163,30 @@ class CloudArchiveTests(unittest.TestCase):
         self.assertEqual(["local_output", "remote_url"], [row["source_kind"] for row in found])
         self.assertNotIn("input.mp4", json.dumps(found))
 
+    def test_input_previews_are_not_outputs_even_with_matching_files(self):
+        local = self.output / "same.mp4"
+        local.write_bytes(b"output")
+        preview = {"filename": local.name, "type": "input", "metadata": {
+            "url": "https://example.org/private.mp4"}}
+        refs = [preview, dict(preview, type=" INPUT ", fullpath=str(local))]
+        item = {"outputs": {"1": {"images": refs}}}
+        self.assertEqual([], cloud.discover_artifacts(item, self.output, self.temp_output))
+        refs.append({"filename": local.name, "type": "output"})
+        found = cloud.discover_artifacts(item, self.output, self.temp_output)
+        self.assertEqual(["outputs/1/images/2"], [row["output_path"] for row in found])
+
+    def test_legacy_input_cannot_be_uploaded(self):
+        self.add_job()
+        manager = self.manager(FakeBackend())
+        (self.output / "same.mp4").write_bytes(b"private")
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", self.history_item("same.mp4"), 200)
+        artifact = manager.store.claim_artifact("worker", 2)
+        artifact["reference_data"] = json.dumps({"type": "input"})
+        manager._upload_artifact(artifact)
+        row = manager.store.artifacts("prompt-1")[0]
+        self.assertEqual(cloud.SOURCE_MISSING, row["upload_status"])
+        self.assertEqual("input_reference_excluded", row["last_error"])
+
     def test_public_and_private_object_keys_are_strictly_separated(self):
         media = self.config.media_key("abc", 1, "a b.mp4", 1787639123)
         manifest = self.config.manifest_key("abc")
