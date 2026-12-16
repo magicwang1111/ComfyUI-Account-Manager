@@ -817,6 +817,25 @@ class CloudArchiveStore:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                # A stale admin selection must never reclaim active leases or reset
+                # an already completed task. Input previews require separate review.
+                task = connection.execute(
+                    "SELECT 1 FROM scheduler_cloud_tasks WHERE prompt_id=? AND cloud_status=? "
+                    "AND manifest_upload_status IN ('uploaded','failed') AND manifest_lease_owner IS NULL",
+                    (prompt_id, CLOUD_FAILED),
+                ).fetchone()
+                rows = connection.execute(
+                    "SELECT reference_data,upload_status,lease_owner FROM scheduler_cloud_artifacts WHERE prompt_id=?",
+                    (prompt_id,),
+                )
+                if not task or any(
+                    row["lease_owner"] or row["upload_status"] not in TERMINAL_ARTIFACT_STATES
+                    or (row["upload_status"] != EXCLUDED_INPUT
+                        and is_input_reference(json.loads(row["reference_data"] or "null")))
+                    for row in rows
+                ):
+                    connection.rollback()
+                    return False
                 changed = connection.execute(
                     """
                     UPDATE scheduler_cloud_artifacts

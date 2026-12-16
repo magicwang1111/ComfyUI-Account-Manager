@@ -5,6 +5,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -181,7 +182,9 @@ def review_inputs(module, db, prompt_id, server_id, apply=False):
             if row["source_kind"] != "local_output" or row["upload_status"] != module.SOURCE_MISSING:
                 return "input_needs_review"
             excluded.append(row["id"])
-        elif row["upload_status"] != module.UPLOADED or not row["sha256"] or not row["size_bytes"]:
+        elif (row["upload_status"] != module.UPLOADED or not row["uploaded_at"]
+              or not re.fullmatch("[0-9a-f]{64}", str(row["sha256"]))
+              or not isinstance(row["size_bytes"], int) or row["size_bytes"] <= 0):
             return "unverified_output"
     if not excluded or len(excluded) != task["failed_count"] or len(rows)-len(excluded) != task["uploaded_count"]:
         return "count_mismatch"

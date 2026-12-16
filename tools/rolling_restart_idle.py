@@ -285,6 +285,7 @@ PREFLIGHT_MODULES = (
     'test_wan_workflow',
     'test_wan_adapter',
     'test_cloud_calls',
+    'test_cloud_archive',
     'test_delivery_retry',
     'test_real_video_retry',
     'test_api_log_dedupe',

@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from contextlib import closing
 from pathlib import Path
 
@@ -280,8 +281,19 @@ class CloudArchiveTests(unittest.TestCase):
             changes = db.total_changes
             self.assertEqual("manifest_only", review(False))
             self.assertEqual(changes, db.total_changes)
-            self.assertEqual("manifest_queued", review(True))
-            self.assertEqual("not_eligible", review(True))
+            self.assertFalse(manager.store.reset_failed("prompt-1"))
+            argv = ["cloud_backfill", "--review-inputs", "--prompt-id", "prompt-1"]
+            with patch.object(backfill, "load_json", return_value={"scheduler_db": str(self.scheduler_db)}), \
+                    patch.object(backfill, "build_config", return_value=self.config), \
+                    patch.object(sys, "argv", argv), patch("builtins.print") as report:
+                self.assertEqual(0, backfill.main())
+                report.assert_called_with("prompt-1 action=manifest_only")
+                argv.append("--apply-input-repair")
+                self.assertEqual(0, backfill.main())
+                report.assert_called_with("prompt-1 action=manifest_queued")
+                self.assertEqual(0, backfill.main())
+                report.assert_called_with("prompt-1 action=not_eligible")
+            self.assertFalse(manager.store.reset_failed("prompt-1"))
         manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", self.history_item("changed.mp4"), 200)
         self.assertEqual("final.mp4", manager.store.artifacts("prompt-1")[0]["filename"])
         self.assertIsNone(manager.store.claim_artifact("worker", 2))
@@ -291,6 +303,23 @@ class CloudArchiveTests(unittest.TestCase):
                          (task["cloud_status"], task["artifact_count"], task["failed_count"]))
         self.assertEqual(2, len(manager.store.artifacts("prompt-1")))
         self.assertEqual(3, len(backend.calls))
+
+    def test_retry_restored_output_once_without_resetting_running_or_successful_work(self):
+        self.add_job()
+        manager = self.manager(FakeBackend())
+        item = self.history_item("final.mp4")
+        self.history.save("prompt-1", item, 100)
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", item, 200)
+        manager._upload_artifact(manager.store.claim_artifact("worker", 2))
+        manager._upload_manifest(manager.store.claim_manifest("worker", 3, 2))
+        (self.output / "final.mp4").write_bytes(b"restored")
+        self.assertTrue(manager.store.reset_failed("prompt-1"))
+        row = manager.store.claim_artifact("worker", 2)
+        self.assertFalse(manager.store.reset_failed("prompt-1"))
+        manager._upload_artifact(row)
+        manager._upload_manifest(manager.store.claim_manifest("worker", 3, 2))
+        self.assertFalse(manager.store.reset_failed("prompt-1"))
+        self.assertEqual(cloud.CLOUD_COMPLETED, manager.store.task("prompt-1")["cloud_status"])
 
     def test_exactly_three_outer_failures_are_terminal(self):
         self.add_job()
