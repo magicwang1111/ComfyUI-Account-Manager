@@ -256,6 +256,11 @@ class CloudArchiveStore:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS scheduler_cloud_progress (
+                    server_id TEXT PRIMARY KEY,
+                    enabled_at REAL NOT NULL,
+                    scanned_until REAL NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS scheduler_cloud_tasks (
                     prompt_id TEXT PRIMARY KEY,
                     server_id TEXT NOT NULL,
@@ -322,6 +327,13 @@ class CloudArchiveStore:
                 """
             )
 
+    def enable_reconciliation(self, server_id: str, now: float) -> None:
+        with closing(self._connect()) as db:
+            db.execute(
+                "INSERT OR IGNORE INTO scheduler_cloud_progress VALUES (?, ?, ?)",
+                (server_id, now, now),
+            )
+
     def enqueue_task(
         self,
         config: CloudArchiveConfig,
@@ -331,6 +343,8 @@ class CloudArchiveStore:
         generation_status: str,
         finished_at: float,
         artifacts: list[dict],
+        *,
+        only_if_missing: bool = False,
     ) -> None:
         now = time.time()
         manifest_key = config.manifest_key(prompt_id)
@@ -343,6 +357,9 @@ class CloudArchiveStore:
                 ).fetchone()
                 if existing and existing["server_id"] != config.server_id:
                     raise RuntimeError("prompt_id already belongs to another cloud server_id")
+                if existing and only_if_missing:
+                    connection.execute("COMMIT")
+                    return
                 if existing:
                     # Filtering inputs can shift ordinals. Preserve previously assigned
                     # object keys, checksums and leases across duplicate completion callbacks.
@@ -1296,7 +1313,8 @@ class CloudArchiveManager:
         self._credentials_warning_logged = False
         self._media_streak = 0
         self._next_reconcile_at = 0.0
-        self._archive_started_at = time.time()
+        if config.enabled:
+            self.store.enable_reconciliation(config.server_id, time.time())
         self.claimant = f"{config.server_id}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         self.exporter = ManifestExporter(
             scheduler_database, history_database, project_dir
@@ -1390,8 +1408,17 @@ class CloudArchiveManager:
                     return
 
     def _reconcile_terminal_jobs(self, limit: int = 20) -> int:
-        with closing(sqlite3.connect(self.scheduler_database)) as scheduler:
-            scheduler.row_factory = sqlite3.Row
+        if not self.config.enabled:
+            return 0
+        # Scan a closed interval. Revisit five minutes for delayed history and commits.
+        end = time.time()
+        limit = max(1, int(limit))
+        with closing(self.store._connect(readonly=True)) as scheduler:
+            progress = scheduler.execute(
+                "SELECT enabled_at, scanned_until FROM scheduler_cloud_progress WHERE server_id=?",
+                (self.config.server_id,),
+            ).fetchone()
+            start = max(progress["enabled_at"], progress["scanned_until"] - 300)
             jobs = scheduler.execute(
                 """
                 SELECT job.prompt_id, job.owner_id, job.worker_port, job.status,
@@ -1401,17 +1428,14 @@ class CloudArchiveManager:
                   ON cloud.prompt_id=job.prompt_id
                 WHERE cloud.prompt_id IS NULL
                   AND job.status IN ('completed','failed','cancelled','worker_lost')
-                  AND COALESCE(job.finished_at, job.submitted_at) >= ?
+                  AND COALESCE(job.finished_at, job.submitted_at) BETWEEN ? AND ?
                 ORDER BY COALESCE(job.finished_at, job.submitted_at), job.sequence
                 LIMIT ?
                 """,
-                (self._archive_started_at, max(1, int(limit))),
+                (start, end, limit),
             ).fetchall()
-        if not jobs:
-            return 0
-
         history_by_prompt = {}
-        if os.path.isfile(self.history_database):
+        if jobs and os.path.isfile(self.history_database):
             with closing(sqlite3.connect(self.history_database)) as history:
                 for job in jobs:
                     row = history.execute(
@@ -1440,8 +1464,18 @@ class CloudArchiveManager:
                 job["status"],
                 float(job["finished_at"] or time.time()),
                 artifacts,
+                only_if_missing=True,
             )
             registered += 1
+        # A full batch may have more jobs with the same timestamp. Existing rows
+        # are excluded on the next pass. Never move backwards across workers.
+        until = jobs[-1]["finished_at"] if len(jobs) == limit else end
+        if until > progress["scanned_until"]:
+            with closing(self.store._connect()) as db:
+                db.execute(
+                    "UPDATE scheduler_cloud_progress SET scanned_until=MAX(scanned_until, ?) WHERE server_id=?",
+                    (until, self.config.server_id),
+                )
         return registered
 
     def _artifact_staging_path(self, artifact: dict) -> str:

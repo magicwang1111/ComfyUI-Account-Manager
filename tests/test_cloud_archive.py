@@ -445,6 +445,36 @@ class CloudArchiveTests(unittest.TestCase):
         manager._upload_next()
         self.assertEqual(1, manager.store.task("prompt-1")["uploaded_count"])
 
+    def test_reconciliation_resumes_across_restarts_and_overlaps_delayed_commits(self):
+        self.add_job("historical")
+        with patch.object(cloud.time, "time", return_value=1000):
+            self.manager()
+        for prompt in ("first", "second"):
+            self.add_job(prompt)
+        with closing(sqlite3.connect(self.scheduler_db)) as db, db:
+            db.execute("UPDATE scheduler_jobs SET finished_at=1100 WHERE prompt_id!='historical'")
+        with patch.object(cloud.time, "time", return_value=5000):
+            restarted = self.manager()
+            self.assertEqual(1, restarted._reconcile_terminal_jobs(limit=1))
+            self.assertEqual(1, restarted._reconcile_terminal_jobs(limit=1))
+            self.assertEqual(0, restarted._reconcile_terminal_jobs())
+            self.assertIsNone(restarted.store.task("historical"))
+        self.add_job("late")
+        with closing(sqlite3.connect(self.scheduler_db)) as db, db:
+            db.execute("UPDATE scheduler_jobs SET finished_at=4910 WHERE prompt_id='late'")
+        with patch.object(cloud.time, "time", return_value=7000):
+            self.assertEqual(1, self.manager()._reconcile_terminal_jobs())
+            self.assertEqual(0, restarted._reconcile_terminal_jobs())
+
+    def test_failed_reconciliation_keeps_previous_position(self):
+        with patch.object(cloud.time, "time", return_value=100):
+            manager = self.manager()
+        self.add_job()
+        with patch.object(manager.store, "enqueue_task", side_effect=RuntimeError("interrupted")):
+            with self.assertRaises(RuntimeError):
+                manager._reconcile_terminal_jobs()
+        self.assertEqual(1, self.manager()._reconcile_terminal_jobs())
+
     def test_same_artifact_reference_can_be_archived_for_two_prompts(self):
         self.add_job("prompt-1")
         self.add_job("prompt-2")
