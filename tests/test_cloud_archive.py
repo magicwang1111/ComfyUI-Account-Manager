@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 
@@ -372,6 +373,47 @@ class CloudArchiveTests(unittest.TestCase):
         second = manager.store.claim_artifact("worker-b", 2)
         self.assertEqual(first["id"], second["id"])
         self.assertEqual(2, second["attempt_count"])
+
+    def test_final_artifact_lease_expiry_requires_explicit_retry(self):
+        self.add_job()
+        (self.output / "result.png").write_bytes(b"png")
+        manager = self.manager()
+        store = manager.store
+        manager.enqueue_completion(
+            "prompt-1", "owner-1", 6009, "completed", self.history_item("result.png"), 200
+        )
+        for attempt in range(1, 4):
+            artifact = store.claim_artifact("worker", 2, lease_seconds=0)
+            self.assertEqual(attempt, artifact["attempt_count"])
+        self.assertIsNone(store.claim_artifact("next", 2))
+        failed = store.artifacts("prompt-1")[0]
+        self.assertEqual(cloud.CLOUD_FAILED, failed["upload_status"])
+        self.assertEqual(3, failed["attempt_count"])
+        self.assertIsNone(failed["lease_owner"])
+        self.assertEqual(1, store.task("prompt-1")["failed_count"])
+        manager._upload_next()
+        self.assertEqual(cloud.CLOUD_FAILED, store.task("prompt-1")["cloud_status"])
+        self.assertTrue(store.reset_failed("prompt-1"))
+        retry = store.claim_artifact("next", 2)
+        self.assertEqual(1, retry["attempt_count"])
+        manager._upload_artifact(retry)
+        manager._upload_next()
+        self.assertEqual(cloud.CLOUD_COMPLETED, store.task("prompt-1")["cloud_status"])
+
+    def test_worker_honors_custom_artifact_attempt_limit_on_expiry(self):
+        self.config = replace(self.config, max_attempts=1)
+        self.add_job()
+        (self.output / "result.png").write_bytes(b"png")
+        manager = self.manager()
+        manager.enqueue_completion(
+            "prompt-1", "owner-1", 6009, "completed", self.history_item("result.png"), 200
+        )
+        manager.store.claim_artifact("worker", 2, lease_seconds=0)
+        manager._upload_next()
+        artifact = manager.store.artifacts("prompt-1")[0]
+        self.assertEqual(1, artifact["attempt_count"])
+        self.assertEqual(cloud.CLOUD_FAILED, artifact["upload_status"])
+        self.assertEqual(cloud.UPLOADED, manager.store.task("prompt-1")["manifest_upload_status"])
 
     def test_stale_artifact_results_cannot_replace_success(self):
         self.add_job()

@@ -451,11 +451,32 @@ class CloudArchiveStore:
                 connection.execute("ROLLBACK")
                 raise
 
-    def claim_artifact(self, claimant: str, concurrency: int, lease_seconds: int = 1800):
-        now = time.time()
+    def claim_artifact(
+        self, claimant: str, concurrency: int, lease_seconds: int = 1800, *, max_attempts: int = 3
+    ):
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                now = time.time()
+                expired = connection.execute(
+                    """
+                    SELECT id, prompt_id FROM scheduler_cloud_artifacts
+                    WHERE upload_status=? AND COALESCE(lease_expires_at, 0)<=? AND attempt_count>=?
+                    """,
+                    (UPLOADING, now, max_attempts),
+                ).fetchall()
+                if expired:
+                    connection.executemany(
+                        """
+                        UPDATE scheduler_cloud_artifacts
+                        SET upload_status=?, next_attempt_at=NULL, lease_owner=NULL, lease_expires_at=NULL,
+                            last_error='Artifact lease expired on final attempt', updated_at=?
+                        WHERE id=?
+                        """,
+                        [(CLOUD_FAILED, now, row["id"]) for row in expired],
+                    )
+                    for prompt_id in {row["prompt_id"] for row in expired}:
+                        self._refresh_counts(connection, prompt_id, now)
                 active_artifacts = connection.execute(
                     """
                     SELECT COUNT(*) FROM scheduler_cloud_artifacts
@@ -1403,7 +1424,9 @@ class CloudArchiveManager:
                     self._upload_manifest(task)
                     return
             else:
-                artifact = self.store.claim_artifact(self.claimant, self.config.upload_concurrency)
+                artifact = self.store.claim_artifact(
+                    self.claimant, self.config.upload_concurrency, max_attempts=self.config.max_attempts
+                )
                 if artifact:
                     self._media_streak += 1
                     self._upload_artifact(artifact)
