@@ -283,6 +283,8 @@ class CloudArchiveStore:
                 CREATE INDEX IF NOT EXISTS scheduler_cloud_tasks_status
                     ON scheduler_cloud_tasks(cloud_status, updated_at);
 
+                CREATE INDEX IF NOT EXISTS scheduler_cloud_manifest_lease
+                    ON scheduler_cloud_tasks(manifest_upload_status, manifest_lease_expires_at);
                 CREATE TABLE IF NOT EXISTS scheduler_cloud_artifacts (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     prompt_id TEXT NOT NULL,
@@ -655,6 +657,17 @@ class CloudArchiveStore:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 now = time.time()
+                connection.execute(
+                    """
+                    UPDATE scheduler_cloud_tasks
+                    SET cloud_status=?, manifest_upload_status='failed', manifest_next_attempt_at=NULL,
+                        manifest_lease_owner=NULL, manifest_lease_expires_at=NULL,
+                        last_error='Manifest lease expired on final attempt', updated_at=?, completed_at=?
+                    WHERE manifest_upload_status=? AND COALESCE(manifest_lease_expires_at, 0)<=?
+                      AND manifest_attempt_count>=?
+                    """,
+                    (CLOUD_FAILED, now, now, UPLOADING, now, int(max_attempts)),
+                )
                 active_artifacts = connection.execute(
                     """
                     SELECT COUNT(*) FROM scheduler_cloud_artifacts

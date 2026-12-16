@@ -406,6 +406,25 @@ class CloudArchiveTests(unittest.TestCase):
             self.assertFalse(store.manifest_failed("prompt-1", "late", 3, claim_id=expired))
         self.assertEqual(cloud.UPLOADED, store.task("prompt-1")["manifest_upload_status"])
 
+    def test_final_manifest_crash_can_be_retried_after_expiry(self):
+        self.add_job()
+        manager = self.manager()
+        store = manager.store
+        manager.enqueue_completion("prompt-1", "owner-1", 6009, "completed", {}, 200)
+        for attempt in range(1, 4):
+            task = store.claim_manifest("worker", 3, 2, lease_seconds=0)
+            self.assertEqual(attempt, task["manifest_attempt_count"])
+        self.assertIsNone(store.claim_manifest("next", 3, 2))
+        task = store.task("prompt-1")
+        self.assertEqual(cloud.CLOUD_FAILED, task["cloud_status"])
+        self.assertEqual("failed", task["manifest_upload_status"])
+        self.assertIsNone(task["manifest_lease_owner"])
+        self.assertTrue(store.reset_failed("prompt-1"))
+        retry = store.claim_manifest("next", 3, 2)
+        self.assertEqual(1, retry["manifest_attempt_count"])
+        manager._upload_manifest(retry)
+        self.assertEqual(cloud.NO_ARTIFACTS, store.task("prompt-1")["cloud_status"])
+
     def test_same_artifact_reference_can_be_archived_for_two_prompts(self):
         self.add_job("prompt-1")
         self.add_job("prompt-2")
