@@ -540,6 +540,7 @@ if SEPERATE_USERS:
     access_control.patch_assets()
     if access_control.asset_access is not None:
         app.middlewares.append(access_control.asset_access.middleware())
+        app.on_startup.append(access_control.asset_access.install_catalog_reads)
 
 if scheduler:
     distributed_routes = DistributedRoutes(

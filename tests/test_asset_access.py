@@ -1,5 +1,8 @@
 """Integration tests against the installed ComfyUI asset models and queries."""
+import asyncio
 import importlib.util
+import threading
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -65,6 +68,71 @@ class AssetAccessTests(unittest.TestCase):
 
     def scope(self, user, write=False):
         return self.access.scope(user, write=write)
+
+    def test_catalog_reads_keep_owner_and_leave_login_responsive(self):
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+        from app.assets.api import routes
+        from contextlib import nullcontext
+        entered, release = threading.Event(), threading.Event()
+        main = threading.get_ident()
+        seen = []
+
+        def records(session, spec):
+            seen.append((self.access.context.get()[0], threading.get_ident(), spec.limit))
+            entered.set()
+            if not release.wait(4):
+                raise AssertionError('catalog query blocked the event loop')
+            return [], {}, 0
+
+        @web.middleware
+        async def auth(request, handler):
+            if request.path == '/login':
+                return web.Response(text='ok')
+            request['user_id'] = 'a'
+            return await handler(request)
+
+        async def exercise():
+            app = web.Application(middlewares=[auth, self.access.middleware()])
+            app.on_startup.append(self.access.install_catalog_reads)
+            app.router.add_get('/api/assets', routes.list_assets_route)
+            app.router.add_get('/api/tags', routes.get_tags)
+            app.router.add_get('/api/assets/tags/refine', routes.get_tags_refine)
+            async with TestClient(TestServer(app)) as client:
+                request = asyncio.create_task(client.get('/api/assets?limit=2'))
+                try:
+                    self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                    self.assertEqual(200, (await asyncio.wait_for(client.get('/login'), 1)).status)
+                finally:
+                    release.set()
+                response = await request
+                self.assertEqual(200, response.status)
+                self.assertEqual(0, (await response.json())['total'])
+                self.assertEqual('a', seen[0][0])
+                self.assertNotEqual(main, seen[0][1])
+                self.assertIn(seen[0][2], (2, 3))
+                for path in ['/api/tags', '/api/assets/tags/refine']:
+                    self.assertEqual(200, (await client.get(path)).status)
+                self.assertEqual(400, (await client.get('/api/assets?limit=wrong')).status)
+                with patch.object(routes, '_ASSETS_ENABLED', False):
+                    self.assertEqual(503, (await client.get('/api/assets')).status)
+
+        with (patch.object(routes, '_ASSETS_ENABLED', True),
+              patch.object(routes, 'create_session', return_value=nullcontext()),
+              patch.object(routes, 'list_records_page', side_effect=records),
+              patch.object(routes, 'get_preview_file_paths_by_ids', return_value={}),
+              patch.object(routes, 'list_tags', return_value=([], 0)),
+              patch.object(routes, 'list_tag_histogram', return_value={})):
+            asyncio.run(exercise())
+        self.assertIsNone(self.access.context.get())
+
+    def test_private_paths_resolved_once_even_with_shared_root_overlap(self):
+        self.access.model_roots = (str(self.root),)
+        for relative, expected in [('output/2026-10-20/alice/a.png', True),
+                                   ('output/2026-10-22/bob/b.png', False), ('output/loose.png', False)]:
+            with patch.object(self.module.os.path, 'realpath', wraps=self.module.os.path.realpath) as resolve:
+                self.assertEqual(expected, self.access._path_visible(str(self.root / relative), 'a', self.users, False))
+                self.assertEqual(1, resolve.call_count)
 
     def test_list_filters_before_pagination_and_count(self):
         with self.scope('a'), Session(self.engine) as s:

@@ -1,10 +1,12 @@
 """Request-scoped ownership for ComfyUI's record/content asset schema."""
+import asyncio
 import contextlib
 import contextvars
 import logging
 import os
 import re
 from datetime import datetime
+from types import SimpleNamespace
 
 from aiohttp import web
 from sqlalchemy import event, func, select
@@ -31,6 +33,13 @@ class AssetAccess:
 
     @staticmethod
     def _relative(path, root):
+        # realpath has already resolved symlinks and dot components. Avoid
+        # commonpath/relpath for each model directory on POSIX.
+        if os.name == 'posix':
+            prefix = root.rstrip('/') + '/'
+            if path.startswith(prefix):
+                return path[len(prefix):].split('/')
+            return ['.'] if path == root else None
         try:
             if os.path.commonpath((path, root)) == root:
                 return os.path.relpath(path, root).split(os.sep)
@@ -40,29 +49,38 @@ class AssetAccess:
 
     def owner_for_path(self, path, users=None):
         users = self.users_db.load_users() if users is None else users
-        path = os.path.realpath(path)
+        return self._private_owner(os.path.realpath(path), users)[1]
+
+    def _private_owner(self, path, users):
+        # Only canonical paths reach this check. An unowned private file must
+        # never fall through to a shared model root.
+        private = False
         for index, root in enumerate(self.roots):
             parts = self._relative(path, root)
-            if not parts or len(parts) < 2:
+            if parts is None:
+                continue
+            private = True
+            if len(parts) < 2:
                 continue
             # Historical UUID folders and input/temp username folders.
             slug = parts[0]
             if index == 0 and re.fullmatch(r'\d{4}-\d{2}-\d{2}', slug):
                 if len(parts) < 3:
-                    return None
+                    return True, None
                 slug = parts[1]
             matches = [uid for uid, user in users.items()
                        if slug == uid or slug == user.get('username')]
-            return matches[0] if len(matches) == 1 else None
-        return None
+            return True, matches[0] if len(matches) == 1 else None
+        return private, None
 
     def _path_visible(self, path, user_id, users, write):
         if user_id not in users or not path:
             return False
         path = os.path.realpath(path)
         # Private roots take precedence even if a model search path overlaps one.
-        if any(self._relative(path, root) is not None for root in self.roots):
-            return self.owner_for_path(path, users) == user_id
+        private, owner = self._private_owner(path, users)
+        if private:
+            return owner == user_id
         return not write and any(self._relative(path, root) is not None for root in self.model_roots)
 
     def install(self):
@@ -153,6 +171,29 @@ class AssetAccess:
         if not write:
             criteria.append(with_loader_criteria(Tag, lambda cls: cls.name.in_(tag_names), include_aliases=True))
         execution.statement = execution.statement.options(*criteria)
+
+    async def install_catalog_reads(self, app):
+        # Install innermost so only the core query handler leaves the HTTP loop.
+        # Asset ownership, authentication, proxy routing and streaming stay on it.
+        slots = asyncio.Semaphore(2)
+
+        def run(handler, query):
+            # These core handlers only read query parameters, then perform
+            # synchronous SQLAlchemy queries. No transport crosses threads.
+            return asyncio.run(handler(query))
+
+        @web.middleware
+        async def catalog_reads(request, handler):
+            if (request.method != 'GET' or handler is not request.match_info.handler
+                    or getattr(handler, '__module__', '') != 'app.assets.api.routes'
+                    or handler.__name__ not in ('list_assets_route', 'get_tags', 'get_tags_refine')
+                    or self.context.get() is None):
+                return await handler(request)
+            query = SimpleNamespace(query=request.query, rel_url=request.rel_url)
+            async with slots:
+                return await asyncio.to_thread(run, handler, query)
+
+        app.middlewares.append(catalog_reads)
 
     def middleware(self):
         import folder_paths
