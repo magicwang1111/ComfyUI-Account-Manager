@@ -21,7 +21,7 @@ def run(instances=8, hold=0, delay=65, stage="suspend", seed=42):
     scheduler = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(scheduler)
     now = 1000.0
-    scheduler.time = SimpleNamespace(time=lambda: now)
+    scheduler.time = SimpleNamespace(time=lambda: now, monotonic=time.monotonic, sleep=time.sleep)
     events, waits = [], []
     start = time.monotonic()
     rng = random.Random(seed)
