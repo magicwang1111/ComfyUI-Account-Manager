@@ -3,8 +3,8 @@
 Isolated: a temporary scheduler, ledger, checkpoint store and output folder;
 no production database, instance or provider is touched. The paid call is
 copied from the real acceptance run (its real task id), and the real MP4 is
-served by a local server whose first answer fails, so the first download
-fails exactly as a network or disk error would.
+served by a local server that stays unavailable through both automatic
+download rounds and recovers for the manual retry.
 
 Set ACCOUNT_MANAGER_REAL_VIDEO to the real MP4 and
 ACCOUNT_MANAGER_REAL_CALL to a JSON file with the copied ledger row; without
@@ -80,7 +80,8 @@ class RealVideoRetryTests(e2e.WanEndToEndTests):
     def test_the_retry_button_route_redelivers_the_paid_video_without_generating(self):
         video = Path(REAL_VIDEO).read_bytes() if REAL_VIDEO else e2e.VIDEO
         real_call = json.loads(Path(REAL_CALL).read_text(encoding="utf-8")) if REAL_CALL else None
-        media = FlakyMedia(video)
+        attempts = 1 + len(e2e.wan_nodes.DOWNLOAD_DELAYS)
+        media = FlakyMedia(video, failures=2 * attempts)
         self.addCleanup(media.close)
         retry = delivery.DeliveryRetry(self.scheduler, self.ledger, self.root / "checkpoints")
 
@@ -93,7 +94,7 @@ class RealVideoRetryTests(e2e.WanEndToEndTests):
         if real_call:
             # Same provider task id and result refs as the paid run; only the
             # URL is redirected to the local copy of the same bytes.
-            refs.update({k: v for k, v in json.loads(real_call["result_refs"]).items() if k != "video_url"})
+            refs.update({k: v for k, v in json.loads(real_call["result_refs"]).items() if k not in {"video_url", "download_retry_at"}})
             with e2e.closing(self.ledger._connect()) as db:
                 db.execute("UPDATE scheduler_cloud_calls SET provider_task_id=? WHERE call_id=?",
                            (real_call["provider_task_id"], call["call_id"]))
@@ -102,10 +103,15 @@ class RealVideoRetryTests(e2e.WanEndToEndTests):
         posts = self.provider.posts
         self.assertEqual(1, self.dispatcher.resume_ready())
 
-        # Round 2: the paid result is known, the download fails.
-        broken, _ = self.run_round(8181)
+        # Exhaust both automatic rounds before exercising the manual retry route.
+        with patch.object(e2e.wan_nodes, "DOWNLOAD_DELAYS", (0,) * (attempts - 1)), \
+                patch.object(e2e.wan_workflow, "DOWNLOAD_WAIT_SECONDS", 0):
+            self.assertTrue(self.run_round(8181)[1])
+            self.assertEqual(attempts, media.requests)
+            self.assertEqual(1, self.dispatcher.resume_ready())
+            broken, _ = self.run_round(8181)
         self.assertFalse(broken.success)
-        self.assertEqual(1, media.requests)
+        self.assertEqual(media.failures, media.requests)
         self.assertEqual([], list(self.output.rglob("*.mp4")), "no partial file is published")
         recorded = retry.record_failure("parent", broken.status_messages)
         self.assertEqual(delivery.RETRYABLE, recorded["state"])
@@ -130,13 +136,13 @@ class RealVideoRetryTests(e2e.WanEndToEndTests):
         self.assertEqual((200, "requeued"), (status, body["state"]))
         self.assertEqual(409, asyncio.run(click("alice"))[0], "a second click does nothing")
 
-        # Round 3: same prompt id, only the download runs again.
+        # Round 4: same prompt id, only the download runs again.
         fixed, _ = self.run_round(8182)
         self.assertTrue(fixed.success, fixed.status_messages)
         retry.record_success("parent")
         delivered = self.delivered_file(fixed)
         self.assertEqual(hashlib.sha256(video).hexdigest(), hashlib.sha256(delivered.read_bytes()).hexdigest())
-        self.assertEqual(2, media.requests)
+        self.assertEqual(media.failures + 1, media.requests)
         self.assertEqual(posts, self.provider.posts, "no generation request was sent again")
         rows = self.ledger.by_prompt("parent")
         self.assertEqual(1, len(rows))
