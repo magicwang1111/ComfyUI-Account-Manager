@@ -452,3 +452,16 @@ def test_real_local_psutil_sampling(tmp_path):
     assert len(result['instances']) == 8
     assert result['host']['memory_total'] > 0
     assert result['host']['disks'][0]['total'] > 0
+
+
+def test_independent_heartbeat_reports_writer_delay_without_advertising_idle(tmp_path):
+    collector, source, system, now = make_collector(tmp_path)
+    collector.config.connection_dir = tmp_path
+    now[0] += 230
+    with patch('monitor.collector.live_pulse', return_value=True):
+        data = collector.sample()
+    row = data['instances'][0]
+    assert row['connection'] == 'online' and row['work_state'] == 'unknown'
+    assert row['heartbeat_age'] == 230
+    assert any(a['code'] == 'DATABASE_BUSY_8180' for a in data['alerts'])
+    assert collector.sample()['instances'][0]['connection'] == 'heartbeat_timeout'

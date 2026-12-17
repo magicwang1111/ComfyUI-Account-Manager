@@ -14,7 +14,7 @@ from comfy_execution.utils import get_executing_context
 from .utils import *
 from .utils.api_audit import attribute_to as attribute_api_calls_to, install_api_audit
 from .utils.api_log_dedupe import DedupingRecorder
-from .utils.frontend import create_jobs_middleware, install_origin_middleware
+from .utils.frontend import create_jobs_middleware, create_queue_reads, install_origin_middleware
 from .utils.frontend_reload import install_frontend_reload
 from .utils.connection_monitor import install_monitor
 from .utils.port_policy import PortPolicy
@@ -102,14 +102,15 @@ access_control = AccessControl(
     worker_resource_class=WORKER_RESOURCE_CLASS,
     cloud_archive=cloud_archive,
 )
-if os.getenv("AM_WORKER_OBSERVE") == "1" and access_control._worker_heartbeat is not None:
-    from .monitor.connection_storage import LoopPulse, start_worker_observer
+if os.getenv("AM_WORKER_OBSERVE", "1") == "1" and access_control._worker_heartbeat is not None:
+    from functools import partial
+    from .monitor.connection_storage import LoopPulse, live_pulse, start_worker_observer
+    observer_root = Path(os.getenv("AM_MONITOR_DIR", str(Path(__file__).parent / "resource-monitor")))
+    scheduler.live_pulse = partial(live_pulse, observer_root)
     pulse = LoopPulse()
     app.on_startup.append(pulse.start)
     app.on_cleanup.append(pulse.stop)
-    start_worker_observer(access_control._worker_heartbeat,
-                          Path(os.getenv("AM_MONITOR_DIR", str(Path(__file__).parent / "resource-monitor"))),
-                          pulse=pulse)
+    start_worker_observer(access_control._worker_heartbeat, observer_root, pulse=pulse)
 
 jwt_auth = JWTAuth(
     users_db, access_control, logger, SECRET_KEY, TOKEN_EXPIRE_MINUTES, TOKEN_ALGORITHM
@@ -560,6 +561,8 @@ if SEPERATE_USERS:
 
     access_control.patch_folder_paths()
     access_control.patch_prompt_queue()
+    if scheduler:
+        app.middlewares.append(create_queue_reads(instance.prompt_queue))
     app.middlewares.append(create_jobs_middleware(instance.prompt_queue, access_control.user_job_history,
                                                   getattr(access_control, 'delivery_retry', None)))
 

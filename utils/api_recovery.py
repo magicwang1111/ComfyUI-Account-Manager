@@ -265,12 +265,14 @@ class ApiRecoveryManager:
         now = time.time()
         with closing(self.scheduler._connect()) as db:
             self._collect_receipts(db)
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 UPDATE scheduler_api_recovery SET state='ignored', credentials=NULL, result_urls=NULL
                 WHERE state='pending' AND EXISTS (SELECT 1 FROM scheduler_jobs j
                     WHERE j.prompt_id=scheduler_api_recovery.prompt_id AND (j.status='completed'
                     OR (j.status='failed' AND result_urls IS NULL)))
             """)
+            db.execute("COMMIT")
             # A live ledger poller is already responsible for these lookups.
             skip_polling = ''
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduler_cloud_calls'").fetchone():

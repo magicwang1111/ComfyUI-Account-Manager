@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -67,7 +68,9 @@ class AgentTaskRoutes:
         return task
 
     async def listing(self, request):
-        return web.json_response([self.public_task(task) for task in self.store.list(request['user_id'])])
+        def load(owner):
+            return web.json_response([self.public_task(task) for task in self.store.list(owner)])
+        return await asyncio.to_thread(load, request['user_id'])
 
     async def detail(self, request):
         task = self.owned(request)
@@ -75,7 +78,9 @@ class AgentTaskRoutes:
             after = max(0, int(request.query.get('after', '0')))
         except ValueError:
             raise web.HTTPBadRequest(reason='Invalid event sequence')
-        return web.json_response(self.public_task(task) | {'events': self.store.events(task['id'], after)})
+        def load():
+            return web.json_response(self.public_task(task) | {'events': self.store.events(task['id'], after)})
+        return await asyncio.to_thread(load)
 
     async def cancel(self, request):
         task = self.owned(request)
@@ -83,11 +88,11 @@ class AgentTaskRoutes:
         # Queued children can be removed immediately. Running paid jobs remain tracked.
         for child in self.store.children(task['id']):
             try:
-                self.scheduler.record_cancel_requests(task['owner'], False, 'agent/cancel', request.remote,
-                                                      self.server.port, [child['prompt_id']])
+                await asyncio.to_thread(self.scheduler.record_cancel_requests, task['owner'], False,
+                                        'agent/cancel', request.remote, self.server.port, [child['prompt_id']])
             except Exception:
                 logging.getLogger(__name__).error('Agent cancellation audit unavailable')
-            self.scheduler.cancel(child['prompt_id'], owner_id=task['owner'])
+            await asyncio.to_thread(self.scheduler.cancel, child['prompt_id'], owner_id=task['owner'])
             current = self.scheduler.get_job(child['prompt_id'])
             if current and current['status'] == 'running' and current.get('worker_port'):
                 try:
@@ -205,7 +210,7 @@ class AgentTaskRoutes:
         response = await handler(request)
         self.store.child_response(child['prompt_id'], {'status': response.status, 'body': json.loads(response.body)})
         if self.store.get(task['id'])['state'] != 'running':
-            self.scheduler.cancel(child['prompt_id'], owner_id=task['owner'])
+            await asyncio.to_thread(self.scheduler.cancel, child['prompt_id'], owner_id=task['owner'])
         return response
 
     def install(self, routes):

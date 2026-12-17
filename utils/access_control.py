@@ -30,7 +30,7 @@ class AccessControl:
 
     def _observe_worker(self, phase):
         if self._worker_heartbeat is not None:
-            self._worker_heartbeat.observe(phase)
+            self._worker_heartbeat.observe(phase, self._active_claim[1] if self._active_claim else None)
 
     def __init__(
         self,
@@ -569,6 +569,7 @@ class AccessControl:
                 prompt_id, self.instance_port, succeeded=succeeded,
                 error="\n".join(str(message) for message in messages),
                 log_file=INSTANCE_LOG_FILE, claim_id=claim_id, interrupted=interrupted,
+                writer_wait=300 if claim_id else 0,
             )
             if not accepted:
                 logger.warning("Held late result port=%s prompt=%s", self.instance_port, prompt_id)
@@ -800,8 +801,8 @@ class AccessControl:
 
     def user_queue_get_tasks_remaining(self):
         if self.scheduler:
-            running, queued = self.user_queue_get_current_queue()
-            return len(running) + len(queued)
+            owner = self.get_current_user_id()
+            return self.scheduler.visible_count(owner, admin=self.is_admin_user(owner))
         with self.__prompt_queue.mutex:
             return (
                 len(self._visible_queue_items(self.__prompt_queue.queue))

@@ -3,7 +3,7 @@ import logging
 import urllib.parse
 
 from aiohttp import web
-from comfy_execution.jobs import JobStatus, get_all_jobs
+from comfy_execution.jobs import JobStatus, get_all_jobs, get_job
 
 
 def install_origin_middleware(app, is_loopback):
@@ -31,11 +31,52 @@ def install_origin_middleware(app, is_loopback):
             app.middlewares[index] = origin_only_middleware
 
 
+def create_queue_reads(prompt_queue):
+    """Offload the core's synchronous reads only after account and port checks."""
+    slots = asyncio.Semaphore(2)
+
+    def read(name, options):
+        if name in ('get_history', 'get_history_prompt_id'):
+            return web.json_response(prompt_queue.get_history(**options))
+        running, queued = prompt_queue.get_current_queue_volatile()
+        running, queued = [item[:5] for item in running], [item[:5] for item in queued]
+        if name == 'get_queue':
+            return web.json_response({'queue_running': running, 'queue_pending': queued})
+        job = get_job(options['prompt_id'], running, queued, prompt_queue.get_history(**options))
+        if job is None:
+            return web.json_response({'error': 'Job not found'}, status=404)
+        return web.json_response(job)
+
+    @web.middleware
+    async def queue_reads(request, handler):
+        target = request.match_info.handler
+        if request.method != 'GET' or getattr(target, '__module__', None) != 'server':
+            return await handler(request)
+        name = target.__name__
+        if name == 'get_history':
+            try:
+                options = {k: int(request.query[k]) for k in ('max_items', 'offset') if k in request.query}
+            except ValueError:
+                return web.json_response({'error': 'Invalid pagination'}, status=400)
+        elif name in ('get_history_prompt_id', 'get_job_by_id'):
+            options = {'prompt_id': request.match_info['job_id' if name == 'get_job_by_id' else 'prompt_id']}
+        elif name == 'get_queue':
+            options = {}
+        else:
+            return await handler(request)
+        async with slots:
+            return await asyncio.to_thread(read, name, options)
+
+    return queue_reads
+
+
 def create_jobs_middleware(prompt_queue, get_history, delivery_retry=None):
     def load_page(options):
         running, queued = prompt_queue.get_current_queue_volatile()
         disk_wait = {item[1]: item[3]['disk_wait'] for item in queued if item[3].get('disk_wait')}
-        history = get_history()
+        statuses = options['status_filter']
+        history = (get_history() if statuses is None or
+                   {JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED}.intersection(statuses) else {})
         jobs, total = get_all_jobs(
             [item[:5] for item in running],
             [item[:5] for item in queued],

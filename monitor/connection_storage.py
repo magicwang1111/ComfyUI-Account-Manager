@@ -1,4 +1,7 @@
 """Bounded independent telemetry storage; all calls run outside the event loop."""
+import hashlib
+import logging
+import sys
 import json
 import base64
 import os
@@ -26,6 +29,7 @@ def atomic_json(path, data):
 class LoopPulse:
     """Sample aiohttp progress independently of HTTP traffic and worker activity."""
     def __init__(self):
+        self.thread_id = None
         self.last = None
         self.recent = None
         self.handle = None
@@ -40,12 +44,25 @@ class LoopPulse:
 
     async def start(self, app):
         import asyncio
+        self.thread_id = threading.get_ident()
         self.beat(asyncio.get_running_loop())
 
     async def stop(self, app):
         if self.handle:
             self.handle.cancel()
-        self.last = self.recent = None
+        self.last = self.recent = self.thread_id = None
+
+    def slow_stack(self):
+        # Never copy locals, source text, full paths, URLs or request arguments.
+        if self.thread_id is None or self.last is None or time.monotonic() - self.last < 3:
+            return []
+        frame = sys._current_frames().get(self.thread_id)
+        stack = []
+        while frame and len(stack) < 12:
+            code = frame.f_code
+            stack.append(f"{Path(code.co_filename).name[:64]}:{frame.f_lineno}:{code.co_name[:64]}")
+            frame = frame.f_back
+        return stack
 
     def snapshot(self):
         import time
@@ -61,9 +78,6 @@ class LoopPulse:
 
 def start_worker_observer(worker, root, interval=5, pulse=None):
     """Keep thread evidence independent of HTTP sampling and SQLite waits."""
-    import logging
-    import time
-
     try:
         ticks = Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19]
         lifecycle = f"{os.getpid()}:{ticks}"
@@ -72,20 +86,32 @@ def start_worker_observer(worker, root, interval=5, pulse=None):
 
     def sample():
         path = root / f"worker-{worker.port}.json"
-        next_warning = 0
+        next_warning = next_stack = next_writer = 0
         while True:
             try:
                 sample_data = dict(worker.snapshot(), lifecycle=lifecycle)
                 if pulse is not None:
                     sample_data.update(pulse.snapshot())
+                    if time.monotonic() >= next_stack and (stack := pulse.slow_stack()):
+                        next_stack = time.monotonic() + 30
+                        logging.getLogger(__name__).warning(
+                            "Slow event loop port=%s pid=%s age_ms=%s frames=%s", worker.port, worker.pid,
+                            sample_data.get("loop_age_ms"), " <- ".join(stack))
                 if worker.metrics_snapshot:
+                    writers = worker.active_writers()
+                    if writers:
+                        sample_data["sqlite_active"] = writers
+                        if time.monotonic() >= next_writer:
+                            next_writer = time.monotonic() + 15
+                            logging.getLogger(__name__).warning("SQLite active port=%s pid=%s writers=%s",
+                                                               worker.port, worker.pid, writers)
                     sample_data["sqlite"] = worker.metrics_snapshot()
                 atomic_json(path, sample_data)
-            except OSError as error:
+            except Exception as error:
                 if time.monotonic() >= next_warning:
                     next_warning = time.monotonic() + 60
-                    logging.getLogger(__name__).warning("Worker snapshot failed port=%s errno=%s",
-                                                        worker.port, error.errno)
+                    logging.getLogger(__name__).warning("Worker snapshot failed port=%s error=%s",
+                                                        worker.port, type(error).__name__)
             if worker._stop.wait(interval):
                 return
 
@@ -250,6 +276,29 @@ class MonitorStorage:
                             if r['at'] >= time.time() - hours * 3600)
             except (OSError, ValueError, KeyError, TypeError): continue
         return rows
+
+
+def live_pulse(root, worker, now, proc=Path('/proc')):
+    """Corroborate a busy scheduler writer with independent, current process evidence."""
+    port, pid = worker['port'], worker['pid']
+    try:
+        path = root / f'worker-{port}.json'
+        if path.stat().st_size > 131072:
+            return False
+        sample = json.loads(path.read_text(encoding='utf-8'))
+        state, epoch = validate_worker(sample, port, pid, now, proc)
+        if (state != 'alive' or worker.get('quarantine_reason') or sample.get('quarantine_reason')
+                or not 0 <= now - sample['writer_busy_at'] <= 15
+                or sample['started_at'] != worker['registered_at']
+                or worker.get('worker_epoch') not in (None, epoch)):
+            return False
+        if worker.get('active_prompt_id'):
+            claim = worker.get('claim_id')
+            return (isinstance(claim, str) and bool(claim) and sample['phase'] in ('executing', 'callback')
+                    and sample['claim_digest'] == hashlib.sha256(claim.encode()).hexdigest())
+        return sample['phase'] == 'claim' and not sample.get('claim_digest')
+    except (OSError, KeyError, TypeError, ValueError, RecursionError, OverflowError):
+        return False
 
 
 def worker_evidence(path, port, pid, now, proc=Path('/proc')):

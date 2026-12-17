@@ -139,10 +139,10 @@ class HistoryStore:
             )"""
         count_sql = f"SELECT COUNT(*) FROM history {where}"
         with closing(self._connect()) as connection:
-            total = connection.execute(count_sql, tuple(params)).fetchone()[0]
-            normalized_offset = int(offset)
-            if normalized_offset < 0:
-                normalized_offset = max(0, total - int(max_items or total))
+            normalized_offset = max(0, int(offset))
+            if int(offset) < 0 and max_items:
+                total = connection.execute(count_sql, tuple(params)).fetchone()[0]
+                normalized_offset = max(0, total - int(max_items))
 
             sql = f"""
                 SELECT prompt_id, owner_id, {data_column}

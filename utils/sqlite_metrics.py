@@ -1,6 +1,8 @@
 """Bounded, process-local measurements for explicit SQLite writer transactions."""
 from collections import deque
+import logging
 import math
+import os
 import sqlite3
 import sys
 import threading
@@ -8,6 +10,43 @@ import time
 
 _lock = threading.Lock()
 _stats = {}
+_active = {}
+_port = None
+SLOW_SECONDS = 1.0
+_log = logging.getLogger(__name__)
+
+
+def set_port(port):
+    global _port
+    _port = int(port)
+
+
+def _track(db, operation, phase, start, wait=None):
+    with _lock:
+        _active[id(db)] = (operation, phase, start, wait)
+
+
+def active_writers():
+    with _lock:
+        now = time.monotonic()
+        rows = list(_active.values())
+    return [dict(operation=op, phase=phase, elapsed_ms=int((now - start)*1000),
+                 wait_ms=None if wait is None else int(wait * 1000))
+            for op, phase, start, wait in rows if now - start >= SLOW_SECONDS][:32]
+
+
+def _finish(db, operation, wait, hold, commit, error, *, statement=False):
+    with _lock:
+        _active.pop(id(db), None)
+    duration = sum(value or 0 for value in (wait, hold, commit))
+    if not statement:
+        _record(operation, wait, hold, commit, error)
+    if duration >= SLOW_SECONDS:
+        _log.warning("SQLite slow writer pid=%s port=%s operation=%s phase=%s elapsed_ms=%d "
+                     "wait_ms=%s hold_ms=%s commit_ms=%s result=%s",
+                     os.getpid(), _port, operation, 'statement' if statement else 'transaction',
+                     int(duration * 1000), *[int(v * 1000) if v is not None and not statement else None
+                                          for v in (wait, hold, commit)], error or 'ok')
 
 
 def _record(operation, wait, hold, commit, error):
@@ -48,13 +87,15 @@ class TimedConnection(sqlite3.Connection):
             caller = sys._getframe(1)
             operation = caller.f_globals["__name__"].split(".")[-1] + "." + caller.f_code.co_name
             start = time.monotonic()
+            _track(self, operation, "waiting", start)
             try:
                 cursor = super().execute(sql, parameters)
             except sqlite3.Error as exc:
-                _record(operation, time.monotonic() - start, None, None,
+                _finish(self, operation, time.monotonic() - start, None, None,
                         getattr(exc, "sqlite_errorname", type(exc).__name__))
                 raise
             acquired = time.monotonic()
+            _track(self, operation, "holding", acquired, acquired - start)
             self._transaction = (operation, acquired - start, acquired)
             self._error = None
             return cursor
@@ -67,16 +108,39 @@ class TimedConnection(sqlite3.Connection):
                 self._error = getattr(exc, "sqlite_errorname", type(exc).__name__)
                 if not self.in_transaction:
                     self._transaction = None
-                    _record(operation, wait, end - acquired, None, self._error)
+                    _finish(self, operation, wait, end - acquired, None, self._error)
                 raise
             self._transaction = None
             commit = time.monotonic() - end if sql == "COMMIT" else None
-            _record(operation, wait, end - acquired, commit,
+            _finish(self, operation, wait, end - acquired, commit,
                     self._error or ("rollback" if sql == "ROLLBACK" else None))
             return cursor
+        # Autocommit DML combines waiting and execution. Do not label it a proven lock holder.
+        if not self.in_transaction and sql.lstrip()[:7].upper().startswith(('UPDATE', 'INSERT', 'DELETE', 'REPLACE')):
+            caller = sys._getframe(1)
+            operation = caller.f_globals["__name__"].split(".")[-1] + "." + caller.f_code.co_name
+            start = time.monotonic()
+            _track(self, operation, "statement", start)
+            error = None
+            try:
+                return super().execute(sql, parameters)
+            except sqlite3.Error as exc:
+                error = getattr(exc, 'sqlite_errorname', type(exc).__name__)
+                raise
+            finally:
+                _finish(self, operation, None, None, time.monotonic() - start, error, statement=True)
         try:
             return super().execute(sql, parameters)
         except sqlite3.Error as exc:
             if self._transaction:
                 self._error = getattr(exc, "sqlite_errorname", type(exc).__name__)
             raise
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            if self._transaction:
+                operation, wait, acquired = self._transaction
+                self._transaction = None
+                _finish(self, operation, wait, time.monotonic() - acquired, None, self._error or "rollback")

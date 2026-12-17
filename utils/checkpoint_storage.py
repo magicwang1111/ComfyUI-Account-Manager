@@ -16,7 +16,7 @@ from filelock import FileLock, Timeout
 GIB = 1024 ** 3
 LOG = logging.getLogger(__name__)
 DISK_WAIT = '磁盘空间不足，等待释放空间（保留 10 GiB）。'
-LOCK_WAIT_SECONDS = 120
+LOCK_WAIT_SECONDS = 300
 
 
 def _busy(error):

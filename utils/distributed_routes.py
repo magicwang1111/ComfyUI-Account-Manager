@@ -173,7 +173,7 @@ class DistributedRoutes:
         worker_query["offset"] = "0"
         worker_query["limit"] = str(fetch_count)
         path_qs = f"/api/assets?{urlencode(worker_query, doseq=True)}"
-        ports = self.scheduler.worker_ports(self.worker_stale_seconds)
+        ports = await asyncio.to_thread(self.scheduler.worker_ports, self.worker_stale_seconds)
         results = await asyncio.gather(
             *(self._fetch_json(request, port, path_qs) for port in ports)
         )
@@ -221,14 +221,14 @@ class DistributedRoutes:
     async def _find_asset_worker(
         self, request: web.Request, asset_id: str
     ) -> int | None:
-        indexed = self.scheduler.get_asset(asset_id)
+        indexed = await asyncio.to_thread(self.scheduler.get_asset, asset_id)
         if indexed and indexed.get("worker_port"):
             # The index locates a worker; that worker authorizes the actual asset.
             # Older list requests may have stored the browser as owner_id.
             return int(indexed["worker_port"])
 
         path = f"/api/assets/{asset_id}"
-        ports = self.scheduler.worker_ports(self.worker_stale_seconds)
+        ports = await asyncio.to_thread(self.scheduler.worker_ports, self.worker_stale_seconds)
         results = await asyncio.gather(
             *(self._fetch_json(request, port, path) for port in ports)
         )
@@ -249,7 +249,7 @@ class DistributedRoutes:
         owner_id = request.get("user_id") or ""
 
         if prompt_id:
-            job = self.scheduler.get_job(prompt_id)
+            job = await asyncio.to_thread(self.scheduler.get_job, prompt_id)
             if not job or (not admin and job["owner_id"] != owner_id):
                 return web.json_response({"error": "Prompt not found"}, status=404)
             worker_port = int(job.get("worker_port") or 0)
@@ -257,7 +257,7 @@ class DistributedRoutes:
                 return await handler(request)
             return await self._proxy(request, worker_port, body)
 
-        jobs = self.scheduler.running_jobs(owner_id, admin=admin)
+        jobs = await asyncio.to_thread(self.scheduler.running_jobs, owner_id, admin=admin)
         ports = sorted(
             {
                 int(job["worker_port"])

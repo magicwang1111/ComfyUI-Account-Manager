@@ -408,6 +408,88 @@ class SchedulerStoreTests(unittest.TestCase):
             self.assertEqual(snapshot["worker_epoch"], worker.worker_epoch)
             self.assertFalse(observer.is_alive())
 
+    def test_busy_writer_preserves_only_current_live_claim(self):
+        from functools import partial
+        from monitor.connection_storage import atomic_json, live_pulse
+        root = Path(self.temp_dir.name)
+        worker = scheduler_store.WorkerHeartbeat(self.store, 8180, 1, 60)
+        worker.registration_epoch = worker.worker_epoch
+        worker.start()
+        self.addCleanup(worker._thread.join, 3)
+        self.addCleanup(worker.stop)
+        worker.observe('claim')
+        self.store.enqueue(queue_item(1, 'job'), 'alice', 8180)
+        _, claim = self.store.claim(8180, worker.pid, with_claim=True, worker_epoch=worker.worker_epoch)
+        worker.observe('callback', claim)
+        self.store.register_worker(8181, 123)
+        self.store.live_pulse = partial(live_pulse, root, proc=root)
+        proc = root / str(worker.pid)
+        proc.mkdir()
+        (proc / 'stat').write_text('1 (name) S ' + '0 ' * 18 + '123')
+        path = root / 'worker-8180.json'
+        with closing(self.store._connect()) as db:
+            db.execute('UPDATE scheduler_workers SET last_heartbeat=last_heartbeat-230 WHERE port=8180')
+            row = dict(db.execute('SELECT * FROM scheduler_workers WHERE port=8180').fetchone())
+            db.execute('BEGIN IMMEDIATE')
+            deadline = time.monotonic() + 5
+            while not worker.snapshot()['writer_busy_at'] and time.monotonic() < deadline:
+                time.sleep(.02)
+            sample = dict(worker.snapshot(), lifecycle=f'{worker.pid}:123')
+            self.assertTrue(sample['writer_busy_at'])
+            self.assertNotIn(claim, json.dumps(sample))
+            # Idle polls must work without competing for the lock.
+            self.assertIsNone(self.store.claim(8181, 123, with_claim=True))
+            db.execute('ROLLBACK')
+        worker.stop()
+        worker._thread.join(3)
+        for edit in ({'at': time.time()-20}, {'at': time.time()+10}, {'writer_busy_at': None},
+                     {'claim_digest': 'wrong'}, {'worker_epoch': 'a'*32}, {'started_at': 1},
+                     {'phase': 'blocked'}, {'thread': 'dead'}, {'lifecycle': 'reused'}):
+            atomic_json(path, sample | edit)
+            self.assertFalse(self.store.live_pulse(row, time.time()), edit)
+        atomic_json(path, sample)
+        self.assertTrue(self.store.live_pulse(row, time.time()))
+        self.assertEqual([], self.store.heartbeat(8181, 123, 60))
+        self.assertEqual('running', self.store.get_job('job')['status'])
+        (proc / 'stat').unlink()
+        self.assertEqual(['job'], self.store.heartbeat(8181, 123, 60))
+        self.assertFalse(self.store.complete('job', 8180, True, claim_id=claim))
+
+    def test_completion_waits_for_writer_and_never_double_publishes(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.store.enqueue(queue_item(1, 'job'), 'alice', 8180)
+        _, claim = self.store.claim(8180, 123, with_claim=True)
+        self.store.busy_timeout_ms = 30
+        with closing(self.store._connect()) as db, ThreadPoolExecutor(1) as pool:
+            db.execute('BEGIN IMMEDIATE')
+            result = pool.submit(self.store.complete, 'job', 8180, True, claim_id=claim, writer_wait=3)
+            time.sleep(.25)
+            db.execute('ROLLBACK')
+            self.assertTrue(result.result(timeout=3))
+        self.assertFalse(self.store.complete('job', 8180, False, claim_id=claim))
+        self.assertEqual('completed', self.store.get_job('job')['status'])
+
+    def test_slow_loop_only_captures_frame_locations(self):
+        from monitor.connection_storage import LoopPulse
+        pulse = LoopPulse()
+        pulse.thread_id = threading.get_ident()
+        pulse.last = time.monotonic() - 4
+        private_value = 'never-copy-locals'
+        stack = pulse.slow_stack()
+        self.assertTrue(any('test_slow_loop' in frame for frame in stack))
+        self.assertNotIn(private_value, str(stack))
+        self.assertNotIn(str(module_path.parent), str(stack))
+        pulse.last = time.monotonic()
+        self.assertEqual([], pulse.slow_stack())
+
+    def test_visible_count_matches_scoped_queue(self):
+        for i, owner in enumerate(['alice', 'alice', 'bob']):
+            self.store.enqueue(queue_item(i, str(i)), owner, 8180)
+        self.store.claim(8180, 123)
+        for owner, admin in [('alice', False), ('bob', False), ('root', True), (None, False)]:
+            self.assertEqual(sum(map(len, self.store.visible_items(owner, admin))),
+                             self.store.visible_count(owner, admin))
+
     def test_failed_heartbeat_is_rate_limited_and_recovers(self):
         from unittest.mock import patch
         worker = scheduler_store.WorkerHeartbeat(self.store, 8180, 5, 60)

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import uuid
@@ -62,6 +63,7 @@ class SchedulerStore:
         }
         self.busy_timeout_ms = max(1000, int(busy_timeout_ms))
         self.disk_budget = None
+        self.live_pulse = None
         self._log_line_cache: dict[str, tuple[tuple[int, int], int, int]] = {}
         self._log_line_cache_lock = threading.Lock()
         os.makedirs(os.path.dirname(os.path.abspath(self.database)), exist_ok=True)
@@ -73,7 +75,7 @@ class SchedulerStore:
 
     def _connect(self) -> sqlite3.Connection:
         factory = sqlite3.Connection
-        if __package__ and os.getenv("AM_SQLITE_METRICS") == "1":
+        if __package__ and os.getenv("AM_SQLITE_METRICS", "1") == "1":
             from .sqlite_metrics import TimedConnection
             factory = TimedConnection
         connection = sqlite3.connect(
@@ -473,7 +475,16 @@ class SchedulerStore:
         resource_class = str(resource_class or "default")
         lost = []
         with closing(self._connect()) as connection:
-            positions = self._lost_log_positions(connection, stale_before=now - max(1, int(stale_seconds)))
+            # Never wait on the filesystem while holding the scheduler writer lock.
+            cutoff = now - max(1, int(stale_seconds))
+            positions = self._lost_log_positions(connection, stale_before=cutoff)
+            candidates = connection.execute("""
+                SELECT port,pid,registered_at,worker_epoch,claim_id,active_prompt_id,last_heartbeat,quarantine_reason
+                FROM scheduler_workers WHERE last_heartbeat < ? AND active_prompt_id IS NOT NULL AND port != ?
+            """, (cutoff, int(port))).fetchall()
+            stale = [w for w in candidates if not (self.live_pulse and self.live_pulse(dict(w), time.time()))]
+            # A blocked writer will retry on the next beat with fresh observations.
+            connection.execute("PRAGMA busy_timeout=1000")
             connection.execute("BEGIN IMMEDIATE")
             try:
                 now = time.time()
@@ -504,15 +515,14 @@ class SchedulerStore:
                     """,
                     (now, RUNNING, int(port)),
                 )
-                stale = connection.execute(
-                    """
-                    SELECT port, active_prompt_id, worker_epoch, claim_id
-                    FROM scheduler_workers
-                    WHERE last_heartbeat < ? AND active_prompt_id IS NOT NULL
-                    """,
-                    (now - max(1, int(stale_seconds)),),
-                ).fetchall()
                 for worker in stale:
+                    # A heartbeat, replacement or another claim may have won the write race.
+                    if not connection.execute("""
+                        SELECT 1 FROM scheduler_workers WHERE port=:port AND pid=:pid AND registered_at IS :registered_at
+                        AND worker_epoch IS :worker_epoch AND claim_id IS :claim_id
+                        AND active_prompt_id=:active_prompt_id AND last_heartbeat=:last_heartbeat
+                    """, dict(worker)).fetchone():
+                        continue
                     prompt_id = worker["active_prompt_id"]
                     log_end_offset, log_end_line = positions.get(
                         (worker["active_prompt_id"], worker["claim_id"]), (None, None))
@@ -650,6 +660,11 @@ class SchedulerStore:
         resource_class = str(resource_class or "default")
         log_path, log_offset, log_line = self._log_position(log_file)
         with closing(self._connect()) as connection:
+            # Empty 200 ms polls need no write. Registration and heartbeats have their own path.
+            if with_claim and not connection.execute(
+                    "SELECT 1 FROM scheduler_jobs WHERE status=? LIMIT 1", (QUEUED,)).fetchone():
+                if self._worker(connection, port, pid, worker_epoch):
+                    return None
             connection.execute("BEGIN IMMEDIATE")
             try:
                 now = time.time()
@@ -772,7 +787,7 @@ class SchedulerStore:
         succeeded: bool,
         error: str = "",
         log_file: str = "",
-        *, claim_id=None, interrupted=False,
+        *, claim_id=None, interrupted=False, writer_wait=0,
     ) -> bool:
         now = time.time()
         status = CANCELLED if interrupted else COMPLETED if succeeded else FAILED
@@ -800,7 +815,16 @@ class SchedulerStore:
                 except OSError:
                     excerpt = None
         with closing(self._connect()) as connection:
-            connection.execute("BEGIN IMMEDIATE")
+            # Only retry acquiring the writer. Never replay a callback or an ambiguous commit.
+            deadline = time.monotonic() + writer_wait
+            while True:
+                try:
+                    connection.execute("BEGIN IMMEDIATE")
+                    break
+                except sqlite3.OperationalError as busy:
+                    if not is_sqlite_busy(busy) or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.1)
             try:
                 changed = connection.execute(
                     """
@@ -998,6 +1022,15 @@ class SchedulerStore:
                     (CANCELLED, now, QUEUED, WAITING, owner_id or ""),
                 )
         return result.rowcount
+
+    def visible_count(self, owner_id=None, admin=False):
+        sql = "SELECT COUNT(*) FROM scheduler_jobs WHERE status IN (?,?,?)"
+        params = (RUNNING, QUEUED, WAITING)
+        if not admin:
+            sql += " AND owner_id=?"
+            params += (owner_id or "",)
+        with closing(self._connect()) as connection:
+            return connection.execute(sql, params).fetchone()[0]
 
     def visible_items(self, owner_id: str = None, admin: bool = False) -> tuple[list, list]:
         where = "status IN (?, ?, ?)"
@@ -1242,15 +1275,18 @@ class WorkerHeartbeat:
         self._consumer = None
         self._conflict = False
         self._phase = "unobserved"
+        self._claim_digest = self._busy_at = None
         self._last_alive = self._dead_at = None
         self._sequence = 0
         self._last_success = self._last_error = None
         self._failures = 0
         self._next_warning = 0.0
-        self.metrics_snapshot = None
-        if __package__ and os.getenv("AM_SQLITE_METRICS") == "1":
-            from .sqlite_metrics import snapshot
+        self.metrics_snapshot = self.active_writers = None
+        if __package__ and os.getenv("AM_SQLITE_METRICS", "1") == "1":
+            from .sqlite_metrics import active_writers, set_port, snapshot
+            set_port(self.port)
             self.metrics_snapshot = snapshot
+            self.active_writers = active_writers
         self._stop = threading.Event()
         self._thread = threading.Thread(
             target=self._run,
@@ -1268,7 +1304,7 @@ class WorkerHeartbeat:
     def stop(self) -> None:
         self._stop.set()
 
-    def observe(self, phase):
+    def observe(self, phase, claim_id=None):
         thread = threading.current_thread()
         with self._lock:
             if self._consumer is None and phase == "claim":
@@ -1279,6 +1315,7 @@ class WorkerHeartbeat:
                     self.quarantine_reason = self.quarantine_reason or "identity_conflict"
             else:
                 self._phase = phase
+                self._claim_digest = hashlib.sha256(claim_id.encode()).hexdigest() if claim_id else None
 
     def snapshot(self):
         with self._lock:
@@ -1306,7 +1343,8 @@ class WorkerHeartbeat:
                         started_at=self.started_at, at=now, sequence=self._sequence, thread=status,
                         phase=self._phase, last_alive=self._last_alive, dead_at=self._dead_at,
                         heartbeat_success=self._last_success, heartbeat_error=self._last_error,
-                        heartbeat_failures=self._failures)
+                        heartbeat_failures=self._failures, claim_digest=self._claim_digest,
+                        writer_busy_at=self._busy_at if self._thread.is_alive() else None)
 
     def _beat(self):
         try:
@@ -1322,6 +1360,7 @@ class WorkerHeartbeat:
             with self._lock:
                 self._failures += 1
                 self._last_error = code
+                self._busy_at = time.time() if is_sqlite_busy(error) else None
             if time.monotonic() >= self._next_warning:
                 self._next_warning = time.monotonic() + 60
                 logging.getLogger(__name__).warning("Heartbeat failed port=%s code=%s", self.port, code)
@@ -1329,7 +1368,7 @@ class WorkerHeartbeat:
             with self._lock:
                 self._last_success = time.time()
                 self._failures = 0
-                self._last_error = None
+                self._last_error = self._busy_at = None
 
     def _run(self) -> None:
         while not self._stop.wait(self.interval_seconds):

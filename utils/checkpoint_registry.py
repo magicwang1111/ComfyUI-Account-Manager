@@ -53,7 +53,7 @@ class CheckpointRegistry:
 
     def _connect(self) -> sqlite3.Connection:
         factory = sqlite3.Connection
-        if __package__ and os.getenv("AM_SQLITE_METRICS") == "1":
+        if __package__ and os.getenv("AM_SQLITE_METRICS", "1") == "1":
             from .sqlite_metrics import TimedConnection
             factory = TimedConnection
         connection = sqlite3.connect(self.database, timeout=self.busy_timeout_ms / 1000, factory=factory, isolation_level=None)

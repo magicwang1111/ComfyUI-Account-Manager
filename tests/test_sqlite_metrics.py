@@ -34,3 +34,23 @@ class SqliteMetricsTests(unittest.TestCase):
                 for phase in ("wait_ms", "hold_ms", "commit_ms"):
                     self.assertGreaterEqual(row[phase]["p99"], 0)
                 self.assertIsNotNone(row["last_success"])
+
+    def test_active_holder_and_slow_log_exclude_parameters(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(metrics, 'SLOW_SECONDS', 0), \
+                patch.object(metrics, '_port', 8182):
+            with self.assertLogs(metrics.__name__, 'WARNING') as output:
+                with closing(sqlite3.connect(Path(root)/'tmp.db', factory=metrics.TimedConnection,
+                                             isolation_level=None)) as db:
+                    db.execute('CREATE TABLE sample(value)')
+                    db.execute('BEGIN IMMEDIATE')
+                    db.execute('INSERT INTO sample VALUES(?)', ('never-log-this',))
+                    self.assertTrue(any(r['phase'] == 'holding' for r in metrics.active_writers()))
+                    db.execute('COMMIT')
+                    db.execute('UPDATE sample SET value=?', ('never-log-this',))
+                    db.execute('BEGIN IMMEDIATE')
+                self.assertEqual([], metrics.active_writers())
+            text = str(output.output)
+            self.assertNotIn('never-log-this', text)
+            for value in ('port=8182', f'pid={os.getpid()}', 'hold_ms=', 'wait_ms=', 'result=rollback',
+                          'phase=statement', 'test_active_holder'):
+                self.assertIn(value, text)

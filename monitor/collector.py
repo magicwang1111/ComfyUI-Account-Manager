@@ -9,7 +9,7 @@ from pathlib import Path
 
 import psutil
 
-from .connection_storage import worker_evidence
+from .connection_storage import live_pulse, worker_evidence
 
 
 def recovery_status(root, port, now):
@@ -203,6 +203,9 @@ class Collector:
             thread = "unknown"
             if root and worker and row["identity_verified"]:
                 thread, _ = worker_evidence(Path(root) / f"worker-{port}.json", port, worker["pid"], now)
+                if row['connection'] == 'heartbeat_timeout' and live_pulse(Path(root), worker, now):
+                    row.update(connection='online', work_state='unknown', anomaly='独立心跳正常，调度库写入延迟')
+                    alerts.append(dict(code='DATABASE_BUSY_' + str(port), port=port, message=row['anomaly']))
             isolated = bool(worker and worker.get("quarantine_reason"))
             row.update(worker_thread=thread, quarantined=isolated if worker else None,
                        recovery=recovery_status(root, port, now))

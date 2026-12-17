@@ -128,6 +128,55 @@ class JobsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(["1"], [job["id"] for job in data["jobs"]])
         self.assertEqual({"offset": 1, "limit": 1, "total": 3, "has_more": True}, data["pagination"])
 
+    async def test_active_only_poll_skips_history(self):
+        history = Mock(side_effect=AssertionError('unnecessary history scan'))
+        middleware = frontend.create_jobs_middleware(self.queue, history)
+        response = await middleware(make_mocked_request('GET', '/api/jobs?status=pending,in_progress'), AsyncMock())
+        self.assertEqual(200, response.status)
+        history.assert_not_called()
+
+    async def test_queue_reads_keep_context_and_core_redaction_while_history_waits(self):
+        owner = contextvars.ContextVar('owner')
+        entered, release = threading.Event(), threading.Event()
+        main = threading.get_ident()
+
+        def read(**options):
+            self.assertNotEqual(main, threading.get_ident())
+            entered.set()
+            self.assertTrue(release.wait(4))
+            return {owner.get(): options}
+
+        self.queue.get_history = read
+        self.queue.get_current_queue_volatile = lambda: ([(1, 'id', {}, {}, [], 'private')], [])
+
+        @web.middleware
+        async def auth(request, handler):
+            owner.set(request.headers.get('X-Owner'))
+            return await handler(request)
+
+        async def login(request):
+            return web.Response(text='ok')
+
+        app = web.Application(middlewares=[auth, frontend.create_queue_reads(self.queue)])
+        app.router.add_get('/login', login)
+        for path, name in [('/history', 'get_history'), ('/api/queue', 'get_queue'),
+                           ('/history/{prompt_id}', 'get_history_prompt_id')]:
+            async def core(request):
+                raise AssertionError('synchronous handler ran')
+            core.__module__, core.__name__ = 'server', name
+            app.router.add_get(path, core)
+        async with TestClient(TestServer(app)) as client:
+            pending = asyncio.create_task(client.get('/history?max_items=2', headers={'X-Owner': 'alice'}))
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                self.assertEqual(200, (await asyncio.wait_for(client.get('/login'), 1)).status)
+                self.assertNotIn('private', await (await client.get('/api/queue')).text())
+            finally:
+                release.set()
+            self.assertEqual({'alice': {'max_items': 2}}, await (await pending).json())
+            response = await client.get('/history/id', headers={'X-Owner': 'bob'})
+            self.assertEqual({'bob': {'prompt_id': 'id'}}, await response.json())
+
     async def test_invalid_query_does_not_read_history(self):
         history = Mock(side_effect=AssertionError("History should not be read"))
         middleware = frontend.create_jobs_middleware(self.queue, history)
