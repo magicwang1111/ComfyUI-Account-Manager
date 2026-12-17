@@ -18,6 +18,7 @@ class Element {
         this.disabled = false;
         this.parent = null;
     }
+    showModal() { this.open = true; }
     append(...items) { for (const item of items) { item.parent = this; this.children.push(item); } }
     remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; }
     addEventListener(name, fn) { this.listeners[name] = fn; }
@@ -56,6 +57,7 @@ function harness(jobs, retryResponse) {
             return { ok: retryResponse.ok, status: retryResponse.status, json: async () => retryResponse.body };
         },
         getHistory: async () => ({}),
+        getJobDetail: async () => jobs[0],
         apiURL: path => path,
     };
     const app = {
@@ -71,7 +73,7 @@ function harness(jobs, retryResponse) {
     });
     extension.setup();
     return {
-        card, calls, toasts,
+        body, card, calls, toasts,
         async listJobs() {
             await api.fetchApi('/api/jobs?limit=10');
             await new Promise(resolve => setImmediate(resolve));
@@ -110,4 +112,22 @@ test('a job without delivery_retry shows no button', async () => {
     const h = harness([{ id: 'p3' }], { ok: true, status: 200, body: {} });
     await h.listJobs();
     assert.equal(button(h.card), null);
+});
+
+test('recovered videos have a local preview and matching download link', async () => {
+    const h = harness([{ id: 'p4', api_result_recovered: true, outputs: {
+        api_recovery_a: { video: [{ filename: '000.mp4', subfolder: 'owner/recovered/a' }] },
+    } }]);
+    await h.listJobs();
+    const open = h.card.querySelector('.am-recovered-video-button');
+    assert.match(open.textContent, /已恢复/);
+    await open.listeners.click({ stopPropagation() {} });
+    const dialog = h.body.querySelector('.am-recovery-dialog');
+    assert.ok(dialog.open);
+    const video = dialog.children.find(el => el.tagName === 'VIDEO');
+    const link = dialog.children.find(el => el.tagName === 'A');
+    assert.equal(link.download, '000.mp4');
+    assert.equal(link.href, video.src);
+    assert.match(link.href, /^\/view\?filename=000.mp4&subfolder=owner%2Frecovered%2Fa/);
+    assert.equal(h.calls.filter(([, method]) => method === 'POST').length, 0);
 });

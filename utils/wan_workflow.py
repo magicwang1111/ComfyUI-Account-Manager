@@ -38,6 +38,7 @@ WAN_NODE_CLASSES = (
     "Wan 3.0 API Frame To Video",
 )
 
+DOWNLOAD_WAIT_SECONDS = 30
 TERMINAL = ("succeeded", "failed", "cancelled")
 PENDING = ("staged", "submitting", "polling", "receiving")
 SETTLED = TERMINAL + ("submission_unknown",)
@@ -305,6 +306,50 @@ class WanWorkflow:
 
     # -- queue side -------------------------------------------------------
 
+    def _delivery_call(self, url):
+        context = self._context() if self.enabled else None
+        if not context:
+            return None
+        digest = hashlib.sha256(url.encode()).hexdigest()
+        for call in self._calls(context[0]):
+            refs = _refs(call)
+            if call["state"] == "succeeded" and refs and (
+                    refs["video_url"] == url or refs.get("original_url_hash") == digest):
+                self._require_call_owner(call)
+                return call, refs, context[3]
+        return None
+
+    def refresh_video_url(self, url):
+        matched = self._delivery_call(url)
+        if not matched:
+            return None
+        call, refs, _ = matched
+        if refs["video_url"] != url:
+            return refs["video_url"]  # checkpoint contains the pre-refresh URL
+        try:
+            fresh = self.adapter.refresh_video_url(call)
+        except Exception as exc:
+            # Provider errors may contain credentials or a signed URL.
+            raise RuntimeError(f"查询原视频任务失败（{type(exc).__name__}），未重复生成。") from None
+        if not fresh or fresh == url:
+            return None
+        original = refs.get("original_url_hash") or hashlib.sha256(url.encode()).hexdigest()
+        if self.ledger.update_video_delivery(call, video_url=fresh, original_url_hash=original):
+            return fresh
+        return None
+
+    def defer_video_download(self, url):
+        matched = self._delivery_call(url)
+        if not matched:
+            return None
+        call, refs, checkpoint = matched
+        if "download_retry_at" in refs:
+            return None  # only one extra round, including across restarts
+        if not self.ledger.update_video_delivery(call, download_retry_at=time.time() + DOWNLOAD_WAIT_SECONDS):
+            return None
+        checkpoint.waiting = True
+        return pending_outputs(1)
+
     def _storage(self):
         context = self._context()
         if context is None:
@@ -368,6 +413,9 @@ class WanWorkflow:
         calls = self._calls(prompt_id)
         if not calls:
             return None
+        now = time.time()
+        if any((_refs(call) or {}).get("download_retry_at", 0) > now for call in calls):
+            return "pending"
         return "ready" if all(call["state"] in SETTLED for call in calls) else "pending"
 
     def resume_ready(self):

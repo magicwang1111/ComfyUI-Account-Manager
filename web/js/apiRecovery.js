@@ -25,7 +25,11 @@ async function showRecoveredVideos(promptId) {
         video.src = api.apiURL("/view?" + new URLSearchParams({
             filename: reference.filename, subfolder: reference.subfolder || "", type: reference.type || "output",
         }));
-        dialog.append(video);
+        const download = document.createElement("a");
+        download.href = video.src;
+        download.download = reference.filename;
+        download.textContent = `下载已恢复视频 · ${reference.filename}`;
+        dialog.append(video, download);
     }
     dialog.addEventListener("close", () => {
         for (const video of dialog.querySelectorAll("video")) {
@@ -50,6 +54,8 @@ app.registerExtension({
             .am-recovery-dialog h2 { font-size:20px; margin:0 0 8px; }
             .am-recovery-dialog p { margin:0 55px 14px 0; }
             .am-recovery-dialog > button { position:absolute; top:20px; right:20px; cursor:pointer; }
+            .am-recovery-dialog a { display:inline-block; margin:8px 0; color:inherit; text-decoration:underline; }
+            .am-recovered-video-button.am-delivery-retry-button { bottom:30px; }
             .am-recovery-dialog video { display:block; width:100%; max-height:65vh; margin-top:12px; }
         `;
         document.head.append(style);
@@ -110,7 +116,7 @@ app.registerExtension({
                 card.style.position = "relative";
                 const button = document.createElement("button");
                 button.className = "am-recovered-video-button";
-                button.textContent = "查看已恢复视频";
+                button.textContent = "视频已恢复 · 预览 / 下载";
                 button.addEventListener("click", async event => {
                     event.stopPropagation();
                     button.disabled = true;

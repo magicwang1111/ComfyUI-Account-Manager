@@ -570,6 +570,32 @@ class HappyWanEndToEndTests(WanFixture):
 
 
 class DeliveryRetryEndToEndTests(WanFixture):
+    def test_transient_download_wait_resumes_downstream_on_another_worker(self):
+        graph = self.wan_nodes_for("a cat")
+        graph["sink"] = {"class_type": "E2ETextSink", "inputs": {"text": ["preview", 0]}}
+        self.enqueue(graph, ["preview", "sink"])
+        self.assertTrue(self.run_round(8180)[1])
+        self.poller.run_once()
+        self.assertEqual(1, self.dispatcher.resume_ready())
+        self.provider.video_failures = 4
+        with patch.object(wan_nodes, "DOWNLOAD_DELAYS", (0, 0, 0)):
+            paused, waiting = self.run_round(8181)
+        self.assertTrue(waiting, paused.status_messages)
+        self.assertFalse(TextSink.values)
+        self.assertEqual(0, self.dispatcher.resume_ready())
+        row, = self.ledger.by_prompt("parent")
+        self.assertEqual("succeeded", row["state"])
+        self.assertTrue(self.ledger.update_video_delivery(row, download_retry_at=1))
+        self.assertEqual(1, self.dispatcher.resume_ready())
+        done, waiting = self.run_round(8182)
+        self.assertTrue(done.success, done.status_messages)
+        self.assertFalse(waiting)
+        self.assertEqual(1, self.provider.posts)
+        self.assertEqual(5, self.provider.downloads)
+        path = self.delivered_file(done)
+        self.assert_valid_video(path)
+        self.assertEqual([str(path)], TextSink.values)
+
     def test_a_failed_download_is_retried_without_paying_again(self):
         retry = delivery.DeliveryRetry(self.scheduler, self.ledger, self.root / "checkpoints")
         self.enqueue(self.wan_nodes_for("a cat"), ["preview"])
@@ -577,8 +603,11 @@ class DeliveryRetryEndToEndTests(WanFixture):
         self.poller.run_once()
         self.assertEqual(1, self.dispatcher.resume_ready())
 
-        self.provider.video_failures = 1
-        broken, _ = self.run_round(8181)
+        self.provider.video_failures = 8
+        with patch.object(wan_nodes, "DOWNLOAD_DELAYS", (0, 0, 0)), patch.object(wan_workflow, "DOWNLOAD_WAIT_SECONDS", 0):
+            self.assertTrue(self.run_round(8181)[1])
+            self.assertEqual(1, self.dispatcher.resume_ready())
+            broken, _ = self.run_round(8181)
         self.assertFalse(broken.success)
         self.assertEqual("failed", self.scheduler.get_job("parent")["status"])
         self.assertEqual([], list(self.output.rglob("*.mp4")), "no partial file is published")
@@ -590,7 +619,7 @@ class DeliveryRetryEndToEndTests(WanFixture):
 
         self.assertTrue(fixed.success, fixed.status_messages)
         self.assertEqual(1, self.provider.posts, "retrying the download must not generate again")
-        self.assertEqual(2, self.provider.downloads)
+        self.assertEqual(9, self.provider.downloads)
         self.assert_valid_video(self.delivered_file(fixed))
         retry.record_success("parent")
         self.assertEqual(delivery.DELIVERED, retry.get("parent")["state"])

@@ -428,6 +428,24 @@ class WanAdapter:
     def _stale_lease(self):
         return getattr(self.ledger, "StaleLease", None) or ()
 
+    def refresh_video_url(self, call):
+        """Query only the existing task using its original provider and account."""
+        provider = call["provider"]
+        task_id = call.get("provider_task_id")
+        inputs = _input_refs(call)
+        if (call["state"] != "succeeded" or not task_id or not inputs.get("account_ref")
+                or inputs["account_ref"] != self._account_ref(provider)):
+            return None
+        with self._client(provider)[0] as client:
+            detail = client.describe_task(task_id)
+            if client.check_task(detail, task_id) != "SUCCEEDED":
+                return None
+        submission = self._package.models.TaskSubmission(task_id, inputs.get("request_id", ""))
+        result = getattr(self._module(provider), PROVIDERS[provider][3])(detail, submission)
+        if result.task_id == task_id and result.video_url.startswith("https://"):
+            return result.video_url
+        return None
+
     def _poll_held(self, call, lease):
         call_id = call["call_id"]
 

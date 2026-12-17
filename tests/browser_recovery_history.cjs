@@ -70,14 +70,28 @@ const payload = JSON.parse(fixture.stdout);
         await page.reload();
         await page.waitForFunction(() => window.comfyAPI?.app?.app?.extensionManager?.workflow?.activeWorkflow);
         await page.locator('#splash-loader').waitFor({ state: 'hidden' });
+        // A fresh profile can open a welcome dialog over the queue.
+        const overlay = page.getByTestId('dialog-overlay').last();
+        if (await overlay.isVisible()) {
+            await page.keyboard.press('Escape');
+            await overlay.waitFor({ state: 'hidden', timeout: 5000 });
+        }
         if (!await page.getByTestId('job-assets-list').isVisible()) {
             await page.getByTestId('queue-overlay-toggle').click();
         }
-        const button = page.locator('[data-job-id="recovered"]').getByRole('button', { name: '查看已恢复视频' });
+        const button = page.locator('[data-job-id="recovered"]').getByRole('button', { name: '视频已恢复 · 预览 / 下载' });
         await button.waitFor();
         await button.click();
         const video = page.locator('.am-recovery-dialog video');
         await video.waitFor();
+        const download = page.locator('.am-recovery-dialog a[download="recovered-test.mp4"]');
+        assert.equal(await download.evaluate(a => a.href), await video.evaluate(v => v.src));
+        if (process.env.COMFY_TEST_RECOVERED_FILE) {
+            const [file] = await Promise.all([page.waitForEvent('download'), download.click()]);
+            assert.equal(file.suggestedFilename(), 'recovered-test.mp4');
+            assert.deepEqual(fs.readFileSync(await file.path()), fs.readFileSync(process.env.COMFY_TEST_RECOVERED_FILE));
+            console.log('PASS: recovered video downloaded byte-for-byte');
+        }
         assert((await video.getAttribute('src')).includes('filename=recovered-test.mp4'));
         await page.locator('.am-recovery-dialog').getByRole('button', { name: '关闭' }).click();
         await video.waitFor({ state: 'detached' });

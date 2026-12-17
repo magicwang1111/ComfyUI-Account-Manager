@@ -345,6 +345,15 @@ class WanAdapterTests(unittest.TestCase):
         self.assertEqual(cloud_calls.SUCCEEDED, row["state"])
         self.assertIn("v.mp4", row["result_refs"])
 
+    def test_refresh_only_queries_original_task_and_account(self):
+        call = self.submit()
+        self.client.status_value = "SUCCEEDED"
+        row = self.adapter.poll(call["call_id"])
+        self.assertEqual("https://cdn.example/v.mp4", self.adapter.refresh_video_url(row))
+        self.adapter._account_ref = lambda provider: "different"
+        self.assertIsNone(self.adapter.refresh_video_url(row))
+        self.assertEqual(1, len(self.client.submitted))
+
     def test_poll_does_not_repeat_a_finished_call(self):
         call = self.submit()
         self.client.status_value = "SUCCEEDED"

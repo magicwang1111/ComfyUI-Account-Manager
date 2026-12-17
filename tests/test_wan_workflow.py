@@ -321,6 +321,25 @@ class WanWorkflowTests(unittest.TestCase):
 
         self.assertEqual([["k1", "k2"]], self.adapter.cleaned)
 
+    def test_refresh_matches_owner_and_checkpoint_and_never_submits(self):
+        checkpoint = self.enter(node_id="preview")
+        call = self.ledger.stage(prompt_id="p1", owner_id="user-a", node_id="22", list_index=0,
+                                 operation_index=0, provider="opc", adapter_version="1", request_fingerprint="fp")
+        old, new = "https://cdn/expired", "https://cdn/fresh"
+        self.ledger.finish(call["call_id"], True, {"video_url": old})
+        self.adapter.refresh_video_url = Mock(return_value=new)
+        self.assertIsNone(self.workflow.refresh_video_url("https://cdn/other"))
+        self.assertEqual(new, self.workflow.refresh_video_url(old))
+        self.assertEqual(new, self.workflow.refresh_video_url(old))
+        self.adapter.refresh_video_url.assert_called_once()
+        self.assertIsNotNone(self.workflow.defer_video_download(new))
+        self.assertTrue(checkpoint.waiting)
+        self.assertIsNone(self.workflow.defer_video_download(old))
+        self.assertEqual([], self.adapter.submitted)
+        self.routes.sessions._local_owner = lambda prompt_id: "user-b"
+        with self.assertRaises(PermissionError):
+            self.workflow.refresh_video_url(old)
+
     def test_a_failed_call_raises_instead_of_waiting(self):
         self.enter()
         call = self.ledger.stage(

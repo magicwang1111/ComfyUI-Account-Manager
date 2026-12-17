@@ -654,6 +654,23 @@ class CloudCallStore:
                 raise
         return self.get(call_id)
 
+    def update_video_delivery(self, call, **changes):
+        """Compare-and-swap delivery metadata without reopening a settled paid call."""
+        if not changes.keys() <= {"video_url", "original_url_hash", "download_retry_at"}:
+            raise ValueError("Invalid delivery fields")
+        refs = json.loads(call["result_refs"])
+        refs.update(changes)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._authorize_send(db, call["call_id"])
+            changed = db.execute("""
+                UPDATE scheduler_cloud_calls SET result_refs=?
+                WHERE call_id=? AND owner_id=? AND prompt_id=? AND state='succeeded' AND result_refs=?
+            """, (json.dumps(refs, ensure_ascii=False), call["call_id"], call["owner_id"],
+                  call["prompt_id"], call["result_refs"])).rowcount
+            db.commit()
+            return bool(changed)
+
     def needs_reconcile(self) -> list[dict]:
         """Calls that must be checked by hand before anything else happens."""
         with closing(self._connect()) as connection:
