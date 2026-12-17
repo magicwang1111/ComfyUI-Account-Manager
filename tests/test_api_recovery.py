@@ -76,14 +76,98 @@ class ApiRecoveryTests(unittest.TestCase):
         self.assertEqual(1, len(videos))
         self.assertTrue((self.root / "output" / videos[0]["subfolder"] / videos[0]["filename"]).is_file())
 
-    def test_running_completed_cancelled_tasks_never_requery(self):
-        for status in ("running", "completed", "cancelled", "failed"):
+    def test_running_completed_and_failed_without_results_never_requery(self):
+        for status in ("running", "completed", "failed"):
             with self.subTest(status=status):
                 self.set_job_status(status)
                 self.capture()
                 with patch.object(self.manager, "_query") as query:
                     self.manager.run_once()
                 query.assert_not_called()
+
+    def test_cancel_during_generation_restarts_query_only_and_preserves_cancelled_history(self):
+        self.capture()
+        self.set_job_status('cancelled')
+        manager = self.make_manager()
+        with patch.object(manager, '_query', return_value={'status': 'running'}) as query:
+            self.assertTrue(manager.run_once())
+            self.assertEqual(query.call_args.args[0]['task_id'], 'task-1')
+        self.assertIsNotNone(self.rows()[0]['credentials'])
+        with closing(self.scheduler._connect()) as db:
+            db.execute('UPDATE scheduler_api_recovery SET next_check=0')
+        with patch.object(manager, '_query', return_value={'status':'succeeded','content':{'video_url':'https://cdn.example/a.mp4'}}),                 patch.object(recovery, 'download_remote', side_effect=self.download):
+            self.assertTrue(manager.run_once())
+        self.assertEqual('cancelled', self.scheduler.get_job('job-1')['status'])
+        item = self.history.query()['job-1']
+        self.assertEqual('execution_interrupted', item['status']['messages'][-1][0])
+        self.assertEqual('recovered', self.rows()[0]['state'])
+        self.assertIsNone(self.rows()[0]['credentials'])
+        self.assertIsNone(self.rows()[0]['result_urls'])
+
+    def test_success_checkpoint_precedes_interruption_and_survives_late_history_save(self):
+        self.capture()
+        req = types.SimpleNamespace(method='GET', url=self.rows()[0]['query_url'])
+        body = {'id':'task-1','status':'succeeded','content':{'video_url':'https://cdn.example/video.mp4?sig=private'}}
+        response = types.SimpleNamespace(status_code=200, content=json.dumps(body).encode())
+        self.manager.observe('job-1','7',req,response)
+        self.assertTrue(self.rows()[0]['result_urls'])
+        self.assertNotIn('sig=private', str(self.rows()))
+        self.assertFalse(self.manager.run_once())
+        self.set_job_status('cancelled')
+        manager = self.make_manager()
+        manager.archive = unittest.mock.Mock()
+        with patch.object(manager, '_query') as query, patch.object(recovery, 'download_remote', side_effect=self.download) as download:
+            self.assertTrue(manager.run_once())
+            self.assertFalse(manager.run_once())
+            query.assert_not_called()
+            download.assert_called_once()
+        manager.archive.enqueue_recovery.assert_called_once()
+        self.history.save('job-1', {'user_id':'user-a','outputs':{'1':{}},'status':{'status_str':'error'}},100)
+        item = self.history.query(owner_id='user-a')['job-1']
+        self.assertEqual(2, len(item['outputs']))
+        self.assertEqual(1, len(item['api_recovery']))
+        self.assertFalse(self.history.query(owner_id='user-b'))
+
+    def test_ledger_result_after_waiting_cancel_downloads_once_without_http_observer(self):
+        ledger = importlib.import_module('recovery_test_utils.cloud_calls').CloudCallStore(self.scheduler.database)
+        call = ledger.stage('job-1','user-a','7',0,0,'seedance_ark','1','fp')
+        ledger.begin_submission(call['call_id'], 'worker')
+        ledger.record_submitted(call['call_id'], 'task-1')
+        self.set_job_status('waiting')
+        self.assertTrue(self.scheduler.cancel('job-1', 'user-a'))
+        ledger.finish(call['call_id'], True, {'video_url':'https://cdn.example/clip.mp4'})
+        with patch.object(self.manager, '_query') as query, patch.object(recovery,'download_remote', side_effect=self.download) as download:
+            self.assertTrue(self.manager.run_once())
+            self.assertFalse(self.manager.run_once())
+            query.assert_not_called()
+            download.assert_called_once()
+        self.assertEqual('task-1', self.rows()[0]['task_id'])
+        self.assertEqual('recovered', self.rows()[0]['state'])
+
+    def test_busy_archive_retries_from_local_copy_and_keeps_accepted_history(self):
+        self.capture()
+        self.history.stage('accepted', 'job-1', {
+            'user_id':'user-a', 'prompt':[0, 'job-1', {}, {}, []], 'outputs':{'3':{'text':['prior']}},
+            'status':{'status_str':'error','messages':[['execution_interrupted',{'node_id':'57'}]]},
+        })
+        with closing(self.scheduler._connect()) as db:
+            db.execute("UPDATE scheduler_jobs SET status='cancelled', claim_id='accepted'")
+        self.manager.archive = unittest.mock.Mock()
+        self.manager.archive.enqueue_recovery.side_effect = [False, True]
+        body = {'status':'succeeded', 'content':{'video_url':'https://cdn.example/result.mp4'}}
+        with patch.object(self.manager,'_query',return_value=body) as query,                 patch.object(recovery,'download_remote',side_effect=self.download) as download:
+            self.assertTrue(self.manager.run_once())
+            self.assertFalse(self.manager.run_once())
+            self.assertEqual('pending', self.rows()[0]['state'])
+            with closing(self.scheduler._connect()) as db:
+                db.execute('UPDATE scheduler_api_recovery SET next_check=0')
+            self.assertTrue(self.manager.run_once())
+            query.assert_called_once()
+            download.assert_called_once()
+        item = self.history.query()['job-1']
+        self.assertEqual(['prior'],item['outputs']['3']['text'])
+        self.assertEqual('57',item['status']['messages'][-1][1]['node_id'])
+        self.assertEqual('recovered',self.rows()[0]['state'])
 
     def test_pending_and_network_failure_retry_without_duplicate_submit(self):
         self.capture()

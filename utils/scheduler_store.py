@@ -92,6 +92,14 @@ class SchedulerStore:
             connection.execute("PRAGMA synchronous=NORMAL")
             connection.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS scheduler_cancel_requests (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT, prompt_id TEXT NOT NULL,
+                    owner_id TEXT NOT NULL, actor_id TEXT NOT NULL, is_admin INTEGER NOT NULL,
+                    requested_at REAL NOT NULL, route TEXT NOT NULL, peer TEXT,
+                    ingress_port INTEGER, worker_port INTEGER, previous_status TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS scheduler_cancel_prompt
+                    ON scheduler_cancel_requests(prompt_id, sequence);
                 CREATE TABLE IF NOT EXISTS scheduler_jobs (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                     prompt_id TEXT NOT NULL UNIQUE,
@@ -764,10 +772,10 @@ class SchedulerStore:
         succeeded: bool,
         error: str = "",
         log_file: str = "",
-        *, claim_id=None,
+        *, claim_id=None, interrupted=False,
     ) -> bool:
         now = time.time()
-        status = COMPLETED if succeeded else FAILED
+        status = CANCELLED if interrupted else COMPLETED if succeeded else FAILED
         log_path, log_offset, log_line = self._log_position(log_file)
         excerpt = None
         start_offset = None
@@ -922,6 +930,22 @@ class SchedulerStore:
                 (prompt_id,),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def record_cancel_requests(self, actor_id, admin, route, peer, port, prompt_ids, statuses=()):
+        """Record authorized targets at ingress. A request alone does not prove interruption."""
+        if not actor_id:
+            return
+        params = (actor_id, int(admin), time.time(), route, peer, port, int(admin), actor_id)
+        sql = """INSERT INTO scheduler_cancel_requests
+                 (prompt_id,owner_id,actor_id,is_admin,requested_at,route,peer,ingress_port,worker_port,previous_status)
+                 SELECT prompt_id,owner_id,?,?,?,?,?,?,worker_port,status FROM scheduler_jobs
+                 WHERE (? OR owner_id=?) AND """
+        with closing(self._connect()) as db, db:
+            if statuses:
+                db.execute(sql + "status IN (" + ",".join("?" for _ in statuses) + ")", params + tuple(statuses))
+            else:
+                db.execute("BEGIN IMMEDIATE")
+                db.executemany(sql + "prompt_id=?", (params + (pid,) for pid in dict.fromkeys(prompt_ids)))
 
     def cancel(self, prompt_id: str, owner_id: str = None, admin: bool = False) -> bool:
         with closing(self._connect()) as connection:

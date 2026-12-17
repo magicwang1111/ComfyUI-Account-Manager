@@ -457,6 +457,18 @@
       }
       content.append(detailSection("任务归属与执行", [["归属账号", ownerLink(job)], ["用户 ID", job.owner_id], ["提交端口", job.ingress_port], ["可确认执行端口", job.worker_port], ["挂起 / 恢复轮次", job.wait_round], ["最终执行结果", labels[job.status] || "未知"]]));
       content.append(el("p", "evidence-note", job.attribution_note || "归属账号可核实，实际操作者未记录。执行端口仅为最新已知记录，不代表多轮执行的完整分布。"));
+      if (job.cancel_requests?.length) {
+        const rows = job.cancel_requests.map(r => [date(r.requested_at, true),
+          `${r.is_admin ? "管理员" : "账号"} ${r.username ? r.username + " · " : ""}${r.actor_id} · ${r.route} · 来源 ${safeValue(r.peer)} · 入口 ${safeValue(r.ingress_port)} · 执行 ${safeValue(r.worker_port)} · 请求时 ${labels[r.previous_status] || r.previous_status}`]);
+        content.append(detailSection("取消请求（最近 100 条）", rows));
+      } else if (job.status === "cancelled") {
+        content.append(el("p", "evidence-note", job.cancel_audit_unavailable ? "取消记录暂不可用" : "未记录到取消请求来源"));
+      }
+      if (job.api_recovery?.length) {
+        const states = {pending: "待处理", recovered: "已恢复到历史记录", failed: "恢复失败", ignored: "未启动恢复"};
+        content.append(detailSection("云端视频恢复", job.api_recovery.map(r =>
+          [`节点 ${r.node_id} · ${r.provider}`, `${r.task_id} · ${states[r.state] || r.state}`])));
+      }
       content.append(detailSection("时间信息", [["提交时间", date(job.submitted_at, true)], ["首次执行时间", date(job.started_at, true)], ["结束时间", date(job.finished_at, true)], ["首次排队耗时", duration(job.queue_seconds)], ["端到端耗时", duration(job.total_seconds)], ["最近核对时间", date(job.last_checked_at, true)]]));
       content.append(detailSection("诊断依据", [["失败节点编号", job.node_id], ["可确认节点类型", job.node_type], ["可确认供应商", job.provider], ["异常类别", reasons[job.reason_code] || job.reason_code], ["异常类型", job.exception_type], ["错误代码", job.error_code], ["诊断来源", {"scheduler_jobs.error:execution_error": "调度任务错误记录", "history.status.messages:execution_error": "ComfyUI 共享执行历史"}[job.diagnostic_source] || job.diagnostic_source]]));
       const cloud = el("section", "detail-section"); cloud.append(el("h3", null, "云端调用线索"));

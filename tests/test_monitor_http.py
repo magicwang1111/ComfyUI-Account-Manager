@@ -64,6 +64,29 @@ async def signin(client, state, password, username='admin'):
 
 
 @pytest.mark.asyncio
+async def test_cancel_and_recovery_detail_only_returns_public_fields_to_admin(tmp_path):
+    client, state, _, password = await client_for(tmp_path)
+    try:
+        with sqlite3.connect(state.config.scheduler) as db:
+            db.executescript("""
+                CREATE TABLE scheduler_cancel_requests(sequence,prompt_id,owner_id,actor_id,is_admin,
+                    requested_at,route,peer,ingress_port,worker_port,previous_status);
+                INSERT INTO scheduler_cancel_requests VALUES(1,'safe-id','c','a',1,100,'interrupt','127.0.0.1',8180,8181,'running');
+                CREATE TABLE scheduler_api_recovery(prompt_id,node_id,provider,task_id,state,created_at,credentials,result_urls);
+                INSERT INTO scheduler_api_recovery VALUES('safe-id','56','ark','task-1','recovered',101,'private-secret','private-url');
+            """)
+        assert (await client.get('/api/jobs/safe-id')).status == 401
+        await signin(client, state, password)
+        detail = await (await client.get('/api/jobs/safe-id')).json()
+        assert detail['cancel_requests'][0]['username'] == 'admin'
+        assert detail['cancel_requests'][0]['worker_port'] == 8181
+        assert detail['api_recovery'] == [dict(node_id='56', provider='ark', task_id='task-1', state='recovered')]
+        assert 'private-secret' not in str(detail) and 'private-url' not in str(detail)
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
 async def test_failure_message_api_is_admin_only_bounded_and_not_exported(tmp_path):
     client, state, records, password = await client_for(tmp_path)
     try:

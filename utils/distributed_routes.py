@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import logging
 import re
 from urllib.parse import urlencode
 
@@ -286,6 +287,38 @@ class DistributedRoutes:
             {"interrupted": len(jobs), "worker_statuses": responses}
         )
 
+    async def _audit_cancel(self, request):
+        path = request.path.removeprefix('/api')
+        single = re.fullmatch(r'/jobs/([^/]+)/cancel', path)
+        if not single and path not in ('/jobs/cancel', '/interrupt', '/queue'):
+            return
+        statuses = ()
+        if single:
+            targets, route = [single[1]], 'jobs/cancel'
+        else:
+            try:
+                data = json.loads(await request.read() or b'{}')
+            except (ValueError, UnicodeError):
+                return
+            if not isinstance(data, dict):
+                return
+            if path == '/interrupt':
+                targets, route = [data.get('prompt_id')], 'interrupt'
+                if not targets[0]:
+                    statuses = ('running',)
+            elif path == '/queue':
+                targets, route = data.get('delete', []), 'queue/delete'
+                if data.get('clear'):
+                    statuses, route = ('queued', 'waiting'), 'queue/clear'
+            else:
+                targets, route = data.get('job_ids'), 'jobs/batch'
+        if not statuses and (not isinstance(targets, list) or not targets or
+                             not all(isinstance(pid, str) for pid in targets)):
+            return
+        await asyncio.to_thread(self.scheduler.record_cancel_requests, request.get('user_id'),
+                                self._is_admin(request), route, request.remote, self.instance_port,
+                                targets, statuses)
+
     def middleware(self) -> web.middleware:
         @web.middleware
         async def distributed_middleware(request: web.Request, handler):
@@ -305,6 +338,12 @@ class DistributedRoutes:
                 return web.json_response(
                     {"error": "Invalid internal signature"}, status=403
                 )
+
+            if request.method == "POST":
+                try:
+                    await self._audit_cancel(request)
+                except Exception:
+                    logging.getLogger(__name__).error("Cancellation audit unavailable on port %s", self.instance_port)
 
             if request.path == "/interrupt" and request.method == "POST":
                 body = await request.read()

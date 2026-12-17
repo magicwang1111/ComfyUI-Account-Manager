@@ -137,6 +137,7 @@ class CloudCallStore:
                     updated_at REAL NOT NULL,
                     UNIQUE (prompt_id, node_id, list_index, operation_index)
                 );
+                CREATE TABLE IF NOT EXISTS scheduler_video_receipts (call_id TEXT PRIMARY KEY);
                 CREATE INDEX IF NOT EXISTS scheduler_cloud_calls_state
                     ON scheduler_cloud_calls(state, next_poll_at);
                 CREATE INDEX IF NOT EXISTS scheduler_cloud_calls_owner
@@ -644,6 +645,8 @@ class CloudCallStore:
                     if lease is not None:
                         raise StaleLease("租约已被接管或调用已结束，拒绝迟到的结果写回")
                     raise ValueError("调用已是终态，不能再次结束")
+                if succeeded and (result_refs or {}).get("video_url"):
+                    connection.execute("INSERT OR IGNORE INTO scheduler_video_receipts VALUES (?)", (call_id,))
                 connection.execute("COMMIT")
             except Exception:
                 if connection.in_transaction:

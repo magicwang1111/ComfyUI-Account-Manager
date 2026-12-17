@@ -537,6 +537,9 @@ class AccessControl:
         user_id = self._queue_item_user_id(wrapped)
         succeeded = status is None or status.status_str == 'success'
         messages = status.messages if status is not None else []
+        interrupted = any(event == 'execution_interrupted' for event, _ in messages)
+        if interrupted:
+            succeeded = False
         if succeeded and any(event == 'execution_waiting' for event, _ in messages):
             try:
                 ownership = {"claim_id": claim_id} if claim_id else {}
@@ -565,7 +568,7 @@ class AccessControl:
             accepted = self.scheduler.complete(
                 prompt_id, self.instance_port, succeeded=succeeded,
                 error="\n".join(str(message) for message in messages),
-                log_file=INSTANCE_LOG_FILE, claim_id=claim_id,
+                log_file=INSTANCE_LOG_FILE, claim_id=claim_id, interrupted=interrupted,
             )
             if not accepted:
                 logger.warning("Held late result port=%s prompt=%s", self.instance_port, prompt_id)
@@ -592,12 +595,12 @@ class AccessControl:
             if delivery_retry is not None:
                 if succeeded:
                     delivery_retry.record_success(prompt_id)
-                else:
+                elif not interrupted:
                     delivery_retry.record_failure(prompt_id, messages)
             if self.cloud_archive:
                 self.cloud_archive.enqueue_completion(
                     prompt_id=prompt_id, owner_id=user_id, worker_port=self.instance_port,
-                    generation_status="completed" if succeeded else "failed",
+                    generation_status="cancelled" if interrupted else "completed" if succeeded else "failed",
                     history_item=item, finished_at=time.time(),
                 )
             if claim_id:

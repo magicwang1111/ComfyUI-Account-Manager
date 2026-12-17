@@ -217,7 +217,7 @@ if scheduler:
     api_recovery = ApiRecoveryManager(
         scheduler, HistoryStore(HISTORY_FILE), internal_signer.secret,
         folder_paths.get_output_directory(),
-        register_assets=access_control.register_recovered_assets,
+        register_assets=access_control.register_recovered_assets, archive=cloud_archive,
         notify=instance.queue_updated,
     )
 

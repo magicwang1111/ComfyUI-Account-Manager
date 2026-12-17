@@ -232,6 +232,29 @@ class CloudArchiveTests(unittest.TestCase):
         embedded_name = manifest_bytes[10:].split(b"\0", 1)[0]
         self.assertEqual(b"manifest.json", embedded_name)
 
+    def test_recovered_video_appends_to_existing_archive_and_refreshes_manifest_once(self):
+        self.add_job(status='cancelled')
+        manager = self.manager()
+        item = self.history_item('old.png')
+        (self.output / 'old.png').write_bytes(b'image')
+        self.history.save('prompt-1', item, 100)
+        manager.enqueue_completion('prompt-1','owner-1',6009,'cancelled',item,200)
+        manager._upload_artifact(manager.store.claim_artifact('worker',2))
+        manager._upload_manifest(manager.store.claim_manifest('worker',3,2))
+        original = manager.store.artifacts('prompt-1')[0]
+        (self.output / 'new.mp4').write_bytes(b'video')
+        item['outputs']['api_recovery_1'] = {'video':[{'type':'output','filename':'new.mp4'}]}
+        self.history.save('prompt-1', item, 100)
+        row = dict(prompt_id='prompt-1',owner_id='owner-1',worker_port=6009,job_status='cancelled',finished_at=200)
+        manager.enqueue_recovery(row,item)
+        manager.enqueue_recovery(row,item)
+        self.assertEqual(original,manager.store.artifacts('prompt-1')[0])
+        self.assertEqual(2,manager.store.task('prompt-1')['artifact_count'])
+        manager._upload_artifact(manager.store.claim_artifact('worker',2))
+        manager._upload_manifest(manager.store.claim_manifest('worker',3,2))
+        self.assertEqual(2,manager.store.task('prompt-1')['uploaded_count'])
+        self.assertEqual(cloud.CLOUD_COMPLETED,manager.store.task('prompt-1')['cloud_status'])
+
     def test_empty_failed_task_still_uploads_private_manifest(self):
         self.add_job(status="failed")
         item = self.history_item()

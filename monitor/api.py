@@ -311,7 +311,8 @@ async def jobs(request):
 
 async def detail(request):
     state = request.app[STATE]
-    result = await state.work(state.reports.job, request.match_info['prompt_id'], await accounts(state))
+    users = await accounts(state)
+    result = await state.work(state.reports.job, request.match_info['prompt_id'], users)
     if result is None:
         raise web.HTTPNotFound()
     try:
@@ -320,7 +321,13 @@ async def detail(request):
     except (OSError, sqlite3.Error, ValueError, RuntimeError):
         result['cloud_calls'] = []
         result['cloud_calls_available'] = False
-    result['attribution_note'] = '归属账号，实际操作者未记录；执行完成不代表用户已下载结果。'
+    try:
+        result.update(await state.work(state.source.cancellation_details, result['prompt_id'], result['owner_id']))
+    except (OSError, sqlite3.Error, ValueError, RuntimeError):
+        result['cancel_audit_unavailable'] = True
+    for event in result.get('cancel_requests', []):
+        event['username'] = users.get(event['actor_id'], {}).get('username')
+    result['attribution_note'] = '归属账号和请求账号分别记录。取消请求不代表中断已生效，也不能证明云端已停止计费。'
     result.update(await state.metadata())
     return web.json_response(result)
 

@@ -347,6 +347,7 @@ class CloudArchiveStore:
         artifacts: list[dict],
         *,
         only_if_missing: bool = False,
+        recovery: bool = False,
     ) -> bool:
         now = time.time()
         manifest_key = config.manifest_key(prompt_id)
@@ -354,12 +355,25 @@ class CloudArchiveStore:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 existing = connection.execute(
-                    "SELECT server_id, artifact_count, cloud_status, manifest_upload_status "
+                    "SELECT server_id, owner_id, artifact_count, cloud_status, manifest_upload_status "
                     "FROM scheduler_cloud_tasks WHERE prompt_id = ?",
                     (prompt_id,),
                 ).fetchone()
                 if existing and existing["server_id"] != config.server_id:
                     raise RuntimeError("prompt_id already belongs to another cloud server_id")
+                first_ordinal = 1
+                if existing and recovery:
+                    if existing['owner_id'] != owner_id:
+                        raise ValueError('Recovery archive owner mismatch')
+                    previous = connection.execute("""SELECT ordinal,source_path,source_url
+                        FROM scheduler_cloud_artifacts WHERE prompt_id=? ORDER BY ordinal""", (prompt_id,)).fetchall()
+                    known = {(r['source_path'], r['source_url']) for r in previous}
+                    artifacts = [a for a in artifacts if (a.get('source_path'), a.get('source_url')) not in known]
+                    if not artifacts:
+                        connection.execute('COMMIT')
+                        return True
+                    if previous:
+                        first_ordinal = previous[-1]['ordinal'] + 1
                 # Recheck under the write lock in case a callback or another worker won.
                 fill_empty = (
                     existing is not None and existing["artifact_count"] == 0
@@ -367,13 +381,14 @@ class CloudArchiveStore:
                 )
                 # Completion saves history before enqueueing. Let the next scan
                 # repair an active manifest rather than racing its object write.
-                if fill_empty and existing["manifest_upload_status"] == UPLOADING:
+                refresh = fill_empty or (existing is not None and recovery)
+                if refresh and existing["manifest_upload_status"] == UPLOADING:
                     connection.execute("COMMIT")
                     return False
-                if existing and not fill_empty and (only_if_missing or not artifacts):
+                if existing and not refresh and (only_if_missing or not artifacts or len(artifacts) < existing['artifact_count']):
                     connection.execute("COMMIT")
                     return False
-                if existing:
+                if existing and not recovery:
                     # Filtering inputs can shift ordinals. Preserve previously assigned
                     # object keys, checksums and leases across duplicate completion callbacks.
                     previous = connection.execute(
@@ -383,7 +398,7 @@ class CloudArchiveStore:
                     if any(is_input_reference(json.loads(row[0] or "null")) for row in previous):
                         connection.execute("COMMIT")
                         return False
-                if fill_empty:
+                if refresh:
                     connection.execute(
                         """
                         UPDATE scheduler_cloud_tasks
@@ -428,7 +443,7 @@ class CloudArchiveStore:
                         now,
                     ),
                 )
-                for ordinal, artifact in enumerate(artifacts, 1):
+                for ordinal, artifact in enumerate(artifacts, first_ordinal):
                     key = config.media_key(
                         prompt_id, ordinal, artifact["filename"], finished_at
                     )
@@ -472,6 +487,8 @@ class CloudArchiveStore:
                             now,
                         ),
                     )
+                if recovery:
+                    self._refresh_counts(connection, prompt_id, now)
                 connection.execute("COMMIT")
                 return True
             except Exception:
@@ -1381,6 +1398,11 @@ class CloudArchiveManager:
         if self._backend is None:
             self._backend = OssV2Backend(self.config)
         return self._backend
+
+    def enqueue_recovery(self, row, history_item):
+        artifacts = discover_artifacts(history_item, self.output_dir, self.temp_dir)
+        return self.store.enqueue_task(self.config, row['prompt_id'], row['owner_id'], row['worker_port'],
+                                       row['job_status'], row['finished_at'] or time.time(), artifacts, recovery=True)
 
     def enqueue_completion(
         self,

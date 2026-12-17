@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import time
 from pathlib import Path
 
@@ -81,6 +82,11 @@ class AgentTaskRoutes:
         self.store.cancel(task['id'], task['owner'])
         # Queued children can be removed immediately. Running paid jobs remain tracked.
         for child in self.store.children(task['id']):
+            try:
+                self.scheduler.record_cancel_requests(task['owner'], False, 'agent/cancel', request.remote,
+                                                      self.server.port, [child['prompt_id']])
+            except Exception:
+                logging.getLogger(__name__).error('Agent cancellation audit unavailable')
             self.scheduler.cancel(child['prompt_id'], owner_id=task['owner'])
             current = self.scheduler.get_job(child['prompt_id'])
             if current and current['status'] == 'running' and current.get('worker_port'):

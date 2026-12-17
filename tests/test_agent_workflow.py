@@ -317,6 +317,22 @@ class WorkflowTests(unittest.TestCase):
         self.scheduler.complete('probe', 8180, True)
         self.assertEqual(self.scheduler.get_job('probe')['status'], 'completed')
 
+    def test_execution_interrupted_preserves_cancellation_without_delivery_retry(self):
+        access, queue = self.queue_fixture()
+        access.cloud_archive = Mock()
+        access.delivery_retry = Mock()
+        self.enqueue()
+        wrapped, claim = self.scheduler.claim(8180, 100, with_claim=True)
+        queue.currently_running[1] = wrapped
+        access._claims[1] = claim
+        status = execution.PromptQueue.ExecutionStatus('error', False, [('execution_interrupted', {'node_id':'57'})])
+        access.user_queue_task_done(1, {}, status)
+        self.assertEqual('cancelled', self.scheduler.get_job('parent')['status'])
+        self.assertFalse(access._claim_blocked)
+        self.assertEqual('cancelled', access.cloud_archive.enqueue_completion.call_args.kwargs['generation_status'])
+        access.delivery_retry.record_failure.assert_not_called()
+        self.assertEqual('execution_interrupted', queue.history['parent']['status']['messages'][0][0])
+
     def test_late_completion_is_private_and_does_not_publish(self):
         access, queue = self.queue_fixture()
         access.cloud_archive = Mock()

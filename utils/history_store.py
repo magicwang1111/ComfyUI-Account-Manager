@@ -173,6 +173,18 @@ class HistoryStore:
         data = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
         with closing(self._connect()) as connection:
             with connection:
+                if (item.get('status') or {}).get('status_str') == 'error':
+                    # Recovery may have committed between scheduler.complete and this callback.
+                    connection.execute('BEGIN IMMEDIATE')
+                    previous = connection.execute('SELECT data FROM history WHERE prompt_id=? AND owner_id=?',
+                                                  (prompt_id, owner_id)).fetchone()
+                    old = json.loads(previous[0]) if previous else {}
+                    if old.get('api_recovery'):
+                        item['api_recovery'] = old['api_recovery']
+                        for key in old['api_recovery']:
+                            name = 'api_recovery_' + key
+                            item.setdefault('outputs', {})[name] = old['outputs'][name]
+                        data = json.dumps(item, ensure_ascii=False, separators=(',', ':'))
                 connection.execute(
                     """
                     INSERT INTO history (prompt_id, owner_id, data)
@@ -209,6 +221,12 @@ class HistoryStore:
                 existing = connection.execute(
                     "SELECT owner_id,data FROM history WHERE prompt_id=?", (task["prompt_id"],)
                 ).fetchone()
+                if not existing and task.get('claim_id') and task.get('job_status') in ('cancelled', 'failed'):
+                    # Only the accepted terminal claim may supply not-yet-published outputs.
+                    existing = connection.execute(
+                        'SELECT owner_id,data FROM pending_history WHERE claim_id=? AND prompt_id=?',
+                        (task['claim_id'], task['prompt_id']),
+                    ).fetchone()
                 if existing and existing[0] != task["owner_id"]:
                     raise ValueError("Recovery history owner mismatch")
                 item = json.loads(existing[1]) if existing else {
@@ -222,6 +240,11 @@ class HistoryStore:
                          "timestamp": int(time.time() * 1000)}],
                     ]},
                 }
+                if not existing and task.get('job_status') == 'cancelled':
+                    item['status']['messages'][-1] = ['execution_interrupted', {
+                        'prompt_id': task['prompt_id'], 'node_id': task['node_id'],
+                        'timestamp': int((task.get('finished_at') or time.time()) * 1000),
+                    }]
                 if (item.get("status") or {}).get("status_str") == "success":
                     return False
                 item.setdefault("api_recovery", {})[task["id"]] = {

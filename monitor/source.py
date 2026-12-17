@@ -231,6 +231,20 @@ class Source:
             db.execute("COMMIT")
         return {"workers": workers, "draining": draining, "jobs": jobs, "counts": counts, "partial": partial}
 
+    def cancellation_details(self, prompt_id, owner_id):
+        with closing(self.connect()) as db:
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            requests, recovery = [], []
+            if 'scheduler_cancel_requests' in tables:
+                requests = [dict(r) for r in db.execute("""SELECT actor_id,is_admin,requested_at,route,peer,
+                    ingress_port,worker_port,previous_status FROM scheduler_cancel_requests
+                    WHERE prompt_id=? AND owner_id=? ORDER BY sequence DESC LIMIT 100""", (prompt_id, owner_id))]
+            if 'scheduler_api_recovery' in tables:
+                recovery = [dict(r) for r in db.execute("""SELECT r.node_id,r.provider,r.task_id,r.state
+                    FROM scheduler_api_recovery r JOIN scheduler_jobs j USING(prompt_id)
+                    WHERE r.prompt_id=? AND j.owner_id=? ORDER BY r.created_at LIMIT 100""", (prompt_id, owner_id))]
+            return {'cancel_requests': requests, 'api_recovery': recovery}
+
     def cloud_calls(self, prompt_id, owner_id):
         with closing(self.connect()) as db:
             columns = self.columns(db, "scheduler_cloud_calls")

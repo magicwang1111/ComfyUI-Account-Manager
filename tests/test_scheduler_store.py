@@ -34,6 +34,37 @@ class SchedulerStoreTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_cancel_audit_tracks_authenticated_request_targets_not_body_identity(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from aiohttp.test_utils import make_mocked_request
+        spec = importlib.util.spec_from_file_location('routes', module_path.with_name('distributed_routes.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        users = SimpleNamespace(get_user=lambda user_id: (user_id, {'admin': user_id == 'admin'}))
+        routes = module.DistributedRoutes(self.store, None, users, 8180, 60)
+        self.store.enqueue(queue_item(0, 'p1'), 'alice', 8180)
+        self.store.enqueue(queue_item(1, 'p2'), 'bob', 8181)
+        self.store.claim(8183, 100)
+
+        async def request(path, actor, data):
+            req = make_mocked_request('POST', path)
+            req['user_id'] = actor
+            req.read = AsyncMock(return_value=json.dumps(data).encode())
+            await routes._audit_cancel(req)
+
+        asyncio.run(request('/api/jobs/p1/cancel', 'alice', {}))
+        asyncio.run(request('/api/jobs/cancel', 'bob', {'job_ids':['p1','p2','p2'], 'user_id':'admin'}))
+        asyncio.run(request('/api/interrupt', 'admin', {}))
+        asyncio.run(request('/queue', 'admin', {'clear':True}))
+        with closing(self.store._connect()) as db:
+            rows = db.execute('SELECT * FROM scheduler_cancel_requests ORDER BY sequence').fetchall()
+        self.assertEqual([('p1','alice'),('p2','bob'),('p1','admin'),('p2','admin')],
+                         [(r['prompt_id'],r['actor_id']) for r in rows])
+        self.assertEqual(8183, rows[0]['worker_port'])
+        self.assertEqual('running', self.store.get_job('p1')['status'])
+
     def test_each_suspend_starts_a_wait_round_that_resume_must_match(self):
         self.store.register_worker(8180, 100)
         self.store.enqueue(queue_item(0, "p1"), "alice", 8180)
