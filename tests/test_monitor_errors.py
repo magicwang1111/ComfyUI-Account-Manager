@@ -289,3 +289,87 @@ def test_response_truncations_across_pages(monitor):
                                       dict(response_model=None, worker_port=8186, failures=1)]
     assert reports.jobs(dict(params, cursor=result["next_cursor"]), {})["truncations"] == result["truncations"]
     assert reports.jobs(dict(params, worker_port=8181, **{"from": 91}), {})["truncations"][0]["failures"] == 1
+
+
+@pytest.mark.parametrize('message,fields', [
+    ('OpcTaskError: HappyWan task abc: FAILED: IPInfringementSuspect: {"internal_name":"IPRError"}', {'provider':'happywan'}),
+    ('Output data is suspected of being involved in IP infringement', {'provider':'bailian'}),
+    ('Generation failed', {'code':'copyright_infringement', 'provider':'other'}),
+    ('HTTP 403', {'error_code':'IPInfringementSuspect', 'status_code':403}),
+    ('Rejected', {'internal_name':'IPRError'}),
+    ('生成内容疑似侵犯他人著作权', {}), ('素材涉嫌知识产权侵权', {}),
+    ('blocked due to intellectual property infringement', {}),
+])
+def test_ip_rejection_across_providers(message, fields):
+    result = diagnose('failed', events=[event(message, **fields)])
+    assert result['reason_code'] == 'ip_infringement'
+    assert '疑似' in result['summary'] and '复核' in result['suggestion']
+
+
+@pytest.mark.parametrize('message,reason', [
+    ('HTTP 403: IP address forbidden', 'api_auth'), ('HTTP 400 content_filter', 'content_moderation'),
+    ('No copyright infringement detected', 'unknown'), ('IP rate limit', 'api_rate_limit'),
+    ('DataInspectionFailed: 内容审核失败', 'content_moderation'), ('Read timed out', 'network_timeout'),
+    ('IPRErrorExtra', 'unknown'), ('copyright notice', 'unknown'),
+])
+def test_no_generic_ip_rejection(message, reason):
+    assert diagnose('failed', events=[event(message)])['reason_code'] == reason
+
+
+def test_ip_history_and_cached_filter(monitor):
+    scheduler, history, _, store, engine, reports = monitor
+    insert_job(scheduler, 'old', status='failed', error=repr(('execution_error', event('FAILED: IPInfringementSuspect:'))))
+    insert_job(scheduler, 'structured', status='failed')
+    save_history(history, 'structured', 'Generation failed', error_code='IPInfringementSuspect')
+    assert engine.tick(200)['ok']
+    with closing(store.connect()) as db:
+        db.execute("UPDATE jobs SET reason_code='unknown' WHERE prompt_id='old'")
+        db.execute("DELETE FROM monitor_meta WHERE key='provider_rejections_v1'")
+        db.commit()
+    Store(store.path)
+    Store(store.path)
+    result = reports.jobs({'reason_code':'ip_infringement'}, {})
+    assert {r['prompt_id'] for r in result['items']} == {'old', 'structured'}
+    assert reports.job('old', {})['error_message'] == 'FAILED: IPInfringementSuspect:'
+
+
+@pytest.mark.parametrize('message,reason', [
+    ('InputTextSensitiveContentDetected', 'input_moderation'),
+    ('InputVideoSensitiveContentDetected.PrivacyInformation', 'identity_moderation'),
+    ('HTTP 403 FaceDetectionSuspect', 'identity_moderation'),
+    ("input image 'content[1]' may contain real person", 'identity_moderation'),
+    ('OutputImageSensitiveContentDetected.PolicyViolation: output image may be related to copyright restrictions.', 'ip_infringement'),
+    ('The output audio may be related to copyright restrictions.', 'ip_infringement'),
+    ('OutputImageSensitiveContentDetected', 'output_moderation'),
+    ('DataInspectionFailed: Green net check rejected audio_sync (output)', 'output_moderation'),
+    ('DataInspectionFailed: Green net check rejected media (input)', 'input_moderation'),
+    ('Vapeur API error 400: Model armor template filter matched.', 'content_moderation'),
+    ('[moderation_blocked]: Your request was rejected by the safety system.', 'content_moderation'),
+    ('Vapeur API error 500: [403] Your account has been flagged for suspicious activity.', 'account_restricted'),
+    ('Vapeur API error 413: [provider_error]', 'request_too_large'),
+    ('API request failed (413 UNKNOWN): Body buffer overflow', 'request_too_large'),
+    ('API request failed (429 RESOURCE_EXHAUSTED): Organization balance insufficient', 'api_quota'),
+    ('Vapeur API error 429: Too many requests', 'api_rate_limit'),
+    ('参考视频不合规: 时长 18.23s 不在 [2.0,15.0]s', 'unknown'),
+    ('content_filter: false', 'unknown'), ('failed to download image', 'unknown'),
+    ('HTTP 400 BadRequest', 'unknown'), ('HTTP 403', 'api_auth'),
+    ('生成结果审核未通过', 'output_moderation'), ('提示词审核失败', 'input_moderation'),
+])
+def test_provider_rejection_priority(message, reason):
+    assert diagnose('failed', events=[event(message)])['reason_code'] == reason
+
+
+def test_moderation_history_and_migration(monitor):
+    scheduler, history, _, store, engine, reports = monitor
+    insert_job(scheduler, 'quota', status='failed', error=repr(('execution_error', event('Vapeur API error 429: Organization balance insufficient'))))
+    insert_job(scheduler, 'safety', status='failed')
+    save_history(history, 'safety', GEMINI, finishReason='IMAGE_SAFETY')
+    assert engine.tick(200)['ok']
+    assert reports.job('safety', {})['reason_code'] == 'content_moderation'
+    with closing(store.connect()) as db:
+        db.execute("UPDATE jobs SET reason_code='api_rate_limit',error_code=NULL WHERE prompt_id='quota'")
+        db.execute("DELETE FROM monitor_meta WHERE key='provider_rejections_v1'")
+        db.commit()
+    Store(store.path)
+    result = reports.job('quota', {})
+    assert result['reason_code'] == 'api_quota' and result['error_code'] == '429'

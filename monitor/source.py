@@ -155,8 +155,11 @@ class Source:
                                 'exception_type',substr(json_extract(event,'$[1].exception_type'),1,160),
                                 'exception_message',substr(json_extract(event,'$[1].exception_message'),1,{MAX_ERROR + 1}),
                                 'status_code',substr(json_extract(event,'$[1].status_code'),1,8),
-                                'error_code',substr(json_extract(event,'$[1].error_code'),1,8),
-                                'code',substr(json_extract(event,'$[1].code'),1,8),
+                                'error_code',substr(json_extract(event,'$[1].error_code'),1,64),
+                                'code',substr(json_extract(event,'$[1].code'),1,64),
+                                'internal_name',substr(json_extract(event,'$[1].internal_name'),1,64),
+                                'finishReason',substr(coalesce(json_extract(event,'$[1].finishReason'),json_extract(event,'$[1].finish_reason')),1,64),
+                                'blockReason',substr(json_extract(event,'$[1].blockReason'),1,64),
                                 'provider',substr(json_extract(event,'$[1].provider'),1,32)))
                             FROM (SELECT value AS event FROM json_each(data,'$.status.messages')
                                 WHERE type='array' AND json_extract(CASE WHEN type='array' THEN value ELSE '[]' END,'$[0]')='execution_error'

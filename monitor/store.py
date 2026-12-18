@@ -7,7 +7,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from .diagnostics import ACTIVE, REASONS, diagnose
+from .diagnostics import ACTIVE, REASONS, classify_error, diagnose
 from .source import SourceError, safe_job_times, safe_timestamp
 
 LOG = logging.getLogger(__name__)
@@ -84,6 +84,18 @@ class Store:
                            "WHERE status='failed' AND error_message IS NULL AND message_state IN ('missing','invalid','oversized')")
                 db.execute("INSERT INTO monitor_meta VALUES('error_record_version','2') "
                            "ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+            if db.execute("INSERT OR IGNORE INTO monitor_meta VALUES('provider_rejections_v1','1')").rowcount:
+                # Only reclassify explicit evidence in previously sanitized monitor records.
+                rows = db.execute("SELECT prompt_id,error_message,exception_type,error_code FROM jobs WHERE status='failed' "
+                                  "AND reason_code IN ('unknown','cloud_failed','api_auth','service_error','api_rate_limit','gemini_no_image') "
+                                  "AND error_message IS NOT NULL")
+                updates = []
+                for prompt_id, message, kind, code in rows:
+                    reason, status = classify_error({"exception_message": message, "exception_type": kind, "status_code": code})
+                    if reason in ("input_moderation", "output_moderation", "content_moderation", "identity_moderation",
+                                  "ip_infringement", "account_restricted", "request_too_large", "api_quota"):
+                        updates.append((reason, *REASONS[reason], status, prompt_id))
+                db.executemany("UPDATE jobs SET reason_code=?,summary=?,suggestion=?,error_code=? WHERE prompt_id=?", updates)
             db.commit()
 
     def connect(self):

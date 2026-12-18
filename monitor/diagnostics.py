@@ -12,6 +12,13 @@ MAX_ERROR_RECORD = 262144
 IMAGE_MODELS = frozenset({"gemini-nano-banana-3", "gemini-2.5-flash-image", "gemini-3-pro-image",
                           "gemini-3-pro-image-preview", "gemini-3.1-flash-image-preview"})
 REASONS = {
+    "input_moderation": ("输入内容审核未通过", "检查服务商指出的提示词、参考图片、音频或视频。如有误判，请申请复核。"),
+    "output_moderation": ("生成结果审核未通过", "服务商拦截了生成结果。请凭任务号核实审核原因和费用，避免重复提交。"),
+    "content_moderation": ("内容安全审核未通过", "服务商未明确指出拦截环节。请核对服务商的内容政策和错误详情。"),
+    "identity_moderation": ("人像或隐私审核未通过", "请核对真人肖像、公众人物形象及隐私授权，如有误判请申请复核。"),
+    "account_restricted": ("服务商账号受限", "请管理员查看服务商账号通知，核实风控状态或申请复核。"),
+    "request_too_large": ("API 请求体过大", "请核对服务商的请求大小限制，减少素材数量或压缩上传文件。"),
+    "ip_infringement": ("知识产权审核失败（疑似侵权）", "服务商提示存在知识产权风险。请核对素材授权，如有异议可凭任务号向服务商申请复核并确认费用。"),
     "response_truncated": ("API 响应截断", "按任务时间和执行端口查找日志中的 trace_id，向服务商核实结果与扣费，避免重复提交。"),
     "gemini_no_image": ("Gemini 未返回图片", "检查模型返回信息、输入图片和提示词。"),
     "connection_failed": ("服务连接失败", "检查目标服务是否在线及网络连接。"),
@@ -164,14 +171,65 @@ def _events(raw):
     return events
 
 
-def _classify(event):
+_IP_CODE = re.compile(
+    r"\b(?:ip[_-]?infringement(?:[_-]?suspect(?:ed)?)?|ipr[_-]?error|copyright[_-]?infringement|"
+    r"intellectual[_-]?property[_-]?infringement)\b", re.I)
+_IP_MESSAGE = re.compile(
+    r"\b(?:suspected (?:of (?:being involved in )?)?|blocked (?:due to |for )|rejected (?:due to |for ))"
+    r"(?:possible )?(?:ip|copyright|intellectual property) infringement\b|"
+    r"(?:涉嫌|疑似|可能涉及)(?:侵犯(?:他人)?(?:知识产权|版权|著作权|商标权)|(?:知识产权|版权|著作权|商标)侵权)"
+    r"|(?:知识产权|版权|著作权|商标)审核(?:未通过|失败)|may be related to copyright restrictions", re.I)
+
+
+# Match explicit rejection signals before generic HTTP status codes. A provider
+# may report HTTP 200 for a failed task, or wrap a policy decision in HTTP 403.
+_REJECTIONS = (
+    ("account_restricted", re.compile(
+        r"account (?:has been |is )?(?:flagged for suspicious activity|suspended|deactivated)|账号(?:已被|被)?(?:封禁|冻结)")),
+    ("identity_moderation", re.compile(
+        r"\bfacedetectionsuspect\b|\.privacyinformation\b|may contain (?:a )?real person|"
+        r"suspected to include the likeness of a public figure|(?:真人|肖像|人脸|隐私)审核(?:未通过|失败)")),
+    ("ip_infringement", _IP_CODE),
+    ("ip_infringement", _IP_MESSAGE),
+    ("input_moderation", re.compile(
+        r"\binput(?:text|image|audio|video)sensitivecontentdetected\b|input (?:text|image|audio|video)"
+        r"(?: 'content\[\d+\]')? may contain sensitive information|green net check rejected [\w-]+ \(input\)|"
+        r"(?:输入内容|提示词|参考图|输入素材)审核(?:未通过|失败)")),
+    ("output_moderation", re.compile(
+        r"\boutput(?:text|image|audio|video)sensitivecontentdetected\b|output (?:text|image|audio|video) "
+        r"may contain sensitive information|green net check rejected [\w-]+ \(output\)|"
+        r"(?:生成结果|输出内容|生成内容)审核(?:未通过|失败)")),
+    ("content_moderation", re.compile(
+        r"\b(?:datainspectionfailed|moderation_blocked|content_policy_violation|content_?filter(?![\"\' :=]+(?:false|off|disabled))|"
+        r"responsibleaipolicyviolation|contentpolicyviolation)\b|rejected by the safety system|"
+        r"model armor template filter matched|(?:finish_?reason|block_?reason)[\"' :=]+(?:image_)?(?:safety|prohibited_content)\b|"
+        r"内容(?:安全)?审核(?:未通过|失败)|违反内容安全政策")),
+    ("request_too_large", re.compile(r"body buffer overflow|(?:payload|request (?:body|entity)) too large|请求体过大")),
+    ("api_quota", re.compile(r"insufficient_quota|insufficient balance|balance insufficient|quota exhausted|budget_exceeded|余额不足")),
+)
+
+
+def _provider_rejection(message, event):
+    fields = []
+    for key in ("error_code", "code", "internal_name", "finish_reason", "finishReason", "blockReason"):
+        value = event.get(key)
+        if isinstance(value, str) and len(value) <= 96:
+            fields.append(f"{key}={value}")
+    evidence = "\n".join([*fields, message[:4096]]).lower()
+    for reason, pattern in _REJECTIONS:
+        if pattern.search(evidence):
+            return reason
+    return None
+
+
+def classify_error(event):
     kind = str(event.get("exception_type", ""))[:160].lower()
     message = str(event.get("exception_message", ""))[:4096].lower()
     code = next((event.get(key) for key in ("status_code", "error_code", "code") if event.get(key) is not None), None)
     # Classification is independent of the separately sanitized error message.
     code = str(code) if isinstance(code, (str, int)) else ""
     if not re.fullmatch(r"[45]\d\d", code):
-        found = re.search(r"(?:http(?: status)?|status(?:_code)?|error code|response(?: status)?)\s*[:= ]\s*([45]\d\d)\b", message)
+        found = re.search(r"(?:http(?: status)?|status(?:_code)?|error code|api error|api request failed(?: with)?|response(?: status)?)\s*[:= (]\s*([45]\d\d)\b", message)
         code = found.group(1) if found else None
     evidence = kind + " " + message
     if "outofmemory" in kind and ("cuda" in kind or "cuda" in message) or "cuda out of memory" in evidence:
@@ -187,10 +245,12 @@ def _classify(event):
     elif (kind.rsplit(".", 1)[-1] == "incompleteresponseerror" or "incomplete api response model=" in message
           or "peer closed connection without sending complete message body" in message):
         reason = "response_truncated"
+    elif rejection := _provider_rejection(message, event):
+        reason = rejection
+    elif code == "413":
+        reason = "request_too_large"
     elif code in ("401", "403") or "authenticationerror" in kind or "invalid api key" in message or "unauthorized" in message:
         reason = "api_auth"
-    elif "insufficient_quota" in message or "insufficient balance" in message or "quota exhausted" in message:
-        reason = "api_quota"
     elif code == "429" or "ratelimiterror" in kind or "rate limit" in message or "too many requests" in message or "429 resource_exhausted" in message:
         code = code or ("429" if "429" in message else None)
         reason = "api_rate_limit"
@@ -233,7 +293,7 @@ def diagnose(status, raw=None, wait_round=0, *, context=None, events=None, sourc
         if message_state == "conflicting":
             reason = "conflicting"
         elif event is not None:
-            reason, code = _classify(event)
+            reason, code = classify_error(event)
             if reason == "response_truncated":
                 match = re.search(r"(?:/models/|model=)([a-z0-9.-]+)(?=:generateContent|\s|$)",
                                   str(event.get("exception_message", ""))[:4096])

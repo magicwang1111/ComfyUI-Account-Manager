@@ -17,7 +17,9 @@ def run(base, directory, output, channel=None, executable=None):
     if not accounts.get('demo-admin', {}).get('admin'):
         raise ValueError('Expected monitor_demo synthetic accounts')
     credentials = json.loads((directory / 'credentials.json').read_text(encoding='utf-8'))
-    messages = {'error-ui-truncated': 'Incomplete API response model=gemini-nano-banana-3 HTTP 200 received 4843461 bytes, expected 4859845, missing 16384.',
+    messages = {'error-ui-input': 'DataInspectionFailed: Green net check rejected media (input)',
+                'error-ui-ip': 'FAILED: IPInfringementSuspect:',
+                'error-ui-truncated': 'Incomplete API response model=gemini-nano-banana-3 HTTP 200 received 4843461 bytes, expected 4859845, missing 16384.',
                 'error-ui-gemini': 'Gemini did not generate an image for this request.',
                 'error-ui-unknown': 'Novel error <img src=x onerror=window.monitorErrorXss=1>'}
     now = time.time()
@@ -71,6 +73,14 @@ def run(base, directory, output, channel=None, executable=None):
         assert 'browser-private-marker' not in page.locator('body').inner_text()
         page.locator('#jobs-table').screenshot(path=str(output / 'run-records.png'))
         page.locator('#jobs-filters input[name=prompt_id]').fill('')
+        page.locator('#reason-filter').select_option('ip_infringement')
+        page.locator('#jobs-filters button[type=submit]').click()
+        expect(page.locator('#jobs-table')).to_contain_text('知识产权审核失败（疑似侵权）')
+        expect(page.locator('#jobs-table tbody tr')).to_have_count(1)
+        page.locator('#reason-filter').select_option('input_moderation')
+        page.locator('#jobs-filters button[type=submit]').click()
+        expect(page.locator('#jobs-table')).to_contain_text('输入内容审核未通过')
+        expect(page.locator('#jobs-table tbody tr')).to_have_count(1)
         page.locator('#reason-filter').select_option('response_truncated')
         page.locator('#jobs-filters button[type=submit]').click()
         report = page.locator('#truncation-report')
@@ -82,7 +92,7 @@ def run(base, directory, output, channel=None, executable=None):
         assert errors == [], errors
         browser.close()
     result = {'passed': ['overview', 'run_records', 'details', 'unknown_error', 'copy_payload',
-                         'two_line_preview', 'html_is_text', 'redaction', 'refresh', 'truncation_report'], 'page_errors': errors}
+                         'two_line_preview', 'html_is_text', 'redaction', 'refresh', 'ip_filter', 'input_filter', 'truncation_report'], 'page_errors': errors}
     (output / 'result.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
     print(json.dumps(result))
 
