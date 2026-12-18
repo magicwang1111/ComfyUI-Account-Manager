@@ -4,7 +4,7 @@
   const workbenchViews = {resources: ['资源与连接监控', '连接、页面与服务器资源状态。'], administration: ['端口访问管理', '管理全局策略、用户额度与端口租约。'], uploads: ['素材上传监控', '查看上传速度、历史记录与异常诊断。']};
   const views = {overview: ["监控总览", "实例运行、服务器负载与每一次任务结果，一览无余。"], jobs: ["运行记录", "从结果追溯任务，按用户、端口与异常类别查询。"], users: ["用户统计", "以稳定用户 ID 归属，了解每位用户的任务使用情况。"], trends: ["使用趋势", "区分提交批次与结束吞吐，按时间观察变化。"], instances: ["实例详情", "进程、心跳与任务共同确认的实时状态。"]};
   const labels = {alive: "线程存活", dead: "线程退出", blocked: "领取已阻断", starting: "尚未观测", startup_timeout: "启动待核对", completed: "成功", failed: "失败", cancelled: "已取消", worker_lost: "实例失联", queued: "排队中", running: "执行中", waiting: "等待恢复", online: "在线", idle: "空闲", busy: "执行中", offline: "离线", heartbeat_timeout: "心跳超时", stale: "心跳超时", process_exited: "进程退出", exited: "进程退出", unknown: "未知", unregistered: "未注册", identity_conflict: "身份待核对", conflict: "待核对", draining: "排空中", maintenance: "维护中", polling: "云端处理中", receiving: "接收结果", succeeded: "调用成功", submitting: "正在提交", submission_unknown: "提交结果待核实", staged: "已记录意图", ready: "待提交", cancel_requested: "请求取消", terminal: "已结束"};
-  const reasons = {workflow_parameters: "工作流参数错误", missing_input: "节点输入缺失", api_auth: "API 鉴权失败", api_rate_limit: "API 限流", api_quota: "API 额度不足", cloud_failed: "云端生成失败", service_error: "服务返回错误（结果待核实）", network_timeout: "网络请求超时", memory: "内存不足", vram: "显存不足", disk: "磁盘空间不足", worker_lost: "实例失联", cancelled: "任务取消", unknown: "未知异常", conflicting: "多条线索需核对"};
+  const reasons = {response_truncated: "API 响应截断", workflow_parameters: "工作流参数错误", missing_input: "节点输入缺失", api_auth: "API 鉴权失败", api_rate_limit: "API 限流", api_quota: "API 额度不足", cloud_failed: "云端生成失败", service_error: "服务返回错误（结果待核实）", network_timeout: "网络请求超时", memory: "内存不足", vram: "显存不足", disk: "磁盘空间不足", worker_lost: "实例失联", cancelled: "任务取消", unknown: "未知异常", conflicting: "多条线索需核对"};
   const colors = ["#4caa85", "#71a0d0", "#d58a7b", "#ceb278", "#a090bf", "#78b0b4"];
   Object.assign(reasons, {gemini_no_image: "Gemini 未返回图片", connection_failed: "服务连接失败", invalid_image: "图片输入无效"});
   const state = {view: "overview", session: null, timezone: "Asia/Shanghai", interval: 5000, busy: false, generation: 0, requestIds: {jobs: 0, users: 0, trends: 0}, names: new Map(), jobParams: {}, userParams: {}, trendParams: {}, cursors: [null], jobPage: 0, nextCursor: null, userPage: 1, recentStatus: "terminal", recentOwner: "", recent: [], pendingRecent: null, detailId: null, detailReturn: null, snapshot: null, overviewChartAt: 0, toastTimer: null};
@@ -316,12 +316,21 @@
   }
   async function loadJobs() {
     const generation = state.generation; const requestId = ++state.requestIds.jobs; const target = $("jobs-table"); loading(target);
+    const report = $("truncation-report");
+    report.hidden = true;
     $("jobs-prev").disabled = true; $("jobs-next").disabled = true;
     try {
       const raw = values($("jobs-filters")); const params = filters($("jobs-filters"), {limit: 50, cursor: state.cursors[state.jobPage]});
       if (state.jobParams.from && state.jobParams.to) { params.from = state.jobParams.from; params.to = state.jobParams.to; }
       state.jobParams = {...raw, ...(state.jobParams.from ? {from: state.jobParams.from, to: state.jobParams.to} : {})};
       const result = await api("jobs", params); if (generation !== state.generation || requestId !== state.requestIds.jobs) return;
+      if (result.truncations?.length) {
+        const groups = result.truncations.map(row => [row.response_model || "无法确认", row.worker_port, num(row.failures)]);
+        const summary = el("details"); summary.open = true;
+        summary.append(el("summary", "query-meta", `筛选范围内因响应截断失败的任务 · ${num(result.total)} 条`),
+          table(["模型", "执行端口", "失败任务数"], groups));
+        report.replaceChildren(summary); report.hidden = false;
+      }
       jobsTable(target, result.items || []); state.nextCursor = result.next_cursor || null;
       $("jobs-count").textContent = `共 ${num(result.total)} 条记录 · 每页 50 条`; $("jobs-page").textContent = `第 ${state.jobPage + 1} 页`;
       $("jobs-prev").disabled = state.jobPage === 0; $("jobs-next").disabled = !state.nextCursor;
@@ -470,7 +479,7 @@
           [`节点 ${r.node_id} · ${r.provider}`, `${r.task_id} · ${states[r.state] || r.state}`])));
       }
       content.append(detailSection("时间信息", [["提交时间", date(job.submitted_at, true)], ["首次执行时间", date(job.started_at, true)], ["结束时间", date(job.finished_at, true)], ["首次排队耗时", duration(job.queue_seconds)], ["端到端耗时", duration(job.total_seconds)], ["最近核对时间", date(job.last_checked_at, true)]]));
-      content.append(detailSection("诊断依据", [["失败节点编号", job.node_id], ["可确认节点类型", job.node_type], ["可确认供应商", job.provider], ["异常类别", reasons[job.reason_code] || job.reason_code], ["异常类型", job.exception_type], ["错误代码", job.error_code], ["诊断来源", {"scheduler_jobs.error:execution_error": "调度任务错误记录", "history.status.messages:execution_error": "ComfyUI 共享执行历史"}[job.diagnostic_source] || job.diagnostic_source]]));
+      content.append(detailSection("诊断依据", [["失败节点编号", job.node_id], ["可确认节点类型", job.node_type], ["响应模型", job.response_model], ["可确认供应商", job.provider], ["异常类别", reasons[job.reason_code] || job.reason_code], ["异常类型", job.exception_type], ["错误代码", job.error_code], ["诊断来源", {"scheduler_jobs.error:execution_error": "调度任务错误记录", "history.status.messages:execution_error": "ComfyUI 共享执行历史"}[job.diagnostic_source] || job.diagnostic_source]]));
       const cloud = el("section", "detail-section"); cloud.append(el("h3", null, "云端调用线索"));
       if (job.cloud_calls?.length) job.cloud_calls.forEach(call => { const card = el("div", "cloud-call"); const head = el("div"); head.append(el("b", null, `节点 ${safeValue(call.node_id)} · ${safeValue(call.provider)}`), badge(call.state)); card.append(head, el("div", null, `供应商状态：${labels[call.provider_state] || safeValue(call.provider_state)}`)); if (call.summary || call.suggestion || call.hint) card.append(el("p", null, [call.summary, call.suggestion, call.hint].filter(Boolean).join(" "))); if (["submitting", "submission_unknown"].includes(call.state)) card.append(el("p", null, "先核实云端记录及结果，避免重复提交产生费用。")); cloud.append(card); });
       else cloud.append(el("p", "evidence-note", job.cloud_calls_unavailable || job.cloud_calls_available === false ? "云端调用来源暂不可用，任务调度结果仍可查看。" : "未发现可核实的云端调用记录，不据此推断供应商或失败原因。"));

@@ -7,7 +7,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from .diagnostics import ACTIVE, diagnose
+from .diagnostics import ACTIVE, REASONS, diagnose
 from .source import SourceError, safe_job_times, safe_timestamp
 
 LOG = logging.getLogger(__name__)
@@ -15,12 +15,12 @@ LOG = logging.getLogger(__name__)
 JOB_COLUMNS = (
     "prompt_id", "sequence", "owner_id", "status", "ingress_port", "worker_port",
     "submitted_at", "started_at", "finished_at", "wait_round", "disk_wait",
-    "reason_code", "summary", "node_id", "node_type", "provider", "error_code",
+    "reason_code", "summary", "response_model", "node_id", "node_type", "provider", "error_code",
     "suggestion", "diagnostic_source", "last_checked_at", "source_missing",
     "invalid_queue_time", "invalid_duration_time",
     "error_message", "message_state", "exception_type", "diagnostic_attempts", "diagnostic_checked_at",
 )
-DIAGNOSTIC_COLUMNS = ("reason_code", "summary", "node_id", "node_type", "provider", "error_code",
+DIAGNOSTIC_COLUMNS = ("reason_code", "summary", "response_model", "node_id", "node_type", "provider", "error_code",
                       "suggestion", "diagnostic_source", "error_message", "message_state", "exception_type")
 
 
@@ -67,13 +67,17 @@ class Store:
             for column in ("invalid_queue_time", "invalid_duration_time"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
-            for column, kind in (("error_message", "TEXT"), ("message_state", "TEXT"),
+            for column, kind in (("response_model", "TEXT"), ("error_message", "TEXT"), ("message_state", "TEXT"),
                                  ("exception_type", "TEXT"), ("diagnostic_attempts", "INTEGER NOT NULL DEFAULT 0"),
                                  ("diagnostic_checked_at", "REAL")):
                 if column not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
             db.execute("CREATE INDEX IF NOT EXISTS jobs_diagnostic_backfill ON jobs(status,diagnostic_attempts,sequence DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS jobs_message_state ON jobs(status,message_state)")
+            if "response_model" not in columns:
+                db.execute("UPDATE jobs SET reason_code='response_truncated',summary=?,suggestion=? "
+                           "WHERE status='failed' AND error_message LIKE '%peer closed connection without sending complete message body%'",
+                           REASONS["response_truncated"])
             version = db.execute("SELECT value FROM monitor_meta WHERE key='error_record_version'").fetchone()
             if not version or version[0] != "2":
                 db.execute("UPDATE jobs SET diagnostic_attempts=0,diagnostic_checked_at=NULL "

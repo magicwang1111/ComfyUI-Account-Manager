@@ -270,3 +270,22 @@ def test_oversized_record_is_not_reported_as_missing_and_message_limit_stays(mon
     result = reports.job('oversized', {})
     assert result['error_message'] is None and result['message_state'] == 'oversized'
     assert safe_message('word ' * 4000)[1] == 'hidden'
+
+
+def test_response_truncations_across_pages(monitor):
+    scheduler, _, _, _, engine, reports = monitor
+    old = ("API request failed for POST /gemini/v1beta/models/gemini-nano-banana-3:generateContent: "
+           "peer closed connection without sending complete message body (received 4843461 bytes, expected 4859845)")
+    for i, message in enumerate([old, "Incomplete API response model=gemini-nano-banana-3 HTTP 200 received 2 bytes, expected 9, missing 7.",
+                                 "Incomplete API response model=private-model HTTP 200", "Read timed out."]):
+        insert_job(scheduler, str(i), status="failed", worker_port=8181 if i < 2 else 8186,
+                   submitted_at=90+i, error=json.dumps(["execution_error", event(message)]))
+    for i in range(4):
+        engine.tick(200+i)
+    params = {"reason_code": "response_truncated", "limit": 1}
+    result = reports.jobs(params, {})
+    assert result["total"] == 3
+    assert result["truncations"] == [dict(response_model="gemini-nano-banana-3", worker_port=8181, failures=2),
+                                      dict(response_model=None, worker_port=8186, failures=1)]
+    assert reports.jobs(dict(params, cursor=result["next_cursor"]), {})["truncations"] == result["truncations"]
+    assert reports.jobs(dict(params, worker_port=8181, **{"from": 91}), {})["truncations"][0]["failures"] == 1

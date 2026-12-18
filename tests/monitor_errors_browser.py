@@ -10,14 +10,15 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 
-def run(base, directory, output, channel=None):
+def run(base, directory, output, channel=None, executable=None):
     if urlsplit(base).hostname not in ('127.0.0.1', 'localhost'):
         raise ValueError('Only the local synthetic demo is allowed')
     accounts = json.loads((directory / 'users_db.json').read_text(encoding='utf-8'))
     if not accounts.get('demo-admin', {}).get('admin'):
         raise ValueError('Expected monitor_demo synthetic accounts')
     credentials = json.loads((directory / 'credentials.json').read_text(encoding='utf-8'))
-    messages = {'error-ui-gemini': 'Gemini did not generate an image for this request.',
+    messages = {'error-ui-truncated': 'Incomplete API response model=gemini-nano-banana-3 HTTP 200 received 4843461 bytes, expected 4859845, missing 16384.',
+                'error-ui-gemini': 'Gemini did not generate an image for this request.',
                 'error-ui-unknown': 'Novel error <img src=x onerror=window.monitorErrorXss=1>'}
     now = time.time()
     with closing(sqlite3.connect(directory / 'scheduler.sqlite3')) as db:
@@ -32,7 +33,7 @@ def run(base, directory, output, channel=None):
     output.mkdir(parents=True, exist_ok=True)
     errors = []
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel=channel)
+        browser = playwright.chromium.launch(channel=channel, executable_path=executable)
         page = browser.new_page(viewport={'width': 1512, 'height': 1100})
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(base + '/login')
@@ -41,6 +42,7 @@ def run(base, directory, output, channel=None):
         page.locator('#login-submit').click()
         expect(page.locator('#demo-badge')).to_be_visible()
         for prompt_id, message in messages.items():
+            message = message.replace('model=gemini-nano-banana-3', '[长标识已隐藏]')
             row = page.locator('#recent-jobs tbody tr').filter(has_text=prompt_id)
             expect(row).to_contain_text(message, timeout=15000)
             assert row.locator('.error-preview').evaluate("e => getComputedStyle(e).webkitLineClamp") == '2'
@@ -68,10 +70,19 @@ def run(base, directory, output, channel=None):
         expect(page.locator('#jobs-table')).to_contain_text(messages['error-ui-gemini'])
         assert 'browser-private-marker' not in page.locator('body').inner_text()
         page.locator('#jobs-table').screenshot(path=str(output / 'run-records.png'))
+        page.locator('#jobs-filters input[name=prompt_id]').fill('')
+        page.locator('#reason-filter').select_option('response_truncated')
+        page.locator('#jobs-filters button[type=submit]').click()
+        report = page.locator('#truncation-report')
+        expect(report).to_be_visible()
+        expect(report.locator('tbody td')).to_have_text(['gemini-nano-banana-3', '8184', '1'])
+        page.locator('#reason-filter').select_option('')
+        page.locator('#jobs-filters button[type=submit]').click()
+        expect(report).to_be_hidden()
         assert errors == [], errors
         browser.close()
     result = {'passed': ['overview', 'run_records', 'details', 'unknown_error', 'copy_payload',
-                         'two_line_preview', 'html_is_text', 'redaction', 'refresh'], 'page_errors': errors}
+                         'two_line_preview', 'html_is_text', 'redaction', 'refresh', 'truncation_report'], 'page_errors': errors}
     (output / 'result.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
     print(json.dumps(result))
 
@@ -82,5 +93,6 @@ if __name__ == '__main__':
     parser.add_argument('--directory', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--channel', help='Use an installed browser, e.g. chrome or msedge')
+    parser.add_argument('--executable')
     args = parser.parse_args()
-    run(args.base, args.directory, args.output, args.channel)
+    run(args.base, args.directory, args.output, args.channel, args.executable)

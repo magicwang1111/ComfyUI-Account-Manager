@@ -202,6 +202,11 @@ class Reports:
         where, args, column = job_filter(params)
         with closing(self.connect()) as db:
             total = db.execute("SELECT COUNT(*) FROM jobs WHERE " + where, args).fetchone()[0]
+            truncations = []
+            if params.get("reason_code") == "response_truncated":
+                truncations = [dict(row) for row in db.execute(
+                    f"SELECT response_model,worker_port,COUNT(*) AS failures FROM jobs WHERE {where} "
+                    "GROUP BY response_model,worker_port ORDER BY failures DESC,response_model,worker_port", args)]
             cursor = params.get("cursor")
             if cursor:
                 cursor_column, value, prompt_id = _cursor(cursor)
@@ -222,7 +227,7 @@ class Reports:
         if len(rows) > limit:
             row = rows[limit - 1]
             next_cursor = base64.urlsafe_b64encode(json.dumps([column, row[column], row["prompt_id"]], separators=(",", ":")).encode()).decode()
-        return {"items": [present(row, accounts) for row in rows[:limit]], "total": total, "next_cursor": next_cursor,
+        return {"items": [present(row, accounts) for row in rows[:limit]], "total": total, "next_cursor": next_cursor, "truncations": truncations,
                 "time_basis": params.get("time_basis", "submitted")}
 
     def job(self, prompt_id, accounts):

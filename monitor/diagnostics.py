@@ -9,7 +9,10 @@ ACTIVE = ("queued", "running", "waiting")
 STATES = ACTIVE + TERMINAL
 MAX_ERROR = 16384
 MAX_ERROR_RECORD = 262144
+IMAGE_MODELS = frozenset({"gemini-nano-banana-3", "gemini-2.5-flash-image", "gemini-3-pro-image",
+                          "gemini-3-pro-image-preview", "gemini-3.1-flash-image-preview"})
 REASONS = {
+    "response_truncated": ("API 响应截断", "按任务时间和执行端口查找日志中的 trace_id，向服务商核实结果与扣费，避免重复提交。"),
     "gemini_no_image": ("Gemini 未返回图片", "检查模型返回信息、输入图片和提示词。"),
     "connection_failed": ("服务连接失败", "检查目标服务是否在线及网络连接。"),
     "invalid_image": ("图片输入无效", "检查输入图片的格式与内容。"),
@@ -33,6 +36,7 @@ REASONS = {
 # Deliberately finite allowlists: a syntactically valid arbitrary node/provider name
 # can itself contain a credential. Unknown names are not copied to monitor.sqlite3.
 NODE_TYPES = frozenset({
+    "ComfyUI-Nanobanana Nano Banana 3 Advanced",
     "KSampler", "KSamplerAdvanced", "CLIPTextEncode", "VAEDecode", "VAEEncode",
     "SaveImage", "LoadImage", "CheckpointLoaderSimple", "APIRecovery",
     "WanVideo", "WanVideoAPI", "WanVideoSampler", "Seedance", "SeedanceVideo",
@@ -48,7 +52,7 @@ PROVIDER_STATES = frozenset({"pending", "queued", "running", "processing", "succ
 CLOUD_STATES = frozenset({"staged", "ready", "submitting", "polling", "receiving", "succeeded", "failed", "submission_unknown", "cancel_requested", "cancelled"})
 EXCEPTION_TYPES = frozenset({"RuntimeError", "ValueError", "TypeError", "KeyError", "IndexError",
     "OSError", "IOError", "MemoryError", "OutOfMemoryError", "TimeoutError", "ReadTimeout",
-    "ConnectTimeout", "ConnectionError", "HTTPError", "AuthenticationError", "RateLimitError"})
+    "ConnectTimeout", "IncompleteResponseError", "ConnectionError", "HTTPError", "AuthenticationError", "RateLimitError"})
 MESSAGE_STATES = {
     "missing": "未找到历史错误记录：调度记录和共享历史均未提供异常消息。",
     "unavailable": "共享历史暂时不可用。",
@@ -180,6 +184,9 @@ def _classify(event):
         reason = "missing_input"
     elif "prompt_outputs_failed_validation" in evidence or "invalid parameter" in message or "invalid input type" in message or "value_not_in_list" in evidence:
         reason = "workflow_parameters"
+    elif (kind.rsplit(".", 1)[-1] == "incompleteresponseerror" or "incomplete api response model=" in message
+          or "peer closed connection without sending complete message body" in message):
+        reason = "response_truncated"
     elif code in ("401", "403") or "authenticationerror" in kind or "invalid api key" in message or "unauthorized" in message:
         reason = "api_auth"
     elif "insufficient_quota" in message or "insufficient balance" in message or "quota exhausted" in message:
@@ -227,6 +234,11 @@ def diagnose(status, raw=None, wait_round=0, *, context=None, events=None, sourc
             reason = "conflicting"
         elif event is not None:
             reason, code = _classify(event)
+            if reason == "response_truncated":
+                match = re.search(r"(?:/models/|model=)([a-z0-9.-]+)(?=:generateContent|\s|$)",
+                                  str(event.get("exception_message", ""))[:4096])
+                if match and match[1] in IMAGE_MODELS:
+                    result["response_model"] = match[1]
             message, message_state = safe_message(event.get("exception_message"))
             result.update(node_id=safe_node(event.get("node_id")),
                           node_type=_allowed(event.get("node_type"), NODE_TYPES),
