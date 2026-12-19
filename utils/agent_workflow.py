@@ -21,7 +21,7 @@ class AgentWorkflow:
         self.active_claim = None
 
     def checkpoint(self, prompt_id, prompt):
-        if not any(node.get('class_type') in ('ComfyUI-LLM Agent SDK', 'ComfyUI-LLM Qwen Agent') for node in prompt.values()):
+        if not any(node.get('class_type') in ('ComfyUI-LLM Agent SDK', 'ComfyUI-LLM Qwen Agent', 'ComfyUI-LLM Gemini 4 Agent') for node in prompt.values()):
             return None
         job = self.scheduler.get_job(prompt_id)
         if not job or job['status'] != 'running':

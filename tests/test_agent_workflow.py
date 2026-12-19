@@ -215,6 +215,25 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(len(self.store.workflow_tasks('parent')), 1)
             self.worker.assert_not_called()
 
+    def test_gemini_agent_pauses_and_restores_without_duplicate_submission(self):
+        name = 'ComfyUI-LLM Gemini 4 Agent'
+        with patch.dict(core_nodes.NODE_CLASS_MAPPINGS, {name: llm.Gemini4AgentNode}):
+            self.prompt['agent']['class_type'] = name
+            self.prompt['agent']['inputs'].update(agent_model='gemini-4-argon', max_agent_turns=100)
+            self.enqueue()
+            first = self.execute()
+            self.assertTrue(first.success, first.status_messages)
+            self.assertTrue(self.workflow.suspend('parent', 8180))
+            task = self.complete_agent()
+            self.assertEqual(task['job']['agent_provider'], 'gemini')
+            self.assertEqual(task['job']['max_agent_turns'], 100)
+            second = self.execute(port=8181)
+            self.assertTrue(second.success, second.status_messages)
+            self.assertEqual(Source.calls, 1)
+            self.assertEqual(len(Sink.values), 1)
+            self.assertEqual(len(self.store.workflow_tasks('parent')), 1)
+            self.worker.assert_not_called()
+
     def test_resume_works_with_node_cache_disabled(self):
         self.enqueue()
         first = self.execute(cache_type=execution.CacheType.NONE)
