@@ -9,6 +9,7 @@ repeat or change. This table removes the ambiguity: it is written right after
 the manifest is published and survives the checkpoint directory.
 """
 
+import logging
 import os
 import sqlite3
 import time
@@ -63,10 +64,21 @@ class CheckpointRegistry:
 
     def _update(self, prompt_id: str, assignments: str, params: tuple = ()) -> None:
         """Create the row if needed and apply ``assignments`` in one transaction."""
-        now = time.time()
         with closing(self._connect()) as connection:
-            connection.execute("BEGIN IMMEDIATE")
+            # Only lock acquisition is replayable. Never repeat a counter update or commit.
+            for attempt in range(3):
+                try:
+                    connection.execute("BEGIN IMMEDIATE")
+                    break
+                except sqlite3.OperationalError as error:
+                    if (getattr(error, "sqlite_errorcode", 0) & 255) != sqlite3.SQLITE_BUSY or attempt == 2:
+                        raise
+                    logging.getLogger(__name__).warning(
+                        "Checkpoint registry waiting for SQLite writer, retry %d/2", attempt + 1
+                    )
+                    time.sleep(0.1)
             try:
+                now = time.time()
                 connection.execute(
                     "INSERT OR IGNORE INTO scheduler_checkpoint_manifests (prompt_id, updated_at) VALUES (?, ?)",
                     (prompt_id, now),

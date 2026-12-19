@@ -3,11 +3,14 @@
 import importlib
 import importlib.util
 import os
+import sqlite3
 import sys
 import tempfile
 import types
 import unittest
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 UTILS = Path(__file__).resolve().parents[1] / "utils"
 COMFY_ROOT = Path(__file__).resolve().parents[3]
@@ -45,6 +48,57 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(1, self.registry.begin_run("p1"))
         self.assertEqual(2, self.registry.begin_run("p1"))
         self.assertEqual(registry_module.NEVER_PUBLISHED, self.registry.classify("p1", False))
+
+    def test_start_round_retries_only_until_the_writer_is_available(self):
+        with closing(self.registry._connect()) as blocker, closing(self.registry._connect()) as db:
+            blocker.execute("BEGIN IMMEDIATE")
+            db.execute("PRAGMA busy_timeout=5")
+            attempts = []
+
+            def release_on_second_begin(sql):
+                if sql == "BEGIN IMMEDIATE":
+                    attempts.append(sql)
+                    if len(attempts) == 2:
+                        blocker.execute("ROLLBACK")
+
+            db.set_trace_callback(release_on_second_begin)
+            with closing(self.registry._connect()) as reader:
+                with patch.object(self.registry, "_connect", side_effect=[db, reader]):
+                    self.assertEqual(1, self.registry.begin_run("p1"))
+        self.assertEqual(2, len(attempts))
+        self.assertEqual(1, self.registry.get("p1")["run_round"])
+
+    def test_persistent_contention_is_bounded_and_does_not_publish(self):
+        with closing(self.registry._connect()) as blocker, closing(self.registry._connect()) as db:
+            blocker.execute("BEGIN IMMEDIATE")
+            db.execute("PRAGMA busy_timeout=5")
+            statements = []
+            db.set_trace_callback(statements.append)
+            with patch.object(self.registry, "_connect", return_value=db):
+                with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                    self.registry.published("p1", 2)
+        self.assertEqual(["BEGIN IMMEDIATE"] * 3, statements)
+        self.assertIsNone(self.registry.get("p1"))
+
+    def test_io_failure_and_ambiguous_commit_are_never_retried(self):
+        for statement, code in [("BEGIN IMMEDIATE", sqlite3.SQLITE_IOERR), ("COMMIT", sqlite3.SQLITE_BUSY)]:
+            with self.subTest(statement=statement):
+                db = Mock(in_transaction=False)
+                error = sqlite3.OperationalError()
+                error.sqlite_errorcode = code
+
+                def execute(sql, *params):
+                    if sql == statement:
+                        raise error
+
+                db.execute.side_effect = execute
+                with patch.object(self.registry, "_connect", return_value=db):
+                    with self.assertRaises(sqlite3.OperationalError) as caught:
+                        self.registry.published("p1", 2)
+                self.assertIs(caught.exception, error)
+                statements = [call.args[0] for call in db.execute.call_args_list]
+                self.assertEqual(1, statements.count("BEGIN IMMEDIATE"))
+                self.assertEqual(1, statements.count(statement))
 
     def test_loss_is_recorded_with_its_reason(self):
         self.registry.published("p1", 1)
