@@ -146,7 +146,7 @@ class OssTaskSummaryTests(unittest.TestCase):
 
         self.assertEqual(submitted.isoformat(), rows[0]["task_time"])
 
-    def test_csv_has_exactly_the_requested_four_columns(self):
+    def test_csv_has_exactly_the_requested_nine_columns(self):
         destination = self.root / "report.csv"
         report.write_csv(
             destination,
@@ -162,8 +162,8 @@ class OssTaskSummaryTests(unittest.TestCase):
 
         contents = destination.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
         self.assertEqual(
-            "用户名,任务id,任务时间,任务结果（视频/图片）\n"
-            'wangxi,job-1,2026-08-27T12:00:00+08:00,"生成状态：成功\n'
+            "用户名,任务id,任务时间,输入参考资产,具体模型,模型模式,视频时长（秒）,分辨率,任务结果（视频/图片）\n"
+            'wangxi,job-1,2026-08-27T12:00:00+08:00,,,,,,"生成状态：成功\n'
             'OSS链接：缺失"\n',
             contents,
         )

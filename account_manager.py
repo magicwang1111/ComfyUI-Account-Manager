@@ -102,6 +102,10 @@ access_control = AccessControl(
     worker_resource_class=WORKER_RESOURCE_CLASS,
     cloud_archive=cloud_archive,
 )
+if cloud_archive is not None:
+    from .utils.reference_archive import install_reference_archive
+    install_reference_archive(instance, SCHEDULER_FILE, get_executing_context, cloud_archive,
+                              access_control.is_admin_user)
 if os.getenv("AM_WORKER_OBSERVE", "1") == "1" and access_control._worker_heartbeat is not None:
     from functools import partial
     from .monitor.connection_storage import LoopPulse, live_pulse, start_worker_observer

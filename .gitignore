@@ -25,3 +25,4 @@ test-results/
 port_leases.sqlite3*
 upload-monitor/
 admin_bridge.key
+reference_archive.json
