@@ -235,7 +235,7 @@ def linked(value, graph):
 
 
 def model_node(graph, node):
-    if node_type(graph, node).endswith(('Preview Video', 'SaveImage', 'PreviewImage')):
+    if node_type(graph, node).endswith(('Preview Video', 'SaveImage', 'PreviewImage', 'Save Image')):
         inputs = node_inputs(graph, node)
         for key in ('video_url', 'images', 'image'):
             if linked(inputs.get(key), graph):
@@ -277,6 +277,9 @@ def settings(graph, node, kinds):
         match = re.search(r'Kling (\d+(?:\.\d+)?)', title)
         if match:
             model = match.group()
+        elif re.fullmatch(r'kling-v[0-9]+(?:-[0-9]+)?', model):
+            version = model.removeprefix('kling-v').replace('-', '.')
+            model = 'Kling ' + version + ('' if '.' in version else '.0')
     elif 'Seedance' in title:
         match = re.match(r'doubao-seedance-(\d+)-(\d+)(-flash)?(?:-\d+)?$', model)
         if match:
@@ -381,7 +384,8 @@ def detailed_rows(database, rows):
             if not artifacts:
                 candidates = [key for key in graph if node_type(graph,key).endswith('Preview Video')]
                 if not candidates:
-                    candidates = [key for key in graph if any(x in node_type(graph,key).lower() for x in ('seedream','banana','gpt-image'))]
+                    candidates = [key for key in graph if not node_type(graph,key).endswith('Save Image')
+                                  and any(x in node_type(graph,key).lower() for x in ('seedream','banana','gpt-image'))]
                 if not candidates and outputs and all(node_type(graph,k)=='Video Preprocess Preview' for k in outputs):
                     continue
                 artifacts = [(key, None, 0) for key in candidates or ['']]

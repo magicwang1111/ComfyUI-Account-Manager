@@ -76,6 +76,14 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(response.status,302)
         self.assertEqual(response.headers['Location'],'https://oss.example/signed')
 
+    def test_custom_save_and_kling_version(self):
+        graph = {'1': {'class_type':'ComfyUI-Seedream 5.0 Flash','inputs':{'size':'2K'}},
+                 '2': {'class_type':'ComfyUI-Seedream Save Image','inputs':{'images':['1',0]}},
+                 '3': {'class_type':'Comfyui-Kling-Wrapper Image2Video','inputs':{'model':'kling-v3'}}}
+        self.assertEqual(report.model_node(graph,'2'),'1')
+        self.assertEqual(report.settings(graph,'1',{})[-1],'2K')
+        self.assertEqual(report.settings(graph,'3',{})[0],'Kling 3.0')
+
     def test_report_integration(self):
         self.archive.save(self.context, MP4)
         self.archive.save(self.context, PNG)
