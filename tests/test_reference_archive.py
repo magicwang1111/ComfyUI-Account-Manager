@@ -20,7 +20,7 @@ def load_module(name, file):
     return mod
 
 ref = load_module('reference_archive', 'utils/reference_archive.py')
-report = load_module('export_oss_task_summary', 'admin/export_oss_task_summary.py')
+report = load_module('export_oss_task_details', 'admin/export_oss_task_details.py')
 PNG = b'\x89PNG\r\n\x1a\n' + bytes(20)
 MP4 = b'\x00\x00\x00\x18ftypisom' + bytes(50)
 

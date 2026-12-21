@@ -13,7 +13,7 @@ import re
 import socket
 import sqlite3
 import tempfile
-from contextlib import closing, ExitStack
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -217,198 +217,7 @@ def collect_rows(
         )
 
     rows.sort(key=lambda row: (row["task_time"] or "", row["task_id"]), reverse=True)
-    return detailed_rows(scheduler_database, rows)
-
-
-
-def node_inputs(graph, node):
-    return graph.get(node, {}).get('inputs', {})
-
-
-def node_type(graph, node):
-    return graph.get(node, {}).get('class_type', '')
-
-
-def linked(value, graph):
-    return (isinstance(value, list) and len(value) == 2 and isinstance(value[0], str)
-            and value[0] in graph and isinstance(value[1], int))
-
-
-def model_node(graph, node):
-    if node_type(graph, node).endswith(('Preview Video', 'SaveImage', 'PreviewImage', 'Save Image')):
-        inputs = node_inputs(graph, node)
-        for key in ('video_url', 'images', 'image'):
-            if linked(inputs.get(key), graph):
-                return inputs[key][0]
-    return node
-
-
-def settings(graph, node, kinds):
-    title = node_type(graph, node)
-    data = node_inputs(graph, node)
-    def value(*keys):
-        for key in keys:
-            v = data.get(key)
-            if isinstance(v, (str, float, int)) and not isinstance(v, bool) and v != '':
-                return str(v)
-        return ''
-    model = value('model', 'model_name', 'model_version') or title.removeprefix('ComfyUI-')
-    duration = value('duration', 'video_duration')
-    if re.fullmatch(r'\d+(\.\d+)?', duration):
-        duration = int(float(duration) + 0.5)
-    elif duration == 'auto':
-        duration = '自动'
-    resolution = value('output_resolution', 'resolution', 'size', 'size_preset')
-    if re.fullmatch(r'\d+[pPkK]', resolution):
-        resolution = resolution.lower() if resolution.lower().endswith('p') else resolution.upper()
-    if title in ('LoadImage', 'BatchImagesNode', 'PreviewImage', 'SaveImage'):
-        return '', '图片预览', '', ''
-    if title.startswith('ComfyUI-Nanobanana '):
-        model = title.removeprefix('ComfyUI-Nanobanana ')
-    if 'Timestamp Concat' in title:
-        return '', '视频拼接', '', ''
-    if 'Enhance' in title or 'SuperResolution' in title or 'Super Resolution' in title:
-        return ('腾讯云 MPS' if 'TencentMPS' in title else model), '超分', duration, resolution
-    if title.startswith('Wan '):
-        model = 'Wan ' + value('model_version').replace('-prime', ' Prime') if value('model_version') else title
-    elif title.startswith('HappyWan'):
-        model = model.replace('happywan', 'HappyWan').replace('-prime', ' Prime')
-    elif 'Kling' in title:
-        match = re.search(r'Kling (\d+(?:\.\d+)?)', title)
-        if match:
-            model = match.group()
-        elif re.fullmatch(r'kling-v[0-9]+(?:-[0-9]+)?', model):
-            version = model.removeprefix('kling-v').replace('-', '.')
-            model = 'Kling ' + version + ('' if '.' in version else '.0')
-    elif 'Seedance' in title:
-        match = re.match(r'doubao-seedance-(\d+)-(\d+)(-flash)?(?:-\d+)?$', model)
-        if match:
-            model = f'Seedance {match[1]}.{match[2]}' + (' Flash' if match[3] else '')
-    active = [key for key, v in data.items() if v and 'audio' not in key]
-    video = '视频' in kinds or any(re.match(r'(reference_video|base_video|feature_video|video_\d|video_asset)', key) for key in active)
-    image = '图片' in kinds or any(re.match(r'(reference_image|image|asset_\d|first_frame)', key) for key in active)
-    task = value('reference_task_type', 'omni_reference_task_type')
-    if 'Draft2Video' in title or 'Draft-to-Video' in title:
-        mode = '草稿转视频'
-    elif task in ('edit', 'extend'):
-        mode = {'edit':'视频编辑', 'extend':'视频延长'}[task]
-    elif 'Text To Video' in title or 'Text2Video' in title:
-        mode = '文生视频'
-    elif 'last_frame' in active or 'image_tail' in active or 'last_image' in active:
-        mode = '首尾帧生视频'
-    elif 'first_frame' in active or 'first_image' in active or 'Image2Video' in title:
-        mode = '首帧生视频'
-    elif 'Asset Model-to-Video' in title:
-        mode = '模特资产生视频'
-    elif 'Omni-to-Video' in title or 'Multimodal-to-Video' in title:
-        mode = '全能参考生视频' if image or video else '文生视频'
-    elif 'Video' in title:
-        mode = '参考视频生视频' if video else '参考图生视频' if image else '文生视频'
-    elif any(word in title.lower() for word in ('banana', 'seedream', 'gpt-image')):
-        mode = '图生图' if image else '文生图'
-    else:
-        mode = ''
-    return model, mode, duration, resolution
-
-
-def input_links(graph, node, snapshots, outputs, item=0):
-    links = []
-    visited = set()
-    def visit(key):
-        if key in visited:
-            return
-        visited.add(key)
-        refs = snapshots.get((key, item), snapshots.get((key, 0), []))
-        links.extend(refs)
-        for field, v in node_inputs(graph, key).items():
-            if 'audio' in field or not linked(v, graph):
-                continue
-            source = v[0]
-            if 'Timestamp Concat' in node_type(graph, key) and field.startswith('video_'):
-                links.extend(('视频', url) for url in outputs.get(source, []))
-            elif field.startswith(('asset_', 'element_', 'first_image_asset', 'last_image_asset', 'image_asset', 'video_asset', 'reference_video_asset', 'model_asset', 'outfit_asset', 'extra_reference_asset')):
-                visit(source)
-            elif not refs and field.startswith(('reference_video', 'video', 'base_video', 'feature_video')):
-                previews = [k for k in graph if node_type(graph,k) == 'Video Preprocess Preview'
-                            and node_inputs(graph,k).get('video') == v]
-                for k in [source] + previews:
-                    links.extend(('视频', url) for url in outputs.get(k, []))
-    visit(node)
-    counts = {}
-    lines = []
-    for kind, url in dict.fromkeys(links):
-        counts[kind] = counts.get(kind, 0) + 1
-        lines.append(f'{kind}{counts[kind]}：{url}')
-    return '\n'.join(lines), counts
-
-
-def detailed_rows(database, rows):
-    config = database.with_name('reference_archive.json')
-    refs = None
-    with closing(open_read_only(database)) as db, ExitStack() as stack:
-        if config.is_file():
-            cfg = json.loads(config.read_text(encoding='utf-8'))
-            refs = stack.enter_context(closing(open_read_only(Path(cfg['root']) / 'references.sqlite3')))
-            base = cfg['base_url'].rstrip('/') + '/account_manager/reference/'
-        if 'payload' not in {r[1] for r in db.execute('pragma table_info(scheduler_jobs)')}:
-            return rows
-        result = []
-        for row in rows:
-            pid = row['task_id']
-            job = db.execute('SELECT payload FROM scheduler_jobs WHERE prompt_id=?', (pid,)).fetchone()
-            if not job or not job[0]:
-                result.append(row)
-                continue
-            try:
-                payload = json.loads(job[0])
-                graph = payload[2] if isinstance(payload, list) else payload.get('prompt')
-                if not isinstance(graph, dict):
-                    raise ValueError('invalid graph')
-            except (ValueError, IndexError, AttributeError, TypeError):
-                result.append(row)
-                continue
-            snapshots, outputs, artifacts = {}, {}, []
-            if refs is not None:
-                for key, item, name in refs.execute('SELECT node,item,name FROM refs WHERE prompt=? ORDER BY id', (pid,)):
-                    kind = '视频' if name.endswith(('.mp4','.webm')) else '图片'
-                    snapshots.setdefault((key,item), []).append((kind,base+name))
-            for path, url in db.execute("""SELECT output_path,public_url FROM scheduler_cloud_artifacts
-                    WHERE prompt_id=? AND upload_status='uploaded' AND coalesce(public_url,'')<>''
-                    ORDER BY ordinal,id""", (pid,)):
-                parts = (path or '').split('/')
-                key = parts[1] if len(parts)>1 else ''
-                if url not in outputs.setdefault(key, []):
-                    outputs[key].append(url)
-                    if node_type(graph,key) != 'Video Preprocess Preview':
-                        artifacts.append((key, url, int(parts[-1]) if parts[-1].isdigit() else 0))
-            if not artifacts:
-                candidates = [key for key in graph if node_type(graph,key).endswith('Preview Video')]
-                if not candidates:
-                    candidates = [key for key in graph if not node_type(graph,key).endswith('Save Image')
-                                  and any(x in node_type(graph,key).lower() for x in ('seedream','banana','gpt-image'))]
-                if not candidates and outputs and all(node_type(graph,k)=='Video Preprocess Preview' for k in outputs):
-                    continue
-                artifacts = [(key, None, 0) for key in candidates or ['']]
-            for key, url, item in artifacts:
-                node = model_node(graph, key)
-                status, _, rest = row['task_result'].partition('\n')
-                if key.startswith('api_recovery_'):
-                    rec = db.execute('SELECT node_id FROM scheduler_api_recovery WHERE prompt_id=? AND id=? AND state=?',
-                                     (pid,key.removeprefix('api_recovery_'),'recovered')).fetchone()
-                    if rec:
-                        node = rec[0]
-                        status = '生成状态：成功（API恢复）'
-                links, kinds = input_links(graph, node, snapshots, outputs, item)
-                model, mode, duration, resolution = settings(graph, node, kinds)
-                if not links:
-                    links = '无' if mode in ('文生视频','文生图') else '素材链接缺失'
-                outcome = status + '\nOSS链接：' + (url or '缺失')
-                if '\n失败原因原文：' in rest:
-                    outcome += '\n失败原因原文：' + rest.split('\n失败原因原文：',1)[1]
-                result.append(dict(row, input_assets=links, model=model, mode=mode, duration=duration,
-                                   resolution=resolution, task_result=outcome))
-    return result
-
+    return rows
 
 
 def atomic_text_write(destination: Path, encoding: str, write) -> None:
@@ -430,14 +239,13 @@ def atomic_text_write(destination: Path, encoding: str, write) -> None:
 def write_csv(destination: Path, rows: list[dict[str, object]]) -> None:
     def write(handle) -> None:
         writer = csv.writer(handle)
-        writer.writerow(["用户名", "任务id", "任务时间", "输入参考资产", "具体模型", "模型模式", "视频时长（秒）", "分辨率", "任务结果（视频/图片）"])
+        writer.writerow(["用户名", "任务id", "任务时间", "任务结果（视频/图片）"])
         for row in rows:
             writer.writerow(
                 [
                     row["username"],
                     row["task_id"],
                     row["task_time"] or "",
-                    *(row.get(field, "") for field in ("input_assets", "model", "mode", "duration", "resolution")),
                     row["task_result"],
                 ]
             )
@@ -457,10 +265,10 @@ def write_json(
                 "exported_at": dt.datetime.now(TIMEZONE).isoformat(),
                 "period_start": start.isoformat(),
                 "period_end": end.isoformat(),
-                "task_count": len({r["task_id"] for r in rows}),
-                "row_count": len(rows),
-                "tasks_with_oss_urls": len({row["task_id"] for row in rows
-                                            if "OSS链接：缺失" not in row["task_result"]}),
+                "task_count": len(rows),
+                "tasks_with_oss_urls": sum(
+                    "OSS链接：缺失" not in row["task_result"] for row in rows
+                ),
                 "rows": rows,
             },
             handle,
@@ -528,9 +336,9 @@ def main() -> int:
         raise ValueError("--output must end with .csv or .json")
 
     print(f"period: {start.isoformat()} <= task_time < {end.isoformat()}")
-    print(f"tasks: {len(set(row['task_id'] for row in rows))}, rows: {len(rows)}")
+    print(f"tasks: {len(rows)}")
     print(
-        "rows with OSS URLs: "
+        "tasks with OSS URLs: "
         f"{sum('OSS链接：缺失' not in row['task_result'] for row in rows)}"
     )
     print(f"output: {destination}")
