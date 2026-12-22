@@ -1,3 +1,5 @@
+import uuid
+
 import bcrypt
 import json
 import os
@@ -85,16 +87,30 @@ class UsersDB:
             users = {}
             if os.path.exists(self.database):
                 with open(self.database, "r", encoding="utf-8") as handle:
-                    try:
-                        users = json.load(handle)
-                    except json.JSONDecodeError:
-                        users = {}
+                    users = json.load(handle)
             if any(user.get("username") == username for user in users.values()):
                 raise ValueError("Username already exists")
             user = {"username": username, "password": self.hash_password(password)}
             if admin:
                 user["admin"] = admin
             users[id] = user
+            self._save_users_unlocked(users)
+
+    def update_account(self, user_id, password=None):
+        """Reset a password or remove a non-administrator under the shared file lock."""
+        hashed = self.hash_password(password) if password is not None else None
+        with self._lock:
+            with open(self.database, encoding="utf-8") as handle:
+                users = json.load(handle)
+            record = users.get(user_id)
+            if not record:
+                raise ValueError("Unknown account")
+            if hashed is None:
+                if record.get("admin"):
+                    raise ValueError("Cannot delete administrator")
+                del users[user_id]
+            else:
+                record.update(password=hashed, token_version=uuid.uuid4().hex)
             self._save_users_unlocked(users)
 
     def get_user(self, username: str = "", user_id: str = "") -> tuple[str, dict]:

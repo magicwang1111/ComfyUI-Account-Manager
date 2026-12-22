@@ -58,7 +58,7 @@ class Logger:
 
     def login_attempt(self, ip: str, username: str, password: str) -> None:
         self.info(
-            f"Warning: Attempted login from IP: {ip} with username: '{username}' and password: '{password}'"
+            f"Warning: Attempted login from IP: {ip} with username: '{username}'"
         )
 
     def login_success(self, ip: str, username: str) -> None:
@@ -66,7 +66,7 @@ class Logger:
         
     def generate_attempt(self, ip: str, username: str, password: str, expire_hours: int) -> None:
         self.info(
-            f"Warning: Attempted generation from IP: {ip} with username: '{username}', password: '{password}' and expiration hours: {expire_hours}"
+            f"Warning: Attempted generation from IP: {ip} with username: '{username}' and expiration hours: {expire_hours}"
         )
 
     def generate_success(self, ip: str, username: str, expire_hours: int) -> None:
@@ -81,7 +81,7 @@ class Logger:
         new_password: str,
     ) -> None:
         self.info(
-            f"Warning: Attempted registration from IP: {ip} with username: '{username}' and password: '{password}' for new user username: '{new_username}' and password: '{new_password}'"
+            f"Warning: Attempted registration from IP: {ip} with username: '{username}' for new user username: '{new_username}'"
         )
 
     def registration_success(

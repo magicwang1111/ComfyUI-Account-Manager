@@ -39,6 +39,9 @@ class JWTAuth:
     def create_access_token(self, data: dict, expire_minutes=None) -> str:
         """Create a JWT access token."""
         to_encode = data.copy()
+        _, record = self.users_db.get_user(user_id=data["id"])
+        if "token_version" in record:
+            to_encode["token_version"] = record["token_version"]
         if not expire_minutes:
             expire_minutes = self.expire_minutes
         expire = datetime.now(timezone.utc) + timedelta(minutes=expire_minutes)
@@ -47,7 +50,12 @@ class JWTAuth:
 
     def decode_access_token(self, token: str) -> dict:
         """Decode a JWT access token."""
-        return jwt.decode(token, self.__secret_key, algorithms=[self.algorithm])
+        claims = jwt.decode(token, self.__secret_key, algorithms=[self.algorithm])
+        uid, record = self.users_db.get_user(user_id=claims.get("id"))
+        if (not uid or claims.get("username") != record.get("username")
+                or claims.get("token_version") != record.get("token_version")):
+            raise jwt.DecodeError("Account removed or password changed")
+        return claims
 
     def create_jwt_middleware(
         self,
@@ -76,10 +84,6 @@ class JWTAuth:
                 user = self.decode_access_token(token)
                 user_id = user.get("id")
                 username = user.get("username")
-                if not user_id == self.users_db.get_user(username)[0]:
-                    raise ValueError(
-                        f"User with username: {username} is not in the database"
-                    )
 
                 self.access_control.sync_comfy_users()
                 request["user_id"] = user_id

@@ -1,8 +1,8 @@
 const $=id=>document.getElementById(id), el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
-const workbench=['/administration','/uploads'].includes(location.pathname);
-let config, users=[], tab=location.pathname==='/uploads'?'uploads':'ports', timer, offset=0;
+const workbench=['/accounts','/administration','/uploads'].includes(location.pathname);
+let config, users=[], tab=location.pathname==='/accounts'?'members':location.pathname==='/uploads'?'uploads':'ports', timer, offset=0;
 if(workbench){const links=document.querySelectorAll('header a');links[0].href='/';links[0].textContent='返回管理工作台';links[1].href='/resources';document.title='端口与上传管理 · ComfyUI 管理工作台';}
-$('ports').hidden=tab!=='ports';$('uploads').hidden=tab!=='uploads';
+$('members').hidden=tab!=='members';$('ports').hidden=tab!=='ports';$('uploads').hidden=tab!=='uploads';
 const fields={port_limit_enabled:['启用普通用户端口限制','checkbox'],port_limit_mode:['上线模式','mode'],default_max_active_ports:['默认允许端口数（0不限）','number'],frontend_ports:['受管理前端端口','text'],port_lease_ttl_seconds:['租约超时（秒）','number'],port_heartbeat_interval_seconds:['页面心跳（秒）','number'],upload_monitor_enabled:['启用上传监控','checkbox'],upload_min_bytes:['慢速最小文件（字节）','number'],upload_slow_bytes_per_second:['慢速阈值（字节/秒）','number'],upload_slow_seconds:['持续低速（秒）','number'],upload_stall_seconds:['停滞时间（秒）','number'],upload_retention_days:['历史保留天数','number'],upload_keep_curves:['保留速度曲线','checkbox'],upload_alerts_enabled:['启用慢速告警','checkbox']};
 const number=(v,d=1)=>v==null?'—':Number(v).toFixed(d), time=v=>v?new Date(v*1000).toLocaleString():'—';
 const speed=v=>v==null?'—':number(v/1e6*($('unit').value==='Mbps'?8:1),2)+' '+$('unit').value;
@@ -12,7 +12,63 @@ function table(target,headers,rows){const t=el('table'),head=el('tr');headers.fo
 function button(text,fn){const b=el('button',text);b.onclick=()=>Promise.resolve(fn()).catch(showError);return b;}
 function showError(e){$('message').textContent=e.message;$('message').className='warn';}
 function buildFields(){for(const [key,[label,type]]of Object.entries(fields)){const parent=el('label',label);let input;if(type==='mode'){input=el('select');for(const [v,t]of [['observe','观察（不阻止）'],['enforce','正式限制']]){const o=el('option',t);o.value=v;input.append(o);}}else{input=el('input');input.type=type;}input.id='cfg-'+key;if(type==='checkbox')input.checked=config[key];else input.value=Array.isArray(config[key])?config[key].join(','):config[key];parent.append(input);$(key.startsWith('upload_')?'upload-fields':'port-fields').append(parent);}}
-async function loadPorts(first=false){const data=await api('/am/admin/config');config=data.config;users=data.users;if(first){buildFields();for(const user of users){const o=el('option',user.username);o.value=user.id;$('user').append(o);}}
+let memberData;
+function renderMembers(data){
+ memberData=data;
+ const defaults=data.scheduler_defaults, query=$('member-search').value.trim().toLowerCase();
+ const matches=users.filter(u=>u.username.toLowerCase().includes(query));
+ $('member-count').textContent=`${matches.length} / ${users.length}`;
+ $('limit-note').textContent=defaults?'个人设置覆盖各资源默认值，按全部运行中任务合计。保存后从下次调度生效，不中断已运行任务。':'共享调度器未启用，无法调整任务并发。';
+ const standard=defaults?[`默认 ${defaults.default}`,...Object.entries(defaults.resources).map(([k,v])=>`${k.toUpperCase()} ${v}`)].join(' · '):'未启用';
+ table('member-list',['用户名','身份','任务并发','操作'],matches.map(u=>{
+  const ops=el('div');
+  if(defaults)ops.append(button('调整并发',()=>editMember('concurrency',u)));
+  ops.append(button('重置密码',()=>editMember('reset_password',u)));
+  if(!u.admin){const remove=button('删除',()=>editMember('delete_user',u));remove.className='danger';ops.append(remove);}
+  const fallback=u.admin&&defaults?`管理员默认 ${defaults.admin||'不限'}`:standard;
+  return [u.username,u.admin?'管理员':'普通用户',u.limit==null?fallback:`总并发 ${u.limit}`,ops];
+ }));
+ if(!matches.length)$('member-list').append(el('p','没有匹配的账户'));
+}
+$('member-search').oninput=()=>{if(memberData)renderMembers(memberData);};
+$('add-member').onclick=()=>editMember('create_user');
+const memberDialog=$('member-dialog'), memberForm=$('member-form'), passwordInput=$('member-password');
+$('reveal-password').onchange=e=>passwordInput.type=e.target.checked?'text':'password';
+$('member-cancel').onclick=()=>memberDialog.close();
+memberDialog.onclose=()=>{memberForm.reset();passwordInput.type='password';};
+function editMember(action,u){
+ const create=action==='create_user',reset=action==='reset_password',remove=action==='delete_user';
+ const title={create_user:'创建用户',reset_password:'重置密码',delete_user:'删除用户',concurrency:'调整并发'}[action];
+ $('member-title').textContent=title+(u?` · ${u.username}`:'');
+ $('name-field').hidden=$('member-name').disabled=!create;
+ $('password-field').hidden=passwordInput.disabled=!(create||reset);
+ $('limit-field').hidden=$('member-limit').disabled=action!=='concurrency';
+ $('member-limit').value=u?.limit??'';
+ $('member-hint').textContent=remove?'确认删除此账户？该用户将无法登录。保留历史文件和任务记录，已提交的任务不会自动取消。':reset?'保存后旧密码及原登录令牌失效。':create?'新账户为普通用户，使用默认并发策略。':'输入正整数，留空恢复默认策略。';
+ $('member-error').textContent='';$('member-save').textContent=remove?'确认删除':'保存';$('member-save').className=remove?'danger':'primary';
+ memberForm.onsubmit=async event=>{
+  event.preventDefault();
+  const payload={action,user_id:u?.id};
+  if(create){payload.username=$('member-name').value;if(users.some(x=>x.username===payload.username)){$('member-error').textContent='用户名已存在';return;}}
+  if(remove)payload.username=u.username;
+  if(create||reset)payload.password=passwordInput.value;
+  if(action==='concurrency')payload.limit=$('member-limit').value===''?null:$('member-limit').valueAsNumber;
+  $('member-save').disabled=$('member-cancel').disabled=true;
+  try{
+   const result=await api('/am/admin/config',payload);
+   memberDialog.close();users=result.users;renderMembers(result);
+   $('message').className='';$('message').textContent=`${title}成功 · ${u?.username||payload.username}`;
+  }catch(e){$('member-error').textContent=e.message.includes('HTTP 400')?'请检查用户名、密码字符或并发值。':'操作结果未确认，请刷新核对后再试。';}
+  finally{$('member-save').disabled=$('member-cancel').disabled=false;}
+ };
+ memberDialog.showModal();
+}
+memberDialog.oncancel=e=>{if($('member-save').disabled)e.preventDefault();};
+async function loadPorts(first=false){const data=await api('/am/admin/config');config=data.config;users=data.users;if(first)buildFields();
+ const selected=$('user').value;$('user').replaceChildren(new Option('全部账号',''));
+ for(const user of users){const o=el('option',user.username);o.value=user.id;$('user').append(o);}
+ if(users.some(u=>u.id===selected))$('user').value=selected;
+ renderMembers(data);
  table('accounts',['用户','身份','生效额度','当前占用','活跃端口 / 最近活动','操作'],users.map(u=>{
  const own=data.leases.filter(l=>l.user_id===u.id&&config.frontend_ports.includes(l.port)),maximum=u.admin?0:(data.quotas[u.id]??config.default_max_active_ports),select=el('select');
  for(const [value,label]of [['','跟随全局'],...config.frontend_ports.map((_,i)=>[String(i+1),`${i+1} 个`]),['0','不限制']]){const o=el('option',label);o.value=value;select.append(o);}select.value=data.quotas[u.id]==null?'':String(data.quotas[u.id]);select.disabled=u.admin;
@@ -20,6 +76,7 @@ async function loadPorts(first=false){const data=await api('/am/admin/config');c
  const ops=el('div');ops.append(select);for(const lease of own)ops.append(button(`释放 ${lease.port}`,async()=>{if(confirm(`释放 ${u.username} 的 ${lease.port}？不会取消后台任务。`)){await api('/am/admin/config',{action:'release',user_id:u.id,port:lease.port});await loadPorts();}}));
  return [u.username,u.admin?'管理员':'普通用户',maximum||'不限制',`${own.length}/${maximum||'∞'}${maximum&&own.length>maximum?' 当前超额':''}`,own.map(l=>`${l.port} (${time(l.last_seen_at)})`).join('、'),ops];}));
  table('events',['时间','操作者','用户','端口','事件','详情'],data.events.map(e=>[time(e.at),users.find(u=>u.id===e.actor)?.username||e.actor,users.find(u=>u.id===e.user_id)?.username||e.user_id,e.port,e.action,e.detail]));
+ if(tab==='members')return;
  $('message').textContent=data.emergency_disabled?'应急环境开关已关闭限制':`当前模式：${config.port_limit_enabled?(config.port_limit_mode==='observe'?'观察，不阻止用户':'正式限制'):'已关闭'}；管理员始终豁免`;
 }
 for(const form of ['port','upload'])$(form+'-config').onsubmit=async event=>{event.preventDefault();const changes={};for(const [key,[,type]]of Object.entries(fields)){if(key.startsWith('upload_')!==(form==='upload'))continue;const input=$('cfg-'+key);changes[key]=type==='checkbox'?input.checked:type==='number'?Number(input.value):key==='frontend_ports'?input.value.split(/[,，\s]+/).filter(Boolean).map(Number):input.value;}try{await api('/am/admin/config',{action:'configure',config:changes});await loadPorts();}catch(e){showError(e);}};
@@ -37,7 +94,7 @@ async function loadUploads(){const data=await api('/am/uploads?'+query()),o=data
  $('message').textContent=`更新 ${new Date().toLocaleTimeString()}${data.partial?' · 结果截断或部分实例不可读，请缩小范围':''} · 监控错误 ${data.failures??'—'} / 丢弃 ${data.dropped??'—'}`;
 }
 async function refresh(){clearTimeout(timer);try{if(tab==='uploads')await loadUploads();else await loadPorts();}catch(e){showError(e);}timer=setTimeout(refresh,document.hidden?15000:tab==='uploads'?2000:10000);}
-document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;$('ports').hidden=tab!=='ports';$('uploads').hidden=tab!=='uploads';refresh();});
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;$('message').textContent='';$('members').hidden=tab!=='members';$('ports').hidden=tab!=='ports';$('uploads').hidden=tab!=='uploads';refresh();});
 $('refresh').onclick=()=>{offset=0;refresh();};$('previous').onclick=()=>{offset=Math.max(0,offset-100);refresh();};$('next').onclick=()=>{offset+=100;refresh();};$('close-detail').onclick=()=>$('detail').close();
 loadPorts(true).then(refresh).catch(e=>{showError(e);if(tab==='uploads')refresh();});
 

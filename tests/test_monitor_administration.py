@@ -39,11 +39,11 @@ async def test_unified_workbench_signed_writes_uploads_and_readonly_sources(tmp_
     state.administration=AdminBridge(business_root/'admin_bridge.key',[business.server.port])
     state.config.upload_dir=business_root/'uploads'
     try:
-        for path in ('/administration','/uploads','/api/administration','/api/uploads','/am/access/administration.js'):
+        for path in ('/accounts','/administration','/uploads','/api/administration','/api/uploads','/am/access/administration.js'):
             assert (await client.get(path)).status==401
         assert (await signin(client,state,password,'normal')).status==403
         assert (await signin(client,state,password)).status==200
-        for path in ('/resources','/administration','/uploads'):
+        for path in ('/resources','/accounts','/administration','/uploads'):
             shell=await client.get(path)
             assert '主导航' in await shell.text()
             assert shell.headers['X-Frame-Options']=='DENY'
@@ -52,7 +52,7 @@ async def test_unified_workbench_signed_writes_uploads_and_readonly_sources(tmp_
             assert embedded.headers['X-Frame-Options']=='SAMEORIGIN'
             assert "frame-ancestors 'self'" in embedded.headers['Content-Security-Policy']
         assert (await client.get('/login?embed=1')).headers['X-Frame-Options']=='DENY'
-        for path in ('/administration','/uploads','/am/access/administration.js','/static/workbench.css'):
+        for path in ('/accounts','/administration','/uploads','/am/access/administration.js','/static/workbench.css'):
             assert (await client.get(path)).status==200
         result=await client.get('/api/administration');assert result.status==200
         original_users=state.config.users.read_bytes()
@@ -102,3 +102,66 @@ async def test_bridge_rejects_forgery_replay_expiry_nonadmin_and_wrong_scope(tmp
         assert (await client.post('/prompt',json=sign(key,'root',{'action':'read'}))).status==401
         assert access.store.overview()['quotas']['a']==2
     finally: await client.close()
+
+@pytest.mark.asyncio
+async def test_account_management(tmp_path):
+    import jwt
+    from resource_test_support import module
+    from test_port_upload import auth_module, SECRET
+    from test_scheduler_store import SchedulerStore, queue_item
+
+    client, state, records, password = await client_for(tmp_path)
+    records['root'] = records.pop('a')
+    state.config.users.write_text(json.dumps(records))
+    users = module('utils.users_db', 'utils/users_db.py').UsersDB(state.config.users)
+    users.is_admin = lambda uid: bool(users.get_user(user_id=uid)[1].get('admin'))
+    app, access, _ = make_app(tmp_path, accounts=users)
+    access.scheduler = SchedulerStore(tmp_path/'queue.db', resource_concurrency_limits={'gpu': 1, 'api': 2})
+    worker = SchedulerStore(tmp_path/'queue.db')
+    auth = auth_module.JWTAuth(users, None, None, SECRET)
+    business = TestClient(TestServer(app))
+    await business.start_server()
+    state.administration = AdminBridge(tmp_path/'admin_bridge.key', [business.server.port])
+
+    async def change(action, expected=200, **fields):
+        response = await client.post('/api/administration', json=dict(action=action, **fields),
+                                     headers={'Origin': state.config.origin})
+        assert response.status == expected
+        assert '"password":' not in await response.text() and '$2b$' not in await response.text()
+        return await response.json()
+
+    try:
+        assert (await signin(client, state, password)).status == 200
+        await change('delete_user', 400, user_id='root')
+        await change('create_user', 400, username='demo', password='short')
+        await change('create_user', username='demo', password='Sample1!', admin=True)
+        await change('create_user', 400, username='demo', password='Sample1!')
+        uid, record = users.get_user('demo')
+        assert uid and not record.get('admin') and users.check_username_password('demo', 'Sample1!')
+        old = auth.create_access_token({'id': uid, 'username': 'demo'})
+        await change('reset_password', user_id=uid, password='Sample2!')
+        assert users.check_username_password('demo', 'Sample2!') and not users.check_username_password('demo', 'Sample1!')
+        with pytest.raises(jwt.DecodeError):
+            auth.decode_access_token(old)
+        new = auth.create_access_token({'id': uid, 'username': 'demo'})
+        assert auth.decode_access_token(new)['id'] == uid
+        for value in [0, -1, True, 1.5, '2']:
+            await change('concurrency', 400, user_id=uid, limit=value)
+        for i, pool in enumerate(['gpu', 'api', 'api']):
+            access.scheduler.enqueue(queue_item(i, str(i)), uid, 8180, resource_class=pool)
+        await change('concurrency', user_id=uid, limit=1)
+        assert worker.claim(8231, 1, 'gpu')
+        assert not worker.claim(8232, 2, 'api')
+        await change('concurrency', user_id=uid, limit=2)
+        assert worker.claim(8232, 2, 'api')
+        await change('concurrency', user_id=uid, limit=1)
+        assert not worker.claim(8233, 3, 'api')
+        await change('concurrency', user_id=uid, limit=None)
+        assert worker.claim(8233, 3, 'api')
+        await change('delete_user', user_id=uid, username='demo')
+        assert not users.get_user('demo')[0]
+        with pytest.raises(jwt.DecodeError):
+            auth.decode_access_token(new)
+    finally:
+        await business.close()
+        await client.close()

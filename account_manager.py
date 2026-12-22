@@ -557,7 +557,7 @@ if scheduler:
     app.middlewares.append(distributed_routes.middleware())
 
 port_policy = PortPolicy(PortLeases(PORT_LEASES_FILE, {k: config[k] for k in ACCESS_DEFAULTS if k in config}),
-                         INSTANCE_PORT, users_db, access_control.is_admin_user)
+                         INSTANCE_PORT, users_db, access_control.is_admin_user, scheduler)
 port_policy.install(app)
 
 if SEPERATE_USERS:

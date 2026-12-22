@@ -94,6 +94,9 @@ class SchedulerStore:
             connection.execute("PRAGMA synchronous=NORMAL")
             connection.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS scheduler_user_limits (
+                    owner_id TEXT PRIMARY KEY, max_jobs INTEGER NOT NULL CHECK(max_jobs > 0)
+                );
                 CREATE TABLE IF NOT EXISTS scheduler_cancel_requests (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT, prompt_id TEXT NOT NULL,
                     owner_id TEXT NOT NULL, actor_id TEXT NOT NULL, is_admin INTEGER NOT NULL,
@@ -298,6 +301,19 @@ class SchedulerStore:
         if not isinstance(value, list) or len(value) != 6:
             raise ValueError("Invalid scheduler queue payload")
         return tuple(value)
+
+    def user_limits(self):
+        with closing(self._connect()) as db:
+            return dict(db.execute("SELECT owner_id, max_jobs FROM scheduler_user_limits"))
+
+    def set_user_limit(self, owner_id, limit):
+        with closing(self._connect()) as db:
+            if limit is None:
+                db.execute("DELETE FROM scheduler_user_limits WHERE owner_id=?", (owner_id,))
+            elif type(limit) is int and 1 <= limit <= 2147483647:
+                db.execute("INSERT OR REPLACE INTO scheduler_user_limits VALUES (?, ?)", (owner_id, limit))
+            else:
+                raise ValueError("Invalid concurrency limit")
 
     def enqueue(
         self,
@@ -684,15 +700,16 @@ class SchedulerStore:
                 candidates = connection.execute(
                     """
                     WITH candidate AS (
-                        SELECT job.*,
+                        SELECT job.*, COALESCE(limits.max_jobs, job.concurrency_limit) AS effective_limit,
                                (
                                    SELECT COUNT(*)
                                    FROM scheduler_jobs AS active
                                    WHERE active.owner_id = job.owner_id
                                      AND active.status = ?
-                                     AND active.resource_class = job.resource_class
+                                     AND (limits.max_jobs IS NOT NULL OR active.resource_class = job.resource_class)
                                ) AS owner_active
                         FROM scheduler_jobs AS job
+                        LEFT JOIN scheduler_user_limits AS limits ON limits.owner_id = job.owner_id
                         WHERE job.status = ?
                           AND (
                             ? = 'default'
@@ -702,8 +719,8 @@ class SchedulerStore:
                     )
                     SELECT *
                     FROM candidate
-                    WHERE candidate.concurrency_limit = 0
-                       OR candidate.owner_active < candidate.concurrency_limit
+                    WHERE candidate.effective_limit = 0
+                       OR candidate.owner_active < candidate.effective_limit
                     ORDER BY candidate.owner_active ASC,
                              candidate.priority ASC,
                              candidate.sequence ASC

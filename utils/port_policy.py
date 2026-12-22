@@ -5,6 +5,7 @@ import os
 import secrets
 import sqlite3
 import time
+import uuid
 from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -12,6 +13,8 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from .port_leases import PortLeases
+from .validate import validate_password, validate_username
+from .sanitizer import Sanitizer
 from ..monitor.admin_bridge import verify as verify_bridge
 
 
@@ -44,7 +47,8 @@ async def small_json(request):
 
 
 class PortPolicy:
-    def __init__(self, store, port, users, is_admin):
+    def __init__(self, store, port, users, is_admin, scheduler=None):
+        self.scheduler = scheduler
         self.store, self.port, self.users, self.is_admin = store, int(port), users, is_admin
         self.confirmed = OrderedDict()
         self.disabled = os.getenv('AM_PORT_LIMIT_DISABLED') == '1'
@@ -181,11 +185,51 @@ class PortPolicy:
             data = await small_json(request)
         return await self.admin_result(request['user_id'],data)
 
+    def manage_account(self, actor, data):
+        action = data['action']
+        uid = data.get('user_id')
+        if action == 'create_user':
+            username = data['username']
+            if not isinstance(username, str) or not validate_username(username)[0] or username != username.strip():
+                raise ValueError('Invalid username')
+            uid = str(uuid.uuid4())
+        else:
+            if not isinstance(uid, str) or not uid or not self.users.get_user(user_id=uid)[0]:
+                raise ValueError('Unknown account')
+        if action in ('create_user', 'reset_password'):
+            password = data['password']
+            if (not isinstance(password, str) or not validate_password(password)[0]
+                    or len(password.encode()) > 72 or Sanitizer.sanitize_input(password) != password):
+                raise ValueError('Invalid password')
+            if action == 'create_user':
+                self.users.add_user(uid, username, password, False)
+            else:
+                self.users.update_account(uid, password)
+        elif action == 'delete_user':
+            if uid == actor or self.is_admin(uid):
+                raise ValueError('Cannot delete administrator')
+            if data.get('username') != self.users.get_user(user_id=uid)[1].get('username'):
+                raise ValueError('Confirm account name')
+            self.users.update_account(uid)
+            if self.scheduler:
+                self.scheduler.set_user_limit(uid, None)
+        elif action == 'concurrency':
+            if not self.scheduler:
+                raise ValueError('Scheduler disabled')
+            self.scheduler.set_user_limit(uid, data['limit'])
+        with self.store.connect(True) as db:
+            if action == 'delete_user':
+                db.execute('DELETE FROM leases WHERE user_id=?', (uid,))
+                db.execute('DELETE FROM quotas WHERE user_id=?', (uid,))
+            self.store.event(db, actor, uid, None, action, data['limit'] if action == 'concurrency' else None)
+
     async def admin_result(self, actor, data):
         if data.get('action')!='read':
             try:
                 action = data.get('action')
-                if action == 'configure':
+                if action in ('create_user', 'reset_password', 'delete_user', 'concurrency'):
+                    await asyncio.to_thread(self.manage_account, actor, data)
+                elif action == 'configure':
                     await asyncio.to_thread(self.store.configure, data['config'], actor)
                 elif action in ('quota', 'release'):
                     user = data.get('user_id')
@@ -198,9 +242,16 @@ class PortPolicy:
                 else: raise ValueError('action')
             except (ValueError, KeyError, TypeError) as exc: raise web.HTTPBadRequest(reason=str(exc))
             except (sqlite3.Error, OSError): raise web.HTTPServiceUnavailable(reason='PORT_POLICY_UNAVAILABLE')
-        try: result = await asyncio.to_thread(self.store.overview)
+        try:
+            result = await asyncio.to_thread(self.store.overview)
+            limits = await asyncio.to_thread(self.scheduler.user_limits) if self.scheduler else {}
+            result['scheduler_defaults'] = {
+                'default': self.scheduler.max_concurrent_jobs_per_user,
+                'resources': self.scheduler.resource_concurrency_limits,
+                'admin': self.scheduler.admin_concurrency_limit,
+            } if self.scheduler else None
         except (sqlite3.Error, OSError): raise web.HTTPServiceUnavailable(reason='PORT_POLICY_UNAVAILABLE')
-        result['users'] = [{'id': uid, 'username': value['username'], 'admin': self.is_admin(uid)}
+        result['users'] = [{'id': uid, 'username': value['username'], 'admin': bool(value.get('admin')), 'limit': limits.get(uid)}
                            for uid, value in self.users.load_users().items()]
         result['emergency_disabled'] = self.disabled
         return web.json_response(result, headers={'Cache-Control':'no-store'})

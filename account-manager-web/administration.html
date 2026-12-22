@@ -1,7 +1,20 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>账号访问与素材上传管理</title><link rel="stylesheet" href="/am/access/administration.css"></head><body><main>
 <header><a href="/">返回 ComfyUI</a> · <a href="/am/monitor">资源与连接监控</a><h1>账号访问与素材上传管理</h1><p id="message" role="status"></p></header>
-<nav><button data-tab="ports">端口访问限制</button><button data-tab="uploads">素材上传监控</button></nav>
+<nav><button data-tab="members">账户管理</button><button data-tab="ports">端口访问限制</button><button data-tab="uploads">素材上传监控</button></nav>
+<section id="members" hidden>
+<div class="member-tools"><h2>账户管理 <small id="member-count"></small></h2>
+<input id="member-search" type="search" placeholder="搜索用户名" aria-label="搜索用户名"><button id="add-member" class="primary">＋ 创建用户</button></div>
+<p id="limit-note"></p><div id="member-list" class="scroll"></div>
+<dialog id="member-dialog"><form id="member-form" autocomplete="off">
+<h2 id="member-title"></h2>
+<label id="name-field">用户名<input id="member-name" required pattern="[A-Za-z0-9_]{3,}" placeholder="至少 3 位字母、数字或下划线"></label>
+<div id="password-field"><label>新密码<input id="member-password" type="password" autocomplete="new-password" required minlength="8" maxlength="72"></label>
+<label><input type="checkbox" id="reveal-password">显示本次输入</label><p>8–72 位，包含数字及特殊字符，建议使用 ! @ # $ % _。保存后无法查看原密码。</p></div>
+<label id="limit-field">跨资源总并发<input id="member-limit" type="number" min="1" max="2147483647" step="1" placeholder="留空恢复默认策略"></label>
+<p id="member-hint"></p><p id="member-error" class="warn" role="alert"></p>
+<div class="member-tools"><button type="button" id="member-cancel">取消</button><button id="member-save" class="primary">保存</button></div>
+</form></dialog></section>
 <section id="ports"><h2>端口访问限制</h2><p>管理员永久豁免。默认先观察，正式启用前通知用户保存工作流。降低额度保留当前端口，阻止新增；释放端口不取消后台任务。</p>
 <form id="port-config"><div id="port-fields" class="fields"></div><button>保存全局配置</button><button type="button" id="cleanup">清理失效租约</button></form>
 <h2>用户端口管理</h2><div id="accounts" class="scroll"></div><h2>最近操作记录</h2><div id="events" class="scroll"></div></section>

@@ -211,7 +211,7 @@ async def security(request, handler):
     except Exception as exc:
         LOG.error('request_failed (%s)', type(exc).__name__)
         response = web.json_response({'error': 'internal_error'}, status=500)
-    embedded = request.path in ('/resources', '/administration', '/uploads') and request.query.get('embed') == '1'
+    embedded = request.path in ('/resources', '/accounts', '/administration', '/uploads') and request.query.get('embed') == '1'
     response.headers.update({
         'Cache-Control': 'no-store', 'Pragma': 'no-cache',
         'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
@@ -523,7 +523,7 @@ def create_app(config, background=True):
     app.add_routes([web.get('/', page), web.get('/login', page), web.get('/static/{name}', static),
                     web.get('/resources', connection_page), web.get('/am/monitor/{name}', connection_ui),
                     web.get('/api/connections', connections), web.get('/api/connections/history', connections),
-                    web.get('/administration', administration_page), web.get('/uploads', administration_page),
+                    web.get('/accounts', administration_page), web.get('/administration', administration_page), web.get('/uploads', administration_page),
                     web.get('/am/access/{name}', administration_asset),
                     web.get('/api/administration', administration), web.post('/api/administration', administration),
                     web.get('/api/uploads', uploads),
