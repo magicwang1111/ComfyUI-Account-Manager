@@ -377,6 +377,25 @@ def input_links(graph, node, snapshots, outputs, item=0):
     return '\n'.join(lines), counts
 
 
+def previous_outputs(db, root):
+    # Resolve [output] loaders against the same owner's uploaded artifacts, even after local cleanup.
+    index = {}
+    for owner, path, url, created in db.execute("""
+            SELECT j.owner_id, a.source_path, a.public_url, a.created_at
+            FROM scheduler_cloud_artifacts a JOIN scheduler_jobs j ON j.prompt_id=a.prompt_id
+            WHERE a.upload_status='uploaded' AND a.public_url<>'' AND a.source_path IS NOT NULL
+            ORDER BY a.created_at DESC, a.id DESC"""):
+        file = Path(path)
+        if file.is_relative_to(root):
+            index.setdefault((owner, file.relative_to(root).as_posix()), []).append((created, url))
+    return index
+
+
+def media_kind(name):
+    mime = (mimetypes.guess_type(name)[0] or '').split('/')[0]
+    return {'video':'视频', 'audio':'音频', 'image':'图片'}.get(mime, '文件')
+
+
 def detailed_rows(database, rows):
     config = database.with_name('reference_archive.json')
     refs = None
@@ -385,7 +404,9 @@ def detailed_rows(database, rows):
             cfg = json.loads(config.read_text(encoding='utf-8'))
             refs = stack.enter_context(closing(open_read_only(Path(cfg['root']) / 'references.sqlite3')))
             get_url = reference_url(database, cfg)
-        if 'payload' not in {r[1] for r in db.execute('pragma table_info(scheduler_jobs)')}:
+        previous = None
+        columns = {r[1] for r in db.execute('pragma table_info(scheduler_jobs)')}
+        if 'payload' not in columns:
             return rows
         result = []
         for row in rows:
@@ -407,10 +428,22 @@ def detailed_rows(database, rows):
                 for key, item, name, ready in refs.execute(
                         'SELECT r.node,r.item,r.name,o.ready FROM refs r LEFT JOIN objects o ON o.name=r.name '
                         'WHERE r.prompt=? ORDER BY r.id', (pid,)):
-                    mime = (mimetypes.guess_type(name)[0] or '').split('/')[0]
-                    kind = {'video':'视频', 'audio':'音频', 'image':'图片'}.get(mime, '文件')
+                    kind = media_kind(name)
                     link = get_url(name) if ready else 'OSS上传待完成'
                     snapshots.setdefault((key,item), []).append((kind,link))
+            if {'owner_id', 'submitted_at'} <= columns:
+                for key in graph:
+                    for value in node_inputs(graph, key).values():
+                        if not isinstance(value, str) or not value.endswith('[output]'):
+                            continue
+                        if previous is None:
+                            previous = previous_outputs(db, database.absolute().parent.parent.parent / 'output')
+                        owner, submitted = db.execute('SELECT owner_id,submitted_at FROM scheduler_jobs WHERE prompt_id=?', (pid,)).fetchone()
+                        name = value[:-8].rstrip().replace('\\', '/')
+                        for created, url in previous.get((owner, name), ()):
+                            if created <= submitted:
+                                snapshots.setdefault((key,0), []).append((media_kind(name),url))
+                                break
             for path, url in db.execute("""SELECT output_path,public_url FROM scheduler_cloud_artifacts
                     WHERE prompt_id=? AND upload_status='uploaded' AND coalesce(public_url,'')<>''
                     ORDER BY ordinal,id""", (pid,)):

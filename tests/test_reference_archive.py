@@ -166,3 +166,16 @@ class ReferenceTests(unittest.TestCase):
             name = 'a'*64+'.png'
             self.assertEqual(url(name),'oss://b/a/private/references/220/aa/'+name)
             with self.assertRaises(ValueError): url('../other')
+
+    def test_previous_output_links_are_scoped_by_owner_and_time(self):
+        path = self.root/'custom_nodes'/'account'/'scheduler.sqlite3'
+        path.parent.mkdir(parents=True)
+        graph = {'1':{'class_type':'LoadVideo','inputs':{'file':'old.mp4 [output]'}},
+                 '2':{'class_type':'Test Video','inputs':{'video':['1',0]}}}
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executescript('CREATE TABLE scheduler_jobs(prompt_id,payload,owner_id,submitted_at); CREATE TABLE scheduler_cloud_artifacts(id,ordinal,prompt_id,output_path,public_url,upload_status,source_path,created_at);')
+            for idx,owner in enumerate(['a','b','a','a']):
+                db.execute('INSERT INTO scheduler_jobs VALUES(?,?,?,?)',(str(idx),json.dumps([1,str(idx),graph]),owner,2))
+                db.execute('INSERT INTO scheduler_cloud_artifacts VALUES(?,?,?,?,?,?,?,?)',(idx,0,str(idx),'outputs/2/video/0','https://oss/'+str(idx),'uploaded',str(self.root/'output'/'old.mp4'),idx+1))
+        rows = report.detailed_rows(path,[dict(task_id='3',task_result='ok')])
+        self.assertEqual(rows[0]['input_assets'],'视频1：https://oss/0')
