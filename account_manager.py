@@ -172,7 +172,7 @@ if scheduler:
     agent_workflow.active_claim = access_control.active_claim
     instance.account_manager_agent_workflow = agent_workflow
 
-    # Wan and Seedance submit/collect: each off unless this deployment turns
+    # Video submit/collect: each off unless this deployment turns
     # it on. When off, the node keeps blocking in its provider wait as before.
     def _after_round(counts):
         # A finished call does not resume its prompt by itself. The
@@ -186,7 +186,7 @@ if scheduler:
             # The poller loop must survive; the next round retries.
             logging.getLogger(__name__).exception('Cloud call resume pass failed')
 
-    cloud_calls_store, wan_workflow, seedance_workflow = async_video.build(
+    cloud_calls_store, wan_workflow, seedance_workflow, kling_workflow = async_video.build_all(
         config, INSTANCE_PORT, SCHEDULER_FILE, agent_routes,
         os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'), checkpoint_registry,
         on_round=_after_round, attribute=attribute_api_calls_to,
@@ -198,14 +198,17 @@ if scheduler:
     if seedance_workflow is not None:
         instance.account_manager_seedance_workflow = seedance_workflow
 
-    # Access control and the queue hold one object, so both providers sit
+    if kling_workflow is not None:
+        instance.account_manager_kling_workflow = kling_workflow
+
+    # Access control and the queue hold one object, so all providers sit
     # behind a single dispatcher instead of racing two checkpoint factories.
     # The ledger is opened even with every switch off, so an instance that
     # cannot answer a prompt's paid calls refuses it instead of paying again.
-    dispatcher = WorkflowDispatcher([agent_workflow, wan_workflow, seedance_workflow],
+    dispatcher = WorkflowDispatcher([agent_workflow, wan_workflow, seedance_workflow, kling_workflow],
                                     ledger=cloud_calls_store or async_video.ledger_or_none(SCHEDULER_FILE))
     access_control.agent_workflow = dispatcher
-    if wan_workflow is not None or seedance_workflow is not None:
+    if wan_workflow is not None or seedance_workflow is not None or kling_workflow is not None:
         delivery_retry = DeliveryRetry(
             scheduler, cloud_calls_store, os.path.join(os.path.dirname(__file__), 'workflow_checkpoints'),
             download_classes=DOWNLOAD_NODE_CLASSES,
