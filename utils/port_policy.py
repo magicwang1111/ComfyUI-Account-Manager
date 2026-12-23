@@ -249,6 +249,7 @@ class PortPolicy:
                 'default': self.scheduler.max_concurrent_jobs_per_user,
                 'resources': self.scheduler.resource_concurrency_limits,
                 'admin': self.scheduler.admin_concurrency_limit,
+                'dynamic_concurrency': self.scheduler.dynamic.settings(),
             } if self.scheduler else None
         except (sqlite3.Error, OSError): raise web.HTTPServiceUnavailable(reason='PORT_POLICY_UNAVAILABLE')
         result['users'] = [{'id': uid, 'username': value['username'], 'admin': bool(value.get('admin')), 'limit': limits.get(uid)}

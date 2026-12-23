@@ -7,6 +7,16 @@
     "scheduler_db": "scheduler.sqlite3",
     "max_concurrent_jobs_per_user": 6,
     "admin_concurrency_limit": 0,
+    "dynamic_concurrency": {
+        "enabled": false,
+        "base_limit": 2,
+        "burst_limit": 6,
+        "reserved_workers": 2,
+        "min_available_memory_gib": 6,
+        "max_load_per_cpu": 0.85,
+        "max_cpu_percent": 80,
+        "resume_cpu_percent": 70
+    },
     "resource_concurrency_limits": {
         "gpu": 1,
         "api": 2

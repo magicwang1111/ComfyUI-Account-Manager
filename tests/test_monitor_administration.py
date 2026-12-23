@@ -116,7 +116,8 @@ async def test_account_management(tmp_path):
     users = module('utils.users_db', 'utils/users_db.py').UsersDB(state.config.users)
     users.is_admin = lambda uid: bool(users.get_user(user_id=uid)[1].get('admin'))
     app, access, _ = make_app(tmp_path, accounts=users)
-    access.scheduler = SchedulerStore(tmp_path/'queue.db', resource_concurrency_limits={'gpu': 1, 'api': 2})
+    access.scheduler = SchedulerStore(tmp_path/'queue.db', resource_concurrency_limits={'gpu': 1, 'api': 2},
+                                      dynamic_concurrency={'enabled': True})
     worker = SchedulerStore(tmp_path/'queue.db')
     auth = auth_module.JWTAuth(users, None, None, SECRET)
     business = TestClient(TestServer(app))
@@ -152,7 +153,10 @@ async def test_account_management(tmp_path):
         await change('concurrency', user_id=uid, limit=1)
         assert worker.claim(8231, 1, 'gpu')
         assert not worker.claim(8232, 2, 'api')
-        await change('concurrency', user_id=uid, limit=2)
+        response = await change('concurrency', user_id=uid, limit=2)
+        policy = response['scheduler_defaults']['dynamic_concurrency']
+        assert policy['max_cpu_percent'] == 80 and policy['resume_cpu_percent'] == 70
+        assert policy['enabled'] and policy['base_limit'] == 2 and policy['burst_limit'] == 6
         assert worker.claim(8232, 2, 'api')
         await change('concurrency', user_id=uid, limit=1)
         assert not worker.claim(8233, 3, 'api')

@@ -19,7 +19,13 @@ function renderMembers(data){
  const matches=users.filter(u=>u.username.toLowerCase().includes(query));
  $('member-count').textContent=`${matches.length} / ${users.length}`;
  $('limit-note').textContent=defaults?'个人设置覆盖各资源默认值，按全部运行中任务合计。保存后从下次调度生效，不中断已运行任务。':'共享调度器未启用，无法调整任务并发。';
- const standard=defaults?[`默认 ${defaults.default}`,...Object.entries(defaults.resources).map(([k,v])=>`${k.toUpperCase()} ${v}`)].join(' · '):'未启用';
+ const dynamic=defaults?.dynamic_concurrency;
+ const resources={...defaults?.resources};
+ if(dynamic?.enabled){
+  resources.api=`基础 ${dynamic.base_limit}，最高 ${dynamic.burst_limit}`;
+  $('limit-note').textContent+=` 普通账号可借用空闲 API 实例，单账号借用时为其他账号预留 ${dynamic.reserved_workers} 个。整机 CPU 达到 ${dynamic.max_cpu_percent}% 时暂停新增借用，低于 ${dynamic.resume_cpu_percent}% 且内存、系统负载满足条件后恢复。`;
+ }
+ const standard=defaults?[`默认 ${defaults.default}`,...Object.entries(resources).map(([k,v])=>`${k.toUpperCase()} ${v}`)].join(' · '):'未启用';
  table('member-list',['用户名','身份','任务并发','操作'],matches.map(u=>{
   const ops=el('div');
   if(defaults)ops.append(button('调整并发',()=>editMember('concurrency',u)));

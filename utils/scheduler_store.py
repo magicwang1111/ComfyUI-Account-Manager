@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import math
 import uuid
 import os
 import sqlite3
@@ -8,6 +9,8 @@ import threading
 import time
 from contextlib import closing
 from typing import Callable, Optional
+
+import psutil
 
 
 QUEUED = "queued"
@@ -39,6 +42,71 @@ def is_sqlite_busy(error: BaseException) -> bool:
     )
 
 
+class DynamicConcurrency:
+    """Only ordinary API jobs may borrow slots. Sample outside the SQLite writer lock."""
+
+    def __init__(self, config, default_limit, stale_seconds):
+        if not isinstance(config, dict):
+            raise ValueError("dynamic_concurrency must be an object")
+        self.enabled = config.get("enabled", False)
+        self.base = config.get("base_limit", default_limit)
+        self.burst = config.get("burst_limit", max(6, default_limit))
+        self.reserved = config.get("reserved_workers", 2)
+        self.min_memory = config.get("min_available_memory_gib", 6)
+        self.max_cpu = config.get("max_cpu_percent", 80)
+        self.resume_cpu = config.get("resume_cpu_percent", 70)
+        self._cpu_paused = False
+        self.max_load = config.get("max_load_per_cpu", 0.85)
+        if (type(self.enabled) is not bool
+                or any(type(v) is not int for v in (self.base, self.burst, self.reserved))
+                or not 1 <= self.base <= self.burst <= 2147483647 or self.reserved < 0
+                or any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0
+                       for v in (self.min_memory, self.max_load, self.max_cpu, self.resume_cpu))
+                or not self.resume_cpu < self.max_cpu <= 100):
+            raise ValueError("Invalid dynamic_concurrency settings")
+        self.stale_seconds = stale_seconds
+        self._next_sample = 0.0
+        self._healthy = False
+
+    def settings(self):
+        return {
+            "enabled": self.enabled, "base_limit": self.base, "burst_limit": self.burst,
+            "reserved_workers": self.reserved, "min_available_memory_gib": self.min_memory,
+            "max_load_per_cpu": self.max_load,
+            "max_cpu_percent": self.max_cpu, "resume_cpu_percent": self.resume_cpu,
+        }
+
+    def healthy(self):
+        now = time.monotonic()
+        if now >= self._next_sample:
+            try:
+                # Idle workers can go a long time between claims. Measure a fresh window.
+                cpu = psutil.cpu_percent(interval=0.1)
+                if not 0 <= cpu <= 100:
+                    raise ValueError("Invalid CPU sample")
+                if cpu >= self.max_cpu:
+                    self._cpu_paused = True
+                elif cpu < self.resume_cpu:
+                    self._cpu_paused = False
+                load = psutil.getloadavg()[0] / max(1, os.cpu_count() or 1)
+                self._healthy = (not self._cpu_paused and 0 <= load < self.max_load
+                                 and psutil.virtual_memory().available >= self.min_memory * 2**30)
+            except (OSError, psutil.Error, NotImplementedError, ValueError, TypeError):
+                self._healthy = False
+            self._next_sample = now + 2
+        return self._healthy
+
+    def limit(self, connection, now):
+        # Reserve capacity per owner, so another user can use the last slots.
+        capacity = connection.execute("""
+            SELECT COUNT(*) FROM scheduler_workers AS w
+            WHERE w.resource_class IN ('api', 'default') AND w.quarantine_reason IS NULL
+              AND w.last_heartbeat >= ?
+              AND NOT EXISTS (SELECT 1 FROM scheduler_draining_workers d WHERE d.port = w.port)
+        """, (now - self.stale_seconds,)).fetchone()[0]
+        return max(self.base, min(self.burst, capacity - self.reserved))
+
+
 class SchedulerStore:
     """A small multi-process queue shared by all ComfyUI instances."""
 
@@ -50,6 +118,8 @@ class SchedulerStore:
         resource_concurrency_limits: dict = None,
         gpu_node_types: list = None,
         busy_timeout_ms: int = 15000,
+        dynamic_concurrency: dict = None,
+        worker_stale_seconds: int = 60,
     ):
         self.database = os.fspath(database)
         self.max_concurrent_jobs_per_user = max(1, int(max_concurrent_jobs_per_user))
@@ -58,6 +128,11 @@ class SchedulerStore:
             str(name): max(1, int(limit))
             for name, limit in (resource_concurrency_limits or {}).items()
         }
+        self.dynamic = DynamicConcurrency(
+            {} if dynamic_concurrency is None else dynamic_concurrency,
+            self.resource_concurrency_limits.get("api", self.max_concurrent_jobs_per_user),
+            worker_stale_seconds,
+        )
         self.gpu_node_types = {
             str(node_type) for node_type in (gpu_node_types or []) if node_type
         }
@@ -94,6 +169,7 @@ class SchedulerStore:
             connection.execute("PRAGMA synchronous=NORMAL")
             connection.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS scheduler_draining_workers (port INTEGER PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS scheduler_user_limits (
                     owner_id TEXT PRIMARY KEY, max_jobs INTEGER NOT NULL CHECK(max_jobs > 0)
                 );
@@ -208,6 +284,8 @@ class SchedulerStore:
                 self._ensure_column(connection, "scheduler_workers", "quarantine_epoch", "TEXT")
                 self._ensure_column(connection, "scheduler_jobs", "log_file", "TEXT")
                 self._ensure_column(connection, "scheduler_jobs", "disk_wait", "TEXT")
+                # Older submissions have no reliable admin flag, so retain their fixed cap.
+                self._ensure_column(connection, "scheduler_jobs", "api_burst_eligible", "INTEGER NOT NULL DEFAULT 0")
                 self._ensure_column(
                     connection, "scheduler_api_logs", "repeat_count", "INTEGER NOT NULL DEFAULT 0"
                 )
@@ -343,8 +421,8 @@ class SchedulerStore:
                     INSERT INTO scheduler_jobs (
                         prompt_id, owner_id, client_id, ingress_port, priority,
                         payload, status, concurrency_limit, resource_class,
-                        submitted_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        submitted_at, api_burst_eligible
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         prompt_id,
@@ -357,6 +435,7 @@ class SchedulerStore:
                         limit,
                         resource_class,
                         now,
+                        int(resource_class == "api" and not concurrency_exempt),
                     ),
                 )
                 connection.execute("COMMIT")
@@ -681,6 +760,8 @@ class SchedulerStore:
                     "SELECT 1 FROM scheduler_jobs WHERE status=? LIMIT 1", (QUEUED,)).fetchone():
                 if self._worker(connection, port, pid, worker_epoch):
                     return None
+            dynamic = self.dynamic.enabled and resource_class in ("api", "default")
+            can_borrow = dynamic and self.dynamic.healthy()
             connection.execute("BEGIN IMMEDIATE")
             try:
                 now = time.time()
@@ -697,10 +778,13 @@ class SchedulerStore:
                         connection.execute("COMMIT")
                         return None
 
+                api_limit = self.dynamic.limit(connection, now) if can_borrow else self.dynamic.base
                 candidates = connection.execute(
                     """
                     WITH candidate AS (
-                        SELECT job.*, COALESCE(limits.max_jobs, job.concurrency_limit) AS effective_limit,
+                        SELECT job.prompt_id, job.owner_id, job.priority, job.sequence,
+                               COALESCE(limits.max_jobs, CASE WHEN ? AND job.api_burst_eligible = 1
+                                   AND job.resource_class = 'api' THEN ? ELSE job.concurrency_limit END) AS effective_limit,
                                (
                                    SELECT COUNT(*)
                                    FROM scheduler_jobs AS active
@@ -726,7 +810,7 @@ class SchedulerStore:
                              candidate.sequence ASC
                     LIMIT 100
                     """,
-                    (RUNNING, QUEUED, resource_class, resource_class),
+                    (dynamic, api_limit, RUNNING, QUEUED, resource_class, resource_class),
                 ).fetchall()
                 row = None
                 for candidate in candidates:
@@ -789,8 +873,12 @@ class SchedulerStore:
                     """,
                     (int(port), int(pid), row["prompt_id"], now, resource_class, claim_id),
                 )
+                # Only fetch the winning payload. Other queued workflows may contain large media.
+                payload = connection.execute(
+                    "SELECT payload FROM scheduler_jobs WHERE prompt_id = ?", (row["prompt_id"],)
+                ).fetchone()[0]
                 connection.execute("COMMIT")
-                item = self._decode_item(row["payload"]) + (row["owner_id"],)
+                item = self._decode_item(payload) + (row["owner_id"],)
                 return (item, claim_id) if with_claim else item
             except Exception:
                 if connection.in_transaction:

@@ -55,7 +55,11 @@ if DISTRIBUTED_QUEUE_ENABLED:
         admin_concurrency_limit=ADMIN_CONCURRENCY_LIMIT,
         resource_concurrency_limits=RESOURCE_CONCURRENCY_LIMITS,
         gpu_node_types=GPU_NODE_TYPES,
+        dynamic_concurrency=config.get("dynamic_concurrency"),
+        worker_stale_seconds=WORKER_STALE_SECONDS,
     )
+    if scheduler.dynamic.enabled:
+        logging.getLogger(__name__).info("Dynamic API concurrency enabled %s", scheduler.dynamic.settings())
     internal_signer = InternalSigner(SCHEDULER_SECRET_FILE)
     api_log_recorder = DedupingRecorder(scheduler)
     install_api_audit(api_log_recorder)
