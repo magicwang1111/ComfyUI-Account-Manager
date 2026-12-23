@@ -50,6 +50,32 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.create(key='two')
 
+    def test_expired_worker_recovers_only_its_own_intact_result(self):
+        import hmac
+        path = Path(self.temp.name) / 'agent-worker-result.json'
+        for case in ('intact', 'changed', 'stale', 'cancelled'):
+            self.create()
+            task = self.store.claim()
+            payload = {'text': 'saved', 'route': {}}
+            data = json.dumps(payload).encode()
+            path.write_bytes(data if case != 'changed' else data + b' ')
+            lease = 'previous' if case == 'stale' else task['lease']
+            path.with_suffix('.mac').write_bytes(hmac.digest(
+                lease.encode(), task['id'].encode() + b'\0' + data, 'sha256'))
+            if case == 'cancelled':
+                self.store.cancel(task['id'], 'alice')
+            with closing(self.store.connect()) as db, db:
+                db.execute('UPDATE agent_tasks SET lease_until=0 WHERE id=?', (task['id'],))
+            again = self.store.claim()
+            if case == 'intact':
+                self.assertEqual(again['state'], 'delivering')
+                self.assertEqual(again['checkpoint'], payload)
+                self.store.update(again['id'], again['lease'], state='completed', result=payload)
+            else:
+                self.assertIsNone(again)
+            with self.assertRaises(ValueError):
+                self.store.update(task['id'], task['lease'], state='completed')
+
     def test_expired_worker_is_fenced_and_not_reexecuted(self):
         self.create()
         task = self.store.claim()

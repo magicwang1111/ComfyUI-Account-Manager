@@ -71,10 +71,34 @@ def quarantined(db, port):
         (port,)).fetchone())
 
 
+def attach_agents(db, database, port):
+    if port != 8180:
+        return False
+    root = Path(database).parent
+    config = root / 'config.json'
+    settings = json.loads(config.read_text(encoding='utf-8')) if config.exists() else {}
+    path = root / settings.get('agent_tasks_db', 'agent_tasks.sqlite3')
+    if not path.exists():
+        if config.exists():
+            raise RuntimeError('Cannot verify Agent leases before restarting 8180')
+        return False
+    db.execute('ATTACH DATABASE ? AS agents', (str(path),))
+    return True
+
+
+def agent_busy(db):
+    return bool(db.execute("SELECT 1 FROM agents.agent_tasks WHERE lease IS NOT NULL "
+                           "OR state IN ('running','delivering','cancel_requested') LIMIT 1").fetchone())
+
+
 def stop_idle(database, port, expected_pid=None):
     with closing(sqlite3.connect(database, timeout=15, isolation_level=None)) as db:
+        check_agents = attach_agents(db, database, port)
+        # Lock the attached Agent queue as well until the old ingress exits.
         db.execute('BEGIN IMMEDIATE')
         try:
+            if check_agents and agent_busy(db):
+                return False
             if db.execute("SELECT 1 FROM scheduler_jobs WHERE status='running' AND worker_port=?",
                           (port,)).fetchone():
                 return False
@@ -211,6 +235,8 @@ def recover_stale_drains(database, alive=_alive):
 
 def has_running_job(database, port):
     with closing(sqlite3.connect(database, timeout=15)) as db:
+        if attach_agents(db, database, port) and agent_busy(db):
+            return True
         return bool(db.execute("SELECT 1 FROM scheduler_jobs WHERE status='running' AND worker_port=?",
                                (port,)).fetchone())
 
@@ -256,7 +282,7 @@ def restart_one(database, port, root, deadline, pid, restart=None, is_ready=None
                 break
             if time.monotonic() >= deadline:
                 raise RuntimeError(f'Timed out waiting for the running job on {port}; nothing was interrupted')
-            print(f'{port}: waiting for its running job', flush=True)
+            print(f'{port}: waiting for running work or Agent lease', flush=True)
             time.sleep(5)
         print(f'{port}: idle worker stopped; starting committed code', flush=True)
         restart()
@@ -292,6 +318,7 @@ PREFLIGHT_MODULES = (
     'test_api_log_retention',
     'test_checkpoint_registry',
     'test_checkpoint_storage',
+    'test_agent_tasks',
     'test_agent_workflow',
     'test_rolling_restart',
 )
@@ -472,7 +499,8 @@ def main():
                           'approval_present': bool(args.approved_by)}))
         return
     if args.recover:
-        if not args.approved_by: parser.error('--recover requires --approved-by')
+        if not args.approved_by:
+            parser.error('--recover requires --approved-by')
         print(recover_stale_drains(database))
         return
     if not args.approved_by:
@@ -482,7 +510,8 @@ def main():
     if args.expect_commit:
         print(f'Deploying {check_commit(args.root, args.expect_commit)[:12]}', flush=True)
     released = recover_stale_drains(database)
-    if released: print(f'Released stale drain claims: {released}', flush=True)
+    if released:
+        print(f'Released stale drain claims: {released}', flush=True)
     if args.skip_preflight:
         print('Preflight skipped on request', flush=True)
     else:
@@ -530,4 +559,5 @@ if __name__ == '__main__':
     if '--dry-run' in sys.argv or os.name != 'posix':
         main()
     else:
-        with operation_lock(): main()
+        with operation_lock():
+            main()

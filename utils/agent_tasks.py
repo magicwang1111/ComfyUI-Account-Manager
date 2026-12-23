@@ -1,5 +1,6 @@
 """Durable Agent tasks, independent of the ComfyUI execution queue."""
 
+import hmac
 import json
 import sqlite3
 import time
@@ -109,9 +110,36 @@ class AgentTaskStore:
             return [self.decode(row) for row in db.execute(
                 "SELECT * FROM agent_tasks WHERE owner=? ORDER BY created DESC LIMIT 100", (owner,))]
 
+    @staticmethod
+    def saved_result(row):
+        # A job directory can contain user files. Accept only this exact worker lease's output.
+        try:
+            path = Path(json.loads(row['job'])['job_dir']) / 'agent-worker-result.json'
+            signature = path.with_suffix('.mac')
+            if (path.is_symlink() or signature.is_symlink() or not path.is_file() or not signature.is_file()
+                    or signature.stat().st_size != 32 or path.stat().st_size > 16 * 1024**2):
+                return None
+            data = path.read_bytes()
+            expected = hmac.digest(row['lease'].encode(), row['id'].encode() + b'\0' + data, 'sha256')
+            if not hmac.compare_digest(signature.read_bytes(), expected):
+                return None
+            result = json.loads(data)
+            if (isinstance(result, dict) and result.get('status', 'completed') == 'completed'
+                    and isinstance(result.get('route'), dict) and isinstance(result.get('text'), str)
+                    and (result['text'].strip() or result.get('artifacts'))):
+                return data.decode('utf-8')
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+
     def expire(self, db, now):
+        for row in db.execute("SELECT id,job,lease FROM agent_tasks WHERE state='running' "
+                              "AND lease_until<? AND lease IS NOT NULL AND checkpoint IS NULL", (now,)).fetchall():
+            checkpoint = self.saved_result(row)
+            if checkpoint:
+                db.execute("UPDATE agent_tasks SET checkpoint=?,state='queued',lease=NULL,updated=?,error='' "
+                           "WHERE id=? AND lease=?", (checkpoint, now, row['id'], row['lease']))
         # Never replay an interrupted model/tool operation: it may already have charged money.
-        db.execute("UPDATE agent_tasks SET state=CASE WHEN state='delivering' THEN 'queued' "
+        db.execute("UPDATE agent_tasks SET state=CASE WHEN state='delivering' AND checkpoint IS NOT NULL THEN 'queued' "
                    "ELSE 'recovery_required' END, lease=NULL, updated=?, "
                    "error='执行服务失联；已保留产物和子任务，未自动重新生成。' "
                    "WHERE state IN ('running','delivering','cancel_requested') AND lease_until<?", (now, now))
@@ -146,7 +174,7 @@ class AgentTaskStore:
             if state is not None and state not in TERMINAL | {'delivering'}:
                 raise ValueError("Invalid Agent state")
             target = state or row['state']
-            if row['state'] == 'cancel_requested' and target == 'completed':
+            if row['state'] == 'cancel_requested' and target in {'completed', 'delivering'}:
                 target = 'cancelled'
             for event in events:
                 db.execute("INSERT INTO agent_events(task_id,event) VALUES(?,?)", (task_id, json.dumps(event)))

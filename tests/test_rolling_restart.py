@@ -62,6 +62,20 @@ class RollingRestartTests(unittest.TestCase):
                                 deadline or time.monotonic() + 30, pid=4242,
                                 restart=restart or (lambda: None), is_ready=is_ready)
 
+    def test_8180_waits_for_independent_agent_even_without_a_running_workflow(self):
+        agents = load('agents', ROOT / 'utils' / 'agent_tasks.py').AgentTaskStore(
+            self.database.with_name('agent_tasks.sqlite3'))
+        agents.create('user', 'submit', {})
+        task = agents.claim()
+        self.assertEqual(tool.next_port(self.database, [8180, 8181]), 8181)
+        self.assertFalse(tool.stop_idle(self.database, 8180))
+        agents.update(task['id'], task['lease'], checkpoint={'text': 'saved'}, state='delivering')
+        self.assertFalse(tool.stop_idle(self.database, 8180))
+        agents.cancel(task['id'], 'user')
+        self.assertTrue(tool.has_running_job(self.database, 8180))
+        agents.update(task['id'], task['lease'], state='cancelled')
+        self.assertFalse(tool.has_running_job(self.database, 8180))
+
     def test_only_the_port_being_restarted_stops_claiming(self):
         seen = []
 
