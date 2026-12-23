@@ -45,12 +45,13 @@ class ReferenceTests(unittest.TestCase):
         self.archive.save(self.context, local)
         local.unlink()
         self.archive.save(self.context, MP4)
-        self.archive.save(self.context, b'RIFF1234WAVE')
+        self.archive.save(self.context, b'unsupported')
         name, = self.sql('SELECT name FROM refs')[0]
         path = self.archive.root / name[:2] / name
         self.backend.upload_file.side_effect = [TimeoutError(), {}]
         self.assertTrue(self.worker.process())
         self.assertFalse(self.worker.process())
+        self.worker.cleanup_ready()
         self.assertEqual(path.read_bytes(), MP4)
         with self.assertRaises(web.HTTPServiceUnavailable):
             self.worker.signed(name)
@@ -58,6 +59,9 @@ class ReferenceTests(unittest.TestCase):
         self.assertTrue(self.worker.process())
         self.assertTrue(self.backend.upload_file.call_args.kwargs['private'])
         self.assertIn('/private/references/220/', self.backend.upload_file.call_args.args[0])
+        self.assertFalse(path.exists())
+        path.write_bytes(MP4)  # interrupted unlink after the ready commit
+        self.worker.cleanup_ready()
         self.assertFalse(path.exists())
         self.context.prompt_id = 'another'
         self.archive.save(self.context, MP4)
@@ -110,6 +114,9 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(rows[0]['model'],'Wan 3.0 Prime')
         self.assertEqual(rows[0]['resolution'],'720p')
         self.assertEqual(rows[0]['duration'],10)
+        self.assertEqual(rows[0]['input_assets'].count('待完成'),2)
+        self.sql('UPDATE objects SET ready=1')
+        rows = report.detailed_rows(path,[dict(task_id='job',username='test',task_time='',task_result='成功')])
         self.assertEqual(rows[0]['input_assets'].count('http://internal/'),2)
         self.assertEqual(rows[1]['model'],'Seedance 2.5 Flash')
         self.assertEqual(rows[1]['input_assets'].count('http://internal/'),1)
@@ -117,3 +124,45 @@ class ReferenceTests(unittest.TestCase):
         report.write_csv(self.root/'out.csv',rows)
         with (self.root/'out.csv').open(encoding='utf-8-sig',newline='') as handle:
             self.assertEqual([len(row) for row in csv.reader(handle)],[9]*4)
+
+    def test_input_upload_and_prompt_survive_cleanup(self):
+        root = self.root/'input'
+        root.mkdir()
+        (root/'a.png').write_bytes(PNG)
+        (root/'v.mp4').write_bytes(MP4)
+        (root/'b.wav').write_bytes(b'RIFF1234WAVE' + bytes(44))
+        (self.root/'outside.png').write_bytes(PNG + b'private')
+        graph = {'1':{'inputs':{'image':'a.png [input]'}}, '2':{'inputs':{'file':'v.mp4'}},
+                 '3':{'inputs':{'audio':'b.wav'}}, '4':{'inputs':{'image':'../outside.png'}},
+                 '5':{'inputs':{'images':['1',0], 'audio':['3',0], 'video':['2',0]}}}
+        class Request(dict):
+            method = 'POST'
+            async def json(self):
+                return {'prompt':graph}
+        capture = ref.input_middleware(self.archive, lambda:root)
+        async def run(path, body):
+            req = Request(user_id='u'); req.path = path
+            async def handle(request):
+                return web.json_response(body)
+            self.assertEqual((await capture(req,handle)).status,200)
+        asyncio.run(run('/api/upload/image',dict(type='input',name='a.png')))
+        self.assertEqual(self.sql('SELECT count(*) FROM objects'),[(1,)])
+        asyncio.run(run('/prompt',dict(prompt_id='job')))
+        self.assertEqual(self.sql('SELECT count(*) FROM refs'),[(3,)])
+        for file in root.iterdir(): file.unlink()
+        while self.worker.process(): pass
+        self.assertEqual(self.backend.upload_file.call_count,3)
+        self.assertEqual(self.sql('SELECT sum(ready) FROM objects'),[(3,)])
+        self.assertFalse(list(self.archive.root.glob('??/*')))
+        links,_ = report.input_links(graph,'5',{(n,0):[('asset',v)] for n,v in self.sql('SELECT node,name FROM refs')},{})
+        self.assertEqual(len(links.splitlines()),3)
+        self.assertTrue((self.root/'outside.png').is_file())
+
+    def test_oss_path(self):
+        (self.root/'config.json').write_text(json.dumps(dict(cloud_oss_prefix='a',cloud_oss_bucket='b',cloud_server_id='220')))
+        from unittest.mock import patch
+        with patch.dict(report.os.environ,{},clear=True):
+            url = report.reference_url(self.root/'scheduler.sqlite3',{})
+            name = 'a'*64+'.png'
+            self.assertEqual(url(name),'oss://b/a/private/references/220/aa/'+name)
+            with self.assertRaises(ValueError): url('../other')

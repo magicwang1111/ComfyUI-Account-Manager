@@ -560,6 +560,10 @@ port_policy = PortPolicy(PortLeases(PORT_LEASES_FILE, {k: config[k] for k in ACC
                          INSTANCE_PORT, users_db, access_control.is_admin_user, scheduler)
 port_policy.install(app)
 
+if SEPERATE_USERS and getattr(instance, 'input_archive', None) is not None:
+    from .utils.reference_archive import input_middleware
+    app.middlewares.append(input_middleware(instance.input_archive, access_control.get_user_input_directory))
+
 if SEPERATE_USERS:
     app.middlewares.append(access_control.create_view_access_control_middleware())
     app.middlewares.append(access_control.create_folder_access_control_middleware())

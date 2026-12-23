@@ -11,6 +11,9 @@ import json
 import os
 import re
 import socket
+import sys
+import mimetypes
+from functools import lru_cache
 import sqlite3
 import tempfile
 from contextlib import closing, ExitStack
@@ -311,6 +314,32 @@ def settings(graph, node, kinds):
     return model, mode, duration, resolution
 
 
+def reference_url(database, cfg):
+    config = database.with_name('config.json')
+    if not config.is_file():
+        return lambda name: cfg['base_url'].rstrip('/') + '/account_manager/reference/' + name
+    cloud = json.loads(config.read_text(encoding='utf-8'))
+    prefix = cloud['cloud_oss_prefix'].strip('/') + '/private/references/' + cloud['cloud_server_id']
+    bucket = cloud['cloud_oss_bucket']
+    client = None
+    if os.environ.get('OSS_ACCESS_KEY_ID') and os.environ.get('OSS_ACCESS_KEY_SECRET'):
+        import alibabacloud_oss_v2 as oss
+        client = oss.Client(oss.Config(region=cloud.get('cloud_oss_region', 'cn-hangzhou'),
+            endpoint=cloud['cloud_oss_endpoint'], signature_version='v4',
+            credentials_provider=oss.credentials.EnvironmentVariableCredentialsProvider()))
+
+    @lru_cache(maxsize=8192)
+    def url(name):
+        if not re.fullmatch(r'[a-f0-9]{64}\.[a-z0-9]{1,11}', name):
+            raise ValueError('Invalid archived name')
+        key = f'{prefix}/{name[:2]}/{name}'
+        if client is None:
+            return f'oss://{bucket}/{key}'
+        req = oss.GetObjectRequest(bucket=bucket, key=key)
+        return client.presign(req, expires=dt.timedelta(days=7)).url
+    return url
+
+
 def input_links(graph, node, snapshots, outputs, item=0):
     links = []
     visited = set()
@@ -321,19 +350,25 @@ def input_links(graph, node, snapshots, outputs, item=0):
         refs = snapshots.get((key, item), snapshots.get((key, 0), []))
         links.extend(refs)
         for field, v in node_inputs(graph, key).items():
-            if 'audio' in field or not linked(v, graph):
+            if not linked(v, graph):
                 continue
             source = v[0]
             if 'Timestamp Concat' in node_type(graph, key) and field.startswith('video_'):
                 links.extend(('视频', url) for url in outputs.get(source, []))
-            elif field.startswith(('asset_', 'element_', 'first_image_asset', 'last_image_asset', 'image_asset', 'video_asset', 'reference_video_asset', 'model_asset', 'outfit_asset', 'extra_reference_asset')):
-                visit(source)
             elif not refs and field.startswith(('reference_video', 'video', 'base_video', 'feature_video')):
                 previews = [k for k in graph if node_type(graph,k) == 'Video Preprocess Preview'
                             and node_inputs(graph,k).get('video') == v]
-                for k in [source] + previews:
+                before = len(links)
+                visit(source)
+                for k in ([] if len(links) > before else [source] + previews):
                     links.extend(('视频', url) for url in outputs.get(k, []))
-    visit(node)
+            else:
+                visit(source)
+    if node:
+        visit(node)
+    else:
+        for refs in snapshots.values():
+            links.extend(refs)
     counts = {}
     lines = []
     for kind, url in dict.fromkeys(links):
@@ -349,7 +384,7 @@ def detailed_rows(database, rows):
         if config.is_file():
             cfg = json.loads(config.read_text(encoding='utf-8'))
             refs = stack.enter_context(closing(open_read_only(Path(cfg['root']) / 'references.sqlite3')))
-            base = cfg['base_url'].rstrip('/') + '/account_manager/reference/'
+            get_url = reference_url(database, cfg)
         if 'payload' not in {r[1] for r in db.execute('pragma table_info(scheduler_jobs)')}:
             return rows
         result = []
@@ -369,9 +404,13 @@ def detailed_rows(database, rows):
                 continue
             snapshots, outputs, artifacts = {}, {}, []
             if refs is not None:
-                for key, item, name in refs.execute('SELECT node,item,name FROM refs WHERE prompt=? ORDER BY id', (pid,)):
-                    kind = '视频' if name.endswith(('.mp4','.webm')) else '图片'
-                    snapshots.setdefault((key,item), []).append((kind,base+name))
+                for key, item, name, ready in refs.execute(
+                        'SELECT r.node,r.item,r.name,o.ready FROM refs r LEFT JOIN objects o ON o.name=r.name '
+                        'WHERE r.prompt=? ORDER BY r.id', (pid,)):
+                    mime = (mimetypes.guess_type(name)[0] or '').split('/')[0]
+                    kind = {'video':'视频', 'audio':'音频', 'image':'图片'}.get(mime, '文件')
+                    link = get_url(name) if ready else 'OSS上传待完成'
+                    snapshots.setdefault((key,item), []).append((kind,link))
             for path, url in db.execute("""SELECT output_path,public_url FROM scheduler_cloud_artifacts
                     WHERE prompt_id=? AND upload_status='uploaded' AND coalesce(public_url,'')<>''
                     ORDER BY ordinal,id""", (pid,)):
@@ -538,4 +577,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Use the managed SDK and credentials only at the installed admin entry point.
+    if (Path(__file__).resolve() == Path('/mnt/Comfyui-admin/export_oss_task_details.py')
+            and not os.environ.get('OSS_ACCESS_KEY_ID') and not os.environ.get('AM_REPORT_BOOTSTRAPPED')
+            and not any(arg.startswith(('--base', '--scheduler', '--users', '--history')) for arg in sys.argv[1:])):
+        os.execv('/bin/bash', ['bash', '-c', 'set -e; umask 077; source /mnt/Comfyui-admin/oss.env; '
+                 'export AM_REPORT_BOOTSTRAPPED=1; exec /mnt/miniconda/envs/comfyui/bin/python -B "$@"',
+                 'report', *sys.argv])
     raise SystemExit(main())

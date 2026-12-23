@@ -6,12 +6,14 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
 import threading
 import time
 import uuid
+from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import timedelta
@@ -31,7 +33,63 @@ def media_extension(head):
         return 'webp'
     if head[4:8] == b'ftyp' and head[8:11] not in (b'M4A', b'M4B'):
         return 'mp4'
+    if head.startswith(b'RIFF') and head[8:12] == b'WAVE':
+        return 'wav'
+    if head.startswith(b'RIFF') and head[8:12] == b'AVI ':
+        return 'avi'
+    if head.startswith(b'fLaC'):
+        return 'flac'
+    if head.startswith(b'OggS'):
+        return 'ogg'
+    if head.startswith(b'ID3') or (len(head) > 1 and head[0] == 255 and head[1] & 224 == 224):
+        return 'mp3'
+    if head[4:8] == b'ftyp':
+        return 'm4a'
+    if head.startswith(b'BM'):
+        return 'bmp'
     raise ValueError('unsupported reference type')
+
+
+def input_path(root, value):
+    if not isinstance(value, str) or not value or '\x00' in value:
+        return None
+    value = value.removesuffix('[input]').rstrip()
+    path = Path(value)
+    if path.is_absolute() or '..' in path.parts:
+        return None
+    root = Path(root).resolve()
+    path = (root / path).resolve()
+    if path.is_relative_to(root) and path.is_file():
+        return path
+
+
+def input_middleware(archive, get_directory):
+    @web.middleware
+    async def capture(request, handler):
+        response = await handler(request)
+        path = request.path.removeprefix('/api')
+        if (request.method != 'POST' or not request.get('user_id') or response.status not in (200, 201)
+                or path not in ('/upload/image', '/upload/mask', '/assets', '/prompt')):
+            return response
+        try:
+            body = json.loads(response.body)
+            root = get_directory()
+            if path == '/prompt':
+                graph = (await request.json())['prompt']
+                await asyncio.to_thread(archive.capture_graph, root, body['prompt_id'], graph)
+            elif path == '/assets':
+                from app.assets.api.routes import resolve_asset_for_download
+                asset = await asyncio.to_thread(resolve_asset_for_download, reference_id=body['id'], record_access=False)
+                await asyncio.to_thread(archive.ingest, Path(asset.abs_path))
+            elif body.get('type') == 'input':
+                file = input_path(root, os.path.join(body.get('subfolder') or '', body['name']))
+                if file:
+                    await asyncio.to_thread(archive.ingest, file)
+        except Exception as exc:
+            # Never turn an accepted task into a client retry / duplicate generation.
+            LOG.error('Input archive failed endpoint=%s error=%s', path, type(exc).__name__)
+        return response
+    return capture
 
 
 class ReferenceArchive:
@@ -60,9 +118,8 @@ class ReferenceArchive:
                 raise OSError('insufficient space for remote media')
             with tempfile.TemporaryDirectory(dir=self.root) as tmp:
                 dest = str(Path(tmp) / 'media')
-                mime, _ = download_remote(url, dest, 512 * 1024**2)
-                if not mime.startswith('audio/'):
-                    self.save(context, dest)
+                download_remote(url, dest, 512 * 1024**2)
+                self.save(context, dest)
         except Exception as exc:
             LOG.warning('Remote reference unavailable prompt=%s node=%s error=%s',
                         context.prompt_id, context.node_id, type(exc).__name__)
@@ -74,18 +131,48 @@ class ReferenceArchive:
             if isinstance(source, str) and source.startswith(('https://','http://')):
                 self.downloads.submit(self._remote, context, source)
                 return
-            with (io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else open(source, 'rb')) as stream:
-                name, size = self._store(stream)
-            with closing(sqlite3.connect(self.database, timeout=15)) as db, db:
-                db.execute('INSERT OR IGNORE INTO objects(name) VALUES(?)', (name,))
-                db.execute('INSERT OR IGNORE INTO refs(prompt,node,item,name,size) VALUES(?,?,?,?,?)',
-                           (context.prompt_id, str(context.node_id), context.list_index or 0, name, size))
+            self.ingest(source, context)
         except Exception as exc:
             LOG.error('Reference archive failed prompt=%s node=%s error=%s',
                       context.prompt_id, context.node_id, type(exc).__name__)
 
-    def _store(self, stream):
-        ext = media_extension(stream.read(16))
+    def capture_graph(self, root, prompt, graph):
+        for node, spec in graph.items():
+            for field, value in spec.get('inputs', {}).items():
+                if not isinstance(value, str) or len(value) > 2048:
+                    continue
+                media_field = field.lower().startswith(('image', 'video', 'audio', 'file', 'mask',
+                    'local_', 'reference_', 'path', 'first_frame', 'last_frame', 'asset_', 'sound'))
+                if not media_field and not (mimetypes.guess_type(value.split('?')[0])[0] or '').startswith(
+                        ('image/', 'video/', 'audio/')):
+                    continue
+                context = SimpleNamespace(prompt_id=prompt, node_id=str(node), list_index=0)
+                if value.startswith(('https://', 'http://')):
+                    self.save(context, value)
+                    continue
+                try:
+                    file = input_path(root, value)
+                    if file:
+                        self.ingest(file, context)
+                except Exception as exc:
+                    LOG.error('Input archive failed prompt=%s node=%s error=%s', prompt, node, type(exc).__name__)
+
+    def ingest(self, source, context=None):
+        with (io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else open(source, 'rb')) as stream:
+            name, size = self._store(stream, getattr(source, 'suffix', ''))
+        with closing(sqlite3.connect(self.database, timeout=15)) as db, db:
+            db.execute('INSERT OR IGNORE INTO objects(name) VALUES(?)', (name,))
+            if context is not None:
+                db.execute('INSERT OR IGNORE INTO refs(prompt,node,item,name,size) VALUES(?,?,?,?,?)',
+                           (context.prompt_id, str(context.node_id), context.list_index or 0, name, size))
+
+    def _store(self, stream, suffix=''):
+        try:
+            ext = media_extension(stream.read(16))
+        except ValueError:
+            if not suffix:
+                raise
+            ext = suffix[1:].lower() if suffix[1:].isascii() and suffix[1:].isalnum() and len(suffix) <= 12 else 'bin'
         size = stream.seek(0, os.SEEK_END)
         stream.seek(0)
         digest = hashlib.sha256()
@@ -170,9 +257,23 @@ class ReferenceUploader:
             path.unlink(missing_ok=True)
         return True
 
+    def cleanup_ready(self):
+        # A crash after the ready commit but before unlink must not leave a permanent copy.
+        with closing(sqlite3.connect(self.archive.database, timeout=15)) as db:
+            for path in self.archive.root.glob('[0-9a-f][0-9a-f]/*'):
+                if (not re.fullmatch(r'[a-f0-9]{64}\.[a-z0-9]{1,11}', path.name)
+                        or path.parent.is_symlink() or path.parent.name != path.name[:2]):
+                    continue
+                if db.execute('SELECT 1 FROM objects WHERE ready=1 AND name=?', (path.name,)).fetchone():
+                    path.unlink(missing_ok=True)
+
     def run(self):
+        cleanup_at = 0
         while not self.stop.is_set():
             try:
+                if time.monotonic() >= cleanup_at:
+                    cleanup_at = time.monotonic() + 3600
+                    self.cleanup_ready()
                 if self.process():
                     continue
             except Exception as exc:
@@ -209,6 +310,7 @@ def install_reference_archive(instance, scheduler, context_getter, cloud, is_adm
         archive = ReferenceArchive(settings['root'], int(settings.get('reserve_gib', 32)) * 1024**3)
         uploader = ReferenceUploader(archive, cloud)
         instance.routes.get('/account_manager/reference/{name}')(uploader.handler(is_admin))
+        instance.input_archive = archive
         instance.account_manager_reference = lambda source: archive.save(context_getter(), source)
         async def shutdown(_app):
             uploader.stop.set()
