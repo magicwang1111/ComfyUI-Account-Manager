@@ -246,6 +246,16 @@ def main():
         assert 0 < len(files["am_large.mp4"]) <= 10 * 1024**2
         assert page.evaluate(call.replace("window.api.fetchApi", "fetch"), gemini) == 200
         assert jobs[-1]["prompt"]["2"]["inputs"]["file"] == "am_large.mp4"
+        assert page.evaluate("""async g=>{
+            const req = new Request('/prompt', {method:'POST', body:JSON.stringify({prompt:g})});
+            return (await fetch(req)).status;
+        }""", gemini) == 200
+        assert jobs[-1]["prompt"]["2"]["inputs"]["file"] == "am_large.mp4"
+        assert page.evaluate("""g=>new Promise(resolve=>{
+            const x = new XMLHttpRequest(); x.open('POST','/prompt');
+            x.onload=()=>resolve(x.status); x.send(JSON.stringify({prompt:g}));
+        })""", gemini) == 200
+        assert jobs[-1]["prompt"]["2"]["inputs"]["file"] == "am_large.mp4"
         assert uploads.count("am_large.mp4") == 1
         for mode in (200, 304, 416, "Tag"):
             name = f"retry{mode}.mp4"

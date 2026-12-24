@@ -68,7 +68,7 @@ def main():
         }""")
         for mode, size, fps, expected in [('api','1920x1080',60,(1024,576,24)),
                                           ('xhr','720x1280',30,(576,1024,24)),
-                                          ('fetch','320x240',15,(320,240,15)), ('invalid','',0,None)]:
+                                          ('fetch','320x240',15,(320,240,15)), ('request','1280x720',30,(1024,576,24)), ('invalid','',0,None)]:
             path = root / 'clip.mov'
             if expected:
                 subprocess.run(['ffmpeg','-loglevel','error','-y','-f','lavfi','-i',f'testsrc2=s={size}:r={fps}',
@@ -82,11 +82,12 @@ def main():
                 body.append('subfolder','demo'); const url='/api/upload/image';
                 if(mode==='xhr') return new Promise(resolve=>{const x=new XMLHttpRequest();
                     x.onload=()=>resolve(x.status);x.open('POST',url);x.send(body)});
+                if(mode==='request') return (await fetch(new Request(url,{method:'POST',body}))).status;
                 try{return (await (mode==='api'?window.api.fetchApi:fetch)(url,{method:'POST',body})).status}
                 catch(e){return 0}
             }''',mode)
             if not expected:
-                assert status == 0 and len(received) == 3
+                assert status == 0 and len(received) == 4
                 break
             assert status == 200 and received[-1][1][1] == b'demo'
             name, data = received[-1][0]

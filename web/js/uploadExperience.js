@@ -56,16 +56,24 @@ app.registerExtension({name:'AccountManager.UploadExperience',setup() {
     // Some extensions submit plain JSON directly instead of using api.fetchApi.
     const preparedPrompts = new Map();
     window.fetch = async function(input, init) {
-        if (init?.method?.toUpperCase() === 'POST' && typeof init.body === 'string' && !preparedPrompts.has(init.body)) {
-            const url = new URL(input instanceof Request ? input.url : input, location.href);
-            if (url.origin === location.origin && /^\/(?:api\/)?prompt$/.test(url.pathname)) {
-                init = await preparePrompt(api, init);
+        const target = action(init?.method ?? input?.method, input);
+        if (target && input instanceof Request && input.body && init?.body == null) {
+            const signal = init?.signal ?? input.signal;
+            const headers = new Headers(init?.headers ?? input.headers);
+            if (target.path === '/prompt') {
+                init = {...init, signal, headers, body:await input.text()};
+            } else if (target.path !== '/upload/mask' && input.headers.get('Content-Type')?.startsWith('multipart/form-data')) {
+                // The browser must generate a fresh boundary for the converted form.
+                headers.delete('Content-Type');
+                init = {...init, signal, headers, body:await input.formData()};
             }
         }
-        if (needsMedia(init?.body) && mediaRoute(input instanceof Request ? input.url : input)) {
+        if (target?.path === '/prompt' && typeof init?.body === 'string' && !preparedPrompts.has(init.body)) {
+            init = await preparePrompt(api, init);
+        }
+        if (target && routes.has(target.path) && target.path !== '/upload/mask' && needsMedia(init?.body)) {
             init = {...init, body: await prepareMedia(init.body, init.signal)};
         }
-        const target = action(init?.method ?? input?.method, input);
         if (target) {
             const ticket = await authorize(target, init?.signal ?? input?.signal);
             if (ticket) {
@@ -116,7 +124,12 @@ app.registerExtension({name:'AccountManager.UploadExperience',setup() {
         if (data) {
             const controller = data.controller = new AbortController();
             (async () => {
-                const converted = data.media && needsMedia(body) ? await prepareMedia(body, controller.signal) : body;
+                let converted = body;
+                if (data.target.path === '/prompt' && typeof body === 'string') {
+                    converted = (await preparePrompt(api, {body, signal:controller.signal})).body;
+                } else if (data.media && needsMedia(body)) {
+                    converted = await prepareMedia(body, controller.signal);
+                }
                 const ticket = await authorize(data.target, controller.signal);
                 if (controller.signal.aborted) return;
                 if (ticket) this.setRequestHeader('X-AM-Web-Grant', ticket);
