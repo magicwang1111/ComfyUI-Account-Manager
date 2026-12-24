@@ -19,9 +19,9 @@ function eligible(graph, inputs) {
 }
 
 function processClip(job,signal) {
-    return new Promise((resolve,reject)=>{
+    return new Promise(resolve=>{
         signal?.throwIfAborted();
-        const worker=new Worker(new URL('./face-worker.mjs?v=2',import.meta.url),{type:'module'});
+        const worker=new Worker(new URL('./face-worker.mjs?v=3',import.meta.url),{type:'module'});
         const finish=data=>{
             clearTimeout(timeout);
             signal?.removeEventListener('abort',abort);
@@ -53,7 +53,7 @@ async function convert(api,path,entry,settings,view,signal) {
     const {Width:width,Height:height,FrameRate:fps,FrameRate_Mode:mode,Rotation:rotation}=track;
     const frames=Number(track.FrameCount);
     if (mode!=='CFR' || Number(rotation||0)!==0 || !Number.isSafeInteger(frames) || frames<2 || frames>360 ||
-        !(seconds>0) || Math.abs(seconds-frames/fps)>.1 || size>maxBytes || width*height*4*frames>384*1024**2) return;
+        !(seconds>0) || Math.abs(seconds-frames/fps)>.1 || size>maxBytes || width*height*1.5*frames>384*1024**2) return;
     const key=JSON.stringify([path,entry.tag,settings]);
     const hit=cache.get(key);
     if (hit) {

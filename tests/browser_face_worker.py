@@ -22,8 +22,8 @@ def check(path, source, reference):
     streams = json.loads(subprocess.check_output([
         'ffprobe', '-v', 'error', '-show_streams', '-of', 'json', str(path)]))['streams']
     video, audio = streams
-    assert video['nb_frames'] == '48' and video['avg_frame_rate'] == '24/1'
-    assert audio['codec_name'] == 'aac' and abs(float(audio['duration']) - 2) < 1/24
+    assert int(video['nb_frames']) == len(reference) and video['avg_frame_rate'] == '24/1'
+    assert audio['codec_name'] == 'aac' and abs(float(audio['duration']) - len(reference)/24) < 1/24
     original, output = cv2.VideoCapture(str(source)), cv2.VideoCapture(str(path))
     errors = []
     for boxes in reference:
@@ -48,6 +48,7 @@ def check(path, source, reference):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('directory',type=Path)
+    parser.add_argument('--long', action='store_true', help='Loop the two-person fixture to 15 seconds')
     args = parser.parse_args()
     reference = json.loads((args.directory/'ref.json').read_text())[1]
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
@@ -72,17 +73,24 @@ def main():
         page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') else r.abort())
         page.goto(origin)
         clip = Path(tmp)/'clip.mp4'
-        for i in range(4):
+        for i in ([1] if args.long else range(4)):
             subprocess.run(['ffmpeg','-loglevel','error','-y','-ss',str(i*2),'-i',str(args.directory/'sample.mp4'),
                 '-f','lavfi','-i','sine=frequency=600:duration=2','-t','2','-c:v','libx264','-c:a','aac',str(clip)],check=True)
-            result = page.evaluate('''async()=>{
+            frames = 360 if args.long else 48
+            if args.long:
+                short = clip.rename(Path(tmp)/'short.mp4')
+                subprocess.run(['ffmpeg','-loglevel','error','-i',str(short),
+                                '-f','lavfi','-i','sine=frequency=600:duration=15','-map','0:v','-map','1:a',
+                                '-vf','loop=loop=7:size=48:start=0,setpts=N/(24*TB)','-r','24',
+                                '-t','15','-c:v','libx264','-c:a','aac',str(clip)],check=True)
+            result = page.evaluate('''async frames=>{
                 const file=await (await fetch('/clip.mp4',{cache:'no-store'})).blob();
                 const worker=new Worker('/face-worker.mjs',{type:'module'});
                 const data=await new Promise((resolve,reject)=>{
                     const timer=setTimeout(()=>reject(Error('worker timeout')),90000);
                     worker.onmessage=e=>{clearTimeout(timer);resolve(e.data)};
                     worker.onerror=()=>reject(Error('worker'));
-                    worker.postMessage({file,width:576,height:1024,frames:48,fps:24,
+                    worker.postMessage({file,width:576,height:1024,frames,fps:24,
                         settings:{min_confidence:.5,cross_check:true,pad:.35}});
                 });
                 worker.terminate();
@@ -90,7 +98,7 @@ def main():
                 const reader=new FileReader();
                 return new Promise(resolve=>{reader.onload=()=>resolve(reader.result.split(',')[1]);
                     reader.readAsDataURL(new Blob([data.bytes]));});
-            }''')
+            }''',frames)
             print(i,'masked' if result else 'fallback',flush=True)
             if i in (0,3):
                 assert not result
@@ -98,7 +106,7 @@ def main():
                 assert result
                 path = Path(tmp)/'result.mp4'
                 path.write_bytes(base64.b64decode(result))
-                check(path,clip,reference[i*48:(i+1)*48])
+                check(path,clip,(reference[i*48:(i+1)*48]*8)[:frames])
         browser.close()
         srv.shutdown()
         srv.server_close()

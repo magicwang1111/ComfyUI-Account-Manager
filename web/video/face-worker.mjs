@@ -11,14 +11,34 @@ export async function detector(confidence) {
 }
 import {track,blur} from './face-track.mjs';
 
+// Store only masked YUV420 frames for the encoder. Convert four pixels at a
+// time, averaging chroma over each 2x2 block (BT.601 limited range).
+function pack420(src,width,height,out) {
+    const area=width*height;
+    let u=area, v=area+area/4;
+    for (let y=0;y<height;y+=2) for (let x=0;x<width;x+=2) {
+        let r=0,g=0,b=0;
+        for (let row=0;row<2;row++) for (let col=0;col<2;col++) {
+            const n=(y+row)*width+x+col, k=4*n;
+            const red=src[k], green=src[k+1], blue=src[k+2];
+            out[n]=16+((66*red+129*green+25*blue+128)>>8);
+            r+=red; g+=green; b+=blue;
+        }
+        out[u++]=128+((-38*r-74*g+112*b+512)>>10);
+        out[v++]=128+((112*r-94*g-18*b+512)>>10);
+    }
+    return new Blob([out]);
+}
+
 async function run({file,width,height,frames,fps,settings}) {
     const frameSize=width*height*4;
-    if (!Number.isSafeInteger(frames) || frames<2 || frameSize*frames>384*1024**2 ||
+    if (!Number.isSafeInteger(frames) || frames<2 || frames>360 || width*height*1.5*frames>384*1024**2 ||
         ![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=1024&&n%2===0) || !(fps>0&&fps<=24)) throw Error('budget');
     const det=await detector(settings.min_confidence);
     const core=await createFFmpegCore(), fs=core.FS;
     const image=new ImageData(width,height), pixels=image.data, tmp=new Uint8Array(frameSize);
     const canvas=new OffscreenCanvas(width,height),ctx=canvas.getContext('2d');
+    const packed=new Uint8Array(width*height*1.5);
     const parts=[];
     let previous, offset=0, failed=false;
     function consume() {
@@ -26,7 +46,7 @@ async function run({file,width,height,frames,fps,settings}) {
         const boxes=track(previous,det.detect(canvas).detections,pixels,width,height,settings.cross_check);
         if (!boxes || parts.length>=frames) throw Error('uncertain');
         for (const box of boxes) blur(pixels,tmp,width,height,box,settings.pad);
-        parts.push(new Blob([pixels]));
+        parts.push(pack420(pixels,width,height,packed));
         previous=boxes;
     }
     fs.mkdir('/source');
@@ -53,10 +73,10 @@ async function run({file,width,height,frames,fps,settings}) {
     if (status || failed || offset || parts.length!==frames) throw Error('incomplete');
     core.reset();
     fs.mkdir('/masked');
-    fs.mount(fs.filesystems.WORKERFS,{blobs:[{name:'rgba',data:new Blob(parts)}]},'/masked');
+    fs.mount(fs.filesystems.WORKERFS,{blobs:[{name:'yuv',data:new Blob(parts)}]},'/masked');
     parts.length=0;
-    if (core.exec('-v','error','-f','rawvideo','-pix_fmt','rgba','-s',`${width}x${height}`,'-r',String(fps),
-        '-i','/masked/rgba','-i','/source/video','-map','0:v','-map','1:a?','-c:v','libx264','-preset','veryfast',
+    if (core.exec('-v','error','-f','rawvideo','-pix_fmt','yuv420p','-s',`${width}x${height}`,'-r',String(fps),
+        '-i','/masked/yuv','-i','/source/video','-map','0:v','-map','1:a?','-c:v','libx264','-preset','veryfast',
         '-threads','1','-crf','18','-pix_fmt','yuv420p','-c:a','copy','-movflags','+faststart','masked.mp4')) throw Error('encode');
     const bytes=fs.readFile('masked.mp4');
     if (!bytes.length) throw Error('empty');

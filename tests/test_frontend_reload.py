@@ -73,6 +73,20 @@ class FrontendReloadTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status, 304)
                 self.assertEqual(response.headers["Cache-Control"], "no-cache, must-revalidate")
 
+    async def test_cache_versioned_vision_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = "/extensions/ComfyUI-Account-Manager/video/vision/"
+            Path(directory, "runtime.wasm").write_bytes(b"fixture")
+            app = self.make_app("200")
+            app.router.add_static(base, directory)
+            async with TestClient(TestServer(app)) as client:
+                headers = {"X-Test-User": "a"}
+                url = base + "runtime.wasm?v=035"
+                self.assertNotIn("Cache-Control", (await client.get(url)).headers)
+                self.assertNotIn("Cache-Control", (await client.get(url+"1", headers=headers)).headers)
+                response = await client.get(url, headers=headers)
+                self.assertEqual(response.headers["Cache-Control"], "private, max-age=31536000, immutable")
+
     def test_direct_start_has_revision_and_invalid_override_is_rejected(self):
         app, routes = web.Application(), web.RouteTableDef()
         with patch.dict(os.environ, {frontend_reload.REVISION_ENV: ""}), patch.object(frontend_reload.time, "time_ns", return_value=123):

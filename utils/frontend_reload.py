@@ -9,6 +9,9 @@ from aiohttp import web
 REVISION_ENV = "ACCOUNT_MANAGER_FRONTEND_REVISION"
 REVISION_QUERY = "am_revision"
 VERSION_PATH = "/am/frontend-version"
+VISION_BASE = "/extensions/ComfyUI-Account-Manager/video/vision/"
+VISION_ASSETS = {VISION_BASE + "runtime.wasm": "035", VISION_BASE + "runtime.mjs": "035",
+                 VISION_BASE + "full.tflite": "3698b18f"}
 
 
 def install_frontend_reload(app, routes):
@@ -43,6 +46,12 @@ def install_frontend_reload(app, routes):
 
     async def revalidate_scripts(request, response):
         path = request.path.removeprefix("/api")
+        # Only versioned, immutable plugin resources. Never cache authentication
+        # failures, dynamic routes or user uploads under the same policy.
+        version = VISION_ASSETS.get(path)
+        if (version and request.query.get("v") == version and response.status in (200, 304)
+                and isinstance(response, web.FileResponse)):
+            response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
         if path.startswith(("/extensions/", "/scripts/")) and path.endswith((".js", ".css")):
             # Also cover relative helper imports and conditional FileResponse replies.
             response.headers["Cache-Control"] = "no-cache, must-revalidate"

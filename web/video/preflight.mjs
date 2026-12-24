@@ -194,7 +194,7 @@ export async function preparePrompt(api, options) {
     }
     if (Object.values(graph).some(n=>n?.class_type==='Video Preprocess Mask Faces')) {
         const task=pending.then(async()=>{
-            const {prepareFaces}=await import('./face-prompt.mjs?v=1');
+            const {prepareFaces}=await import('./face-prompt.mjs?v=2');
             await prepareFaces(api,graph,options.signal,view,path=>checked.get(`true:${inlineFiles.has(path)}:${path}`));
         });
         pending=task.catch(()=>{});
