@@ -186,7 +186,7 @@ def main():
                 assert page.evaluate(call,mask)==200
                 out=jobs[-1]['prompt']
                 if section==0:
-                    assert out==mask and len(uploads)==1
+                    assert out==mask and len(uploads)==2
                     continue
                 assert out['3']['class_type']=='AMBrowserFaceResult',out['3']
                 assert out['3']['inputs']['faces']==2 and out['3']['inputs']['frames']==48
@@ -195,6 +195,31 @@ def main():
                 assert len(uploads)==1 and uploads[0].startswith('am_mask_')
                 assert out[out['3']['inputs']['masked'][0]]['inputs']['file']==uploads[0]
                 assert page.evaluate(call,mask)==200 and len(uploads)==1 and jobs[-1]['prompt']==out
+                mask['5']=dict(class_type='Video Preprocess Process Captions',inputs=dict(
+                    video=['2',0],method='blur',caption_boxes='[[30,660,480,120]]'))
+                mask['3']['inputs']['video']=['5',0]
+                assert page.evaluate(call,mask)==200
+                out=jobs[-1]['prompt']
+                assert '5' not in out and out['3']['inputs']['source']==['2',0] and len(uploads)==2
+                import cv2
+                def detail(filename):
+                    path=Path(tmp)/filename
+                    path.write_bytes(files[filename])
+                    cap=cv2.VideoCapture(str(path))
+                    frame=cap.read()[1]
+                    cap.release()
+                    return cv2.Laplacian(frame[670:770,40:500],cv2.CV_64F).var()
+                assert detail(uploads[1]) < detail(uploads[0])*.5
+                mask['4']['inputs']['caption_report']=['5',1]
+                assert page.evaluate(call,mask)==200 and jobs[-1]['prompt']==mask
+                del mask['4']['inputs']['caption_report']
+                mask['5']['inputs']['method']='ims_auto'
+                assert page.evaluate(call,mask)==200 and jobs[-1]['prompt']==mask
+                mask['5']['inputs'].update(method='blur',caption_boxes=['6',0])
+                mask['6']=dict(class_type='Video Preprocess Detect Captions',inputs={'video':['2',0]})
+                assert page.evaluate(call,mask)==200 and jobs[-1]['prompt']==mask
+                del mask['5'],mask['6']
+                mask['3']['inputs']['video']=['2',0]
                 mask['3']['class_type']='Video Preprocess Mask Faces (IMM)'
                 assert page.evaluate(call,mask)==200 and jobs[-1]['prompt']==mask
             print('Browser face branch, fallback, reuse and IMM isolation passed')

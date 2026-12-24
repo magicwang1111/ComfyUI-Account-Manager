@@ -30,6 +30,27 @@ function pack420(src,width,height,out) {
     return new Blob([out]);
 }
 
+// Mirror the local caption node using numeric crop/blur/overlay regions only.
+function captionFilter(boxes=[],width,height) {
+    if (!boxes.length) return ['-map','0:V:0'];
+    const steps=[];
+    let last='0:v:0';
+    for (const [i,box] of boxes.entries()) {
+        if (box.length!==4 || !box.every(Number.isSafeInteger)) throw Error('box');
+        let [x,y,w,h]=box;
+        x=Math.max(0,x); y=Math.max(0,y);
+        w=Math.min(w,width-x); h=Math.min(h,height-y);
+        if (w<4 || h<4) throw Error('bounds');
+        x-=x%2; y-=y%2; w-=w%2; h-=h%2;
+        const luma=Math.min(19,Math.min(w,h)/2-1);
+        const chroma=Math.min(19,Math.floor(Math.min(w,h)/4)-1);
+        steps.push(`[${last}]split[m${i}][c${i}];[c${i}]crop=${w}:${h}:${x}:${y},`+
+            `boxblur=lr=${luma}:lp=5:cr=${chroma}:cp=5[b${i}];[m${i}][b${i}]overlay=${x}:${y}[o${i}]`);
+        last=`o${i}`;
+    }
+    return ['-filter_complex',steps.join(';'),'-map',`[${last}]`];
+}
+
 async function run({file,width,height,frames,fps,settings}) {
     const frameSize=width*height*4;
     if (!Number.isSafeInteger(frames) || frames<2 || frames>360 || width*height*1.5*frames>384*1024**2 ||
@@ -67,7 +88,7 @@ async function run({file,width,height,frames,fps,settings}) {
         return length;
     }});
     fs.mkdev('/dev/frames',dev);
-    const status=core.exec('-v','error','-i','/source/video','-map','0:V:0','-vsync','0','-frames:v',String(frames+1),
+    const status=core.exec('-v','error','-i','/source/video',...captionFilter(settings.captions,width,height),'-vsync','0','-frames:v',String(frames+1),
         '-pix_fmt','rgba','-f','rawvideo','/dev/frames');
     det.close();
     if (status || failed || offset || parts.length!==frames) throw Error('incomplete');

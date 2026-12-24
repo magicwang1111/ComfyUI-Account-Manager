@@ -12,16 +12,37 @@ function eligible(graph, inputs) {
         !Number.isInteger(max_gap) || max_gap<0 || max_gap>30 || typeof cross_check!=='boolean' ||
         typeof face_image_label!=='string' || !['error','passthrough'].includes(on_failure)) return;
     const node=link=>Array.isArray(link) && link[1]===0 && graph[link[0]];
-    let source=node(inputs.video);
+    let original=inputs.video, source=node(original), captions=[], remove=null;
+    if (source?.class_type==='Video Preprocess Process Captions') {
+        const params=source.inputs;
+        // Preserve dynamic detection, paid erasure, shared branches and reports.
+        if (!['none','blur'].includes(params.method) || typeof params.caption_boxes!=='string' ||
+            Object.values(params).some(v=>Array.isArray(v) && v!==params.video) ||
+            (params.ims_times && params.ims_times.trim())) return;
+        const id=String(original[0]);
+        const links=Object.values(graph).flatMap(n=>Object.values(n?.inputs||{}))
+            .filter(v=>Array.isArray(v) && String(v[0])===id);
+        if (links.length!==1) return;
+        if (params.method==='blur' && params.caption_boxes.trim()) {
+            if (params.caption_boxes.length>2048) return;
+            captions=JSON.parse(params.caption_boxes);
+            if (!Array.isArray(captions) || captions.length>8 || !captions.every(b=>
+                Array.isArray(b) && b.length===4 && b.every(Number.isSafeInteger))) return;
+        }
+        remove=id;
+        original=params.video;
+        source=node(original);
+    }
     if (source?.class_type==='Video Preprocess Validate') source=node(source.inputs.video);
     if (source?.class_type!=='LoadVideo' || typeof source.inputs.file!=='string') return;
-    return source.inputs.file.replace(/ \[input\]$/,'').replaceAll('\\','/');
+    const path=source.inputs.file.replace(/ \[input\]$/,'').replaceAll('\\','/');
+    return {path,original,captions,remove};
 }
 
 function processClip(job,signal) {
     return new Promise(resolve=>{
         signal?.throwIfAborted();
-        const worker=new Worker(new URL('./face-worker.mjs?v=3',import.meta.url),{type:'module'});
+        const worker=new Worker(new URL('./face-worker.mjs?v=4',import.meta.url),{type:'module'});
         const finish=data=>{
             clearTimeout(timeout);
             signal?.removeEventListener('abort',abort);
@@ -97,7 +118,9 @@ export async function prepareFaces(api,graph,signal,view,lookup) {
         if (node?.class_type!=='Video Preprocess Mask Faces') continue;
         try {
             const inputs=node.inputs;
-            const path=eligible(graph,inputs);
+            const plan=eligible(graph,inputs);
+            if (!plan) continue;
+            const {path,original,captions,remove}=plan;
             const entry=path && lookup(path);
             if (!entry?.media || entry.path!==path) continue;
             if (!supported) {
@@ -106,14 +129,15 @@ export async function prepareFaces(api,graph,signal,view,lookup) {
                 supported=true;
             }
             const {pad,min_confidence,cross_check}=inputs;
-            const result=await convert(api,path,entry,{pad,min_confidence,cross_check},view,signal);
+            const result=await convert(api,path,entry,{pad,min_confidence,cross_check,captions},view,signal);
             if (!result) continue;
             const {name,frames,faces,size_bytes}=result;
             while (Object.hasOwn(graph,String(next))) next++;
             const id=String(next++);
             graph[id]={class_type:'LoadVideo',inputs:{file:name}};
             node.class_type=adapter;
-            node.inputs={source:inputs.video,masked:[id,0],label:inputs.face_image_label||'',
+            if (remove!==null) delete graph[remove];
+            node.inputs={source:original,masked:[id,0],label:inputs.face_image_label||'',
                 frames,faces,size_bytes,pad,cross_check};
         } catch {signal?.throwIfAborted();} // Keep the original node and its on_failure policy.
     }
