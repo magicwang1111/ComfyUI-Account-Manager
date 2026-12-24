@@ -1,0 +1,6 @@
+FFmpeg.wasm single-thread core @ffmpeg/core 0.12.10 (GPL-2.0-or-later).
+Unmodified dist/esm/ffmpeg-core.js (named .mjs for ComfyUI) and ffmpeg-core.wasm.
+Package https://registry.npmjs.org/@ffmpeg/core/-/core-0.12.10.tgz
+Source and build scripts https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v0.12.10
+FFmpeg https://github.com/FFmpeg/FFmpeg and third-party versions in the upstream Dockerfile.
+License text in COPYING.txt. Only loaded locally by the upload worker.

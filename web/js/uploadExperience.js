@@ -1,7 +1,9 @@
 import { app } from '/scripts/app.js';
 import { api } from '/scripts/api.js';
 
-const routes = new Set(['/upload/image','/upload/mask','/easyuse/upload/csv','/assets']);
+import { needsVideo, prepareVideo } from '../video/prepare.mjs';
+
+const routes = new Set(['/upload/video','/upload/image','/upload/mask','/easyuse/upload/csv','/assets']);
 const selectedAt = new WeakMap();
 document.addEventListener('change',event=>{
     if (event.target instanceof HTMLInputElement && event.target.type==='file')
@@ -27,23 +29,51 @@ function report(upload_id, data) {
         body:JSON.stringify({upload_id,page_id:window.__amDiagnosticPageId,...data}),keepalive:true}).catch(()=>{});
 }
 app.registerExtension({name:'AccountManager.UploadExperience',setup() {
+    const nativeFetch = window.fetch;
+    window.fetch = async function(input, init) {
+        if (needsVideo(init?.body) && ingress(input instanceof Request ? input.url : input)) {
+            init = {...init, body: await prepareVideo(init.body, init.signal)};
+        }
+        return nativeFetch.call(this, input, init);
+    };
     const original = api.fetchApi.bind(api);
     api.fetchApi = async function(route, options) {
         if (!ingress(route) || !['POST','PUT'].includes((options?.method||'GET').toUpperCase())) return original(route,options);
+        if (needsVideo(options.body)) options = {...options, body: await prepareVideo(options.body, options.signal)};
         const started = performance.now();
         const response = await original(route,options);
         report(response.headers.get('X-AM-Upload-ID'),{total_ms:performance.now()-started,
             before_request_ms:beforeRequest(options?.body,started),file_bytes:fileBytes(options?.body),transport:'fetch'});
         return response;
     };
-    // VHS uses XHR directly: observe only audited same-origin ingress routes.
+    // VHS uses XHR directly and resolves its promise only on load.
     const metadata = new WeakMap(), open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;
+    const abort = XMLHttpRequest.prototype.abort;
+    XMLHttpRequest.prototype.abort = function() {
+        metadata.get(this)?.controller?.abort();
+        return abort.call(this);
+    };
     XMLHttpRequest.prototype.open = function(method,url,...rest) {
+        metadata.get(this)?.controller?.abort();
         metadata.delete(this);
         if (['POST','PUT'].includes(String(method).toUpperCase()) && ingress(url)) metadata.set(this,{});
         return open.call(this,method,url,...rest);
     };
     XMLHttpRequest.prototype.send = function(body) {
+        const data = metadata.get(this);
+        if (data && needsVideo(body)) {
+            const controller = data.controller = new AbortController();
+            prepareVideo(body, controller.signal).then(converted => {
+                if (!controller.signal.aborted) sendPrepared.call(this, converted);
+            }).catch(() => {
+                if (controller.signal.aborted) return;
+                for (const type of ['error', 'load', 'loadend']) this.dispatchEvent(new ProgressEvent(type));
+            });
+            return;
+        }
+        return sendPrepared.call(this, body);
+    };
+    function sendPrepared(body) {
         const data = metadata.get(this);
         if (data) {
             const start=performance.now(); let sent=null, sentBytes=null;
