@@ -15,13 +15,26 @@ function view(path) {
 }
 
 // Read file headers from the authenticated input view. No server-side decoding.
-async function inspect(api, path, video, signal, inline) {
+
+async function inspect(api, path, video, signal, inline, snapshot = null) {
     const url = view(path);
     const read = (start, count) => api.fetchApi(url, {signal, cache:'no-store',
         headers:{Range:`bytes=${start}-${start + count - 1}`}});
     const key = `${video}:${inline}:${path}`;
-    const cached = checked.get(key);
-    const first = await read(0, cached ? 1 : 65536);
+    const cached = !snapshot && checked.get(key);
+    // Never splice bytes across revisions. Re-analyze one complete response at most once.
+    async function restart(response) {
+        checked.delete(key);
+        if (response.status !== 200) {
+            await response.body?.cancel();
+            if (![206, 304, 412, 416].includes(response.status)) throw new Error('Input unavailable');
+            response = await api.fetchApi(url, {signal, cache:'no-store', timeoutMs:300000});
+        }
+        if (snapshot || response.status !== 200) throw new Error('Input unavailable');
+        return inspect(api, path, video, signal, inline, response);
+    }
+    const first = snapshot || await read(0, cached ? 1 : 65536);
+    if (!snapshot && [304, 412, 416].includes(first.status)) return restart(first);
     if (!first.ok) throw new Error('Input unavailable');
     const tag = first.headers.get('ETag');
     if (cached && (!tag || tag !== cached.tag)) {
@@ -44,17 +57,26 @@ async function inspect(api, path, video, signal, inline) {
     const {default:factory} = await import('./mediainfo.mjs');
     const info = await factory({format:'object', chunkSize:65536,
         locateFile:()=>new URL('./MediaInfoModule.wasm', import.meta.url).href});
-    let track, seconds;
+    let track, seconds, fallback;
     try {
         const result = await info.analyzeData(size, async (count, offset) => {
+            if (offset >= size || count <= 0) return new Uint8Array();
+            count = Math.min(count, size - offset);
             if (offset + count <= head.length) return head.subarray(offset, offset + count);
             const part = await read(offset, count);
-            if (part.status !== 206 || part.headers.get('ETag') !== tag) throw new Error('Input changed');
+            if (part.status !== 206 || part.headers.get('ETag') !== tag ||
+                part.headers.get('Content-Range') !== `bytes ${offset}-${offset + count - 1}/${size}`) {
+                fallback = part;
+                throw new Error('Retry media snapshot');
+            }
             return new Uint8Array(await part.arrayBuffer());
         });
         track = result.media?.track.find(t => t['@type'] === (video ? 'Video' : 'Image'));
         seconds = Number(result.media?.track.find(t => t['@type'] === 'General')?.Duration || track?.Duration);
+    } catch (error) {
+        if (!fallback) throw error;
     } finally { info.close(); }
+    if (fallback) return restart(fallback);
     const {Width:w, Height:h, FrameRate:fps, FrameRate_Maximum:maxFps, FrameRate_Mode:mode} = track || {};
     const valid = (!inline || size <= inlineBytes) && w > 0 && h > 0 && (video ? Math.max(w,h) <= 1024 && fps > 0 && (mode !== 'VFR' || maxFps > 0) && Math.max(fps,maxFps || 0) <= 24 :
         Math.min(w,h) >= 256 && Math.max(w,h) <= 5760);
@@ -64,7 +86,7 @@ async function inspect(api, path, video, signal, inline) {
         if (head.length === size) blob = new Blob([head]);
         else {
             const full = await api.fetchApi(url, {signal, cache:'no-store',timeoutMs:300000});
-            if (!full.ok || full.headers.get('ETag') !== tag) throw new Error('Input changed');
+            if (full.status !== 200 || full.headers.get('ETag') !== tag) return restart(full);
             blob = await full.blob();
         }
         const body = new FormData();

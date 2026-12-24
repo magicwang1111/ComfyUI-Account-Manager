@@ -56,6 +56,7 @@ def main():
             )
             files[name] = output.read_bytes()
         uploads, jobs = [], []
+        fallback_reads = []
 
         class Handler(SimpleHTTPRequestHandler):
             def __init__(self, *args):
@@ -77,6 +78,21 @@ def main():
                         return self.send_error(404)
                     data = files[name]
                     part = self.headers.get("Range")
+                    if name.startswith("retry") and not part:
+                        fallback_reads.append(name)
+                    if name.startswith("retry") and part and not part.startswith("bytes=0-"):
+                        if name == "retry200.mp4":
+                            part = None
+                            fallback_reads.append(name)
+                        elif name == "retryTag.mp4":
+                            self.send_response(206)
+                            self.send_header("ETag", '"changed"')
+                            self.end_headers()
+                            return
+                        else:
+                            self.send_response(int(name[5:8]))
+                            self.end_headers()
+                            return
                     self.send_response(206 if part else 200)
                     self.send_header("Content-Type", self.guess_type(name))
                     self.send_header("ETag", f'"{len(data)}"')
@@ -231,6 +247,12 @@ def main():
         assert page.evaluate(call.replace("window.api.fetchApi", "fetch"), gemini) == 200
         assert jobs[-1]["prompt"]["2"]["inputs"]["file"] == "am_large.mp4"
         assert uploads.count("am_large.mp4") == 1
+        for mode in (200, 304, 416, "Tag"):
+            name = f"retry{mode}.mp4"
+            files[name] = files["large.mp4"]
+            before = len(jobs)
+            assert page.evaluate(call, {"2": dict(class_type="LoadVideo", inputs=dict(file=name))}) == 200
+            assert fallback_reads.count(name) == 1 and len(jobs) == before + 1, fallback_reads
         browser.close()
         server.shutdown()
         server.server_close()
