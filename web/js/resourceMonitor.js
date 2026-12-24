@@ -69,19 +69,6 @@ function collect(left = false) {
     };
 }
 
-let cpuNotice, expiry;
-function showCpuLimit(seconds) {
-    clearTimeout(expiry);
-    cpuNotice?.remove();
-    if (!(seconds > 0)) return;
-    cpuNotice = document.createElement('aside');
-    cpuNotice.setAttribute('role', 'status');
-    cpuNotice.style.cssText = 'position:fixed;right:18px;bottom:24px;z-index:100000;max-width:min(380px,80vw);padding:14px 18px;background:#352710;color:#ffe2ac;border:1px solid #ad8039;border-radius:10px;font:14px/1.6 system-ui;box-shadow:0 4px 18px #0005';
-    cpuNotice.textContent = '您的任务估算占用超过服务器 CPU 的 40%，并发暂时降为 1。已开始的任务会继续运行。请先在本机压缩视频再提交。若用量回落，约 ' + Math.ceil(seconds / 60) + ' 分钟内自动恢复。';
-    document.body.append(cpuNotice);
-    expiry = setTimeout(() => cpuNotice.remove(), seconds * 1000);
-}
-
 async function heartbeat() {
     clearTimeout(timer);
     if (stopped) return;
@@ -102,7 +89,6 @@ async function heartbeat() {
         if ([401, 403, 404, 405].includes(response.status)) { stop(); return; }
         if (response.ok) {
             const config = await response.json();
-            showCpuLimit(config.cpu_limit_seconds);
             if (!config.enabled) { stop(); return; }
             interval = Math.max(10, Number(config.interval) || 60) * 1000;
         }

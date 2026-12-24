@@ -50,6 +50,14 @@ def main():
         page.goto(f'http://127.0.0.1:{server.server_port}/')
         page.evaluate("async()=>{await import('/js/uploadExperience.js')}")
         page.set_content('<input type=file>')
+        page.evaluate("""() => {
+            window.uploadNotices = [];
+            new MutationObserver(records => {
+                for (const r of records) for (const n of r.addedNodes) {
+                    if (n.nodeType === 1) window.uploadNotices.push(n.tagName);
+                }
+            }).observe(document.body, {childList: true, subtree: true});
+        }""")
         for mode, size, fps, expected in [('api','1920x1080',60,(1024,576,24)),
                                           ('xhr','720x1280',30,(576,1024,24)),
                                           ('fetch','320x240',15,(320,240,15)), ('invalid','',0,None)]:
@@ -101,6 +109,7 @@ def main():
                     assert img.getpixel((0,0))[3] == 0
             if original:
                 assert bytes(original) == data
+        assert page.evaluate('window.uploadNotices') == []
         browser.close()
         server.shutdown()
         server.server_close()

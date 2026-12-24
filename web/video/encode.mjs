@@ -7,9 +7,6 @@ self.onmessage = async ({data: file}) => {
         const fs = core.FS;
         fs.mkdir('/input');
         fs.mount(fs.filesystems.WORKERFS, {blobs: [{name: 'source', data: file}]}, '/input');
-        core.setProgress(({progress}) => {
-            if (progress >= 0 && progress <= 1) self.postMessage({progress});
-        });
         const scale = "scale=w='min(1024,iw)':h='min(1024,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
         const status = core.exec('-v', 'error', '-i', '/input/source', '-map', '0:V:0', '-map', '0:a?',
             '-vf', "fps='if(gt(source_fps,0),min(source_fps,24),24)'," + scale, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast',
