@@ -146,6 +146,21 @@ class HistoryStoreTests(unittest.TestCase):
         self.assertNotIn("current_outputs", error)
         self.assertEqual(item, self.store.query(prompt_id="one")["one"])
 
+    def test_latest_page_with_gaps_and_mixed_owners(self):
+        for n in range(8):
+            self.store.save(str(n), self.item("alice" if n % 2 else "bob", n), 10)
+        self.store.delete("5")
+        for jobs in (True, False):
+            query = lambda **kw: list(self.store.query(for_jobs=jobs, **kw))
+            self.assertEqual(["6", "7"], query(max_items=2))
+            self.assertEqual(["3", "7"], query(max_items=2, owner_id="alice"))
+            self.assertEqual(["1", "3"], query(max_items=2, offset=0, owner_id="alice"))
+            self.assertEqual(["1", "3", "7"], query(owner_id="alice"))
+            self.assertEqual([], query(max_items=0))
+            self.assertEqual([], query(max_items=-1))
+            self.assertEqual([], query(owner_id="bob", prompt_id="7", max_items=2))
+            self.assertEqual(["3"], query(prompt_id="3", max_items=2))
+
     def test_jobs_query_preserves_owner_pagination(self):
         for value in range(4):
             self.store.save(str(value), self.item("user-a", value), 10)

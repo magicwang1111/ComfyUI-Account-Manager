@@ -149,18 +149,18 @@ class HistoryStore:
                     FROM json_each(data, '$.status.messages')
                 ))
             )"""
-        count_sql = f"SELECT COUNT(*) FROM history {where}"
+        # Walk the primary key (or owner index) backwards for a single snapshot
+        # of the latest page. Preserve ascending order for callers.
+        latest = int(offset) < 0 and max_items is not None
+        if latest and int(max_items) <= 0:
+            return {}
+        normalized_offset = max(0, int(offset))
         with closing(self._connect()) as connection:
-            normalized_offset = max(0, int(offset))
-            if int(offset) < 0 and max_items:
-                total = connection.execute(count_sql, tuple(params)).fetchone()[0]
-                normalized_offset = max(0, total - int(max_items))
-
             sql = f"""
                 SELECT prompt_id, owner_id, {data_column}
                 FROM history
                 {where}
-                ORDER BY sequence ASC
+                ORDER BY sequence {"DESC" if latest else "ASC"}
             """
             query_params = list(params)
             if max_items is not None:
@@ -171,6 +171,8 @@ class HistoryStore:
                 query_params.append(normalized_offset)
             rows = connection.execute(sql, tuple(query_params)).fetchall()
 
+        if latest:
+            rows.reverse()
         result = {}
         for current_prompt_id, current_owner_id, data in rows:
             item = json.loads(data)
