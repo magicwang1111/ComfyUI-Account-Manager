@@ -26,7 +26,7 @@ def main():
 
             def do_GET(self):
                 scripts = {'/scripts/app.js': 'export const app={registerExtension:x=>x.setup()}',
-                           '/scripts/api.js': 'export const api=window.api={fetchApi:(url,o)=>fetch(url,o)}'}
+                           '/scripts/api.js': 'export const api=window.api={clientId:123,fetchApi:(url,o)=>fetch(url,o)}'}
                 if self.path not in scripts:
                     return super().do_GET()
                 self.send_response(200)
@@ -35,6 +35,14 @@ def main():
                 self.wfile.write(scripts[self.path].encode())
 
             def do_POST(self):
+                if self.path == '/am/uploads/authorize':
+                    assert self.headers['X-AM-Client'] == '123'
+                    assert self.headers['X-AM-Method'] == 'POST'
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(json.dumps({'ticket': self.headers['X-AM-Path']}).encode())
+                    return
+                assert self.headers['X-AM-Web-Grant'] == self.path.removeprefix('/api')
                 raw = self.rfile.read(int(self.headers['Content-Length']))
                 parts = BytesParser(policy=default).parsebytes(
                     f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode() + raw)

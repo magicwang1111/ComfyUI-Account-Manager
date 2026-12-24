@@ -34,6 +34,25 @@ function report(upload_id, data) {
 }
 app.registerExtension({name:'AccountManager.UploadExperience',setup() {
     const nativeFetch = window.fetch;
+    function action(method, input) {
+        method = String(method).toUpperCase();
+        if (!['POST','PUT'].includes(method)) return;
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        const path = url.pathname.replace(/^\/api(?=\/)/,'');
+        if (url.origin === location.origin && (routes.has(path) || path === '/prompt')) return {method,path};
+    }
+    async function authorize({method,path}, signal) {
+        const response = await nativeFetch.call(window, '/am/uploads/authorize', {
+            method:'POST', credentials:'same-origin', redirect:'error', signal,
+            headers:{'X-AM-Method':method,'X-AM-Path':path,'X-AM-Client':api.clientId || ''}
+        });
+        // Shared static files can reach older workers during a rolling upgrade.
+        if ([204,404,405].includes(response.status)) return;
+        if (!response.ok) throw new Error('Editor authorization failed');
+        const {ticket} = await response.json();
+        if (!ticket) throw new Error('Missing editor authorization');
+        return ticket;
+    }
     // Some extensions submit plain JSON directly instead of using api.fetchApi.
     const preparedPrompts = new Map();
     window.fetch = async function(input, init) {
@@ -45,6 +64,15 @@ app.registerExtension({name:'AccountManager.UploadExperience',setup() {
         }
         if (needsMedia(init?.body) && mediaRoute(input instanceof Request ? input.url : input)) {
             init = {...init, body: await prepareMedia(init.body, init.signal)};
+        }
+        const target = action(init?.method ?? input?.method, input);
+        if (target) {
+            const ticket = await authorize(target, init?.signal ?? input?.signal);
+            if (ticket) {
+                const headers = new Headers(init?.headers ?? input?.headers);
+                headers.set('X-AM-Web-Grant', ticket);
+                init = {...init, headers, redirect:'error'};
+            }
         }
         return nativeFetch.call(this, input, init);
     };
@@ -79,16 +107,21 @@ app.registerExtension({name:'AccountManager.UploadExperience',setup() {
     XMLHttpRequest.prototype.open = function(method,url,...rest) {
         metadata.get(this)?.controller?.abort();
         metadata.delete(this);
-        if (['POST','PUT'].includes(String(method).toUpperCase()) && ingress(url)) metadata.set(this,{media:mediaRoute(url)});
+        const target = action(method,url);
+        if (target) metadata.set(this,{target,media:mediaRoute(url)});
         return open.call(this,method,url,...rest);
     };
     XMLHttpRequest.prototype.send = function(body) {
         const data = metadata.get(this);
-        if (data?.media && needsMedia(body)) {
+        if (data) {
             const controller = data.controller = new AbortController();
-            prepareMedia(body, controller.signal).then(converted => {
-                if (!controller.signal.aborted) sendPrepared.call(this, converted);
-            }).catch(() => {
+            (async () => {
+                const converted = data.media && needsMedia(body) ? await prepareMedia(body, controller.signal) : body;
+                const ticket = await authorize(data.target, controller.signal);
+                if (controller.signal.aborted) return;
+                if (ticket) this.setRequestHeader('X-AM-Web-Grant', ticket);
+                sendPrepared.call(this, converted);
+            })().catch(() => {
                 if (controller.signal.aborted) return;
                 for (const type of ['error', 'load', 'loadend']) this.dispatchEvent(new ProgressEvent(type));
             });
