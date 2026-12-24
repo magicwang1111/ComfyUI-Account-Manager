@@ -134,9 +134,24 @@ def main():
         graph["3"] = dict(class_type="VHS_LoadVideo", inputs=dict(video="clip.mp4"))
         graph["4"] = dict(class_type="VHS_LoadVideoFFmpeg", inputs=dict(video="ok.mp4"))
         call = "async g=>(await window.api.fetchApi('/prompt',{method:'POST',body:JSON.stringify({prompt:g})})).status"
+        graph["15"]["inputs"]["reference_task_type"] = "auto"
+        for index, mode, video in [
+            (5, "auto", True),
+            (6, "edit", True),
+            (7, "extend", False),
+        ]:
+            inputs = dict(image_01=["20", 0], reference_task_type=mode)
+            if video:
+                inputs["video_01"] = ["2", 0]
+            graph[str(index)] = dict(
+                class_type=graph["15"]["class_type"], inputs=inputs
+            )
         for _ in range(2):
             assert page.evaluate(call, graph) == 200
             out = jobs[-1]["prompt"]
+            assert out["15"]["inputs"]["reference_task_type"] == "reference"
+            for index in ("5", "6", "7"):
+                assert out[index] == graph[index]
             assert out["18"] == graph["18"]
             assert out["1"]["inputs"]["image_7"] == out["15"]["inputs"]["image_02"]
             assert out["15"]["inputs"]["image_04"] == ["20", 0]

@@ -107,9 +107,19 @@ export async function preparePrompt(api, options) {
         const result = await files.get(path);
         return result === path ? value : result;
     }
+    let modeChanged = false;
     const clones = new Map();
     let next = 1;
     for (const node of Object.values(graph)) {
+        // The provider sometimes interprets auto as video editing even without a source video.
+        if (node?.class_type === 'HappyWan Preview Reference To Video' && node.inputs?.reference_task_type === 'auto') {
+            const keys = Object.keys(node.inputs);
+            if (keys.some(k => /^image_\d+$/.test(k) && Array.isArray(node.inputs[k])) &&
+                !keys.some(k => /video/i.test(k))) {
+                node.inputs.reference_task_type = 'reference';
+                modeChanged = true;
+            }
+        }
         const field = videoFields.get(node?.class_type);
         if (field && node.inputs) node.inputs[field] = await resolve(node.inputs[field],true);
         if (!references.has(node?.class_type)) continue;
@@ -127,5 +137,5 @@ export async function preparePrompt(api, options) {
             node.inputs[key] = [clones.get(link[0]),0];
         }
     }
-    return files.size ? {...options,body:JSON.stringify(data)} : options;
+    return files.size || modeChanged ? {...options,body:JSON.stringify(data)} : options;
 }
