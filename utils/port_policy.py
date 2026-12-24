@@ -168,6 +168,12 @@ class PortPolicy:
             data = {'enabled': True}
         data['interval'] = result.get('heartbeat_interval_seconds', 60)
         data['port_policy'] = result
+        if self.scheduler:
+            try:
+                data['cpu_limit_seconds'] = await asyncio.to_thread(
+                    self.scheduler.cpu_limit_seconds, request['user_id'])
+            except sqlite3.Error:
+                pass  # Advisory only. Admission must survive a busy scheduler.
         return web.json_response(data)
 
     async def limited(self, request):
