@@ -25,6 +25,21 @@ LOG = logging.getLogger(__name__)
 INGRESS = {'/upload/image', '/upload/mask', '/easyuse/upload/csv', '/assets'}
 
 
+def client_hint(headers):
+    # Only retain a coarse, self-reported hint. Never store raw headers or URLs.
+    agent = headers.get('User-Agent', '').lower()
+    if 'headlesschrome/' in agent:
+        return 'headless_chrome'
+    for prefix in ('python-requests', 'python-httpx', 'curl', 'axios', 'go-http-client'):
+        if agent.startswith(prefix + '/'):
+            return prefix
+    if 'aiohttp/' in agent:
+        return 'aiohttp'
+    if headers.get('Sec-Fetch-Mode') or 'mozilla/' in agent:
+        return 'browser_like'
+    return 'unknown'
+
+
 class Upload:
     def __init__(self, request, port, config, clock=time.perf_counter):
         self.clock, self.config = clock, dict(config)
@@ -53,6 +68,7 @@ class Upload:
                     'started_at': time.time(), 'expected_body_bytes': request.content_length,
                     'source_ip': request.remote, 'target_port': None, 'logical_upload_id': None,
                     'http_timing': request.get('am_http_timing'),
+                    'client_hint': client_hint(request.headers),
                     'page_id': None, 'client': None, 'retry': None,
                     'save_started_at': None, 'save_completed_at': None,
                     'processing_completed_at': None, 'response_completed_at': None}

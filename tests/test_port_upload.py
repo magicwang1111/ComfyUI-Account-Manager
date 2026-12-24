@@ -353,6 +353,12 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RateTests(unittest.TestCase):
+    def test_upload_source_hints(self):
+        for agent, expected in [('Mozilla/5.0 HeadlessChrome/123', 'headless_chrome'),
+                                ('Mozilla/5.0 Chrome/123', 'browser_like'),
+                                ('python-requests/2.3', 'python-requests'), ('custom', 'unknown')]:
+            self.assertEqual(uploads.client_hint({'User-Agent': agent}), expected)
+
     def test_monotonic_windows_stall_and_short_files(self):
         now=[100.]
         request=make_mocked_request('POST','/upload/image');request['user_id']='a';request['user']='alice'
