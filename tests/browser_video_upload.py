@@ -81,6 +81,26 @@ def main():
             video, audio = streams
             result = video['width'], video['height'], Fraction(video['avg_frame_rate'])
             assert result == expected and audio['codec_name'] == 'aac' and abs(float(video['duration'])-1)<.05
+        for w, h, expected in [(256, 5760, (256,5760)), (128,256,(256,512)), (6000,3000,(5760,2880)),
+                               (10,1000,(256,5760)), (8000,100,(5760,256))]:
+            original = page.evaluate("""async ([width,height])=>{
+                const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+                const ctx=canvas.getContext('2d');ctx.fillStyle='red';ctx.fillRect(0,0,width,height);
+                const blob=await new Promise(resolve=>canvas.toBlob(resolve));
+                const body=new FormData();body.append('image',blob,'still.png');
+                await window.api.fetchApi('/upload/image',{method:'POST',body});
+                return width===256 ? Array.from(new Uint8Array(await blob.arrayBuffer())) : [];
+            }""", [w,h])
+            from PIL import Image
+            from io import BytesIO
+            data = received[-1][0][1]
+            with Image.open(BytesIO(data)) as img:
+                assert img.size == expected
+                assert img.getpixel((img.width//2,img.height//2))[0] == 255
+                if max(w,h)/min(w,h)>22.5:
+                    assert img.getpixel((0,0))[3] == 0
+            if original:
+                assert bytes(original) == data
         browser.close()
         server.shutdown()
         server.server_close()

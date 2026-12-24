@@ -1,7 +1,7 @@
 import { app } from '/scripts/app.js';
 import { api } from '/scripts/api.js';
 
-import { needsVideo, prepareVideo } from '../video/prepare.mjs';
+import { needsMedia, prepareMedia } from '../video/prepare.mjs';
 
 const routes = new Set(['/upload/video','/upload/image','/upload/mask','/easyuse/upload/csv','/assets']);
 const selectedAt = new WeakMap();
@@ -18,6 +18,9 @@ function ingress(url) {
     try { const u = new URL(url, location.href); return u.origin === location.origin && routes.has(u.pathname.replace(/^\/api(?=\/)/,'')); }
     catch { return false; }
 }
+function mediaRoute(url) {
+    return ingress(url) && !new URL(url, location.href).pathname.endsWith('/upload/mask');
+}
 function fileBytes(body) {
     if (body instanceof Blob) return body.size;
     if (body instanceof FormData) return [...body.values()].reduce((n,v)=>n+(v instanceof Blob?v.size:0),0);
@@ -31,15 +34,15 @@ function report(upload_id, data) {
 app.registerExtension({name:'AccountManager.UploadExperience',setup() {
     const nativeFetch = window.fetch;
     window.fetch = async function(input, init) {
-        if (needsVideo(init?.body) && ingress(input instanceof Request ? input.url : input)) {
-            init = {...init, body: await prepareVideo(init.body, init.signal)};
+        if (needsMedia(init?.body) && mediaRoute(input instanceof Request ? input.url : input)) {
+            init = {...init, body: await prepareMedia(init.body, init.signal)};
         }
         return nativeFetch.call(this, input, init);
     };
     const original = api.fetchApi.bind(api);
     api.fetchApi = async function(route, options) {
         if (!ingress(route) || !['POST','PUT'].includes((options?.method||'GET').toUpperCase())) return original(route,options);
-        if (needsVideo(options.body)) options = {...options, body: await prepareVideo(options.body, options.signal)};
+        if (mediaRoute(route) && needsMedia(options.body)) options = {...options, body: await prepareMedia(options.body, options.signal)};
         const started = performance.now();
         const response = await original(route,options);
         report(response.headers.get('X-AM-Upload-ID'),{total_ms:performance.now()-started,
@@ -56,14 +59,14 @@ app.registerExtension({name:'AccountManager.UploadExperience',setup() {
     XMLHttpRequest.prototype.open = function(method,url,...rest) {
         metadata.get(this)?.controller?.abort();
         metadata.delete(this);
-        if (['POST','PUT'].includes(String(method).toUpperCase()) && ingress(url)) metadata.set(this,{});
+        if (['POST','PUT'].includes(String(method).toUpperCase()) && ingress(url)) metadata.set(this,{media:mediaRoute(url)});
         return open.call(this,method,url,...rest);
     };
     XMLHttpRequest.prototype.send = function(body) {
         const data = metadata.get(this);
-        if (data && needsVideo(body)) {
+        if (data?.media && needsMedia(body)) {
             const controller = data.controller = new AbortController();
-            prepareVideo(body, controller.signal).then(converted => {
+            prepareMedia(body, controller.signal).then(converted => {
                 if (!controller.signal.aborted) sendPrepared.call(this, converted);
             }).catch(() => {
                 if (controller.signal.aborted) return;

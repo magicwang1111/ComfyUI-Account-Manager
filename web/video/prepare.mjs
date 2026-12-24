@@ -1,10 +1,11 @@
-﻿const video = file => file instanceof File && (file.type.startsWith('video/') ||
+import { image, fitImage } from './image.mjs';
+const video = file => file instanceof File && (file.type.startsWith('video/') ||
     /\.(mp4|m4v|mov|webm|mkv|avi|mts|m2ts|flv|wmv|3gp|mpg|mpeg|ts)$/i.test(file.name));
 const prepared = new WeakSet();
 let queue = Promise.resolve();
 
-export function needsVideo(body) {
-    return body instanceof FormData && !prepared.has(body) && [...body.values()].some(video);
+export function needsMedia(body) {
+    return body instanceof FormData && !prepared.has(body) && [...body.values()].some(f => video(f) || image(f));
 }
 
 function notice() {
@@ -49,12 +50,22 @@ async function convert(file, signal) {
     }
 }
 
-export function prepareVideo(body, signal) {
+export function prepareMedia(body, signal) {
     const entries = [...body];
     const run = queue.then(async () => {
         const result = new FormData();
         for (const [key, value] of entries) {
-            result.append(key, video(value) ? await convert(value, signal) : value);
+            signal?.throwIfAborted();
+            if (video(value)) result.append(key, await convert(value, signal));
+            else if (image(value)) {
+                try { result.append(key, await fitImage(value)); }
+                catch (error) {
+                    const el = notice();
+                    el.textContent = '本机图片处理失败，未上传。请将图片宽高调整为 256 到 5760 像素，动图请先在本机处理。';
+                    setTimeout(() => el.remove(), 12000);
+                    throw error;
+                }
+            } else result.append(key, value);
         }
         prepared.add(result);
         return result;
