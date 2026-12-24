@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import Mock, patch
 from contextlib import closing
 from pathlib import Path
 
@@ -275,6 +276,22 @@ class SchedulerStoreTests(unittest.TestCase):
         with closing(store._connect()) as db:
             row = db.execute("SELECT worker_epoch,active_prompt_id FROM scheduler_workers").fetchone()
             self.assertEqual(tuple(row), ("new", "new-job"))
+
+    def test_heartbeat_retries_only_busy_begin(self):
+        db = Mock()
+        busy = sqlite3.OperationalError('database is locked')
+        with patch.object(scheduler_store.time, 'sleep') as sleep:
+            db.execute.side_effect = [None, busy, None, None]
+            scheduler_store._begin_heartbeat(db)
+            sleep.assert_called_once()
+            db.execute.side_effect = [None, busy] * 4
+            with self.assertRaises(sqlite3.OperationalError):
+                scheduler_store._begin_heartbeat(db)
+            self.assertEqual(sleep.call_count, 4)
+            db.execute.side_effect = [None, sqlite3.OperationalError('disk I/O error')]
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'disk I/O'):
+                scheduler_store._begin_heartbeat(db)
+            self.assertEqual(sleep.call_count, 4)
 
     def test_heartbeat_refreshes_the_running_job(self):
         self.store.register_worker(8180, 100, resource_class="api")

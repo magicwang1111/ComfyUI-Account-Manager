@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 import math
+import random
 import uuid
 import os
 import sqlite3
@@ -21,6 +22,23 @@ FAILED = "failed"
 CANCELLED = "cancelled"
 WORKER_LOST = "worker_lost"
 TERMINAL_STATES = (COMPLETED, FAILED, CANCELLED, WORKER_LOST)
+
+
+def _begin_heartbeat(connection):
+    # Retry only acquisition. Never replay a transaction or extend the old 1s budget.
+    deadline = time.monotonic() + 1.0
+    for attempt in range(4):
+        remaining = deadline - time.monotonic()
+        timeout = max(0, int(remaining * 1000))
+        connection.execute(f"PRAGMA busy_timeout={timeout if attempt == 3 else min(200, timeout)}")
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            return
+        except sqlite3.OperationalError as error:
+            remaining = deadline - time.monotonic()
+            if attempt == 3 or remaining <= 0 or not is_sqlite_busy(error):
+                raise
+            time.sleep(min(remaining, random.uniform(.01, .025 * 2 ** attempt)))
 
 
 class WorkerReplaced(RuntimeError):
@@ -579,8 +597,7 @@ class SchedulerStore:
             """, (cutoff, int(port))).fetchall()
             stale = [w for w in candidates if not (self.live_pulse and self.live_pulse(dict(w), time.time()))]
             # A blocked writer will retry on the next beat with fresh observations.
-            connection.execute("PRAGMA busy_timeout=1000")
-            connection.execute("BEGIN IMMEDIATE")
+            _begin_heartbeat(connection)
             try:
                 now = time.time()
                 self._worker(connection, port, pid, worker_epoch)
