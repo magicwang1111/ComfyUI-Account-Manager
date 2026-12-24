@@ -3,13 +3,16 @@ import asyncio
 import hashlib
 import hmac
 import secrets
+import sqlite3
 import time
 from collections import OrderedDict
 
 from aiohttp import web
+from filelock import FileLock, Timeout
 
 
-TARGETS = {'/prompt', '/upload/image', '/upload/video', '/upload/mask', '/easyuse/upload/csv', '/assets'}
+UPLOADS = {'/upload/image', '/upload/video', '/upload/mask', '/easyuse/upload/csv', '/assets'}
+TARGETS = UPLOADS | {'/prompt'}
 METHODS = {'POST', 'PUT'}
 TRUSTED = {'task_session', 'agent_session', 'signed_internal'}
 TTL = 45
@@ -39,7 +42,35 @@ def browser_session(request):
     return (identity, origin) if identity else None
 
 
-def install_web_grants(app, server, port, is_admin, clock=time.monotonic):
+def limited(error, seconds):
+    return web.json_response({'error': error, 'retry_after': seconds}, status=429,
+                             headers={'Retry-After': str(seconds), 'Cache-Control': 'no-store'})
+
+
+async def api_upload(request, handler, store):
+    user = request['user_id']
+    # Keep slow transfers exclusive without holding a SQLite transaction.
+    digest = hashlib.sha256(str(user).encode()).hexdigest()
+    lock = FileLock(f'{store.path}.upload-{digest}.lock', timeout=0)
+    try:
+        lock.acquire()
+    except Timeout:
+        return limited('upload_in_progress', 5)
+    except OSError:
+        raise web.HTTPServiceUnavailable(reason='Upload limit unavailable')
+    try:
+        try:
+            delay = await asyncio.to_thread(store.reserve_api_upload, user)
+        except (sqlite3.Error, OSError):
+            raise web.HTTPServiceUnavailable(reason='Upload limit unavailable')
+        if delay:
+            return limited('upload_rate_limited', delay)
+        return await handler(request)
+    finally:
+        lock.release()
+
+
+def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upload_store=None):
     # Each worker owns its sockets and tickets. No database writes or shared secrets.
     pending = OrderedDict()
     key = secrets.token_bytes(32)
@@ -103,6 +134,10 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic):
         user = request.get('user_id')
         if user and await asyncio.to_thread(is_admin, user):
             return await handler(request)
+        if (upload_store is not None and user and path in UPLOADS
+                and 'X-AM-Web-Grant' not in request.headers
+                and request.headers.get('Authorization', '').startswith('Bearer ')):
+            return await api_upload(request, handler, upload_store)
         return denial()
 
     app.on_response_prepare.append(bind_socket)

@@ -1,5 +1,6 @@
 """Shared authorization state. Never use diagnostic snapshots to grant access."""
 import json
+import math
 import sqlite3
 import time
 import uuid
@@ -73,9 +74,19 @@ class PortLeases:
                 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at REAL NOT NULL,
                     actor TEXT, user_id TEXT, port INTEGER, action TEXT NOT NULL, detail TEXT);
                 CREATE INDEX IF NOT EXISTS audit_time ON audit(at);
+                CREATE TABLE IF NOT EXISTS api_uploads (user_id TEXT PRIMARY KEY, next_allowed REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS bridge_nonces (nonce TEXT PRIMARY KEY, at REAL NOT NULL);
             ''')
             db.commit()
+
+    def reserve_api_upload(self, user_id):
+        with self.connect(True) as db:
+            now = self.clock()
+            row = db.execute('SELECT next_allowed FROM api_uploads WHERE user_id=?', (user_id,)).fetchone()
+            if row and row[0] > now:
+                return math.ceil(row[0] - now)
+            db.execute('INSERT OR REPLACE INTO api_uploads VALUES (?, ?)', (user_id, now + 60))
+            return 0
 
     def _config(self, db):
         row = db.execute('SELECT value FROM settings WHERE id=1').fetchone()
