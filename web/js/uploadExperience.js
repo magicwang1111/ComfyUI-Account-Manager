@@ -1,8 +1,8 @@
 import { app } from '/scripts/app.js';
 import { api } from '/scripts/api.js';
 
-import { needsMedia, prepareMedia } from '../video/prepare.mjs?v=3';
-import { preparePrompt } from '../video/preflight.mjs?v=5';
+import { needsMedia, prepareMedia } from '../video/prepare.mjs?v=4';
+import { preparePrompt } from '../video/preflight.mjs?v=6';
 
 const routes = new Set(['/upload/video','/upload/image','/upload/mask','/easyuse/upload/csv','/assets']);
 const selectedAt = new WeakMap();

@@ -60,11 +60,11 @@ async function run({file,width,height,frames,fps,settings}) {
         '-threads','1','-crf','18','-pix_fmt','yuv420p','-c:a','copy','-movflags','+faststart','masked.mp4')) throw Error('encode');
     const bytes=fs.readFile('masked.mp4');
     if (!bytes.length) throw Error('empty');
-    return bytes;
+    return {bytes,faces:previous.length};
 }
 self.onmessage=async ({data})=>{
     try {
-        const bytes=await run(data);
-        self.postMessage({bytes},[bytes.buffer]);
+        const {bytes,faces}=await run(data);
+        self.postMessage({bytes,faces},[bytes.buffer]);
     } catch {self.postMessage({failed:true});}
 };

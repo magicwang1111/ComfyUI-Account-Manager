@@ -1,4 +1,4 @@
-import { prepareMedia } from './prepare.mjs?v=3';
+import { prepareMedia } from './prepare.mjs?v=4';
 
 const videoFields = new Map([['LoadVideo', 'file'], ['VHS_LoadVideo', 'video'], ['VHS_LoadVideoFFmpeg', 'video']]);
 const references = new Set(['ComfyUI-Seedance Multimodal-to-Video', 'ComfyUI-Seedance 2.5 Omni-to-Video',
@@ -57,7 +57,7 @@ async function inspect(api, path, video, signal, inline, snapshot = null) {
     const {default:factory} = await import('./mediainfo.mjs');
     const info = await factory({format:'object', chunkSize:65536,
         locateFile:()=>new URL('./MediaInfoModule.wasm', import.meta.url).href});
-    let track, seconds, fallback;
+    let track, seconds, fallback, audio;
     try {
         const result = await info.analyzeData(size, async (count, offset) => {
             if (offset >= size || count <= 0) return new Uint8Array();
@@ -72,6 +72,7 @@ async function inspect(api, path, video, signal, inline, snapshot = null) {
             return new Uint8Array(await part.arrayBuffer());
         });
         track = result.media?.track.find(t => t['@type'] === (video ? 'Video' : 'Image'));
+        audio = result.media?.track.filter(t => t['@type'] === 'Audio').length;
         seconds = Number(result.media?.track.find(t => t['@type'] === 'General')?.Duration || track?.Duration);
     } catch (error) {
         if (!fallback) throw error;
@@ -110,7 +111,8 @@ async function inspect(api, path, video, signal, inline, snapshot = null) {
         }
     }
     if (checked.size >= 256) checked.delete(checked.keys().next().value);
-    if (tag) checked.set(key, {tag,path:result,resultTag});
+    if (tag) checked.set(key, {tag,path:result,resultTag,
+        media: video && valid ? {track, audio, size, seconds} : null});
     return result;
 }
 
@@ -189,6 +191,15 @@ export async function preparePrompt(api, options) {
         for (const [key, link] of Object.entries(node.inputs || {})) {
             if (/image/i.test(key)) node.inputs[key] = await reference(link);
         }
+    }
+    if (Object.values(graph).some(n=>n?.class_type==='Video Preprocess Mask Faces')) {
+        const task=pending.then(async()=>{
+            const {prepareFaces}=await import('./face-prompt.mjs?v=1');
+            await prepareFaces(api,graph,options.signal,view,path=>checked.get(`true:${inlineFiles.has(path)}:${path}`));
+        });
+        pending=task.catch(()=>{});
+        await pending;
+        options.signal?.throwIfAborted();
     }
     return files.size || modeChanged ? {...options,body:JSON.stringify(data)} : options;
 }

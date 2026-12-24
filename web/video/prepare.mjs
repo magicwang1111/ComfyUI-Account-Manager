@@ -46,3 +46,12 @@ export function prepareMedia(body, signal, budget) {
     queue = run.catch(() => {});
     return run;
 }
+
+// The face worker has already encoded this video. The normal authorization
+// and server-side media checks still apply to the upload.
+export function maskedUpload(file) {
+    const body=new FormData();
+    body.append('image',file);
+    prepared.add(body);
+    return body;
+}

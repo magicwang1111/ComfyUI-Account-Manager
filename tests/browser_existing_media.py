@@ -1,5 +1,6 @@
 """Run the real browser extension against an isolated input store, without a provider."""
 
+import argparse
 import io
 import json
 import os
@@ -19,6 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--faces', type=Path, help='Aligned four-clip face fixture directory')
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         files = {}
         for name, size in [
@@ -67,6 +71,11 @@ def main():
                     "/scripts/app.js": "export const app={registerExtension:x=>x.setup()}",
                     "/scripts/api.js": "export const api=window.api={clientId:123,fetchApi:(url,o)=>fetch(url,o)}",
                 }
+                if self.path == '/object_info/AMBrowserFaceResult':
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"AMBrowserFaceResult":{}}')
+                    return
                 if self.path in scripts:
                     self.send_response(200)
                     self.send_header("Content-Type", "text/javascript")
@@ -153,6 +162,38 @@ def main():
         graph["44"] = dict(class_type="Wan 3.0 API Reference To Video", inputs={"reference_images": ["43", 0]})
         graph["45"] = dict(class_type="PreviewImage", inputs={"images": ["43", 0]})
         call = "async g=>(await window.api.fetchApi('/prompt',{method:'POST',body:JSON.stringify({prompt:g})})).status"
+        if args.faces:
+            for section in (1, 0):
+                name = f'faces{section}.mp4'
+                dest = Path(tmp)/name
+                subprocess.run(['ffmpeg','-loglevel','error','-ss',str(section*2),'-i',str(args.faces/'sample.mp4'),
+                    '-f','lavfi','-i','sine=frequency=600:duration=2','-t','2','-c:v','libx264','-c:a','aac',str(dest)],check=True)
+                files[name] = dest.read_bytes()
+                mask = {'1':dict(class_type='LoadVideo',inputs=dict(file=name)),
+                        '2':dict(class_type='Video Preprocess Validate',inputs=dict(video=['1',0])),
+                        '3':dict(class_type='Video Preprocess Mask Faces',inputs=dict(video=['2',0],scope='all',
+                            min_confidence=.5,cross_check=True,max_gap=5,pad=.35,on_failure='error')),
+                        '4':dict(class_type='Consumer',inputs=dict(video=['3',0],ok=['3',1],hint=['3',2],
+                            report=['3',3],original=['1',0]))}
+                assert page.evaluate(call,mask)==200
+                out=jobs[-1]['prompt']
+                if section==0:
+                    assert out==mask and len(uploads)==1
+                    continue
+                assert out['3']['class_type']=='AMBrowserFaceResult',out['3']
+                assert out['3']['inputs']['faces']==2 and out['3']['inputs']['frames']==48
+                assert out['3']['inputs']['source']==['2',0]
+                assert all(out[k]==mask[k] for k in ('1','2','4'))
+                assert len(uploads)==1 and uploads[0].startswith('am_mask_')
+                assert out[out['3']['inputs']['masked'][0]]['inputs']['file']==uploads[0]
+                assert page.evaluate(call,mask)==200 and len(uploads)==1 and jobs[-1]['prompt']==out
+                mask['3']['class_type']='Video Preprocess Mask Faces (IMM)'
+                assert page.evaluate(call,mask)==200 and jobs[-1]['prompt']==mask
+            print('Browser face branch, fallback, reuse and IMM isolation passed')
+            browser.close()
+            server.shutdown()
+            server.server_close()
+            return
         assert page.evaluate(call, graph) == 200
         out = jobs[-1]["prompt"]
         assert out["43"] == graph["43"] and out["45"] == graph["45"]
