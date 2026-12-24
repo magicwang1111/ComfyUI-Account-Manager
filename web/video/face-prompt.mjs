@@ -1,13 +1,15 @@
 import {maskedUpload} from './prepare.mjs?v=4';
 import factory from './mediainfo.mjs';
 
+import {fills} from './face-track.mjs?v=2';
+
 const adapter='AMBrowserFaceResult';
 const cache=new Map();
 const maxBytes=50*1024**2;
 
 function eligible(graph, inputs) {
     const {scope,pad,min_confidence,max_gap,cross_check,on_failure,fill='blur',face_image_label=''}=inputs;
-    if (scope!=='all' || fill!=='blur' || !Number.isFinite(pad) || pad<0 || pad>1 ||
+    if (scope!=='all' || !fills.includes(fill) || !Number.isFinite(pad) || pad<0 || pad>1 ||
         !Number.isFinite(min_confidence) || min_confidence<.1 || min_confidence>.95 ||
         !Number.isInteger(max_gap) || max_gap<0 || max_gap>30 || typeof cross_check!=='boolean' ||
         typeof face_image_label!=='string' || !['error','passthrough'].includes(on_failure)) return;
@@ -42,7 +44,7 @@ function eligible(graph, inputs) {
 function processClip(job,signal) {
     return new Promise(resolve=>{
         signal?.throwIfAborted();
-        const worker=new Worker(new URL('./face-worker.mjs?v=4',import.meta.url),{type:'module'});
+        const worker=new Worker(new URL('./face-worker.mjs?v=5',import.meta.url),{type:'module'});
         const finish=data=>{
             clearTimeout(timeout);
             signal?.removeEventListener('abort',abort);
@@ -113,7 +115,7 @@ async function convert(api,path,entry,settings,view,signal) {
 
 export async function prepareFaces(api,graph,signal,view,lookup) {
     if (!globalThis.OffscreenCanvas || !globalThis.Worker || navigator.deviceMemory<4) return;
-    let supported=false, next=1;
+    let supported=false, supportedFills=[], next=1;
     for (const node of Object.values(graph)) {
         if (node?.class_type!=='Video Preprocess Mask Faces') continue;
         try {
@@ -125,11 +127,15 @@ export async function prepareFaces(api,graph,signal,view,lookup) {
             if (!entry?.media || entry.path!==path) continue;
             if (!supported) {
                 const info=await api.fetchApi('/object_info/'+adapter,{signal,cache:'no-store'});
-                if (!info.ok || !(await info.json())[adapter]) return;
+                if (!info.ok) return;
+                const schema=(await info.json())[adapter];
+                if (!schema) return;
+                supportedFills=schema.input?.optional?.fill?.[0] || [];
                 supported=true;
             }
-            const {pad,min_confidence,cross_check}=inputs;
-            const result=await convert(api,path,entry,{pad,min_confidence,cross_check,captions},view,signal);
+            const {pad,min_confidence,cross_check,fill='blur'}=inputs;
+            if (fill!=='blur' && !supportedFills.includes(fill)) continue;
+            const result=await convert(api,path,entry,{pad,min_confidence,cross_check,fill,captions},view,signal);
             if (!result) continue;
             const {name,frames,faces,size_bytes}=result;
             while (Object.hasOwn(graph,String(next))) next++;
@@ -138,7 +144,7 @@ export async function prepareFaces(api,graph,signal,view,lookup) {
             node.class_type=adapter;
             if (remove!==null) delete graph[remove];
             node.inputs={source:original,masked:[id,0],label:inputs.face_image_label||'',
-                frames,faces,size_bytes,pad,cross_check};
+                frames,faces,size_bytes,pad,cross_check,...(fill==='blur' ? {} : {fill})};
         } catch {signal?.throwIfAborted();} // Keep the original node and its on_failure policy.
     }
 }

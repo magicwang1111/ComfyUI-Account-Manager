@@ -75,7 +75,7 @@ def main():
                 if self.path == '/object_info/AMBrowserFaceResult':
                     self.send_response(200)
                     self.end_headers()
-                    self.wfile.write(b'{"AMBrowserFaceResult":{}}')
+                    self.wfile.write(b'{"AMBrowserFaceResult":{"input":{"optional":{"fill":[["blur","black","white","blur_circle","black_circle","white_circle"]]}}}}')
                     return
                 if self.path in scripts:
                     self.send_response(200)
@@ -186,7 +186,7 @@ def main():
                 assert page.evaluate(call,mask)==200
                 out=jobs[-1]['prompt']
                 if section==0:
-                    assert out==mask and len(uploads)==2
+                    assert out==mask and len(uploads)==7
                     continue
                 assert out['3']['class_type']=='AMBrowserFaceResult',out['3']
                 assert out['3']['inputs']['faces']==2 and out['3']['inputs']['frames']==48
@@ -220,6 +220,16 @@ def main():
                 assert page.evaluate(call,mask)==200 and jobs[-1]['prompt']==mask
                 del mask['5'],mask['6']
                 mask['3']['inputs']['video']=['2',0]
+                for fill in ('black','white','black_circle','white_circle','blur_circle'):
+                    mask['3']['inputs']['fill']=fill
+                    assert page.evaluate(call,mask)==200
+                    result=jobs[-1]['prompt']['3']
+                    assert result['class_type']=='AMBrowserFaceResult' and result['inputs']['fill']==fill
+                    assert len(set(uploads))==len(uploads)
+                    assert page.evaluate(call,mask)==200 and jobs[-1]['prompt']['3']==result
+                mask['3']['inputs']['fill']='unknown'
+                assert page.evaluate(call,mask)==200 and jobs[-1]['prompt']==mask
+                del mask['3']['inputs']['fill']
                 mask['3']['class_type']='Video Preprocess Mask Faces (IMM)'
                 assert page.evaluate(call,mask)==200 and jobs[-1]['prompt']==mask
             print('Browser face branch, fallback, reuse and IMM isolation passed')

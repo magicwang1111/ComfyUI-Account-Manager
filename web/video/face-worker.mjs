@@ -9,7 +9,7 @@ export async function detector(confidence) {
     return FaceDetector.createFromOptions({wasmLoaderPath:asset('runtime.mjs?v=035'),
         wasmBinaryPath:asset('runtime.wasm?v=035')}, {baseOptions:{modelAssetBuffer},minDetectionConfidence:confidence});
 }
-import {track,blur} from './face-track.mjs';
+import {track,maskFace} from './face-track.mjs?v=2';
 
 // Store only masked YUV420 frames for the encoder. Convert four pixels at a
 // time, averaging chroma over each 2x2 block (BT.601 limited range).
@@ -66,7 +66,7 @@ async function run({file,width,height,frames,fps,settings}) {
         ctx.putImageData(image,0,0);
         const boxes=track(previous,det.detect(canvas).detections,pixels,width,height,settings.cross_check);
         if (!boxes || parts.length>=frames) throw Error('uncertain');
-        for (const box of boxes) blur(pixels,tmp,width,height,box,settings.pad);
+        for (const box of boxes) maskFace(pixels,tmp,width,height,box,settings.pad,settings.fill);
         parts.push(pack420(pixels,width,height,packed));
         previous=boxes;
     }
