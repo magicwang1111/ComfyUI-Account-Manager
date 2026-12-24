@@ -21,6 +21,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
+from pathlib import Path
+
+from filelock import FileLock, Timeout
 
 
 PENDING = "pending"
@@ -1438,7 +1441,7 @@ class CloudArchiveManager:
         while not self._stop.wait(1):
             if time.time() >= self._next_reconcile_at:
                 try:
-                    self._reconcile_terminal_jobs()
+                    self._reconcile_shared()
                 except Exception:
                     self._log_exception("Cloud archive reconciliation failed")
                 self._next_reconcile_at = time.time() + 30
@@ -1482,6 +1485,25 @@ class CloudArchiveManager:
                     self._upload_artifact(artifact)
                     return
 
+    def _reconcile_shared(self):
+        # Each instance can still deliver uploads. Only one scans the shared ledger per tick.
+        key = hashlib.sha256(self.config.server_id.encode()).hexdigest()[:16]
+        marker = Path(f"{self.store.database}.archive-{key}.last")
+        try:
+            with FileLock(str(marker) + '.lock', timeout=0):
+                try:
+                    state = json.loads(marker.read_text(encoding='utf-8'))
+                    if 0 <= time.time() - float(state['at']) < 30:
+                        return
+                    self._empty_after = str(state['after'])
+                except (FileNotFoundError, KeyError, ValueError, TypeError):
+                    self._empty_after = ''
+                self._reconcile_terminal_jobs()
+                # The cursor is advisory. A truncated marker after shutdown just restarts paging.
+                marker.write_text(json.dumps({'at': time.time(), 'after': self._empty_after}), encoding='utf-8')
+        except Timeout:
+            return
+
     def _reconcile_terminal_jobs(self, limit: int = 20) -> int:
         if not self.config.enabled:
             return 0
@@ -1496,13 +1518,15 @@ class CloudArchiveManager:
             start = max(progress["enabled_at"], progress["scanned_until"] - 300)
             jobs = scheduler.execute(
                 """
+                -- Compare compact covering indexes first, before touching large workflow rows.
+                WITH missing AS (
+                    SELECT prompt_id FROM scheduler_jobs
+                    EXCEPT SELECT prompt_id FROM scheduler_cloud_tasks
+                )
                 SELECT job.prompt_id, job.owner_id, job.worker_port, job.status,
                        COALESCE(job.finished_at, job.submitted_at) finished_at, 0 AS recheck
-                FROM scheduler_jobs job
-                LEFT JOIN scheduler_cloud_tasks cloud
-                  ON cloud.prompt_id=job.prompt_id
-                WHERE cloud.prompt_id IS NULL
-                  AND job.status IN ('completed','failed','cancelled','worker_lost')
+                FROM missing CROSS JOIN scheduler_jobs job ON job.prompt_id=missing.prompt_id
+                WHERE job.status IN ('completed','failed','cancelled','worker_lost')
                   AND COALESCE(job.finished_at, job.submitted_at) BETWEEN ? AND ?
                 ORDER BY COALESCE(job.finished_at, job.submitted_at), job.sequence
                 LIMIT ?

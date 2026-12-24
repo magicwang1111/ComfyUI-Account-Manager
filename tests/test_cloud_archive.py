@@ -510,6 +510,21 @@ class CloudArchiveTests(unittest.TestCase):
         manager._upload_next()
         self.assertEqual(1, manager.store.task("prompt-1")["uploaded_count"])
 
+    def test_archive_scan_shared_and_cursor_handoff(self):
+        first, other = self.manager(), self.manager()
+        with (patch.object(cloud.time, 'time', return_value=1000) as now,
+              patch.object(first, '_reconcile_terminal_jobs') as scan,
+              patch.object(other, '_reconcile_terminal_jobs') as second):
+            scan.side_effect = lambda: setattr(first, '_empty_after', 'last-id')
+            first._reconcile_shared()
+            other._reconcile_shared()
+            scan.assert_called_once()
+            second.assert_not_called()
+            now.return_value += 31
+            other._reconcile_shared()
+            second.assert_called_once()
+            self.assertEqual(other._empty_after, 'last-id')
+
     def test_reconciliation_error_does_not_block_queued_uploads(self):
         self.add_job()
         manager = self.manager()
