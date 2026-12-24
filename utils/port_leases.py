@@ -1,4 +1,5 @@
 """Shared authorization state. Never use diagnostic snapshots to grant access."""
+import hashlib
 import json
 import math
 import sqlite3
@@ -7,11 +8,14 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from filelock import FileLock, Timeout
+
 
 DEFAULTS = {
     'port_limit_enabled': True, 'port_limit_mode': 'observe',
     'default_max_active_ports': 1, 'frontend_ports': [8180, 8181, 8182, 8183],
     'port_lease_ttl_seconds': 300, 'port_heartbeat_interval_seconds': 60,
+    'api_upload_interval_seconds': 60, 'api_upload_max_concurrent': 1,
     'upload_monitor_enabled': True, 'upload_min_bytes': 5_000_000,
     'upload_slow_bytes_per_second': 1_000_000, 'upload_slow_seconds': 15,
     'upload_stall_seconds': 15, 'upload_retention_days': 7,
@@ -30,7 +34,8 @@ def validate_config(data):
     if (not isinstance(ports, list) or not 1 <= len(ports) <= 64
             or any(type(p) is not int or not 1 <= p <= 65535 for p in ports)
             or len(set(ports)) != len(ports)): raise ValueError('frontend_ports')
-    ranges = {'default_max_active_ports': (0, 64), 'port_lease_ttl_seconds': (30, 86400),
+    ranges = {'api_upload_interval_seconds': (1, 86400), 'api_upload_max_concurrent': (1, 16),
+              'default_max_active_ports': (0, 64), 'port_lease_ttl_seconds': (30, 86400),
               'port_heartbeat_interval_seconds': (10, 3600), 'upload_min_bytes': (1, 10**12),
               'upload_slow_bytes_per_second': (1, 10**10), 'upload_slow_seconds': (1, 3600),
               'upload_stall_seconds': (1, 3600), 'upload_retention_days': (1, 90)}
@@ -74,19 +79,53 @@ class PortLeases:
                 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at REAL NOT NULL,
                     actor TEXT, user_id TEXT, port INTEGER, action TEXT NOT NULL, detail TEXT);
                 CREATE INDEX IF NOT EXISTS audit_time ON audit(at);
-                CREATE TABLE IF NOT EXISTS api_uploads (user_id TEXT PRIMARY KEY, next_allowed REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS api_uploads (
+                    user_id TEXT PRIMARY KEY, last_started REAL NOT NULL, slots INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS bridge_nonces (nonce TEXT PRIMARY KEY, at REAL NOT NULL);
             ''')
+            db.execute('BEGIN IMMEDIATE')
+            if 'next_allowed' in {r[1] for r in db.execute('PRAGMA table_info(api_uploads)')}:
+                db.execute('ALTER TABLE api_uploads RENAME COLUMN next_allowed TO last_started')
+                db.execute('UPDATE api_uploads SET last_started=last_started-60')
+                db.execute('ALTER TABLE api_uploads ADD COLUMN slots INTEGER NOT NULL DEFAULT 1')
             db.commit()
 
     def reserve_api_upload(self, user_id):
+        digest = hashlib.sha256(str(user_id).encode()).hexdigest()
         with self.connect(True) as db:
+            config = self._config(db)
+            limit = config['api_upload_max_concurrent']
             now = self.clock()
-            row = db.execute('SELECT next_allowed FROM api_uploads WHERE user_id=?', (user_id,)).fetchone()
-            if row and row[0] > now:
-                return math.ceil(row[0] - now)
-            db.execute('INSERT OR REPLACE INTO api_uploads VALUES (?, ?)', (user_id, now + 60))
-            return 0
+            row = db.execute('SELECT last_started, slots FROM api_uploads WHERE user_id=?', (user_id,)).fetchone()
+            if row:
+                remaining = row[0] + config['api_upload_interval_seconds'] - now
+                if remaining > 0:
+                    return None, math.ceil(remaining)
+
+            # Previous high slots may still be busy after an administrator lowers the cap.
+            # BEGIN IMMEDIATE serializes admissions, but transfers hold only an OS lock.
+            def slot_lock(index):
+                suffix = f'-{index}' if index else ''
+                return FileLock(f'{self.path}.upload-{digest}{suffix}.lock', timeout=0, thread_local=False)
+
+            busy = 0
+            slots = row[1] if row else 0
+            free = slots
+            highest = -1
+            for index in reversed(range(slots)):
+                try:
+                    with slot_lock(index):
+                        free = index
+                except Timeout:
+                    highest = max(highest, index)
+                    busy += 1
+                    if busy >= limit:
+                        return None, 0
+            slots = max(highest, free) + 1
+            db.execute('INSERT OR REPLACE INTO api_uploads VALUES (?, ?, ?)', (user_id, now, slots))
+            lock = slot_lock(free)
+            lock.acquire()
+            return lock, 0
 
     def _config(self, db):
         row = db.execute('SELECT value FROM settings WHERE id=1').fetchone()

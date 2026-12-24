@@ -179,3 +179,21 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
 
     async def fail_upload(self, request):
         raise web.HTTPBadRequest()
+
+    async def test_adjust_limits_with_active_uploads(self):
+        other = leases.PortLeases(self.store.path, clock=lambda: self.now)
+        first, _ = self.store.reserve_api_upload('demo')
+        self.addCleanup(first.release)
+        other.configure({'api_upload_interval_seconds': 3, 'api_upload_max_concurrent': 2}, 'admin')
+        self.now = 2
+        self.assertEqual(self.store.reserve_api_upload('demo'), (None, 1))
+        self.now = 3
+        second, _ = other.reserve_api_upload('demo')
+        self.addCleanup(second.release)
+        self.now = 6
+        self.assertEqual(self.store.reserve_api_upload('demo'), (None, 0))
+        first.release()
+        other.configure({'api_upload_max_concurrent': 1}, 'admin')
+        self.assertEqual(self.store.reserve_api_upload('demo'), (None, 0))
+        second.release()
+        self.assertEqual((await self.client.post('/upload/image', headers=self.bearer)).status, 200)

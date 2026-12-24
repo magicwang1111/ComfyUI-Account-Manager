@@ -8,7 +8,6 @@ import time
 from collections import OrderedDict
 
 from aiohttp import web
-from filelock import FileLock, Timeout
 
 
 UPLOADS = {'/upload/image', '/upload/video', '/upload/mask', '/easyuse/upload/csv', '/assets'}
@@ -48,23 +47,15 @@ def limited(error, seconds):
 
 
 async def api_upload(request, handler, store):
-    user = request['user_id']
-    # Keep slow transfers exclusive without holding a SQLite transaction.
-    digest = hashlib.sha256(str(user).encode()).hexdigest()
-    lock = FileLock(f'{store.path}.upload-{digest}.lock', timeout=0)
     try:
-        lock.acquire()
-    except Timeout:
-        return limited('upload_in_progress', 5)
-    except OSError:
+        lock, delay = await asyncio.to_thread(store.reserve_api_upload, request['user_id'])
+    except (sqlite3.Error, OSError):
         raise web.HTTPServiceUnavailable(reason='Upload limit unavailable')
+    if delay:
+        return limited('upload_rate_limited', delay)
+    if lock is None:
+        return limited('upload_in_progress', 5)
     try:
-        try:
-            delay = await asyncio.to_thread(store.reserve_api_upload, user)
-        except (sqlite3.Error, OSError):
-            raise web.HTTPServiceUnavailable(reason='Upload limit unavailable')
-        if delay:
-            return limited('upload_rate_limited', delay)
         return await handler(request)
     finally:
         lock.release()
