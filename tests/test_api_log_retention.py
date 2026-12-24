@@ -72,6 +72,19 @@ class RetentionTests(unittest.TestCase):
         self.ledger.record_submission_unknown(call["call_id"], "lost")
         self.out = self.root / "archive"
 
+    def test_windowed_plan_preserves_protection_and_cursor(self):
+        full = tool.plan(self.database, self.now)
+        after = 0
+        selected = []
+        for _ in range(4):
+            page = tool.plan(self.database, self.now, after_sequence=after, scan_rows=3)
+            selected.extend(page['sequences'])
+            after = page['last_sequence']
+        self.assertEqual(after, full['last_sequence'])
+        self.assertEqual(selected, full['sequences'])
+        with self.assertRaises(ValueError):
+            tool.plan(self.database, scan_rows=0)
+
     def add(self, prompt, days, method, status):
         self.store.record_api_call(
             prompt_id=prompt, recorded_at=self.now - days * DAY, client="requests", method=method,

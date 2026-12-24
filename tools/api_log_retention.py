@@ -72,8 +72,9 @@ def protected_prompts(db):
     for query in PROTECTION_QUERIES:
         try:
             prompts.update(row[0] for row in db.execute(query))
-        except sqlite3.OperationalError:
-            pass  # table not present in this deployment
+        except sqlite3.OperationalError as error:
+            if not str(error).startswith('no such table:'):
+                raise
     return prompts
 
 
@@ -84,7 +85,11 @@ def is_normal(method, status, has_error):
 
 # -- plan ----------------------------------------------------------------------
 
-def plan(database, now=None, normal_days=NORMAL_DAYS, diagnostic_days=DIAGNOSTIC_DAYS):
+def plan(database, now=None, normal_days=NORMAL_DAYS, diagnostic_days=DIAGNOSTIC_DAYS,
+         *, after_sequence=0, scan_rows=None):
+    if after_sequence < 0 or (scan_rows is not None and scan_rows < 1):
+        raise ValueError('Invalid archive scan window')
+    last_sequence = after_sequence
     now = time.time() if now is None else now
     normal_cutoff = now - normal_days * DAY
     diagnostic_cutoff = now - diagnostic_days * DAY
@@ -97,8 +102,10 @@ def plan(database, now=None, normal_days=NORMAL_DAYS, diagnostic_days=DIAGNOSTIC
         sequences = []
         for sequence, prompt_id, recorded_at, method, status, has_error, size in db.execute(
             f"SELECT sequence, prompt_id, recorded_at, method, response_status, error IS NOT NULL, {SIZE_EXPR} "
-            f"FROM scheduler_api_logs ORDER BY sequence"
+            "FROM scheduler_api_logs WHERE sequence > ? ORDER BY sequence LIMIT ?",
+            (after_sequence, scan_rows if scan_rows is not None else -1),
         ):
+            last_sequence = sequence
             stats["total"]["rows"] += 1
             stats["total"]["bytes"] += size
             normal = is_normal(method, status, has_error)
@@ -118,6 +125,7 @@ def plan(database, now=None, normal_days=NORMAL_DAYS, diagnostic_days=DIAGNOSTIC
         "policy": {"normal_days": normal_days, "diagnostic_days": diagnostic_days,
                    "normal_cutoff": normal_cutoff, "diagnostic_cutoff": diagnostic_cutoff},
         "protected_prompts": len(protected),
+        "after_sequence": after_sequence, "last_sequence": last_sequence,
         "stats": stats,
         "delete_rows": len(sequences),
         "delete_bytes": stats["normal_delete"]["bytes"] + stats["diagnostic_delete"]["bytes"],
@@ -450,6 +458,8 @@ def main():
         command = sub.add_parser(name)
         command.add_argument("database")
         command.add_argument("archive_dir")
+    sub.choices["plan"].add_argument("--after-sequence", type=int, default=0)
+    sub.choices["plan"].add_argument("--scan-rows", type=int)
     sub.choices["upload"].add_argument("--prefix", required=True, help="OSS key prefix for this archive")
     sub.choices["upload"].add_argument("--region", required=True)
     sub.choices["upload"].add_argument("--endpoint", required=True)
@@ -462,7 +472,9 @@ def main():
     out = Path(args.archive_dir)
     if args.command == "plan":
         out.mkdir(parents=True, exist_ok=True)
-        data = plan(args.database)
+        if (out / "manifest.json").exists():
+            parser.error("Use a fresh directory for each archive window")
+        data = plan(args.database, after_sequence=args.after_sequence, scan_rows=args.scan_rows)
         (out / "plan.json").write_text(json.dumps(data), encoding="utf-8")
         print(json.dumps({k: v for k, v in data.items() if k != "sequences"}, ensure_ascii=False, indent=1))
     elif args.command == "archive":
