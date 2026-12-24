@@ -77,6 +77,24 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual(peer._scheduled_sweep(True), [])
             self.assertEqual(sweep.call_count, 2)
 
+    def test_unlink_runs_after_scheduler_commit(self):
+        self.job('detach')
+        unlink = Path.unlink
+        def check(path):
+            with closing(self.scheduler._connect()) as db:
+                db.execute('PRAGMA busy_timeout=0')
+                db.execute('BEGIN IMMEDIATE')
+                db.execute('ROLLBACK')
+            unlink(path)
+        with patch.object(Path, 'unlink', check):
+            self.assertEqual(self.storage.collect_one('detach')['reclaimed'], 1024)
+
+    def test_reference_added_between_checks_retains_directory(self):
+        directory = self.job('race')
+        with patch.object(self.storage, '_reason', side_effect=['', 'worker_reference']):
+            self.assertEqual(self.storage.collect_one('race')['reason'], 'worker_reference')
+        self.assertTrue((directory / 'test.pt').exists())
+
     def test_pending_history_holds_checkpoints_until_acknowledged(self):
         directory = self.job("pending")
         self.history.stage("claim", "pending", {"user_id": "user"})

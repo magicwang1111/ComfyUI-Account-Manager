@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import threading
 import time
+import uuid
 from collections import Counter
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -220,49 +221,62 @@ class CheckpointStorage:
         directory = self.root / hashlib.sha256(prompt_id.encode()).hexdigest()
         reclaimed = 0
         now = time.time()
-        # BEGIN IMMEDIATE also locks the attached Agent/history databases. A
-        # resumer, collector, child submission or recovery cannot race this check.
+        detached = None
         with closing(self._connect_collection()) as db:
             db.execute('PRAGMA busy_timeout=0')
             try:
-                # A collector must never hold the scheduler writer while waiting
-                # for a history/Agent writer. Preview needs no writer at all.
-                db.execute('BEGIN' if dry_run else 'BEGIN IMMEDIATE')
+                # Retained checkpoints never need a writer except to release failed budgets.
+                db.execute('BEGIN')
                 reason = self._reason(db, prompt_id, now)
-                if reason == 'failed_retention_24h' and not dry_run:
-                    db.execute('DELETE FROM scheduler_disk_reservations WHERE prompt_id=?', (prompt_id,))
-                files = []
-                if directory.exists() or directory.is_symlink():
-                    if directory.is_symlink() or directory.resolve().parent != self.root:
-                        reason = 'unsafe_directory'
-                    else:
-                        files = list(directory.iterdir())
-                        if any(p.is_symlink() or not p.is_file() or p.suffix not in ('.pt', '.json', '.tmp')
-                               for p in files):
-                            reason = 'unknown_file'
-                size = sum(p.stat().st_size for p in files if p.is_file() and not p.is_symlink())
-                if not reason and not dry_run:
-                    for path in files:
-                        count = path.stat().st_size
-                        path.unlink()
-                        reclaimed += count
-                    if directory.exists():
-                        directory.rmdir()
-                    db.execute('DELETE FROM scheduler_disk_reservations WHERE prompt_id=?', (prompt_id,))
-                if not dry_run:
-                    db.execute('INSERT INTO scheduler_checkpoint_gc VALUES (?,?,?,?) '
-                               'ON CONFLICT(prompt_id) DO UPDATE SET reason=excluded.reason, '
-                               'reclaimed_bytes=reclaimed_bytes+excluded.reclaimed_bytes, checked_at=excluded.checked_at',
-                               (prompt_id, reason or 'collected', reclaimed, now))
                 db.execute('COMMIT')
-                return dict(prompt_id=prompt_id, reason=reason or 'eligible', bytes=size, reclaimed=reclaimed)
+                files = []
+                if directory.is_symlink() or directory.resolve().parent != self.root:
+                    reason = 'unsafe_directory'
+                elif directory.exists():
+                    files = list(directory.iterdir())
+                    if any(p.is_symlink() or not p.is_file() or p.suffix not in ('.pt', '.json', '.tmp')
+                           for p in files):
+                        reason = 'unknown_file'
+                size = sum(p.stat().st_size for p in files if p.is_file() and not p.is_symlink())
+                if dry_run or reason not in ('', 'failed_retention_24h'):
+                    return dict(prompt_id=prompt_id, reason=reason or 'eligible', bytes=size, reclaimed=0)
+                # Recheck ownership under all three writer locks. Only detach a
+                # verified directory. A crash leaves unknown directories retained.
+                db.execute('BEGIN IMMEDIATE')
+                reason = self._reason(db, prompt_id, time.time())
+                if reason not in ('', 'failed_retention_24h'):
+                    return dict(prompt_id=prompt_id, reason=reason, bytes=size, reclaimed=0)
+                if not reason and (files or directory.exists() or directory.is_symlink()):
+                    if (directory.is_symlink() or directory.resolve().parent != self.root or
+                            set(directory.iterdir()) != set(files) or
+                            any(p.is_symlink() or not p.is_file() for p in files)):
+                        return dict(prompt_id=prompt_id, reason='directory_changed', bytes=size, reclaimed=0)
+                    target = self.root / ('.gc-' + uuid.uuid4().hex)
+                    directory.rename(target)
+                    detached = target
+                db.execute('DELETE FROM scheduler_disk_reservations WHERE prompt_id=?', (prompt_id,))
+                db.execute('INSERT INTO scheduler_checkpoint_gc VALUES (?,?,?,?) '
+                           'ON CONFLICT(prompt_id) DO UPDATE SET reason=excluded.reason, '
+                           'reclaimed_bytes=reclaimed_bytes+excluded.reclaimed_bytes, checked_at=excluded.checked_at',
+                           (prompt_id, reason or 'collected', size if detached else 0, now))
+                db.execute('COMMIT')
             except sqlite3.OperationalError as error:
                 if _busy(error):
-                    return dict(prompt_id=prompt_id, reason='database_busy', bytes=0, reclaimed=reclaimed)
+                    return dict(prompt_id=prompt_id, reason='database_busy', bytes=0, reclaimed=0)
                 raise
             finally:
                 if db.in_transaction:
-                    db.execute('ROLLBACK')
+                    try:
+                        if detached is not None:
+                            detached.rename(directory)
+                    finally:
+                        db.execute('ROLLBACK')
+        if detached is not None:
+            for path in files:
+                (detached / path.name).unlink()
+            detached.rmdir()
+            reclaimed = size
+        return dict(prompt_id=prompt_id, reason=reason or 'eligible', bytes=size, reclaimed=reclaimed)
 
     def sweep(self, *, dry_run=False):
         with closing(self.scheduler._connect()) as db:
