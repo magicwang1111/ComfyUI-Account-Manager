@@ -2,6 +2,7 @@ import { app } from '/scripts/app.js';
 import { api } from '/scripts/api.js';
 
 import { needsMedia, prepareMedia } from '../video/prepare.mjs?v=2';
+import { preparePrompt } from '../video/preflight.mjs';
 
 const routes = new Set(['/upload/video','/upload/image','/upload/mask','/easyuse/upload/csv','/assets']);
 const selectedAt = new WeakMap();
@@ -41,6 +42,9 @@ app.registerExtension({name:'AccountManager.UploadExperience',setup() {
     };
     const original = api.fetchApi.bind(api);
     api.fetchApi = async function(route, options) {
+        if (route === '/prompt' && options?.method?.toUpperCase() === 'POST') {
+            options = await preparePrompt(api, options);
+        }
         if (!ingress(route) || !['POST','PUT'].includes((options?.method||'GET').toUpperCase())) return original(route,options);
         if (mediaRoute(route) && needsMedia(options.body)) options = {...options, body: await prepareMedia(options.body, options.signal)};
         const started = performance.now();

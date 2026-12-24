@@ -1,0 +1,189 @@
+"""Run the real browser extension against an isolated input store, without a provider."""
+
+import io
+import json
+import os
+import subprocess
+import tempfile
+import threading
+from email.parser import BytesParser
+from email.policy import default
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+        files = {}
+        for name, size in [
+            ("a.png", (4177, 5983)),
+            ("b.jpg", (8548, 5701)),
+            ("c.jpg", (7964, 5312)),
+            ("ok.png", (400, 600)),
+        ]:
+            buf = io.BytesIO()
+            Image.new("RGB", size, "green").save(
+                buf, "PNG" if name.endswith(".png") else "JPEG"
+            )
+            files[name] = buf.getvalue()
+        for name, size, fps in [
+            ("clip.mp4", "1280x720", 30),
+            ("ok.mp4", "640x360", 24),
+        ]:
+            output = Path(tmp) / name
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    f"testsrc2=s={size}:r={fps}",
+                    "-t",
+                    "1",
+                    "-c:v",
+                    "libx264",
+                    str(output),
+                ],
+                check=True,
+            )
+            files[name] = output.read_bytes()
+        uploads, jobs = [], []
+
+        class Handler(SimpleHTTPRequestHandler):
+            def __init__(self, *args):
+                super().__init__(*args, directory=str(ROOT / "web"))
+
+            def do_GET(self):
+                scripts = {
+                    "/scripts/app.js": "export const app={registerExtension:x=>x.setup()}",
+                    "/scripts/api.js": "export const api=window.api={fetchApi:(url,o)=>fetch(url,o)}",
+                }
+                if self.path in scripts:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/javascript")
+                    self.end_headers()
+                    self.wfile.write(scripts[self.path].encode())
+                elif self.path.startswith("/view?"):
+                    name = parse_qs(urlsplit(self.path).query)["filename"][0]
+                    if name not in files:
+                        return self.send_error(404)
+                    data = files[name]
+                    part = self.headers.get("Range")
+                    self.send_response(206 if part else 200)
+                    self.send_header("Content-Type", self.guess_type(name))
+                    self.send_header("ETag", f'"{len(data)}"')
+                    if part:
+                        a, b = map(int, part[6:].split("-"))
+                        self.send_header(
+                            "Content-Range",
+                            f"bytes {a}-{min(len(data) - 1, b)}/{len(data)}",
+                        )
+                        data = data[a : b + 1]
+                    self.end_headers()
+                    self.wfile.write(data)
+                else:
+                    super().do_GET()
+
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers["Content-Length"]))
+                if self.path == "/prompt":
+                    jobs.append(json.loads(raw))
+                    result = {}
+                else:
+                    assert self.path == "/upload/image"
+                    parts = BytesParser(policy=default).parsebytes(
+                        f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode()
+                        + raw
+                    )
+                    item = next(parts.iter_parts())
+                    name = item.get_filename()
+                    uploads.append(name)
+                    files[name] = item.get_payload(decode=True)
+                    result = dict(name=name, subfolder="", type="input")
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(result).encode())
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROME_PATH"))
+        page = browser.new_page()
+        page.goto(f"http://127.0.0.1:{server.server_port}/")
+        page.evaluate("async()=>{await import('/js/uploadExperience.js')}")
+        graph = {
+            str(i): dict(class_type="LoadImage", inputs=dict(image=f))
+            for i, f in enumerate(["a.png", "b.jpg", "c.jpg", "ok.png"], 17)
+        }
+        graph["1"] = dict(
+            class_type="ComfyUI-Seedance Multimodal-to-Video",
+            inputs={"image_7": ["18", 0]},
+        )
+        graph["15"] = dict(
+            class_type="HappyWan Preview Reference To Video",
+            inputs={f"image_0{i - 16}": [str(i), 0] for i in range(17, 21)},
+        )
+        graph["2"] = dict(class_type="LoadVideo", inputs=dict(file="clip.mp4"))
+        graph["3"] = dict(class_type="VHS_LoadVideo", inputs=dict(video="clip.mp4"))
+        graph["4"] = dict(class_type="VHS_LoadVideoFFmpeg", inputs=dict(video="ok.mp4"))
+        call = "async g=>(await window.api.fetchApi('/prompt',{method:'POST',body:JSON.stringify({prompt:g})})).status"
+        for _ in range(2):
+            assert page.evaluate(call, graph) == 200
+            out = jobs[-1]["prompt"]
+            assert out["18"] == graph["18"]
+            assert out["1"]["inputs"]["image_7"] == out["15"]["inputs"]["image_02"]
+            assert out["15"]["inputs"]["image_04"] == ["20", 0]
+            assert (
+                out["2"]["inputs"]["file"]
+                == out["3"]["inputs"]["video"]
+                == "am_clip.mp4"
+            )
+            assert out["4"] == graph["4"]
+            assert sorted(uploads) == [
+                "am_a.png",
+                "am_b.jpg",
+                "am_c.jpg",
+                "am_clip.mp4",
+            ], uploads
+        for name in uploads:
+            if name.endswith(".mp4"):
+                out = Path(tmp) / name
+                out.write_bytes(files[name])
+                v = json.loads(
+                    subprocess.check_output(
+                        [
+                            "ffprobe",
+                            "-v",
+                            "error",
+                            "-show_streams",
+                            "-of",
+                            "json",
+                            str(out),
+                        ]
+                    )
+                )["streams"][0]
+                assert (v["width"], v["height"], v["avg_frame_rate"]) == (
+                    1024,
+                    576,
+                    "24/1",
+                )
+            else:
+                with Image.open(io.BytesIO(files[name])) as im:
+                    assert max(im.size) == 5760 and im.width * im.height <= 36000000
+        files["clip.mp4"] = files["ok.mp4"]
+        assert page.evaluate(call, graph) == 200
+        assert jobs[-1]["prompt"]["2"] == graph["2"]
+        browser.close()
+        server.shutdown()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

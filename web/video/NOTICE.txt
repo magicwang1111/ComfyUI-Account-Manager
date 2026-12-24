@@ -4,3 +4,7 @@ Package https://registry.npmjs.org/@ffmpeg/core/-/core-0.12.10.tgz
 Source and build scripts https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v0.12.10
 FFmpeg https://github.com/FFmpeg/FFmpeg and third-party versions in the upstream Dockerfile.
 License text in COPYING.txt. Only loaded locally by the upload worker.
+
+mediainfo.js 0.3.7, dist/esm-bundle/index.min.js (renamed mediainfo.mjs) and dist/MediaInfoModule.wasm.
+https://registry.npmjs.org/mediainfo.js/-/mediainfo.js-0.3.7.tgz
+License text in mediainfo-LICENSE.txt. Used for local input metadata only.

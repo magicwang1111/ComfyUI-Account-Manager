@@ -1,0 +1,131 @@
+import { prepareMedia } from './prepare.mjs?v=2';
+
+const videoFields = new Map([['LoadVideo', 'file'], ['VHS_LoadVideo', 'video'], ['VHS_LoadVideoFFmpeg', 'video']]);
+const references = new Set(['ComfyUI-Seedance Multimodal-to-Video', 'ComfyUI-Seedance 2.5 Omni-to-Video',
+    'HappyWan Preview Reference To Video', 'HappyWan Preview Frame To Video',
+    'Wan 3.0 API Reference To Video', 'Wan 3.0 API Frame To Video']);
+const checked = new Map();
+let pending = Promise.resolve();
+
+function view(path) {
+    const parts = path.split('/');
+    return '/view?' + new URLSearchParams({filename: parts.pop(), type:'input', subfolder:parts.join('/')});
+}
+
+// Read file headers from the authenticated input view. No server-side decoding.
+async function inspect(api, path, video, signal) {
+    const url = view(path);
+    const read = (start, count) => api.fetchApi(url, {signal, cache:'no-store',
+        headers:{Range:`bytes=${start}-${start + count - 1}`}});
+    const key = `${video}:${path}`;
+    const cached = checked.get(key);
+    const first = await read(0, cached ? 1 : 65536);
+    if (!first.ok) throw new Error('Input unavailable');
+    const tag = first.headers.get('ETag');
+    if (cached && (!tag || tag !== cached.tag)) {
+        await first.body?.cancel();
+        checked.delete(key);
+        return inspect(api, path, video, signal);
+    }
+    if (tag && cached?.tag === tag) {
+        await first.body?.cancel();
+        if (cached.path === path) return path;
+        const probe = await api.fetchApi(view(cached.path), {signal, cache:'no-store', headers:{Range:'bytes=0-0'}});
+        await probe.body?.cancel();
+        if (probe.ok && cached.resultTag && probe.headers.get('ETag') === cached.resultTag) return cached.path;
+        checked.delete(key);
+        return inspect(api, path, video, signal);
+    }
+    const head = new Uint8Array(await first.arrayBuffer());
+    const size = first.status === 200 ? head.length : Number(first.headers.get('Content-Range')?.split('/')[1]);
+    if (!Number.isSafeInteger(size) || size <= 0) throw new Error('Invalid input length');
+    const {default:factory} = await import('./mediainfo.mjs');
+    const info = await factory({format:'object', chunkSize:65536,
+        locateFile:()=>new URL('./MediaInfoModule.wasm', import.meta.url).href});
+    let track;
+    try {
+        const result = await info.analyzeData(size, async (count, offset) => {
+            if (offset + count <= head.length) return head.subarray(offset, offset + count);
+            const part = await read(offset, count);
+            if (part.status !== 206 || part.headers.get('ETag') !== tag) throw new Error('Input changed');
+            return new Uint8Array(await part.arrayBuffer());
+        });
+        track = result.media?.track.find(t => t['@type'] === (video ? 'Video' : 'Image'));
+    } finally { info.close(); }
+    const {Width:w, Height:h, FrameRate:fps, FrameRate_Maximum:maxFps, FrameRate_Mode:mode} = track || {};
+    const valid = w > 0 && h > 0 && (video ? Math.max(w,h) <= 1024 && fps > 0 && (mode !== 'VFR' || maxFps > 0) && Math.max(fps,maxFps || 0) <= 24 :
+        Math.min(w,h) >= 256 && Math.max(w,h) <= 5760);
+    let result = path, resultTag;
+    if (!valid) {
+        let blob;
+        if (head.length === size) blob = new Blob([head]);
+        else {
+            const full = await api.fetchApi(url, {signal, cache:'no-store',timeoutMs:300000});
+            if (!full.ok || full.headers.get('ETag') !== tag) throw new Error('Input changed');
+            blob = await full.blob();
+        }
+        const body = new FormData();
+        const file = new File([blob],path.split('/').pop(),{type:first.headers.get('Content-Type') || ''});
+        body.append('image',file);
+        const ready = await prepareMedia(body, signal);
+        const converted = ready.get('image');
+        if (converted !== file) {
+            ready.set('image',converted, 'am_' + converted.name.slice(-100));
+            const upload = await api.fetchApi('/upload/image', {method:'POST',body:ready,signal,timeoutMs:300000});
+            if (!upload.ok) throw new Error('Input upload failed');
+            const saved = await upload.json();
+            if (!saved.name || saved.subfolder || saved.type !== 'input') throw new Error('Invalid upload result');
+            result = saved.name;
+            const probe = await api.fetchApi(view(result), {signal, cache:'no-store', headers:{Range:'bytes=0-0'}});
+            await probe.body?.cancel();
+            if (!probe.ok) throw new Error('Input unavailable');
+            resultTag = probe.headers.get('ETag');
+        }
+    }
+    if (checked.size >= 256) checked.delete(checked.keys().next().value);
+    if (tag) checked.set(key, {tag,path:result,resultTag});
+    return result;
+}
+
+// Only rewrite the execution copy. Preserve the saved graph and unrelated image branches.
+export async function preparePrompt(api, options) {
+    if (typeof options.body !== 'string') return options;
+    const data = JSON.parse(options.body);
+    const graph = data?.prompt;
+    if (!graph) return options;
+    const files = new Map();
+    async function resolve(value, video) {
+        if (typeof value !== 'string') return value;
+        const path = value.replace(/ \[input\]$/, '').replaceAll('\\','/');
+        if (!path || path.includes(':') || path.startsWith('/') || path.split('/').includes('..') ||
+            !(video ? /\.(mp4|m4v|mov|webm|mkv|avi|mts|m2ts|flv|wmv|3gp|mpg|mpeg|ts)$/i : /\.(png|jpe?g|webp|bmp|avif|gif)$/i).test(path)) return value;
+        if (!files.has(path)) {
+            const task = pending.then(()=>inspect(api,path,video,options.signal));
+            pending = task.catch(()=>{});
+            files.set(path,task);
+        }
+        const result = await files.get(path);
+        return result === path ? value : result;
+    }
+    const clones = new Map();
+    let next = 1;
+    for (const node of Object.values(graph)) {
+        const field = videoFields.get(node?.class_type);
+        if (field && node.inputs) node.inputs[field] = await resolve(node.inputs[field],true);
+        if (!references.has(node?.class_type)) continue;
+        for (const [key, link] of Object.entries(node.inputs || {})) {
+            if (!/image/i.test(key) || !Array.isArray(link) || link[1] !== 0) continue;
+            const source = graph[link[0]];
+            if (source?.class_type !== 'LoadImage') continue;
+            const image = await resolve(source.inputs.image,false);
+            if (image === source.inputs.image) continue;
+            if (!clones.has(link[0])) {
+                while (Object.hasOwn(graph, String(next))) next++;
+                clones.set(link[0],String(next));
+                graph[next] = {...source, inputs:{...source.inputs,image}};
+            }
+            node.inputs[key] = [clones.get(link[0]),0];
+        }
+    }
+    return files.size ? {...options,body:JSON.stringify(data)} : options;
+}
