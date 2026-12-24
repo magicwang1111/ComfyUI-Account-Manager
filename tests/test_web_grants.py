@@ -1,0 +1,116 @@
+import asyncio
+import importlib.util
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+spec = importlib.util.spec_from_file_location('web_grants', Path(__file__).parents[1] / 'utils/web_grants.py')
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+
+class EditorTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.now = 0
+        self.calls = []
+        self.service = None
+        self.user = 'demo'
+        server = SimpleNamespace(sockets={})
+
+        @web.middleware
+        async def auth(request, handler):
+            request['user_id'] = self.user
+            request['am_trusted_service'] = self.service
+            return await handler(request)
+
+        async def socket(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            sid = request.query['clientId']
+            server.sockets[sid] = ws
+            await ws.send_str('ready')
+            await ws.receive()
+            server.sockets.pop(sid)
+            return ws
+
+        async def sink(request):
+            if request.method != 'GET':
+                self.calls.append(request.path)
+            return web.Response(text='ok')
+
+        app = web.Application(middlewares=[auth])
+        mod.install_web_grants(app, server, 8180, lambda uid: uid == 'admin', lambda: self.now)
+        app.router.add_get('/ws', socket)
+        app.router.add_route('*', '/{tail:.*}', sink)
+        self.client = TestClient(TestServer(app))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+        self.origin = str(self.client.make_url('/')).rstrip('/')
+        self.client.session.cookie_jar.update_cookies({'jwt_token': 'session1'})
+        self.headers = {'Origin': self.origin, 'X-AM-Client': 'tab', 'X-AM-Method': 'POST', 'X-AM-Path': '/prompt'}
+
+    async def connect(self, sid='tab'):
+        ws = await self.client.ws_connect('/ws?clientId=' + sid, origin=self.origin)
+        self.assertEqual(await ws.receive_str(), 'ready')
+        return ws
+
+    async def issue(self, status=200, **changes):
+        response = await self.client.post('/am/uploads/authorize', headers=self.headers | changes)
+        self.assertEqual(response.status, status)
+        if status == 200:
+            return {'Origin': self.origin, 'X-AM-Web-Grant': (await response.json())['ticket']}
+
+    async def test_direct(self):
+        for path in mod.TARGETS:
+            for prefix in ('', '/api'):
+                for method in mod.METHODS:
+                    r = await self.client.request(method, prefix + path, headers=self.headers)
+                    self.assertEqual(r.status, 403)
+        self.assertEqual(self.calls, [])
+        self.assertEqual((await self.client.get('/prompt')).status, 200)
+        self.user = 'admin'
+        await self.issue(204)
+        self.assertEqual((await self.client.post('/prompt')).status, 200)
+        self.user = 'demo'
+        for self.service in mod.TRUSTED:
+            self.assertEqual((await self.client.post('/upload/image')).status, 200)
+
+    async def test_session(self):
+        await self.issue(403)
+        ws = await self.connect()
+        await self.issue(403)
+        await self.client.get('/')
+        await self.issue(403, Origin='https://unrelated.invalid')
+        await self.issue(403, Authorization='Bearer other')
+        await self.issue(403, **{'X-AM-Client': 'other'})
+        for change in ('expired', 'user', 'cookie', 'disconnected'):
+            headers = await self.issue()
+            if change == 'expired':
+                self.now += mod.TTL
+            elif change == 'user':
+                self.user = 'second'
+            elif change == 'cookie':
+                self.client.session.cookie_jar.update_cookies({'jwt_token': 'session2'})
+            else:
+                await ws.close()
+            self.assertEqual((await self.client.post('/prompt', headers=headers)).status, 403)
+            self.user = 'demo'
+            self.client.session.cookie_jar.update_cookies({'jwt_token': 'session1'})
+        self.assertEqual(self.calls, [])
+
+    async def test_tabs_and_replay(self):
+        await self.client.get('/')
+        await self.connect()
+        await self.client.get('/')
+        await self.connect('second')
+        ticket = await self.issue()
+        other = await self.issue(**{'X-AM-Client': 'second', 'X-AM-Path': '/upload/image'})
+        self.assertEqual((await self.client.post('/api/upload/image', headers=other)).status, 200)
+        responses = await asyncio.gather(*(self.client.post('/api/prompt', headers=ticket) for _ in range(2)))
+        self.assertEqual(sorted(r.status for r in responses), [200, 403])
+        self.assertEqual((await self.client.post('/assets', headers=await self.issue())).status, 403)
+        self.assertEqual((await self.client.put('/prompt', headers=await self.issue())).status, 403)
+        self.assertEqual(len(self.calls), 2)

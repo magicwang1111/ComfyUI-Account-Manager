@@ -1,0 +1,110 @@
+"""One-use editor grants for authenticated uploads and queue submissions."""
+import asyncio
+import hashlib
+import hmac
+import secrets
+import time
+from collections import OrderedDict
+
+from aiohttp import web
+
+
+TARGETS = {'/prompt', '/upload/image', '/upload/video', '/upload/mask', '/easyuse/upload/csv', '/assets'}
+METHODS = {'POST', 'PUT'}
+TRUSTED = {'task_session', 'agent_session', 'signed_internal'}
+TTL = 45
+CAPACITY = 4096
+
+
+def denial():
+    return web.json_response({'error': 'web_authorization_required'}, status=403,
+                             headers={'Cache-Control': 'no-store'})
+
+
+def session(request):
+    token = request.cookies.get('jwt_token')
+    bearer = request.headers.get('Authorization', '')
+    if not token or (bearer.startswith('Bearer ') and bearer[7:] != token):
+        return None
+    if not request.get('user_id') or request.get('am_trusted_service'):
+        return None
+    return request['user_id'], request.host, hashlib.sha256(token.encode()).digest()
+
+
+def browser_session(request):
+    origin = request.headers.get('Origin')
+    if origin not in (f'http://{request.host}', f'https://{request.host}'):
+        return None
+    identity = session(request)
+    return (identity, origin) if identity else None
+
+
+def install_web_grants(app, server, port, is_admin, clock=time.monotonic):
+    # Each worker owns its sockets and tickets. No database writes or shared secrets.
+    pending = OrderedDict()
+    key = secrets.token_bytes(32)
+    cookie = f'am_editor_{port}'
+
+    def page_value(identity):
+        return hmac.digest(key, identity[2], 'sha256').hex()
+
+    async def bind_socket(request, response):
+        if request.path in ('/ws', '/api/ws') and isinstance(response, web.WebSocketResponse):
+            response['am_editor_session'] = browser_session(request)
+            response['am_connection'] = object()
+
+    def editor(request):
+        owner = browser_session(request)
+        if owner and hmac.compare_digest(request.cookies.get(cookie, '').encode(), page_value(owner[0]).encode()):
+            return owner
+        return None
+
+    async def authorize(request):
+        user = request.get('user_id')
+        if user and await asyncio.to_thread(is_admin, user):
+            return web.Response(status=204, headers={'Cache-Control': 'no-store'})
+        owner = editor(request)
+        method = request.headers.get('X-AM-Method')
+        path = request.headers.get('X-AM-Path')
+        sid = request.headers.get('X-AM-Client')
+        ws = server.sockets.get(sid)
+        if (not owner or method not in METHODS or path not in TARGETS or ws is None
+                or ws.closed or ws.get('am_editor_session') != owner):
+            return denial()
+        now = clock()
+        while pending and next(iter(pending.values()))[0] <= now:
+            pending.popitem(last=False)
+        if len(pending) >= CAPACITY:
+            return web.Response(status=429, headers={'Retry-After': str(TTL)})
+        ticket = secrets.token_urlsafe(32)
+        pending[ticket] = (now + TTL, owner, method, path, sid, ws['am_connection'])
+        return web.json_response({'ticket': ticket}, headers={'Cache-Control': 'no-store'})
+
+    @web.middleware
+    async def guard(request, handler):
+        path = request.path.removeprefix('/api')
+        if request.method == 'GET' and path in ('/', '/index.html'):
+            response = await handler(request)
+            identity = session(request)
+            if identity and response.status == 200 and not response.prepared:
+                response.set_cookie(cookie, page_value(identity), httponly=True, samesite='Strict', secure=request.secure)
+            return response
+        if (request.method not in METHODS or path not in TARGETS
+                or request.get('am_trusted_service') in TRUSTED):
+            return await handler(request)
+        # Consume atomically before awaiting any upload or queue processing.
+        grant = pending.pop(request.headers.get('X-AM-Web-Grant'), None)
+        if grant:
+            expires, owner, method, target, sid, socket_id = grant
+            ws = server.sockets.get(sid)
+            if (expires > clock() and method == request.method and target == path and owner == editor(request)
+                    and ws is not None and ws.get('am_connection') is socket_id and not ws.closed):
+                return await handler(request)
+        user = request.get('user_id')
+        if user and await asyncio.to_thread(is_admin, user):
+            return await handler(request)
+        return denial()
+
+    app.on_response_prepare.append(bind_socket)
+    app.router.add_post('/am/uploads/authorize', authorize)
+    app.middlewares.append(guard)

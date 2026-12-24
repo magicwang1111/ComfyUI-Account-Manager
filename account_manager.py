@@ -18,6 +18,7 @@ from .utils.frontend import create_jobs_middleware, create_queue_reads, install_
 from .utils.frontend_reload import install_frontend_reload
 from .utils.connection_monitor import install_monitor
 from .utils.port_policy import PortPolicy
+from .utils.web_grants import install_web_grants
 from .utils.port_leases import PortLeases, DEFAULTS as ACCESS_DEFAULTS
 from .utils.upload_monitor import UploadMonitor
 from .utils.api_recovery import ApiRecoveryManager
@@ -570,6 +571,7 @@ if scheduler:
 port_policy = PortPolicy(PortLeases(PORT_LEASES_FILE, {k: config[k] for k in ACCESS_DEFAULTS if k in config}),
                          INSTANCE_PORT, users_db, access_control.is_admin_user, scheduler)
 port_policy.install(app)
+install_web_grants(app, instance, INSTANCE_PORT, access_control.is_admin_user)
 
 if SEPERATE_USERS and getattr(instance, 'input_archive', None) is not None:
     from .utils.reference_archive import input_middleware
