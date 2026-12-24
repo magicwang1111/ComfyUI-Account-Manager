@@ -291,17 +291,30 @@ class CheckpointStorage:
     def notify(self):
         self.wake.set()
 
+    def _scheduled_sweep(self, notified):
+        # The file lock serializes both the sweep and its completion stamp.
+        stamp = Path(self.scheduler.database + '.checkpoint-gc.last')
+        with self.collection_lock:
+            try:
+                age = time.time() - stamp.stat().st_mtime
+            except FileNotFoundError:
+                age = float('inf')
+            if 0 <= age < (60 if notified else 600):
+                return None
+            report = self.sweep()
+            stamp.touch()
+            return report
+
     def start(self):
         def run():
-            next_sweep = 0
             while not self.stop_event.is_set():
-                collect = self.wake.is_set() or time.monotonic() >= next_sweep
+                notified = self.wake.is_set()
                 self.wake.clear()
                 try:
-                    with self.collection_lock:
-                        report = self.sweep(dry_run=not collect)
-                    if collect:
-                        next_sweep = time.monotonic() + 600
+                    report = self._scheduled_sweep(notified)
+                    if report is None:
+                        self.wake.wait(60)
+                        continue
                     reclaimed = sum(row['reclaimed'] for row in report)
                     retained = sum(row['bytes'] - row['reclaimed'] for row in report)
                     LOG.info('Checkpoint disk: free=%.3f GiB retained=%.3f GiB reclaimed=%.3f GiB reasons=%s',
@@ -311,7 +324,7 @@ class CheckpointStorage:
                     pass
                 except Exception:
                     LOG.exception('Checkpoint sweep failed; will retry')
-                self.wake.wait(300)
+                self.wake.wait(60)
         threading.Thread(target=run, name='checkpoint-gc', daemon=True).start()
 
     def stop(self):

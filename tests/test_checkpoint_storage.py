@@ -66,6 +66,17 @@ class StorageTests(unittest.TestCase):
             self.assertTrue(self.storage.reserve(db, prompt_id))
             db.execute('COMMIT')
 
+    def test_global_sweep_interval_and_notification(self):
+        peer = storage.CheckpointStorage(self.scheduler, self.storage.root, self.agents.path,
+                                         self.history.database, self.root / 'output')
+        with patch.object(storage.CheckpointStorage, 'sweep', return_value=[]) as sweep:
+            self.assertEqual(self.storage._scheduled_sweep(False), [])
+            self.assertIsNone(peer._scheduled_sweep(True))
+            with patch.object(storage.time, 'time', return_value=time.time() + 65):
+                self.assertIsNone(peer._scheduled_sweep(False))
+                self.assertEqual(peer._scheduled_sweep(True), [])
+            self.assertEqual(sweep.call_count, 2)
+
     def test_pending_history_holds_checkpoints_until_acknowledged(self):
         directory = self.job("pending")
         self.history.stage("claim", "pending", {"user_id": "user"})
