@@ -149,6 +149,30 @@
     const rows = instances.map(row => [el("b", "mono", row.port), badge(row.connection), badge(row.work_state), badge(row.worker_thread), row.draining === null ? "未知" : row.draining ? badge("draining") : "—", row.pid, pct(row.cpu_percent), bytes(row.rss_bytes), duration(row.heartbeat_age), row.prompt_id ? jobLink(row) : "—", row.owner_id ? ownerLink(row) : "—", duration(row.observed_seconds), row.anomaly || "—"]);
     const wrap = el("div", "table-container"); wrap.append(table(["端口", "连接状态", "工作状态", "执行线程", "维护标记", "PID", "CPU / 单核", "RSS 内存", "心跳延迟", "当前任务", "归属账号", "观测执行下限", "异常提示"], rows, "instance-detail-table")); $("instances-detail").replaceChildren(wrap);
   }
+  let ioExpanded = false;
+  function ioMetric(pressure) {
+    const value = pressure?.some?.[0];
+    const panel = $("io-panel");
+    if (!Number.isFinite(value) || !panel) {
+      if (panel) panel.hidden = true;
+      return metric("磁盘 I/O 压力", "—", "", "采集暂不可用");
+    }
+    const card = metric("磁盘 I/O 压力", num(value, 1), "%", "", value, () => {
+      ioExpanded = !ioExpanded;
+      update();
+    });
+    card.id = "io-metric";
+    card.title = "近 10 秒至少有一个任务等待磁盘读写的时间占比，越低越好";
+    card.setAttribute("aria-controls", panel.id);
+    card.querySelector(".meter span").classList.toggle("warning", value > 30);
+    function update() {
+      panel.hidden = !ioExpanded;
+      card.setAttribute("aria-expanded", String(ioExpanded));
+      card.querySelector(".metric-caption").textContent = `近 10 秒等待占比 · ${ioExpanded ? "收起详情" : "查看详情"}`;
+    }
+    update();
+    return card;
+  }
   function renderOverview(snapshot) {
     state.snapshot = snapshot; const host = snapshot.host || {}; const counts = snapshot.counts || {}; const instances = snapshot.instances || [];
     const at = snapshot.resource_last_success_at ?? snapshot.last_success_at?.resources ?? (typeof snapshot.last_success_at === "number" ? snapshot.last_success_at : snapshot.last_success_at?.source ?? null);
@@ -169,17 +193,19 @@
     if (stale) alerts.append(el("div", "alert-chip", "当前数据可能过期；未知状态不代表空闲或离线。"));
     const disks = host.disks || []; const disk = disks[0] || {}; const otherDisks = disks.length > 1 ? `（另 ${disks.length - 1} 个卷）` : "";
     const diskCaption = disk.total != null ? `共 ${bytes(disk.total)} · 已用 ${pct(disk.percent)} ${otherDisks}` : "磁盘采集不可用";
+    const ioFocused = document.activeElement?.id === "io-metric";
     $("overview-metrics").replaceChildren(
       metric("服务器 CPU", num(host.cpu_percent, 1), "%", "全机使用率 · 0–100%", host.cpu_percent),
       metric("内存使用", num(host.memory_percent, 1), "%", `已用 ${bytes(host.memory_used)} / 总量 ${bytes(host.memory_total)} · 可用 ${bytes(host.memory_available)}`, host.memory_percent),
+      ioMetric(host.io_pressure),
       metric("磁盘剩余", disk.free == null ? "—" : num(disk.free / 1024 ** 3, 1), disk.free == null ? "" : "GiB", diskCaption, disk.percent),
       metric("排队任务", num(counts.queued), "项", "共享调度队列 · 全局去重", null, () => goJobs({status: "queued", range: "all"})),
       metric("执行任务", num(counts.running), "项", "实例正在执行的任务", null, () => goJobs({status: "running", range: "all"})),
       metric("等待恢复", num(counts.waiting), "项", `云端等待 / 恢复 · Swap ${bytes(host.swap_used)} / ${bytes(host.swap_total)} (${pct(host.swap_percent)})`, null, () => goJobs({status: "waiting", range: "all"}))
     );
+    if (ioFocused) $("io-metric")?.focus({preventScroll: true});
     const pressure = host.io_pressure;
     if ($('io-panel')) {
-      $('io-panel').hidden = !pressure?.some;
       if (pressure?.some) {
         const averages = values => (values || []).map(n => pct(n)).join(' / ');
         $('io-psi').textContent = `过去 10 秒 / 1 分钟 / 5 分钟 · 部分任务等待 ${averages(pressure.some)} · 全部任务等待 ${averages(pressure.full)}`;
