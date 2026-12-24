@@ -59,6 +59,27 @@ class DynamicConcurrencyTests(unittest.TestCase):
     def fill(self):
         return Counter(item[-1] for port in self.ports if (item := self.claim(port)))
 
+    def test_cpu_limit_crosses_classes_and_expires_without_editing_quota(self):
+        self.store.set_user_limit('a', 4)
+        self.enqueue('a', 1, resource='gpu')
+        self.store.claim(8180, 8180, 'gpu')
+        self.enqueue('a')
+        self.enqueue('b', 1)
+        self.store.limit_hot_owners({'a': 41, 'b': 40})
+        self.assertGreater(self.store.cpu_limit_seconds('a'), 0)
+        self.assertEqual(self.store.cpu_limit_seconds('b'), 0)
+        self.assertEqual(self.fill(), {'b': 1})
+        with closing(self.store._connect()) as db:
+            db.execute('UPDATE scheduler_cpu_limits SET expires=0')
+        self.assertEqual(self.fill(), {'a': 3})
+        self.assertEqual(self.store.user_limits()['a'], 4)
+
+    def test_cpu_aggregation_ignores_new_claims(self):
+        sampler = load('cpu', 'utils/owner_cpu.py').OwnerCpuMonitor(self.store)
+        a, b, c = ('a', 1), ('a', 2), ('b', 3)
+        self.assertFalse(sampler.sample(0, {a: 0, b: 0, c: 0}, 16))
+        self.assertEqual(sampler.sample(5, {a: 16, b: 20, c: 32, ('b', 4): 80}, 16), {'a': 45})
+
     def test_single_owner_and_late_arrival(self):
         self.enqueue('ashui')
         self.assertEqual(self.fill(), {'ashui': 6})

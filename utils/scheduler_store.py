@@ -188,6 +188,9 @@ class SchedulerStore:
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS scheduler_draining_workers (port INTEGER PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS scheduler_cpu_limits (
+                    owner_id TEXT PRIMARY KEY, expires REAL NOT NULL, cpu REAL NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS scheduler_user_limits (
                     owner_id TEXT PRIMARY KEY, max_jobs INTEGER NOT NULL CHECK(max_jobs > 0)
                 );
@@ -397,6 +400,22 @@ class SchedulerStore:
         if not isinstance(value, list) or len(value) != 6:
             raise ValueError("Invalid scheduler queue payload")
         return tuple(value)
+
+    def limit_hot_owners(self, usage):
+        now = time.time()
+        with closing(self._connect()) as db:
+            db.execute('PRAGMA busy_timeout=200')
+            for owner, cpu in usage.items():
+                if cpu <= 40 or db.execute('SELECT 1 FROM scheduler_cpu_limits WHERE owner_id=? AND expires>?',
+                                           (owner, now + 100)).fetchone():
+                    continue
+                db.execute('INSERT OR REPLACE INTO scheduler_cpu_limits VALUES (?, ?, ?)', (owner, now + 120, cpu))
+
+    def cpu_limit_seconds(self, owner):
+        with closing(self._connect()) as db:
+            db.execute('PRAGMA busy_timeout=100')
+            row = db.execute('SELECT expires FROM scheduler_cpu_limits WHERE owner_id=?', (owner,)).fetchone()
+            return max(0, math.ceil(row[0] - time.time())) if row else 0
 
     def user_limits(self):
         with closing(self._connect()) as db:
@@ -800,17 +819,19 @@ class SchedulerStore:
                     """
                     WITH candidate AS (
                         SELECT job.prompt_id, job.owner_id, job.priority, job.sequence,
-                               COALESCE(limits.max_jobs, CASE WHEN ? AND job.api_burst_eligible = 1
-                                   AND job.resource_class = 'api' THEN ? ELSE job.concurrency_limit END) AS effective_limit,
+                               CASE WHEN hot.owner_id IS NOT NULL THEN 1 ELSE COALESCE(limits.max_jobs, CASE WHEN ? AND job.api_burst_eligible = 1
+                                   AND job.resource_class = 'api' THEN ? ELSE job.concurrency_limit END) END AS effective_limit,
                                (
                                    SELECT COUNT(*)
                                    FROM scheduler_jobs AS active
                                    WHERE active.owner_id = job.owner_id
                                      AND active.status = ?
-                                     AND (limits.max_jobs IS NOT NULL OR active.resource_class = job.resource_class)
+                                     AND (hot.owner_id IS NOT NULL OR limits.max_jobs IS NOT NULL
+                                          OR active.resource_class = job.resource_class)
                                ) AS owner_active
                         FROM scheduler_jobs AS job
                         LEFT JOIN scheduler_user_limits AS limits ON limits.owner_id = job.owner_id
+                        LEFT JOIN scheduler_cpu_limits AS hot ON hot.owner_id=job.owner_id AND hot.expires>?
                         WHERE job.status = ?
                           AND (
                             ? = 'default'
@@ -827,13 +848,17 @@ class SchedulerStore:
                              candidate.sequence ASC
                     LIMIT 100
                     """,
-                    (dynamic, api_limit, RUNNING, QUEUED, resource_class, resource_class),
+                    (dynamic, api_limit, RUNNING, now, QUEUED, resource_class, resource_class),
                 ).fetchall()
                 row = None
                 for candidate in candidates:
                     if self.disk_budget is None or self.disk_budget.admit(connection, candidate['prompt_id']):
                         row = candidate
                         break
+                if not row and with_claim and worker:
+                    # A throttled queue can stay nonempty for minutes. The heartbeat owns liveness.
+                    connection.execute("COMMIT")
+                    return None
                 if not row:
                     connection.execute(
                         """

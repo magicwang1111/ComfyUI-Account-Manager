@@ -153,11 +153,15 @@ if scheduler:
         delivery_bytes=int(config.get('disk_delivery_budget_gib', 1) * GIB),
     )
     scheduler.disk_budget = checkpoint_storage
+    from .utils.owner_cpu import OwnerCpuMonitor
+    cpu_monitor = OwnerCpuMonitor(scheduler)
 
     async def start_checkpoint_storage(app):
         checkpoint_storage.start()
+        cpu_monitor.start()
 
     async def stop_checkpoint_storage(app):
+        cpu_monitor.stop.set()
         checkpoint_storage.stop()
 
     app.on_startup.append(start_checkpoint_storage)
