@@ -40,7 +40,7 @@ def oversized_input(graph, get_directory):
     return None
 
 
-def inline_video_guard(get_directory):
+def inline_video_guard(get_directory, is_admin_user):
     @web.middleware
     async def guard(request, handler):
         if (request.method == 'POST' and request.path in ('/prompt', '/api/prompt')
@@ -52,7 +52,7 @@ def inline_video_guard(get_directory):
             graph = payload.get('prompt') if isinstance(payload, dict) else None
             if isinstance(graph, dict):
                 hit = await asyncio.to_thread(oversized_input, graph, get_directory)
-                if hit:
+                if hit and not await asyncio.to_thread(is_admin_user, request['user_id']):
                     node_id, size = hit
                     return web.json_response({'error': {
                         'type': 'inline_video_too_large',

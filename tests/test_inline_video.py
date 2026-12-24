@@ -22,6 +22,7 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
             graph = {'2': {'class_type': 'LoadVideo', 'inputs': {'file': 'test.mp4'}},
                      '3': {'class_type': 'ComfyUI-LLM Gemini', 'inputs': {'video': ['2', 0]}}}
             calls = []
+            admins = set()
 
             @web.middleware
             async def identity(request, handler):
@@ -32,7 +33,7 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
                 calls.append(await request.json())
                 return web.json_response({})
 
-            app = web.Application(middlewares=[identity, mod.inline_video_guard(lambda: root)])
+            app = web.Application(middlewares=[identity, mod.inline_video_guard(lambda: root, admins.__contains__)])
             for route in ('/prompt', '/api/prompt'):
                 app.router.add_post(route, queue)
             async with TestClient(TestServer(app)) as client:
@@ -45,6 +46,14 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(response.status, 413)
                     self.assertFalse((await response.json())['error']['extra_info']['queued'])
                 self.assertEqual(len(calls), 1)
+                spoofed = dict(body, admin=True, user_id='admin')
+                self.assertEqual((await client.post('/prompt', json=spoofed)).status, 413)
+                admins.add('demo')
+                for route in ('/prompt', '/api/prompt'):
+                    self.assertEqual((await client.post(route, json=body)).status, 200)
+                self.assertEqual(len(calls), 3)
+                admins.clear()
+                self.assertEqual((await client.post('/api/prompt', json=body)).status, 413)
                 graph['3']['class_type'] = 'Other'
                 self.assertEqual((await client.post('/prompt', json=body)).status, 200)
                 graph['3']['class_type'] = 'ComfyUI-LLM Gemini'

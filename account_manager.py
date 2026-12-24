@@ -580,7 +580,7 @@ if SEPERATE_USERS:
     app.middlewares.append(access_control.create_folder_access_control_middleware())
 
     from .utils.inline_video import inline_video_guard
-    app.middlewares.append(inline_video_guard(access_control.get_user_input_directory))
+    app.middlewares.append(inline_video_guard(access_control.get_user_input_directory, access_control.is_admin_user))
 
     access_control.patch_folder_paths()
     access_control.patch_prompt_queue()
