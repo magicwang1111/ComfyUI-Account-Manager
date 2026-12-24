@@ -1,4 +1,5 @@
 import os
+import sys
 import asyncio
 import sqlite3
 import logging
@@ -19,6 +20,7 @@ from .utils.frontend_reload import install_frontend_reload
 from .utils.connection_monitor import install_monitor
 from .utils.port_policy import PortPolicy
 from .utils.web_grants import install_web_grants
+from .utils.video_limits import install_video_limits
 from .utils.port_leases import PortLeases, DEFAULTS as ACCESS_DEFAULTS
 from .utils.upload_monitor import UploadMonitor
 from .utils.api_recovery import ApiRecoveryManager
@@ -615,3 +617,6 @@ port_policy.connection_monitor = globals().get('connection_monitor')
 upload_monitor = UploadMonitor(Path(os.getenv('AM_UPLOAD_MONITOR_DIR', str(Path(__file__).parent / 'upload-monitor'))),
                                INSTANCE_PORT, port_policy, port_policy.connection_monitor)
 upload_monitor.install(app)
+
+install_video_limits(app, folder_paths.get_input_directory, access_control.is_admin_user,
+                     sys.modules.get('app.assets.api.routes'))
