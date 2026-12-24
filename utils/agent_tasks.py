@@ -28,6 +28,8 @@ class AgentTaskStore:
                     updated REAL NOT NULL, lease TEXT, lease_until REAL NOT NULL DEFAULT 0,
                     checkpoint TEXT, result TEXT, error TEXT NOT NULL DEFAULT '',
                     UNIQUE(owner, submission_key));
+                CREATE INDEX IF NOT EXISTS agent_workflow_prompt
+                    ON agent_tasks(json_extract(job,'$.workflow_prompt_id'));
                 CREATE TABLE IF NOT EXISTS agent_events (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
                     event TEXT NOT NULL);

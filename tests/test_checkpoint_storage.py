@@ -95,6 +95,14 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(self.storage.collect_one('race')['reason'], 'worker_reference')
         self.assertTrue((directory / 'test.pt').exists())
 
+    def test_agent_lookup_uses_workflow_index(self):
+        with closing(self.storage._connect_collection()) as db:
+            plan = db.execute("EXPLAIN QUERY PLAN SELECT 1 FROM agents.agent_tasks t "
+                              "CROSS JOIN agents.agent_children c ON t.id=c.task_id "
+                              "WHERE json_extract(t.job,'$.workflow_prompt_id')=?", ('p',)).fetchall()
+            self.assertIn('agent_workflow_prompt', str([row[-1] for row in plan]))
+            self.assertFalse(any('SCAN ' in row[-1] for row in plan))
+
     def test_pending_history_holds_checkpoints_until_acknowledged(self):
         directory = self.job("pending")
         self.history.stage("claim", "pending", {"user_id": "user"})

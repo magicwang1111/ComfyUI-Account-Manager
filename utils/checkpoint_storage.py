@@ -205,7 +205,7 @@ class CheckpointStorage:
         if db.execute("SELECT 1 FROM agents.agent_tasks WHERE json_extract(job,'$.workflow_prompt_id')=? "
                       "AND state NOT IN ('completed','failed','cancelled')", (prompt_id,)).fetchone():
             return 'agent_reference'
-        if db.execute("SELECT 1 FROM agents.agent_children c JOIN agents.agent_tasks t ON t.id=c.task_id "
+        if db.execute("SELECT 1 FROM agents.agent_tasks t CROSS JOIN agents.agent_children c ON t.id=c.task_id "
                       "LEFT JOIN scheduler_jobs j ON j.prompt_id=c.prompt_id "
                       "WHERE json_extract(t.job,'$.workflow_prompt_id')=? "
                       "AND (j.status IS NULL OR j.status NOT IN ('completed','failed','cancelled'))",
