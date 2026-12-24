@@ -111,5 +111,76 @@ def main():
         srv.server_close()
 
 
+def graph_tests(tmp,page,call,files,uploads,jobs):
+    files.update(fixtures(tmp))
+    def submit(g):
+        before=len(jobs)
+        assert page.evaluate(call,g)==200
+        assert len(jobs)==before+1
+        return jobs[-1]['prompt']
+
+    def video(file='example24.mp4'):
+        return dict(class_type='LoadVideo',inputs={'file':file})
+
+    def sink(**inputs):
+        return dict(class_type='Sink',inputs=inputs)
+
+    def check_output(name):
+        path=Path(tmp)/name
+        path.write_bytes(files[name])
+        return probe(path)
+
+    crop={'crop':dict(x=20,y=30,width=320,height=180)}
+    trim=dict(start_time=.5,duration=1,strict_duration=True)
+    g={'1':video('example30.mp4'), '2':dict(class_type='Video Slice',inputs=dict(video=['1',0],**trim)),
+       '3':dict(class_type='VideoCrop',inputs=dict(video=['2',0],crop=crop)), '4':sink(video=['3',0])}
+    out=submit(g)
+    assert len(uploads)==1 and '2' not in out and '1' not in out,out
+    assert out['3']['inputs']['crop']['crop']['width']==0
+    name=out[out['3']['inputs']['video'][0]]['inputs']['file']
+    v,a=check_output(name)
+    assert v['width']==320 and v['height']==180 and v['nb_frames']=='24'
+    assert out==submit(g) and len(uploads)==1
+    files.pop(name)
+    assert out!=submit(g) and len(uploads)==2
+    g={'1':video(),'2':dict(class_type='VideoTrim',inputs=dict(video=['1',0],trim={'trim':trim},strict_duration=True)),
+       '3':sink(original=['1',0],edited=['2',0])}
+    out=submit(g)
+    assert out['1']==g['1'] and out['3']==g['3'] and out['2']['inputs']['trim']['trim']['duration']==0
+    assert check_output(uploads[-1])[0]['nb_frames']=='24'
+    g['2']=dict(class_type='Video Preprocess Remove Audio',inputs=dict(video=['1',0]))
+    out=submit(g)
+    assert out['1']==g['1'] and out['2']['class_type']=='LoadVideo' and len(check_output(out['2']['inputs']['file']))==1
+    g['3']['inputs']['report']=['2',1]
+    assert submit(g)==g
+    g={'1':video(),'2':dict(class_type='GetVideoComponents',inputs={'video':['1',0]}),'3':sink(audio=['2',1])}
+    out=submit(g)
+    assert out['2']['class_type']=='LoadAudio' and out['3']['inputs']['audio']==['2',0]
+    assert check_output(out['2']['inputs']['audio'])[0]['codec_type']=='audio'
+    g['3']['inputs']['images']=['2',0]
+    assert submit(g)==g
+    g['3']=dict(class_type='TrimAudioDuration',inputs=dict(audio=['2',1],start_index=.25,duration=.5))
+    g['4']=sink(audio=['3',0])
+    out=submit(g)
+    assert '2' not in out and check_output(out['3']['inputs']['audio'])[0]['duration_ts']==24000
+    g['2']=dict(class_type='LoadAudio',inputs=dict(audio='example.wav'))
+    g['3']['inputs']['audio']=['2',0]
+    out=submit(g)
+    assert check_output(out['3']['inputs']['audio'])[0]['duration_ts']==22050
+    g['3']['inputs']['duration']=['5',0]
+    g['5']=dict(class_type='Float',inputs={})
+    assert submit(g)==g
+    g={'1':video(),'2':dict(class_type='Video Slice',inputs=dict(video=['1',0],start_time=2,duration=2,strict_duration=True)),
+       '3':sink(video=['2',0])}
+    assert submit(g)==g
+    g['2']['inputs']['strict_duration']=False
+    out=submit(g)
+    assert check_output(out['2']['inputs']['file'])[0]['nb_frames']=='24'
+    print('Video/audio prompt integration, cache invalidation, original branches, dynamic and strict fallback passed')
+
+    partial=call.replace('prompt:g','prompt:g,partial_execution_targets:["3"]')
+    assert page.evaluate(partial,g)==200 and jobs[-1]['prompt']==g
+
+
 if __name__=='__main__':
     main()

@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--faces', type=Path, help='Aligned four-clip face fixture directory')
+    parser.add_argument('--edits', action='store_true')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         files = {}
@@ -162,6 +163,13 @@ def main():
         graph["44"] = dict(class_type="Wan 3.0 API Reference To Video", inputs={"reference_images": ["43", 0]})
         graph["45"] = dict(class_type="PreviewImage", inputs={"images": ["43", 0]})
         call = "async g=>(await window.api.fetchApi('/prompt',{method:'POST',body:JSON.stringify({prompt:g})})).status"
+        if args.edits:
+            from browser_edits import graph_tests
+            graph_tests(tmp, page, call, files, uploads, jobs)
+            browser.close()
+            server.shutdown()
+            server.server_close()
+            return
         if args.faces:
             for section in (1, 0):
                 name = f'faces{section}.mp4'

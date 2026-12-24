@@ -122,6 +122,17 @@ export async function preparePrompt(api, options) {
     const data = JSON.parse(options.body);
     const graph = data?.prompt;
     if (!graph) return options;
+    let edited=false;
+    if (!data.partial_execution_targets && !data.partial_execution_list && Object.values(graph).some(n=>['Video Slice','VideoTrim','VideoCrop',
+            'Video Preprocess Remove Audio','GetVideoComponents','TrimAudioDuration'].includes(n?.class_type))) {
+        const task=pending.then(async()=>{
+            const {prepareEdits}=await import('./edit-prompt.mjs?v=1');
+            edited=await prepareEdits(api,graph,options.signal,view);
+        });
+        pending=task.catch(()=>{});
+        await pending;
+        options.signal?.throwIfAborted();
+    }
     const files = new Map();
     const inlineFiles = new Set();
     for (const n of Object.values(graph)) {
@@ -201,5 +212,5 @@ export async function preparePrompt(api, options) {
         await pending;
         options.signal?.throwIfAborted();
     }
-    return files.size || modeChanged ? {...options,body:JSON.stringify(data)} : options;
+    return edited || files.size || modeChanged ? {...options,body:JSON.stringify(data)} : options;
 }
