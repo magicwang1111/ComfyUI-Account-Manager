@@ -2,7 +2,7 @@ import json
 import os
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 
 def _repair_recovery_fields(item: dict) -> None:
@@ -21,6 +21,8 @@ def _repair_recovery_fields(item: dict) -> None:
 
 class HistoryStore:
     """Persist completed ComfyUI history entries in a small SQLite database."""
+
+    _result_wait_ms = 45000
 
     def __init__(self, database: str):
         self.database = os.fspath(database)
@@ -64,15 +66,25 @@ class HistoryStore:
 
                 connection.execute("CREATE INDEX IF NOT EXISTS pending_history_prompt ON pending_history(prompt_id)")
 
+    @contextmanager
+    def _result_writer(self):
+        # SQLite's busy handler retries only lock acquisition. Never replay the
+        # callback, SQL mutations or an uncertain COMMIT. Keep other waits at 15s.
+        with closing(self._connect()) as db, db:
+            db.execute(f"PRAGMA busy_timeout={self._result_wait_ms}")
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("PRAGMA busy_timeout=15000")
+            yield db
+
     def stage(self, claim_id, prompt_id, item):
         """Keep a private recovery copy until publication is acknowledged."""
         data = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
-        with closing(self._connect()) as db, db:
+        with self._result_writer() as db:
             db.execute("INSERT INTO pending_history VALUES (?,?,?,?,?)",
                        (claim_id, prompt_id, item.get("user_id") or "", time.time(), data))
 
     def acknowledge(self, claim_id, prompt_id, owner_id):
-        with closing(self._connect()) as db, db:
+        with self._result_writer() as db:
             return db.execute(
                 "DELETE FROM pending_history WHERE claim_id=? AND prompt_id=? AND owner_id=?",
                 (claim_id, prompt_id, owner_id or ""),
@@ -171,42 +183,40 @@ class HistoryStore:
     def save(self, prompt_id: str, item: dict, max_items: int) -> None:
         owner_id = item.get("user_id") or ""
         data = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
-        with closing(self._connect()) as connection:
-            with connection:
-                if (item.get('status') or {}).get('status_str') == 'error':
-                    # Recovery may have committed between scheduler.complete and this callback.
-                    connection.execute('BEGIN IMMEDIATE')
-                    previous = connection.execute('SELECT data FROM history WHERE prompt_id=? AND owner_id=?',
-                                                  (prompt_id, owner_id)).fetchone()
-                    old = json.loads(previous[0]) if previous else {}
-                    if old.get('api_recovery'):
-                        item['api_recovery'] = old['api_recovery']
-                        for key in old['api_recovery']:
-                            name = 'api_recovery_' + key
-                            item.setdefault('outputs', {})[name] = old['outputs'][name]
-                        data = json.dumps(item, ensure_ascii=False, separators=(',', ':'))
-                connection.execute(
-                    """
-                    INSERT INTO history (prompt_id, owner_id, data)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT(prompt_id) DO UPDATE SET
-                        owner_id = excluded.owner_id,
-                        data = excluded.data
-                    """,
-                    (prompt_id, owner_id, data),
+        with self._result_writer() as connection:
+            if (item.get('status') or {}).get('status_str') == 'error':
+                # Recovery may have committed between scheduler.complete and this callback.
+                previous = connection.execute('SELECT data FROM history WHERE prompt_id=? AND owner_id=?',
+                                              (prompt_id, owner_id)).fetchone()
+                old = json.loads(previous[0]) if previous else {}
+                if old.get('api_recovery'):
+                    item['api_recovery'] = old['api_recovery']
+                    for key in old['api_recovery']:
+                        name = 'api_recovery_' + key
+                        item.setdefault('outputs', {})[name] = old['outputs'][name]
+                    data = json.dumps(item, ensure_ascii=False, separators=(',', ':'))
+            connection.execute(
+                """
+                INSERT INTO history (prompt_id, owner_id, data)
+                VALUES (?, ?, ?)
+                ON CONFLICT(prompt_id) DO UPDATE SET
+                    owner_id = excluded.owner_id,
+                    data = excluded.data
+                """,
+                (prompt_id, owner_id, data),
+            )
+            connection.execute(
+                """
+                DELETE FROM history
+                WHERE sequence IN (
+                    SELECT sequence
+                    FROM history
+                    ORDER BY sequence DESC
+                    LIMIT -1 OFFSET ?
                 )
-                connection.execute(
-                    """
-                    DELETE FROM history
-                    WHERE sequence IN (
-                        SELECT sequence
-                        FROM history
-                        ORDER BY sequence DESC
-                        LIMIT -1 OFFSET ?
-                    )
-                    """,
-                    (max_items,),
-                )
+                """,
+                (max_items,),
+            )
 
     def delete(self, prompt_id: str) -> None:
         with closing(self._connect()) as connection:

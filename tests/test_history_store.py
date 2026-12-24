@@ -2,6 +2,7 @@ import importlib.util
 import os
 import sqlite3
 import tempfile
+import threading
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -31,6 +32,34 @@ class HistoryStoreTests(unittest.TestCase):
             "status": {"status_str": "success", "completed": True, "messages": []},
             "user_id": owner_id,
         }
+
+    def test_result_writes_wait_for_another_writer(self):
+        item = self.item("alice", 1)
+        for action in (lambda: self.store.stage("c", "one", item),
+                       lambda: self.store.save("one", item, 10),
+                       lambda: self.assertTrue(self.store.acknowledge("c", "one", "alice"))):
+            with closing(sqlite3.connect(self.database, check_same_thread=False)) as writer:
+                writer.execute("BEGIN IMMEDIATE")
+                release = threading.Timer(.08, writer.rollback)
+                release.start()
+                try:
+                    action()
+                finally:
+                    release.join()
+        self.assertEqual(["one"], list(self.store.load(10)))
+
+    def test_result_timeout_and_duplicate_claim_fail_closed(self):
+        self.store._result_wait_ms = 40
+        with closing(sqlite3.connect(self.database)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                self.store.stage("c", "one", self.item("alice", 1))
+            writer.rollback()
+            self.assertEqual(0, writer.execute("SELECT count(*) FROM pending_history").fetchone()[0])
+        self.store.stage("c", "one", self.item("alice", 1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.stage("c", "two", self.item("bob", 2))
+        self.assertTrue(self.store.acknowledge("c", "one", "alice"))
 
     def test_staged_result_stays_private_across_restart(self):
         self.store.stage("claim", "one", self.item("alice", 1))
