@@ -31,9 +31,17 @@ class SqliteMetricsTests(unittest.TestCase):
             self.assertTrue(any(r["failures"] for r in report.values()))
             for name in ("heartbeat", "claim", "enqueue"):
                 row = report["scheduler_store." + name]
-                for phase in ("wait_ms", "hold_ms", "commit_ms"):
+                for phase in ("wait_ms", "hold_ms", "commit_ms", "writer_ms"):
                     self.assertGreaterEqual(row[phase]["p99"], 0)
                 self.assertIsNotNone(row["last_success"])
+
+    def test_writer_time_excludes_wait_and_includes_commit(self):
+        with patch.object(metrics, '_stats', {}):
+            metrics._record('sample', 5, .02, .08, None)
+            metrics._record('sample', 2, None, None, 'SQLITE_BUSY')
+            row = metrics.snapshot()['sample']
+            self.assertEqual(row['writer_ms']['n'], 1)
+            self.assertEqual(row['writer_ms']['maximum'], 100)
 
     def test_active_holder_and_slow_log_exclude_parameters(self):
         with tempfile.TemporaryDirectory() as root, patch.object(metrics, 'SLOW_SECONDS', 0), \

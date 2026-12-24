@@ -71,7 +71,9 @@ def snapshot():
         result = {name: dict(row, samples=list(row["samples"])) for name, row in _stats.items()}
     for row in result.values():
         samples = row.pop("samples")
-        for index, phase in enumerate(("wait_ms", "hold_ms", "commit_ms")):
+        # Include commit latency in writer occupancy, but exclude acquisition waits.
+        samples = [(w, h, c, None if h is None else h + (c or 0)) for w, h, c in samples]
+        for index, phase in enumerate(("wait_ms", "hold_ms", "commit_ms", "writer_ms")):
             values = sorted(round(s[index] * 1000, 3) for s in samples if s[index] is not None)
             if values:
                 row[phase] = dict(n=len(values), p95=values[math.ceil(len(values) * .95) - 1],
@@ -86,6 +88,8 @@ class TimedConnection(sqlite3.Connection):
         if sql == "BEGIN IMMEDIATE":
             caller = sys._getframe(1)
             operation = caller.f_globals["__name__"].split(".")[-1] + "." + caller.f_code.co_name
+            if operation == 'scheduler_store._begin_heartbeat':
+                operation = 'scheduler_store.heartbeat'
             start = time.monotonic()
             _track(self, operation, "waiting", start)
             try:
@@ -102,11 +106,14 @@ class TimedConnection(sqlite3.Connection):
         if self._transaction and sql in ("COMMIT", "ROLLBACK"):
             operation, wait, acquired = self._transaction
             end = time.monotonic()
+            _track(self, operation, 'committing' if sql == 'COMMIT' else 'rolling_back', end, wait)
             try:
                 cursor = super().execute(sql, parameters)
             except sqlite3.Error as exc:
                 self._error = getattr(exc, "sqlite_errorname", type(exc).__name__)
-                if not self.in_transaction:
+                if self.in_transaction:
+                    _track(self, operation, 'holding', acquired, wait)
+                else:
                     self._transaction = None
                     _finish(self, operation, wait, end - acquired, None, self._error)
                 raise
