@@ -195,6 +195,20 @@ def main():
         files["clip.mp4"] = files["ok.mp4"]
         assert page.evaluate(call, graph) == 200
         assert jobs[-1]["prompt"]["2"] == graph["2"]
+        # Already compliant dimensions and fps, but a large inline video still needs a byte limit.
+        files["large.mp4"] = (
+            files["ok.mp4"] + (12000000).to_bytes(4, "big") + b"free" + bytes(11999992)
+        )
+        gemini = {
+            "2": dict(class_type="LoadVideo", inputs=dict(file="large.mp4")),
+            "3": dict(class_type="ComfyUI-LLM Gemini", inputs=dict(video=["2", 0])),
+        }
+        assert page.evaluate(call, gemini) == 200
+        assert jobs[-1]["prompt"]["2"]["inputs"]["file"] == "am_large.mp4"
+        assert 0 < len(files["am_large.mp4"]) <= 10 * 1024**2
+        assert page.evaluate(call.replace("window.api.fetchApi", "fetch"), gemini) == 200
+        assert jobs[-1]["prompt"]["2"]["inputs"]["file"] == "am_large.mp4"
+        assert uploads.count("am_large.mp4") == 1
         browser.close()
         server.shutdown()
         server.server_close()

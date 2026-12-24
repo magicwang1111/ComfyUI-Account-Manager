@@ -1,9 +1,11 @@
-import { prepareMedia } from './prepare.mjs?v=2';
+import { prepareMedia } from './prepare.mjs?v=3';
 
 const videoFields = new Map([['LoadVideo', 'file'], ['VHS_LoadVideo', 'video'], ['VHS_LoadVideoFFmpeg', 'video']]);
 const references = new Set(['ComfyUI-Seedance Multimodal-to-Video', 'ComfyUI-Seedance 2.5 Omni-to-Video',
     'HappyWan Preview Reference To Video', 'HappyWan Preview Frame To Video',
     'Wan 3.0 API Reference To Video', 'Wan 3.0 API Frame To Video']);
+// Leave space for Base64 expansion, prompts and the JSON envelope in an inline Gemini call.
+const inlineBytes = 10 * 1024 * 1024;
 const checked = new Map();
 let pending = Promise.resolve();
 
@@ -13,11 +15,11 @@ function view(path) {
 }
 
 // Read file headers from the authenticated input view. No server-side decoding.
-async function inspect(api, path, video, signal) {
+async function inspect(api, path, video, signal, inline) {
     const url = view(path);
     const read = (start, count) => api.fetchApi(url, {signal, cache:'no-store',
         headers:{Range:`bytes=${start}-${start + count - 1}`}});
-    const key = `${video}:${path}`;
+    const key = `${video}:${inline}:${path}`;
     const cached = checked.get(key);
     const first = await read(0, cached ? 1 : 65536);
     if (!first.ok) throw new Error('Input unavailable');
@@ -25,7 +27,7 @@ async function inspect(api, path, video, signal) {
     if (cached && (!tag || tag !== cached.tag)) {
         await first.body?.cancel();
         checked.delete(key);
-        return inspect(api, path, video, signal);
+        return inspect(api, path, video, signal, inline);
     }
     if (tag && cached?.tag === tag) {
         await first.body?.cancel();
@@ -34,7 +36,7 @@ async function inspect(api, path, video, signal) {
         await probe.body?.cancel();
         if (probe.ok && cached.resultTag && probe.headers.get('ETag') === cached.resultTag) return cached.path;
         checked.delete(key);
-        return inspect(api, path, video, signal);
+        return inspect(api, path, video, signal, inline);
     }
     const head = new Uint8Array(await first.arrayBuffer());
     const size = first.status === 200 ? head.length : Number(first.headers.get('Content-Range')?.split('/')[1]);
@@ -42,7 +44,7 @@ async function inspect(api, path, video, signal) {
     const {default:factory} = await import('./mediainfo.mjs');
     const info = await factory({format:'object', chunkSize:65536,
         locateFile:()=>new URL('./MediaInfoModule.wasm', import.meta.url).href});
-    let track;
+    let track, seconds;
     try {
         const result = await info.analyzeData(size, async (count, offset) => {
             if (offset + count <= head.length) return head.subarray(offset, offset + count);
@@ -51,9 +53,10 @@ async function inspect(api, path, video, signal) {
             return new Uint8Array(await part.arrayBuffer());
         });
         track = result.media?.track.find(t => t['@type'] === (video ? 'Video' : 'Image'));
+        seconds = Number(result.media?.track.find(t => t['@type'] === 'General')?.Duration || track?.Duration);
     } finally { info.close(); }
     const {Width:w, Height:h, FrameRate:fps, FrameRate_Maximum:maxFps, FrameRate_Mode:mode} = track || {};
-    const valid = w > 0 && h > 0 && (video ? Math.max(w,h) <= 1024 && fps > 0 && (mode !== 'VFR' || maxFps > 0) && Math.max(fps,maxFps || 0) <= 24 :
+    const valid = (!inline || size <= inlineBytes) && w > 0 && h > 0 && (video ? Math.max(w,h) <= 1024 && fps > 0 && (mode !== 'VFR' || maxFps > 0) && Math.max(fps,maxFps || 0) <= 24 :
         Math.min(w,h) >= 256 && Math.max(w,h) <= 5760);
     let result = path, resultTag;
     if (!valid) {
@@ -67,8 +70,10 @@ async function inspect(api, path, video, signal) {
         const body = new FormData();
         const file = new File([blob],path.split('/').pop(),{type:first.headers.get('Content-Type') || ''});
         body.append('image',file);
-        const ready = await prepareMedia(body, signal);
+        const budget = inline && Number.isFinite(seconds) && seconds > 0 ? {bytes:inlineBytes, seconds} : null;
+        const ready = await prepareMedia(body, signal, budget);
         const converted = ready.get('image');
+        if (inline && converted.size > inlineBytes) throw new Error('Inline video too large');
         if (converted !== file) {
             ready.set('image',converted, 'am_' + converted.name.slice(-100));
             const upload = await api.fetchApi('/upload/image', {method:'POST',body:ready,signal,timeoutMs:300000});
@@ -94,13 +99,19 @@ export async function preparePrompt(api, options) {
     const graph = data?.prompt;
     if (!graph) return options;
     const files = new Map();
+    const inlineFiles = new Set();
+    for (const n of Object.values(graph)) {
+        if (n?.class_type !== 'ComfyUI-LLM Gemini' || !Array.isArray(n.inputs?.video)) continue;
+        const source = graph[n.inputs.video[0]];
+        if (source?.class_type === 'LoadVideo') inlineFiles.add(source.inputs.file);
+    }
     async function resolve(value, video) {
         if (typeof value !== 'string') return value;
         const path = value.replace(/ \[input\]$/, '').replaceAll('\\','/');
         if (!path || path.includes(':') || path.startsWith('/') || path.split('/').includes('..') ||
             !(video ? /\.(mp4|m4v|mov|webm|mkv|avi|mts|m2ts|flv|wmv|3gp|mpg|mpeg|ts)$/i : /\.(png|jpe?g|webp|bmp|avif|gif)$/i).test(path)) return value;
         if (!files.has(path)) {
-            const task = pending.then(()=>inspect(api,path,video,options.signal));
+            const task = pending.then(()=>inspect(api,path,video,options.signal,video && inlineFiles.has(value)));
             pending = task.catch(()=>{});
             files.set(path,task);
         }

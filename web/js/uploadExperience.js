@@ -1,8 +1,8 @@
 import { app } from '/scripts/app.js';
 import { api } from '/scripts/api.js';
 
-import { needsMedia, prepareMedia } from '../video/prepare.mjs?v=2';
-import { preparePrompt } from '../video/preflight.mjs?v=2';
+import { needsMedia, prepareMedia } from '../video/prepare.mjs?v=3';
+import { preparePrompt } from '../video/preflight.mjs?v=3';
 
 const routes = new Set(['/upload/video','/upload/image','/upload/mask','/easyuse/upload/csv','/assets']);
 const selectedAt = new WeakMap();
@@ -34,7 +34,15 @@ function report(upload_id, data) {
 }
 app.registerExtension({name:'AccountManager.UploadExperience',setup() {
     const nativeFetch = window.fetch;
+    // Some extensions submit plain JSON directly instead of using api.fetchApi.
+    const preparedPrompts = new Map();
     window.fetch = async function(input, init) {
+        if (init?.method?.toUpperCase() === 'POST' && typeof init.body === 'string' && !preparedPrompts.has(init.body)) {
+            const url = new URL(input instanceof Request ? input.url : input, location.href);
+            if (url.origin === location.origin && /^\/(?:api\/)?prompt$/.test(url.pathname)) {
+                init = await preparePrompt(api, init);
+            }
+        }
         if (needsMedia(init?.body) && mediaRoute(input instanceof Request ? input.url : input)) {
             init = {...init, body: await prepareMedia(init.body, init.signal)};
         }
@@ -42,8 +50,16 @@ app.registerExtension({name:'AccountManager.UploadExperience',setup() {
     };
     const original = api.fetchApi.bind(api);
     api.fetchApi = async function(route, options) {
-        if (route === '/prompt' && options?.method?.toUpperCase() === 'POST') {
+        if (route === '/prompt' && options?.method?.toUpperCase() === 'POST' && typeof options.body === 'string') {
             options = await preparePrompt(api, options);
+            const body = options.body;
+            preparedPrompts.set(body, (preparedPrompts.get(body) || 0) + 1);
+            try { return await original(route,options); }
+            finally {
+                const remaining = preparedPrompts.get(body) - 1;
+                if (remaining) preparedPrompts.set(body,remaining);
+                else preparedPrompts.delete(body);
+            }
         }
         if (!ingress(route) || !['POST','PUT'].includes((options?.method||'GET').toUpperCase())) return original(route,options);
         if (mediaRoute(route) && needsMedia(options.body)) options = {...options, body: await prepareMedia(options.body, options.signal)};
