@@ -103,6 +103,7 @@ class Runtime:
             # index while the synchronizer waits for operator reconciliation.
             snapshot.update(counts=None, active_jobs=[], partial=True, error_code='source_changed',
                             last_success_at=(self.snapshot or {}).get('last_success_at'))
+            snapshot['host'].pop('io_processes', None)
             for instance in snapshot['instances']:
                 instance.update(connection='unknown', work_state='unknown', draining=None,
                                 pid=None, cpu_percent=None, rss_bytes=None, heartbeat_age=None,

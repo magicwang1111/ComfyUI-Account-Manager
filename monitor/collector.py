@@ -9,6 +9,7 @@ from pathlib import Path
 
 import psutil
 
+from .storage_rates import StorageRates, pressure
 from .connection_storage import live_pulse, worker_evidence
 
 
@@ -43,6 +44,7 @@ class Collector:
         self._observations = {}
         self._last_at = None
         self._conditions = {}
+        self.storage_rates = StorageRates()
         self._host_primed = False
 
     def _host(self):
@@ -251,6 +253,14 @@ class Collector:
             self._alert(alerts, 'LONG_RUNNING_' + item['prompt_id'],
                         item['status'] == 'running' and age is not None and age > self.config.running_warn_seconds,
                         '任务连续观测执行时间超过阈值', prompt_id=item['prompt_id'], owner_id=item['owner_id'])
+        if not self.config.demo and self.system is psutil and Path('/proc/pressure/io').exists():
+            host['io_pressure'] = pressure()
+            self._alert(alerts, 'IO_PRESSURE', host['io_pressure'].get('some', [0])[0] > 30,
+                        '磁盘 I/O 等待压力超过 30%，请查看读写排行')
+            try:
+                host['io_processes'] = self.storage_rates.sample(now, instances, interval)
+            except (psutil.Error, OSError, AttributeError, NotImplementedError):
+                host['io_processes'] = None
         total, available = host.get('memory_total'), host.get('memory_available')
         self._alert(alerts, 'LOW_MEMORY', bool(total and available is not None and
                     available / total * 100 < self.config.memory_warn_percent), '服务器可用内存不足')

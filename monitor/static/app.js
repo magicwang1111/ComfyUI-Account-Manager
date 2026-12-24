@@ -177,6 +177,21 @@
       metric("执行任务", num(counts.running), "项", "实例正在执行的任务", null, () => goJobs({status: "running", range: "all"})),
       metric("等待恢复", num(counts.waiting), "项", `云端等待 / 恢复 · Swap ${bytes(host.swap_used)} / ${bytes(host.swap_total)} (${pct(host.swap_percent)})`, null, () => goJobs({status: "waiting", range: "all"}))
     );
+    const pressure = host.io_pressure;
+    if ($('io-panel')) {
+      $('io-panel').hidden = !pressure?.some;
+      if (pressure?.some) {
+        const averages = values => (values || []).map(n => pct(n)).join(' / ');
+        $('io-psi').textContent = `过去 10 秒 / 1 分钟 / 5 分钟 · 部分任务等待 ${averages(pressure.some)} · 全部任务等待 ${averages(pressure.full)}`;
+        const rows = (host.io_processes || []).map(p => {
+          const worker = instances.find(i => i.port === p.port && i.prompt_id && i.prompt_id === p.prompt_id);
+          return [p.name, p.pid, p.port || '其他进程', `${bytes(p.read_bps)}/s`, `${bytes(p.write_bps)}/s`,
+            worker?.owner_id ? ownerLink(worker) : '未归属', worker ? jobLink(worker) : '—'];
+        });
+        $('io-table').replaceChildren(rows.length ? table(['进程','PID','实例','读取','写入','关联用户','关联任务'], rows) :
+          el('p','muted',host.io_processes ? '正在采样或本轮无读写增量' : '进程读写指标暂不可用'));
+      }
+    }
     const online = instances.filter(i => i.connection === "online").length;
     $("instance-online").textContent = `${online} / ${instances.length} 在线`;
     const summary = $("instance-summary"); summary.replaceChildren();
