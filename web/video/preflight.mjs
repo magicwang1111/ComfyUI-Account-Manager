@@ -121,6 +121,36 @@ export async function preparePrompt(api, options) {
     let modeChanged = false;
     const clones = new Map();
     let next = 1;
+    async function reference(link, visiting = new Set()) {
+        if (!Array.isArray(link) || link[1] !== 0) return link;
+        const id = String(link[0]);
+        if (clones.has(id)) return [clones.get(id), 0];
+        if (visiting.has(id)) return link;
+        const source = graph[id];
+        if (!source?.inputs) return link;
+        let inputs;
+        if (source.class_type === 'LoadImage') {
+            const image = await resolve(source.inputs.image, false);
+            if (image === source.inputs.image) return link;
+            inputs = {...source.inputs, image};
+        } else if (source.class_type === 'BatchImagesNode') {
+            visiting.add(id);
+            for (const [key, child] of Object.entries(source.inputs)) {
+                if (!/image/i.test(key)) continue;
+                const updated = await reference(child, visiting);
+                if (updated === child) continue;
+                inputs ??= {...source.inputs};
+                inputs[key] = updated;
+            }
+            visiting.delete(id);
+            if (!inputs) return link;
+        } else return link;
+        while (Object.hasOwn(graph, String(next))) next++;
+        const clone = String(next++);
+        graph[clone] = {...source, inputs};
+        clones.set(id, clone);
+        return [clone, 0];
+    }
     for (const node of Object.values(graph)) {
         // The provider sometimes interprets auto as video editing even without a source video.
         if (node?.class_type === 'HappyWan Preview Reference To Video' && node.inputs?.reference_task_type === 'auto') {
@@ -135,17 +165,7 @@ export async function preparePrompt(api, options) {
         if (field && node.inputs) node.inputs[field] = await resolve(node.inputs[field],true);
         if (!references.has(node?.class_type)) continue;
         for (const [key, link] of Object.entries(node.inputs || {})) {
-            if (!/image/i.test(key) || !Array.isArray(link) || link[1] !== 0) continue;
-            const source = graph[link[0]];
-            if (source?.class_type !== 'LoadImage') continue;
-            const image = await resolve(source.inputs.image,false);
-            if (image === source.inputs.image) continue;
-            if (!clones.has(link[0])) {
-                while (Object.hasOwn(graph, String(next))) next++;
-                clones.set(link[0],String(next));
-                graph[next] = {...source, inputs:{...source.inputs,image}};
-            }
-            node.inputs[key] = [clones.get(link[0]),0];
+            if (/image/i.test(key)) node.inputs[key] = await reference(link);
         }
     }
     return files.size || modeChanged ? {...options,body:JSON.stringify(data)} : options;

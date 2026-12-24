@@ -130,6 +130,21 @@ def main():
             str(i): dict(class_type="LoadImage", inputs=dict(image=f))
             for i, f in enumerate(["a.png", "b.jpg", "c.jpg", "ok.png"], 17)
         }
+        # Historical Wan inputs can pass through a six-image batch shared by other branches.
+        graph["43"] = dict(class_type="BatchImagesNode", inputs={
+            f"images.image{i}": [node, 0] for i, node in enumerate(["17", "20", "20", "20", "18", "19"])
+        })
+        graph["44"] = dict(class_type="Wan 3.0 API Reference To Video", inputs={"reference_images": ["43", 0]})
+        graph["45"] = dict(class_type="PreviewImage", inputs={"images": ["43", 0]})
+        call = "async g=>(await window.api.fetchApi('/prompt',{method:'POST',body:JSON.stringify({prompt:g})})).status"
+        assert page.evaluate(call, graph) == 200
+        out = jobs[-1]["prompt"]
+        assert out["43"] == graph["43"] and out["45"] == graph["45"]
+        batch = out[out["44"]["inputs"]["reference_images"][0]]
+        assert [out[link[0]]["inputs"]["image"] for link in batch["inputs"].values()] == [
+            "am_a.png", "ok.png", "ok.png", "ok.png", "am_b.jpg", "am_c.jpg"
+        ]
+        assert len(uploads) == 3
         graph["1"] = dict(
             class_type="ComfyUI-Seedance Multimodal-to-Video",
             inputs={"image_7": ["18", 0]},
@@ -141,7 +156,6 @@ def main():
         graph["2"] = dict(class_type="LoadVideo", inputs=dict(file="clip.mp4"))
         graph["3"] = dict(class_type="VHS_LoadVideo", inputs=dict(video="clip.mp4"))
         graph["4"] = dict(class_type="VHS_LoadVideoFFmpeg", inputs=dict(video="ok.mp4"))
-        call = "async g=>(await window.api.fetchApi('/prompt',{method:'POST',body:JSON.stringify({prompt:g})})).status"
         graph["15"]["inputs"]["reference_task_type"] = "auto"
         for index, mode, video in [
             (5, "auto", True),
