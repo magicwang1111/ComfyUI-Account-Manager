@@ -62,7 +62,10 @@ class DeliveryRetryTests(unittest.TestCase):
     # -- recording -----------------------------------------------------------
 
     def test_direct_retry_yields_to_web_and_limits_queue(self):
-        from test_direct_gate import gate, leases
+        if __package__:
+            from .test_direct_gate import gate, leases
+        else:
+            from test_direct_gate import gate, leases
         store = leases.PortLeases(Path(self.temp.name)/'port.db')
         store.initialize()
         guard = gate.ResourceGate(store, self.scheduler, self.temp.name)
