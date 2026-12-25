@@ -200,7 +200,7 @@ class DeliveryRetry:
                     for state, limit, code in [('queued', direct['waiting'], 'queue_full'),
                                                ('running', direct['tasks'], 'concurrency_exceeded')]:
                         users = [uid for uid, status in entries if status == state]
-                        if user_id in users:
+                        if users.count(user_id) >= direct.get('user_waiting' if state == 'queued' else 'user_tasks', 1):
                             raise DirectRefused('api_user_'+code)
                         if len(users) >= limit:
                             raise DirectRefused('api_global_'+code)

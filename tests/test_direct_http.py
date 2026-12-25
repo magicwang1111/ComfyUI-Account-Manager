@@ -42,7 +42,16 @@ class ClientTests(IsolatedAsyncioTestCase):
             return web.json_response({'direct':bool(request.get('am_direct'))})
 
         app = web.Application(middlewares=[auth], client_max_size=32*1024**2)
-        self.server = types.SimpleNamespace(sockets={})
+        routes = web.RouteTableDef()
+        @routes.post('/prompt')
+        async def native(request):
+            self.submission = grants.submission_source.get()
+            self.owner = grants.direct_owner.get()
+            if self.owner:
+                self.g.scheduler.enqueue((1, 'submitted', (await request.json())['prompt'], {}, [], {}),
+                                         self.owner, 8180, request_source=self.submission, direct_owner=self.owner)
+            return web.json_response({'prompt_id': 'submitted'})
+        self.server = types.SimpleNamespace(sockets={}, routes=routes)
         async def socket(request):
             ws = web.WebSocketResponse()
             await ws.prepare(request)
@@ -64,6 +73,31 @@ class ClientTests(IsolatedAsyncioTestCase):
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
         self.headers = {'Authorization':'Bearer demo'}
+
+    async def test_dedicated_prompt(self):
+        from test_scheduler_store import SchedulerStore
+        self.g.scheduler = scheduler = SchedulerStore(str(self.g.root/'jobs.db'))
+        scheduler.resource_gate = self.g
+        post = self.client.post
+        url = '/am/api/prompt'
+        data = {'prompt': {'1': {'class_type':'Test','inputs':{}}}}
+        self.assertEqual((await post(url, json=data)).status, 403)
+        res = await post(url, json=data, headers=self.headers)
+        self.assertEqual((await res.json())['error'], 'api_permission_denied')
+        for user in ('allowed','bad'):
+            self.g.configure('admin', user, {'prompt':1})
+        hdr = dict(self.headers, User='allowed')
+        self.assertEqual((await post('/prompt', json=data, headers=hdr)).status, 403)
+        self.assertEqual((await post(url, json=dict(data,front=True), headers=dict(hdr,User='bad'))).status,400)
+        res = await post(url, json=data, headers=hdr)
+        self.assertEqual(res.status,200,await res.text())
+        self.assertEqual(self.owner,'allowed')
+        self.assertEqual(scheduler.get_job('submitted')['request_source'],'api')
+        self.assertIsNone(grants.direct_owner.get())
+        self.assertEqual((await post(url, json=data, headers=hdr)).status,429)
+        self.assertEqual((await post(url, json=data, headers=dict(hdr,User='admin'))).status,200)
+        self.assertIsNone(self.owner)
+        self.assertEqual(self.submission,'api')
 
     async def test_source_requires_clear_channel(self):
         for headers in (self.headers,{},dict(self.headers,Cookie='am_editor_8180=expired')):

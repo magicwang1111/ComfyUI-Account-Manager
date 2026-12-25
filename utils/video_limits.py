@@ -221,7 +221,7 @@ def install_video_limits(app, get_directory, is_admin, asset_routes=None):
 
     @web.middleware
     async def limit(request, handler):
-        path = request.path.removeprefix('/api')
+        path = '/prompt' if request.get('am_prompt_checked') else request.path.removeprefix('/api')
         media_limits = request.get('am_media_limits', False)
         if (request.method not in ('POST', 'PUT')
                 or (not media_limits and path not in ('/prompt', '/upload/image', '/upload/video', '/assets'))

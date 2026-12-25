@@ -15,7 +15,7 @@ from server import PromptServer
 from execution import PromptQueue, MAXIMUM_HISTORY_SIZE
 
 from .users_db import UsersDB
-from .web_grants import submission_source
+from .web_grants import submission_source, direct_owner
 from .config import INSTANCE_LOG_FILE
 from .history_assets import iter_temp_references, persist_temp_assets
 from .history_store import HistoryStore
@@ -380,6 +380,7 @@ class AccessControl:
                 self.instance_port,
                 concurrency_exempt=self.is_admin_user(user_id),
                 request_source=submission_source.get(),
+                direct_owner=direct_owner.get(),
             )
             self.server.queue_updated()
             with self.__prompt_queue.not_empty:

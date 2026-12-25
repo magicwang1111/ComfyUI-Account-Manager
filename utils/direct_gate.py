@@ -30,6 +30,9 @@ FIELDS = {
     'uploads': (1, 1, 8, '全机同时上传'),
     'per_minute': (3, 1, 60, '全机每 60 秒上传次数'),
     'heavy': (1, 1, 4, '全机同时处理素材'),
+    'task_interval': (60, 60, 600, '每账号直连任务间隔（秒）'),
+    'user_tasks': (1, 1, 8, '每账号直连运行上限'),
+    'user_waiting': (1, 1, 16, '每账号直连排队上限'),
     'tasks': (2, 1, 8, '全机直连运行上限'),
     'waiting': (2, 1, 16, '全机直连排队上限'),
     'delivery': (10, 1, 100, '直连结果落盘 MiB/s'),
@@ -66,11 +69,12 @@ FIELDS = {
 }
 DEFAULT = {k: v[0] for k, v in FIELDS.items()}
 ERRORS = {
+    'api_permission_denied': (403, '此账号未开通该项 API 权限，请联系管理员。'),
     'api_user_queue_full': (429, '您的直连任务已经在排队。'),
     'api_global_queue_full': (429, '全机直连任务等待队列已满。'),
     'api_user_concurrency_exceeded': (429, '您的直连任务正在运行。'),
     'api_global_concurrency_exceeded': (429, '全机直连任务运行数已达上限。'),
-    'api_task_rate_limited': (429, '直连任务提交间隔至少 60 秒。'),
+    'api_task_rate_limited': (429, '直连任务提交过于频繁，请按返回的秒数等待。'),
     'api_globally_disabled': (503, '管理员已暂停直连 API。'),
     'api_user_disabled': (403, '管理员已暂停您的直连 API 权限。'),
     'api_user_cooldown': (429, '连续超频，请等待冷却结束。'),
@@ -102,6 +106,19 @@ def device(path):
     dev = os.stat(path).st_dev
     node = Path(f'/sys/dev/block/{os.major(dev)}:{os.minor(dev)}').resolve(strict=True)
     return (node.parent if (node / 'partition').exists() else node).name
+
+
+class PromptDenied(Exception):
+    """Final admission failed inside the scheduler transaction, before commit."""
+
+
+PERMISSIONS = {'upload': 'upload', 'download': 'download', 'history': 'query',
+               'poll': 'query', 'prompt': 'prompt'}
+
+
+def permitted(user, kind):
+    key = PERMISSIONS.get(kind)
+    return key is None or bool(user.get(key, int(key != 'prompt')))
 
 
 def pressure(m, c):
@@ -379,7 +396,8 @@ class ResourceGate:
         return self.io_blocked
 
     def configure(self, actor, owner, changes, clear=False):
-        allowed = {'enabled': (1, 0, 1), 'interval': (60, 60, 86400), 'web_max': (0, 0, 600)} if owner else FIELDS
+        allowed = {'enabled': (1, 0, 1), 'interval': (60, 60, 86400), 'web_max': (0, 0, 600),
+                   **{name: (int(name != 'prompt'), 0, 1) for name in PERMISSIONS.values()}} if owner else FIELDS
         if not isinstance(changes, dict):
             raise ValueError('config')
         for k, v in changes.items():
@@ -405,7 +423,8 @@ class ResourceGate:
                                     "WHERE status='running'").fetchone()[0]
             idle = db.execute('SELECT count(*) FROM scheduler_workers WHERE active_prompt_id IS NULL '
                               'AND last_heartbeat>? AND quarantine_reason IS NULL', (self.clock()-60,)).fetchone()[0]
-            reserved = db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
+            reserved = (db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
+                        if self.scheduler.disk_budget else 0)
         return dict(queued=counts.get('queued', 0), running=counts.get('running', 0), idle=idle, processing=processing, reserved=reserved/GIB)
 
     def resource_recovery(self, m, c):
@@ -566,17 +585,20 @@ class ResourceGate:
             c = self.settings(db)
             if not c['enabled']:
                 return 'api_globally_disabled'
-            if not self.settings(db, owner).get('enabled', 1):
+            user = self.settings(db, owner)
+            if not user.get('enabled', 1):
                 return 'api_user_disabled'
+            if not permitted(user, 'upload'):
+                return 'api_permission_denied'
             if stop := self.shared_io(db):
                 return stop
             active = db.execute('SELECT kind FROM direct_calls WHERE expires>?', (self.clock(),)).fetchall()
         return self.check(c, 'probe', active)
 
-    def interrupted(self, owner, code, context):
+    def interrupted(self, owner, code, context, kind='upload'):
         with self.store.connect(True) as db:
             diag.record(db,owner,code,self.clock(),self.metrics,self.settings(db),
-                        dict(context,kind='upload',phase='接收或检查'),self.missing,None)
+                        dict(context,kind=kind,phase='入队复查' if kind == 'prompt' else '接收或检查'),self.missing,None)
 
     def admit(self, owner, kind, context=None):
         with self.store.connect(True) as db:
@@ -600,6 +622,10 @@ class ResourceGate:
                 return deny('api_globally_disabled', 0)
             if not user.get('enabled', 1):
                 return deny('api_user_disabled', 0)
+            if not permitted(user, kind):
+                return deny('api_permission_denied', 0)
+            if kind == 'prompt' and not self.scheduler:
+                return deny(UNAVAILABLE)
             cool = db.execute('SELECT until_at FROM direct_cooling WHERE owner=?', (owner,)).fetchone()
             if cool and cool[0] > now:
                 return deny('api_user_cooldown', cool[0]-now)
@@ -607,7 +633,7 @@ class ResourceGate:
                 return deny(stop, 120)
             db.execute('DELETE FROM direct_calls WHERE started<=? AND expires<=?', (now-600, now))
             active = db.execute('SELECT * FROM direct_calls WHERE expires>?', (now,)).fetchall()
-            if kind in ('download', 'task', 'history'):
+            if kind in ('download', 'task', 'prompt', 'history'):
                 if reason := self.check(c, kind, active, evidence):
                     return deny(reason, 120)
             if kind in ('upload', 'download'):
@@ -634,10 +660,15 @@ class ResourceGate:
                     return deny(reason, 120)
                 db.execute('INSERT OR REPLACE INTO api_uploads VALUES(?,?,1)', (owner, now))
                 c['limits'] = self.store.media_limits(cfg)
-            elif kind == 'task':
-                last = db.execute("SELECT max(started) FROM direct_calls WHERE owner=? AND kind='task'", (owner,)).fetchone()[0]
-                if last and last+60 > now:
-                    return deny('api_task_rate_limited', last+60-now)
+            elif kind in ('task', 'prompt'):
+                last = db.execute("SELECT max(started) FROM direct_calls WHERE owner=? AND kind IN ('task','prompt')", (owner,)).fetchone()[0]
+                if last is not None and last+c['task_interval'] > now:
+                    request.update(interval=c['task_interval'],elapsed=round(now-last,3))
+                    return deny('api_task_rate_limited', last+c['task_interval']-now)
+                if kind == 'prompt':
+                    with closing(sqlite3.connect(self.scheduler.database,timeout=.2)) as queue:
+                        if reason := self.queue_limit(queue, owner, c):
+                            return deny(reason)
             elif kind == 'download':
                 if own >= c['user_downloads']:
                     return deny('api_user_download_limited', 10)
@@ -654,6 +685,31 @@ class ResourceGate:
             key = uuid.uuid4().hex
             db.execute('INSERT INTO direct_calls VALUES(?,?,?,?,?,0)', (key, owner, kind, now, now+180))
             return dict(key=key, config=c)
+
+    @staticmethod
+    def queue_limit(db, owner, c):
+        total, own = db.execute("SELECT count(*),coalesce(sum(owner_id=?),0) FROM scheduler_jobs "
+                                "JOIN scheduler_direct USING(prompt_id) WHERE status='queued'", (owner,)).fetchone()
+        if own >= c['user_waiting']:
+            return 'api_user_queue_full'
+        if total >= c['waiting']:
+            return 'api_global_queue_full'
+
+    def reserve_prompt(self, db, owner, prompt_id):
+        # The scheduler writer serializes racing submissions from different ports.
+        # Never acquire the lease database writer while holding this transaction.
+        with self.store.connect() as state:
+            c, user = self.settings(state), self.settings(state, owner)
+            if not c['enabled']:
+                raise PromptDenied('api_globally_disabled')
+            if not user.get('enabled', 1) or not permitted(user, 'prompt'):
+                raise PromptDenied('api_permission_denied')
+            if stop := self.shared_io(state):
+                raise PromptDenied(stop)
+            active = state.execute('SELECT kind FROM direct_calls WHERE expires>?', (self.clock(),)).fetchall()
+        if reason := self.check(c, 'prompt', active) or self.queue_limit(db, owner, c):
+            raise PromptDenied(reason)
+        db.execute('INSERT INTO scheduler_direct VALUES(?)', (prompt_id,))
 
     def can_claim(self, db, owner):
         # Called in the scheduler write transaction. Do not open a second writer.
@@ -681,7 +737,7 @@ class ResourceGate:
                             "USING(prompt_id) WHERE status='running'").fetchall()
         direct = [uid for uid, pid in active if pid]
         web = len(active) - len(direct)
-        if idle <= c['workers'] or web >= c['running'] or owner in direct or len(direct) >= (1 if web else c['tasks']):
+        if idle <= c['workers'] or web >= c['running'] or direct.count(owner) >= c['user_tasks'] or len(direct) >= (1 if web else c['tasks']):
             return False
         return not any(row[0]=='web' for row in uploads) and len(uploads)+len(direct) < c['heavy']
 

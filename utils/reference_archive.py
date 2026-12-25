@@ -67,7 +67,7 @@ def input_middleware(archive, get_directory):
     @web.middleware
     async def capture(request, handler):
         response = await handler(request)
-        path = request.path.removeprefix('/api')
+        path = '/prompt' if request.get('am_prompt_checked') else request.path.removeprefix('/api')
         if (request.method != 'POST' or not request.get('user_id') or response.status not in (200, 201)
                 or path not in ('/upload/image', '/upload/mask', '/assets', '/prompt')):
             return response

@@ -14,6 +14,8 @@ from aiohttp import web
 
 # Set only by the authenticated ingress. Never derive this from workflow metadata.
 submission_source = ContextVar('submission_source', default=None)
+direct_owner = ContextVar('direct_owner', default=None)
+API_PROMPT = '/am/api/prompt'
 
 
 async def attributed(request, handler, channel):
@@ -170,9 +172,54 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
                 pass  # Metrics must never change the outcome of an accepted job.
         return response
 
+    # Register only our namespace. Reuse ComfyUI's handler and downstream media
+    # checks, without issuing another HTTP request or minting an editor ticket.
+    native_prompt = next((r.handler for r in getattr(server, 'routes', ())
+                          if getattr(r, 'method', None) == 'POST' and r.path == '/prompt'), None)
+
+    async def api_prompt(request):
+        if not request.get('am_prompt_checked') or not native_prompt:
+            raise web.HTTPServiceUnavailable(reason='Workflow submission unavailable')
+        return await native_prompt(request)
+
+    async def submit(request, handler, admin):
+        from .direct_http import reject
+        if not native_prompt:
+            return reject('api_resource_monitor_unavailable', 30)
+        try:
+            async with asyncio.timeout(30):
+                body = await request.json()
+        except (ValueError, UnicodeError, RecursionError, TimeoutError):
+            return reject('invalid_workflow', 0, 400, '请提供完整的 JSON 工作流。')
+        if (not isinstance(body, dict) or set(body) != {'prompt'}
+                or not isinstance(body['prompt'], dict) or not body['prompt']
+                or not all(isinstance(n, dict) and isinstance(n.get('class_type'), str)
+                           and isinstance(n.get('inputs'), dict) for n in body['prompt'].values())):
+            return reject('invalid_workflow', 0, 400, '仅接受 prompt 字段，请使用 API 格式的节点表。')
+        request['am_prompt_checked'] = True
+        token = direct_owner.set(None if admin else request['user_id'])
+        try:
+            return await tracked(request, handler, '/prompt', 'api')
+        finally:
+            direct_owner.reset(token)
+
     @web.middleware
     async def guard(request, handler):
         path = request.path.removeprefix('/api')
+        if request.path == API_PROMPT and request.method == 'POST':
+            from .direct_http import reject, BODY
+            user = request.get('user_id')
+            if (not user or request.get('am_trusted_service') or 'X-AM-Web-Grant' in request.headers
+                    or not request.headers.get('Authorization', '').startswith('Bearer ')):
+                return reject('api_bearer_required', 0, 403, '请使用登录返回的 Bearer 令牌。')
+            if request.content_type != 'application/json' or request.headers.get('Content-Encoding'):
+                return reject('invalid_workflow', 0, 415, '请使用未压缩的 application/json。')
+            if request.content_length is None or request.content_length > BODY:
+                return reject('request_body_too_large', 0, 413, '请提供长度明确且不超过 16 MiB 的工作流。')
+            if await asyncio.to_thread(is_admin, user):
+                return await submit(request, handler, True)
+            request['am_binding'] = '专用 API 工作流提交'
+            return await direct.run(request, lambda r: submit(r, handler, False), 'prompt')
         if request.method == 'GET' and path in ('/', '/index.html'):
             response = await handler(request)
             identity = session(request)
@@ -228,6 +275,8 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
             return await api_upload(request, handler, upload_store)
         return denial()
 
+    if direct:
+        app.router.add_post(API_PROMPT, api_prompt)
     if upload_store:
         app.router.add_get('/am/uploads/limits', media_limits)
     app.on_response_prepare.append(bind_socket)

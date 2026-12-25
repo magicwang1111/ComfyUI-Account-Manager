@@ -118,7 +118,7 @@ def missing_image(graph, targets, registry=None):
 def inline_video_guard(get_directory, is_admin_user):
     @web.middleware
     async def guard(request, handler):
-        if (request.method == 'POST' and request.path in ('/prompt', '/api/prompt')
+        if (request.method == 'POST' and request.path in ('/prompt', '/api/prompt', '/am/api/prompt')
                 and request.get('user_id')):
             raw = await request.read()
             inline = b'ComfyUI-LLM ' in raw

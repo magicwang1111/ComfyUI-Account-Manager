@@ -10,7 +10,7 @@ from contextlib import suppress
 from aiohttp import web
 
 from .direct_probe import ProbeUnavailable
-from .direct_gate import ERRORS, UNAVAILABLE
+from .direct_gate import ERRORS, UNAVAILABLE, PromptDenied
 
 MIB = 1024**2
 BODY = 16*MIB
@@ -259,7 +259,7 @@ class DirectHTTP:
                 except PressureChanged as exc:
                     with suppress(OSError,sqlite3.Error,ValueError):
                         await asyncio.to_thread(self.gate.interrupted,user,str(exc),context)
-                    return reject(str(exc), 120 if str(exc) not in ('api_user_disabled','api_globally_disabled') else 0)
+                    return reject(str(exc), 120 if str(exc) not in ('api_user_disabled','api_globally_disabled','api_permission_denied') else 0)
                 except ProbeUnavailable:
                     return reject('api_probe_unavailable', 60, 503, '素材隔离检查服务不可用，请稍后重试。')
                 except InvalidForm:
@@ -268,6 +268,15 @@ class DirectHTTP:
                     return reject('upload_timeout', 0, 408, '上传超时，请先核对文件是否已保存。')
                 size = request.content_length
                 return response
+            if kind == 'prompt':
+                try:
+                    return await handler(request)
+                except PromptDenied as exc:
+                    code = str(exc)
+                    delay = 0 if ERRORS[code][0] == 403 else 30
+                    with suppress(OSError, sqlite3.Error, ValueError):
+                        await asyncio.to_thread(self.gate.interrupted, user, code, context, 'prompt')
+                    return reject(code, delay)
             if kind != 'download':
                 return await handler(request)
             # Equal shares bound aggregate bandwidth even across independent ports.

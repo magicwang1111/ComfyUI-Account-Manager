@@ -59,6 +59,38 @@ class SharedGate(unittest.TestCase):
         disk.start()
         self.addCleanup(disk.stop)
 
+    def test_direct_permissions_and_shared_queue(self):
+        from test_scheduler_store import SchedulerStore, queue_item
+        scheduler = SchedulerStore(str(self.g.root/'jobs.db'))
+        scheduler.resource_gate = self.g
+        self.g.scheduler = scheduler
+        self.g.configure('admin','a',dict(upload=0,download=0,query=0))
+        for kind in ('upload','download','history','poll','prompt'):
+            self.assertEqual(self.g.admit('a',kind)['error'],'api_permission_denied')
+        for owner in 'abc':
+            self.g.configure('admin',owner,dict(prompt=1))
+        self.assertIn('key',self.g.admit('a','prompt'))
+        self.assertEqual(self.g.admit('a','task')['error'],'api_task_rate_limited')
+        def enqueue(owner, pid):
+            try:
+                scheduler.enqueue(queue_item(1,pid),owner,8180,request_source='api',direct_owner=owner)
+            except gate.PromptDenied as e:
+                return str(e)
+            return 'ok'
+        self.assertEqual(enqueue('a','first'),'ok')
+        self.assertEqual(enqueue('a','extra'),'api_user_queue_full')
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda o: enqueue(o,o), 'bc'))
+        self.assertCountEqual(results,['ok','api_global_queue_full'])
+        self.assertIsNone(scheduler.get_job('extra'))
+        self.g.configure('admin','a',dict(prompt=0))
+        self.assertEqual(enqueue('a','revoked'),'api_permission_denied')
+        self.g.metrics['busy']=30
+        self.assertEqual(enqueue('c','busy'),'api_disk_io_busy')
+        self.g.metrics['busy']=1
+        scheduler.enqueue(queue_item(3,'web'),'web',8180,request_source='web')
+        self.assertEqual(scheduler.claim(8180,1)[1],'web')
+
     def test_race(self):
         self.g.configure('admin','',{'isolate':1, 'ram':4})
         with ThreadPoolExecutor(8) as threads:

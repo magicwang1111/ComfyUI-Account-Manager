@@ -94,7 +94,7 @@ class JWTAuth:
                 request["user_id"] = user_id
                 request["user"] = username
 
-                set_fallback = request.path in ["/prompt", "/api/prompt"]
+                set_fallback = request.path in ["/prompt", "/api/prompt", "/am/api/prompt"]
                 self.access_control.set_current_user_id(user_id, set_fallback)
 
             except jwt.ExpiredSignatureError:

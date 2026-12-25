@@ -449,6 +449,7 @@ class SchedulerStore:
         concurrency_exempt: bool = False,
         resource_class: str = None,
         request_source: Optional[str] = None,
+        direct_owner: Optional[str] = None,
     ) -> None:
         prompt_id = str(item[1])
         extra_data = item[3] if isinstance(item[3], dict) else {}
@@ -465,6 +466,10 @@ class SchedulerStore:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                if direct_owner is not None:
+                    if not owner_id or owner_id != direct_owner or request_source != 'api':
+                        raise ValueError('Invalid direct submission identity')
+                    self.resource_gate.reserve_prompt(connection, owner_id, prompt_id)
                 connection.execute(
                     """
                     INSERT INTO scheduler_jobs (
@@ -484,7 +489,7 @@ class SchedulerStore:
                         limit,
                         resource_class,
                         now,
-                        int(resource_class == "api" and not concurrency_exempt),
+                        int(resource_class == "api" and not concurrency_exempt and direct_owner is None),
                         request_source if request_source in ("web", "api", "internal") else None,
                     ),
                 )
