@@ -64,10 +64,15 @@ app.registerExtension({
         const diskWaiting = new Map();
         // Paid results whose download failed; retrying re-runs only the download.
         const deliveryRetry = new Map();
-        let frame;
+        let frame, historyRequested = false;
         const updateCards = () => {
             frame = undefined;
             for (const card of document.querySelectorAll("[data-job-id]")) {
+                // The first history response may predate extension setup and card mounting.
+                if (!historyRequested) {
+                    historyRequested = true;
+                    api.getHistory().catch(() => {});
+                }
                 const promptId = card.dataset.jobId;
                 if (card.dataset.amBoundJob && card.dataset.amBoundJob !== promptId) {
                     card.querySelectorAll('.am-recovered-video-button,.am-disk-wait').forEach(el => el.remove());
@@ -142,6 +147,7 @@ app.registerExtension({
         const scheduleUpdate = () => { frame ??= requestAnimationFrame(updateCards); };
         const installed = registerRequestHook(api, 'recovery', 20, route => /^\/(?:api\/)?jobs(?:\?|$)/.test(route),
             async (fetchApi, route, ...args) => {
+            historyRequested = true;
             const response = await fetchApi(route, ...args);
             if (response.ok) {
                 response.clone().json().then(({ jobs }) => {
@@ -173,6 +179,6 @@ app.registerExtension({
                 }
             }
         }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-job-id'] });
-        if (document.querySelector?.(selector)) api.getHistory().catch(() => {});
+        if (document.querySelector?.(selector)) scheduleUpdate();
     },
 });

@@ -47,7 +47,7 @@ function harness(jobs, retryResponse) {
     };
     const calls = [];
     const toasts = [];
-    let extension;
+    let extension, notify, historyReads = 0;
     const api = {
         fetchApi: async (route, options) => {
             calls.push([route, options && options.method]);
@@ -56,7 +56,7 @@ function harness(jobs, retryResponse) {
             }
             return { ok: retryResponse.ok, status: retryResponse.status, json: async () => retryResponse.body };
         },
-        getHistory: async () => ({}),
+        getHistory: async () => { historyReads++; },
         getJobDetail: async () => jobs[0],
         apiURL: path => path,
     };
@@ -70,11 +70,16 @@ function harness(jobs, retryResponse) {
     vm.runInNewContext(hooks + '\n' + source, {
         app, api, document, console, URLSearchParams,
         requestAnimationFrame: fn => { frame = fn; return 1; },
-        MutationObserver: class { observe() {} },
+        MutationObserver: class { constructor(fn) { notify = fn; } observe() {} },
     });
     extension.setup();
     return {
         body, card, calls, toasts,
+        showCard() {
+            notify([{type: 'childList', target: body, addedNodes: [card]}]);
+            const run = frame; frame = null; run();
+            return historyReads;
+        },
         async listJobs() {
             await api.fetchApi('/api/jobs?limit=10');
             await new Promise(resolve => setImmediate(resolve));
@@ -131,4 +136,13 @@ test('recovered videos have a local preview and matching download link', async (
     assert.equal(link.href, video.src);
     assert.match(link.href, /^\/view\?filename=000.mp4&subfolder=owner%2Frecovered%2Fa/);
     assert.equal(h.calls.filter(([, method]) => method === 'POST').length, 0);
+});
+
+test('late cards fetch missing history once and reuse observed job requests', async () => {
+    const late = harness([{ id: 'late' }]);
+    assert.equal(late.showCard(), 1);
+    assert.equal(late.showCard(), 1);
+    const observed = harness([{ id: 'observed' }]);
+    await observed.listJobs();
+    assert.equal(observed.showCard(), 0);
 });
