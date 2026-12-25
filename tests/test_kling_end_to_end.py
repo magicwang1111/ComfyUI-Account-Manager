@@ -125,6 +125,17 @@ class TestKling(unittest.TestCase):
                              'inputs': {'prompt': 'test'}}
         self.check_tasks_api()
 
+    def test_v45_references(self):
+        self.prompt['36'] = {'class_type': 'Comfyui-Kling-Wrapper Kling 4.5 Reference2Video',
+                             'inputs': {'prompt': '@image_1 and @image_2', 'image_1': ['1', 0],
+                                        'image_2': ['1', 0], 'aspect_ratio': '9:16'}}
+        with patch.object(Source, 'run', return_value=(torch.zeros((1, 300, 320, 3)),)):
+            self.check_tasks_api()
+        post = self.requests.call_args_list[0]
+        self.assertEqual(post.args[1], '/image-to-video/kling-4.5-preview')
+        self.assertEqual([item['type'] for item in post.kwargs['json']['contents']],
+                         ['prompt', 'refer_image', 'refer_image'])
+
     def test_v4(self):
         self.prompt['36'] = {'class_type': 'Comfyui-Kling-Wrapper Kling 4.0 Text2Video',
                              'inputs': {'prompt': 'test'}}

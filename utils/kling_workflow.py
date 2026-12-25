@@ -11,7 +11,7 @@ NODE_CLASSES = tuple('Comfyui-Kling-Wrapper ' + name for name in (
     'Image2Video', 'Text2Video', 'Multi Images To Video', 'Multi Modal Video Edit',
     'Video Extender', 'Motion Control', 'Avatar', 'Effects', 'Lip Sync',
     'Kling 4.0 Text2Video', 'Kling 4.0 Image2Video', 'Kling 4.0 OmniVideo',
-    'Kling 4.5 Text2Video', 'Kling 4.5 Image2Video',
+    'Kling 4.5 Text2Video', 'Kling 4.5 Image2Video', 'Kling 4.5 Reference2Video',
 ))
 PROVIDERS = ('kling',)
 
