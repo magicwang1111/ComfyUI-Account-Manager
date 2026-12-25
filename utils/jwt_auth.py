@@ -1,17 +1,22 @@
+from typing import TYPE_CHECKING
+
 import jwt
 from aiohttp import web
 from datetime import datetime, timedelta, timezone
 
 from .users_db import UsersDB
-from .access_control import AccessControl
 from .logger import Logger
+
+
+if TYPE_CHECKING:
+    from .access_control import AccessControl
 
 
 class JWTAuth:
     def __init__(
         self,
         users_db: UsersDB,
-        access_control: AccessControl,
+        access_control: "AccessControl",
         logger: Logger,
         secret_key: str,
         expire_minutes: int = 365 * 24 * 60,

@@ -129,6 +129,18 @@ class AgentTaskRoutes:
             raise web.HTTPNotFound()
         return web.FileResponse(path)
 
+    def claim(self):
+        task = self.store.claim()
+        if task:
+            try:
+                task['environment'] = self.token(task)
+                task['job']['children'] = self.store.children(task['id'])
+            except Exception:
+                self.store.update(task['id'], task['lease'], state='recovery_required',
+                                  error='Agent task authorization or child lookup failed')
+                raise
+        return task
+
     async def internal(self, request):
         body = await request.read()
         if not self.signer or not await self.signer.verify_request(request, body):
@@ -136,11 +148,7 @@ class AgentTaskRoutes:
         try:
             data = json.loads(body)
             if data['action'] == 'claim':
-                task = self.store.claim()
-                if task:
-                    task['environment'] = self.token(task)
-                    task['job']['children'] = self.store.children(task['id'])
-                return web.json_response(task)
+                return web.json_response(self.claim())
             if data['action'] == 'update':
                 state = self.store.update(data['id'], data['lease'], events=data.get('events', []),
                                           checkpoint=data.get('checkpoint'), state=data.get('state'),
