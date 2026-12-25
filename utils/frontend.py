@@ -75,7 +75,8 @@ def create_jobs_middleware(prompt_queue, get_history, delivery_retry=None):
         running, queued = prompt_queue.get_current_queue_volatile()
         disk_wait = {item[1]: item[3]['disk_wait'] for item in queued if item[3].get('disk_wait')}
         statuses = options['status_filter']
-        history = (get_history() if statuses is None or
+        direct = options.pop('direct', False)
+        history = ((get_history(max_items=1020) if direct else get_history()) if statuses is None or
                    {JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED}.intersection(statuses) else {})
         jobs, total = get_all_jobs(
             [item[:5] for item in running],
@@ -144,6 +145,7 @@ def create_jobs_middleware(prompt_queue, get_history, delivery_retry=None):
             return web.json_response({"error": "offset must be an integer"}, status=400)
 
         return await asyncio.to_thread(load_page, {
+            "direct": bool(request.get("am_direct")),
             "status_filter": status_filter,
             "workflow_id": query.get("workflow_id"),
             "sort_by": sort_by,

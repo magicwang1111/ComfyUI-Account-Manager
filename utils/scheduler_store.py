@@ -797,7 +797,9 @@ class SchedulerStore:
                 if self._worker(connection, port, pid, worker_epoch):
                     return None
             dynamic = self.dynamic.enabled and resource_class in ("api", "default")
-            can_borrow = dynamic and self.dynamic.healthy()
+            gate = getattr(self, 'resource_gate', None)
+            emergency = gate and gate.emergency()
+            can_borrow = dynamic and not (gate and gate.blocked) and self.dynamic.healthy()
             connection.execute("BEGIN IMMEDIATE")
             try:
                 now = time.time()
@@ -833,6 +835,7 @@ class SchedulerStore:
                         LEFT JOIN scheduler_user_limits AS limits ON limits.owner_id = job.owner_id
                         LEFT JOIN scheduler_cpu_limits AS hot ON hot.owner_id=job.owner_id AND hot.expires>?
                         WHERE job.status = ?
+                          AND (NOT ? OR job.started_at IS NOT NULL)
                           AND (
                             ? = 'default'
                             OR job.resource_class = 'default'
@@ -848,7 +851,7 @@ class SchedulerStore:
                              candidate.sequence ASC
                     LIMIT 100
                     """,
-                    (dynamic, api_limit, RUNNING, now, QUEUED, resource_class, resource_class),
+                    (dynamic, api_limit, RUNNING, now, QUEUED, bool(emergency), resource_class, resource_class),
                 ).fetchall()
                 row = None
                 for candidate in candidates:

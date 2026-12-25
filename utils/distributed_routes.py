@@ -339,6 +339,13 @@ class DistributedRoutes:
                     {"error": "Invalid internal signature"}, status=403
                 )
 
+            reads = getattr(self, 'direct_reads', None)
+            if reads and request.method in ('GET', 'HEAD'):
+                return await reads(request, lambda r: external(r, handler))
+            return await external(request, handler)
+
+        async def external(request, handler):
+            body = b""
             if request.method == "POST":
                 try:
                     await self._audit_cancel(request)

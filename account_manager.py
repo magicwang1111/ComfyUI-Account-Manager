@@ -19,6 +19,8 @@ from .utils.frontend import create_jobs_middleware, create_queue_reads, install_
 from .utils.frontend_reload import install_frontend_reload
 from .utils.connection_monitor import install_monitor
 from .utils.port_policy import PortPolicy
+from .utils.direct_gate import ResourceGate
+from .utils.direct_http import DirectHTTP
 from .utils.web_grants import install_web_grants
 from .utils.inline_video import inline_video_guard
 from .utils.video_limits import install_video_limits
@@ -574,7 +576,13 @@ if scheduler:
 port_policy = PortPolicy(PortLeases(PORT_LEASES_FILE, {k: config[k] for k in ACCESS_DEFAULTS if k in config}),
                          INSTANCE_PORT, users_db, access_control.is_admin_user, scheduler)
 port_policy.install(app)
-install_web_grants(app, instance, INSTANCE_PORT, access_control.is_admin_user, upload_store=port_policy.store)
+resource_gate = ResourceGate(port_policy.store, scheduler, folder_paths.get_input_directory())
+port_policy.resource_gate = resource_gate
+app.cleanup_ctx.append(resource_gate.lifecycle)
+if scheduler:
+    scheduler.resource_gate = resource_gate
+install_web_grants(app, instance, INSTANCE_PORT, access_control.is_admin_user, upload_store=port_policy.store,
+                   direct=DirectHTTP(resource_gate), distributed=distributed_routes if scheduler else None)
 
 if SEPERATE_USERS and getattr(instance, 'input_archive', None) is not None:
     from .utils.reference_archive import input_middleware

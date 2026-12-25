@@ -1,0 +1,205 @@
+"""HTTP boundary for ordinary direct clients, after authentication and editor checks."""
+import asyncio
+import math
+import sqlite3
+import time
+import uuid
+from collections import OrderedDict
+from contextlib import suppress
+
+from aiohttp import web
+
+from .direct_probe import ProbeUnavailable
+from .direct_gate import ERRORS, UNAVAILABLE
+
+MIB = 1024**2
+BODY = 16*MIB
+
+
+def reject(code, delay=0, status=None, message=None):
+    if status is None:
+        status, message = ERRORS[code]
+    headers = {'Cache-Control': 'no-store'}
+    if delay:
+        headers['Retry-After'] = str(delay)
+    response = web.json_response(dict(success=False, error=code, message=message, retryable=bool(delay),
+                                      retry_after=delay, request_id=uuid.uuid4().hex), status=status, headers=headers)
+    response.force_close()
+    return response
+
+
+def check_body(request):
+    if request.content_length is None:
+        return reject('content_length_required', 0, 411, '请提供 Content-Length，直连上传不接受未知长度。')
+    if request.content_length > BODY:
+        return reject('request_body_too_large', 0, 413, '含表单在内的请求体不能超过 16 MiB。')
+    if request.headers.get('Content-Encoding') or request.content_type != 'multipart/form-data':
+        return reject('invalid_upload_form', 0, 415, '请使用未压缩的 multipart/form-data。')
+    request._client_max_size = min(request.client_max_size or BODY, BODY)
+    original = request.multipart
+
+    async def multipart():
+        reader = await original()
+        advance = reader.next
+        parts = files = 0
+
+        async def checked():
+            nonlocal parts, files
+            part = await advance()
+            if part is not None:
+                parts += 1
+                files += int(getattr(part, 'filename', None) is not None)
+                if (parts > 16 or files > 1 or not hasattr(part, 'filename') or part.headers.get('Content-Encoding')
+                        or part.headers.get('Content-Transfer-Encoding', '').lower() not in ('', 'binary', '8bit', '7bit')):
+                    raise InvalidForm()
+            return part
+        reader.next = checked
+        return reader
+    request.multipart = multipart
+
+
+class InvalidForm(Exception):
+    pass
+
+
+class PacedWriter:
+    """Preserve aiohttp framing and Range handling, pacing before every socket write."""
+    def __init__(self, writer, rate, gate):
+        self.writer, self.rate, self.gate = writer, rate, gate
+        self.size = 0
+
+    def __getattr__(self, name):
+        return getattr(self.writer, name)
+
+    @property
+    def length(self):
+        return self.writer.length
+
+    @length.setter
+    def length(self, value):
+        self.writer.length = value
+
+    async def write(self, data, **kwargs):
+        for i in range(0, len(data), 65536):
+            chunk = data[i:i+65536]
+            factor = 8 if self.gate.blocked or self.gate.emergency() else 1
+            await asyncio.sleep(factor*len(chunk)/self.rate)
+            await self.writer.write(chunk, **kwargs)
+            self.size += len(chunk)
+
+    async def write_eof(self, data=b''):
+        if data:
+            await self.write(data)
+        await self.writer.write_eof()
+
+
+async def send_file(response, request, file, offset, count):
+    writer = await web.StreamResponse.prepare(response, request)
+    return await response._sendfile_fallback(writer, file, offset, count)
+
+
+class DirectHTTP:
+    def __init__(self, gate):
+        self.gate = gate
+        self.cache = OrderedDict()
+
+    async def web_upload(self, request, handler):
+        try:
+            key = await asyncio.to_thread(self.gate.web, request['user_id'])
+        except (OSError, sqlite3.Error):
+            return await handler(request)
+        try:
+            return await handler(request)
+        finally:
+            with suppress(OSError, sqlite3.Error):
+                await asyncio.to_thread(self.gate.finish, key, 0)
+
+    async def read(self, request, handler, editor, is_admin):
+        path = request.path.removeprefix('/api')
+        if (path.startswith('/llm/agent-tasks/') and '/files/' in path) or path in ('/view', '/vhs/viewvideo') or (path.startswith('/assets/') and path.endswith('/content')):
+            kind = 'download'
+        elif path in ('/history','/assets','/jobs','/queue','/tags','/llm/agent-tasks'):
+            kind = 'history'
+        elif path.startswith(('/jobs/', '/history/', '/assets/', '/llm/agent-tasks/')) or path in ('/prompt', '/am/uploads/limits', '/am/access'):
+            kind = 'poll'
+        else:
+            return await handler(request)
+        if editor or await asyncio.to_thread(is_admin, request['user_id']):
+            return await handler(request)
+        if path in ('/jobs', '/history', '/assets'):
+            field = 'max_items' if path == '/history' else 'limit'
+            try:
+                if (len(request.query.getall(field, [])) > 1 or not 1 <= int(request.query.get(field, 0)) <= 20
+                        or not 0 <= int(request.query.get('offset', 0)) <= 1000):
+                    raise ValueError()
+            except ValueError:
+                return reject('invalid_pagination', 0, 400, f'请指定 {field}=1 至 20，offset 为 0 至 1000。')
+        if path == '/view' and ('preview' in request.query or request.query.get('channel', 'rgba') != 'rgba'):
+            return reject('api_preview_disabled', 0, 400, '直连仅支持下载原文件，请在客户端生成预览。')
+        return await self.run(request, handler, kind)
+
+    async def run(self, request, handler, kind='upload'):
+        user = request['user_id']
+        if kind == 'upload':
+            invalid = check_body(request)
+            if invalid is not None:
+                return invalid
+        cached = self.cache.get((user,kind))
+        now = time.monotonic()
+        if cached and now < cached[0]:
+            return reject(cached[1], max(0, math.ceil(cached[2]-now)))
+        try:
+            result = await asyncio.to_thread(self.gate.admit, user, kind)
+        except (OSError, sqlite3.Error, ValueError, KeyError):
+            result = dict(error=UNAVAILABLE, delay=30)
+        if 'error' in result:
+            delay, code = result['delay'], result['error']
+            self.cache[user,kind] = now+.75, code, now+delay
+            if len(self.cache) > 2048:
+                self.cache.popitem(last=False)
+            return reject(code, delay)
+        request['am_direct'] = c = result['config']
+        size = 0
+        try:
+            if kind == 'upload':
+                request['am_media_limits'] = {**c['limits'], 'pixels': c['pixels']*1000000}
+                try:
+                    async with asyncio.timeout(120):
+                        response = await handler(request)
+                except web.HTTPRequestEntityTooLarge:
+                    return reject('request_body_too_large', 0, 413, '请求体超过服务端上限。')
+                except ProbeUnavailable:
+                    return reject('api_probe_unavailable', 60, 503, '素材隔离检查服务不可用，请稍后重试。')
+                except InvalidForm:
+                    return reject('invalid_upload_form', 0, 422, '每次只能上传一个文件，不支持嵌套表单和额外编码。')
+                except TimeoutError:
+                    return reject('upload_timeout', 0, 408, '上传超时，请先核对文件是否已保存。')
+                size = request.content_length
+                return response
+            if kind != 'download':
+                return await handler(request)
+            # Equal shares bound aggregate bandwidth even across independent ports.
+            rate = MIB*min(c['speed']/c['user_downloads'], c['total_speed']/c['downloads'])
+            writer = PacedWriter(request._payload_writer, rate, self.gate)
+            request._payload_writer = writer
+            try:
+                async with asyncio.timeout(150):
+                    response = await handler(request)
+                    if isinstance(response, web.FileResponse) and not response.prepared:
+                        response._sendfile = send_file.__get__(response)
+                    if not response.prepared:
+                        await response.prepare(request)
+                    # FileResponse.prepare reopens the file even when already sent.
+                    if isinstance(response, web.FileResponse):
+                        response.prepare = web.StreamResponse.prepare.__get__(response)
+                    await response.write_eof()
+                    return response
+            except TimeoutError:
+                if request.transport:
+                    request.transport.close()
+                raise
+            finally:
+                size = writer.size
+        finally:
+            with suppress(OSError, sqlite3.Error):
+                await asyncio.to_thread(self.gate.finish, result['key'], size)

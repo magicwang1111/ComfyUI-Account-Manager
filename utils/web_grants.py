@@ -62,7 +62,7 @@ async def api_upload(request, handler, store):
         lock.release()
 
 
-def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upload_store=None):
+def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upload_store=None, direct=None, distributed=None):
     # Each worker owns its sockets and tickets. No database writes or shared secrets.
     pending = OrderedDict()
     key = secrets.token_bytes(32)
@@ -110,6 +110,21 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
         return web.json_response({'ticket': ticket}, headers={'Cache-Control': 'no-store'})
 
     @web.middleware
+    async def reads(request, handler):
+        if (request.method not in ('GET', 'HEAD') or not request.get('user_id')
+                or request.get('am_trusted_service') in TRUSTED):
+            return await handler(request)
+        identity = session(request)
+        bound = identity and hmac.compare_digest(request.cookies.get(cookie, '').encode(), page_value(identity).encode())
+        return await direct.read(request, handler, bound, is_admin)
+
+    if direct:
+        if distributed:
+            distributed.direct_reads = reads
+        else:
+            app.middlewares.append(reads)
+
+    @web.middleware
     async def guard(request, handler):
         path = request.path.removeprefix('/api')
         if request.method == 'GET' and path in ('/', '/index.html'):
@@ -130,6 +145,8 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
                     and ws is not None and ws.get('am_connection') is socket_id and not ws.closed):
                 if upload_store and path in UPLOADS and path != '/upload/mask':
                     request['am_media_limits'] = await asyncio.to_thread(upload_store.media_limits)
+                if direct and path in UPLOADS:
+                    return await direct.web_upload(request, handler)
                 return await handler(request)
         user = request.get('user_id')
         if user and await asyncio.to_thread(is_admin, user):
@@ -137,6 +154,8 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
         if (upload_store is not None and user and path in UPLOADS
                 and 'X-AM-Web-Grant' not in request.headers
                 and request.headers.get('Authorization', '').startswith('Bearer ')):
+            if direct:
+                return await direct.run(request, handler)
             return await api_upload(request, handler, upload_store)
         return denial()
 

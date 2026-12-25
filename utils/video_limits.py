@@ -92,6 +92,8 @@ def inspect_upload(file, names, mime, media_limits):
         formats = [fmt for fmt in IMAGE_FORMATS if fmt in Image.registered_extensions().values()]
         with Image.open(file, formats=formats) as source:
             check_bytes(file, 'image', media_limits)
+            if source.width*source.height > media_limits.get('pixels', IMAGE_MAX**2):
+                return 'image_pixels_exceeded'
             if min(source.size) < IMAGE_MIN or max(source.size) > IMAGE_MAX:
                 return 'image_limit_exceeded'
     except UnidentifiedImageError:
@@ -172,6 +174,10 @@ def guard_assets(routes, run):
 
         def inspect():
             with open(parsed.tmp_path, 'rb') as file:
+                if request.get('am_direct'):
+                    from .direct_probe import probe
+                    return probe(file, (parsed.file_client_name, parsed.provided_name), parsed.provided_mime_type,
+                                 request['am_media_limits'], request['am_direct'])
                 return inspect_upload(file, (parsed.file_client_name, parsed.provided_name),
                                       parsed.provided_mime_type, request.get('am_media_limits'))
         try:
@@ -184,6 +190,8 @@ def guard_assets(routes, run):
             except OversizedMedia as exc:
                 raise routes.UploadError(413, f'{exc.kind}_too_large', str(exc)) from exc
             if error:
+                if request.get('am_direct'):
+                    raise routes.UploadError(413 if error.endswith('_too_large') else 422, error, direct_message(error))
                 raise routes.UploadError(422, error, requirements(error))
         except BaseException:
             routes.delete_temp_file_if_exists(parsed.tmp_path)
@@ -191,6 +199,12 @@ def guard_assets(routes, run):
         return parsed
 
     routes.parse_multipart_upload = checked
+
+
+def direct_message(error):
+    return {'image_pixels_exceeded': '图片解码像素总数超过限制。', 'image_too_large': '图片文件超过大小上限。',
+            'video_too_large': '视频文件超过大小上限。', 'image_limit_exceeded': '图片宽高必须在 256 至 5760 像素之间。',
+            'video_limit_exceeded': '视频长边最多 1024 像素，帧率最多 24 fps。'}.get(error, '无法读取素材元数据，请检查文件格式。')
 
 
 def install_video_limits(app, get_directory, is_admin, asset_routes=None):
@@ -226,6 +240,18 @@ def install_video_limits(app, get_directory, is_admin, asset_routes=None):
         elif path == '/assets':
             request['am_check_video'] = True
         elif request.content_type == 'multipart/form-data':
+            if request.get('am_direct'):
+                from .direct_http import reject
+                from .direct_probe import probe
+                form = await request.post()
+                files = [v for v in form.values() if isinstance(v, web.FileField)]
+                if len(files) != 1:
+                    return reject('invalid_upload_form', 0, 422, '每次必须上传一个文件。')
+                field = files[0]
+                error = await run(probe, field.file, (field.filename,), field.content_type, media_limits, request['am_direct'])
+                if error:
+                    return reject(error, 0, 413 if error.endswith('_too_large') else 422, direct_message(error))
+                return await handler(request)
             # aiohttp caches post() and the native handler reuses the same FileField.
             try:
                 error = await run(check_form, await request.post(), media_limits)
