@@ -1,0 +1,74 @@
+﻿import importlib.util
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).parents[1]/'utils'/f'{name}.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+gate, leases = load('direct_gate'), load('port_leases')
+
+
+class SharedGate(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.now = 10000
+        self.store = leases.PortLeases(Path(root.name)/'lease.db', clock=lambda: self.now)
+        self.store.initialize()
+        self.gates = [gate.ResourceGate(self.store, None, root.name) for _ in range(8)]
+        self.g = self.gates[0]
+        self.g.initialize()
+        for g in self.gates:
+            g.metrics = dict(cpu=1, memory=20, free=300, reserved=10, load=1, busy=5, psi=1, at=self.now)
+            g.queue = lambda: dict(queued=0, idle=8, running=0, reserved=0)
+        from unittest.mock import patch
+        disk = patch.object(gate.shutil, 'disk_usage', return_value=type('Disk', (), {'free':300*gate.GIB}))
+        disk.start()
+        self.addCleanup(disk.stop)
+
+    def test_race(self):
+        with ThreadPoolExecutor(8) as threads:
+            result = list(threads.map(lambda i: self.gates[i].admit(str(i), 'upload'), range(8)))
+        self.assertEqual(sum('key' in r for r in result), 1)
+        self.assertEqual(sum(r.get('error') == 'api_global_upload_busy' for r in result), 7)
+        self.g.finish(next(r['key'] for r in result if 'key' in r), 100)
+        for user in ('a','b'):
+            self.g.finish(self.g.admit(user, 'upload')['key'], 0)
+        self.assertEqual(self.g.admit('c','upload')['error'], 'api_global_rate_limited')
+        self.assertEqual(self.g.admit('a','upload')['delay'], 60)
+
+    def test_web_pressure_and_fail_closed(self):
+        key = self.g.web('web')
+        self.assertEqual(self.g.admit('a','upload')['error'], 'api_web_priority')
+        self.g.finish(key, 0)
+        for field, value, expected in [('queued',1,'web_queue_active'),('idle',3,'web_capacity_reserved'),('reserved',201,'disk_space_low')]:
+            self.g.queue = lambda: {**self.gates[1].queue(), field:value}
+            self.assertEqual(self.g.admit('a','upload')['error'], 'api_'+expected)
+        self.g.metrics = {}
+        self.assertEqual(self.g.admit('a','download')['error'], gate.UNAVAILABLE)
+        self.assertIn('key', self.g.admit('a','poll'))
+        for field, value, code in [('cpu',50,'cpu_busy'),('memory',12,'memory_low'),('busy',50,'disk_io_busy'),('psi',8,'disk_io_busy'),('load',8,'system_overloaded')]:
+            self.assertEqual(gate.pressure({**self.gates[1].metrics,field:value},gate.DEFAULT), 'api_'+code)
+
+    def test_admin_and_cooldown(self):
+        self.g.configure('admin','a',{'enabled':0})
+        self.assertEqual(self.g.admit('a','upload')['error'], 'api_user_disabled')
+        self.g.configure('admin','a',{'enabled':1})
+        self.g.admit('a','poll')
+        for _ in range(5):
+            r = self.g.admit('a','poll')
+        self.assertEqual(r['error'],'api_user_cooldown')
+        self.g.configure('admin','a',{},True)
+        self.assertIn('key', self.g.admit('a','download'))
+        self.assertEqual(self.g.admit('a','download')['error'],'api_user_download_limited')
+        self.assertIn('key', self.g.admit('b','download'))
+        self.assertEqual(self.g.admit('c','download')['error'],'api_global_download_busy')
+        with self.assertRaises(ValueError):
+            self.g.configure('admin','',{'daily_bytes':1})

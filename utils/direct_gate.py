@@ -1,0 +1,313 @@
+"""Shared, short-lived direct API admissions. No cumulative usage quotas."""
+import asyncio
+import json
+import logging
+import math
+from concurrent.futures import ThreadPoolExecutor
+import os
+import shutil
+import sqlite3
+import sys
+import time
+import uuid
+from contextlib import closing, suppress
+from pathlib import Path
+
+import psutil
+
+LOG = logging.getLogger(__name__)
+GIB = 1024**3
+# Default, minimum, maximum and admin label. All values are integers.
+FIELDS = {
+    'enabled': (1, 0, 1, '开放直连 API（1 开 / 0 关）'),
+    'uploads': (1, 1, 8, '全机同时上传'),
+    'per_minute': (3, 1, 60, '全机每 60 秒上传次数'),
+    'heavy': (1, 1, 4, '全机同时处理素材'),
+    'downloads': (2, 1, 8, '全机同时下载'),
+    'user_downloads': (1, 1, 4, '每账号同时下载'),
+    'speed': (5, 1, 50, '每账号下载 MiB/s'),
+    'total_speed': (10, 1, 100, '全机下载 MiB/s'),
+    'poll': (5, 1, 300, '状态查询间隔（秒）'),
+    'history': (15, 1, 600, '列表查询间隔（秒）'),
+    'queries': (5, 1, 50, '全机每秒查询次数'),
+    'cpu': (50, 5, 80, 'CPU 暂停阈值 %'),
+    'memory': (12, 1, 512, '保留可用内存 GiB'),
+    'disk': (100, 1, 10000, '扣除预留后保留磁盘 GiB'),
+    'busy': (50, 5, 85, '磁盘忙碌阈值 %'),
+    'psi': (8, 1, 20, 'IO PSI some avg10 %'),
+    'load': (8, 1, 256, '一分钟负载上限'),
+    'workers': (3, 0, 128, '为网页保留 Worker'),
+    'running': (3, 1, 128, '网页运行数暂停阈值'),
+    'recover': (60, 1, 600, '连续恢复观察（秒）'),
+    'pixels': (16, 1, 34, '图片百万像素上限'),
+    'isolate': (int(sys.platform == 'linux' and Path('/run/systemd/system').exists()), 0, 1, 'systemd 隔离检查（1 开 / 0 关）'),
+    'cores': (2, 1, 8, '隔离检查 CPU 核数'),
+    'ram': (4, 1, 16, '隔离检查内存 GiB'),
+    'read': (20, 1, 100, '隔离检查读取 MiB/s'),
+    'write': (10, 1, 100, '隔离检查写入 MiB/s'),
+}
+DEFAULT = {k: v[0] for k, v in FIELDS.items()}
+ERRORS = {
+    'api_globally_disabled': (503, '管理员已暂停直连 API。'),
+    'api_user_disabled': (403, '管理员已暂停您的直连 API 权限。'),
+    'api_user_cooldown': (429, '连续超频，请等待冷却结束。'),
+    'api_user_rate_limited': (429, '上传过于频繁，请等待账号上传间隔结束。'),
+    'api_user_upload_busy': (429, '您的账号仍在上传素材。'),
+    'api_global_rate_limited': (429, '全机最近 60 秒 API 上传次数已达上限。'),
+    'api_global_upload_busy': (429, '全机 API 上传通道已满。'),
+    'api_processing_busy': (503, '服务器素材处理通道已满。'),
+    'api_user_download_limited': (429, '您的并行下载数已达上限。'),
+    'api_global_download_busy': (429, '全机 API 下载通道已满。'),
+    'api_user_poll_limited': (429, '查询过于频繁，请降低查询频率。'),
+    'api_global_poll_limited': (429, '全机 API 查询频率已达上限。'),
+    'api_web_queue_active': (503, '网页任务正在排队，优先处理网页请求。'),
+    'api_web_priority': (503, '正在优先处理网页任务或上传。'),
+    'api_web_capacity_reserved': (503, '剩余处理通道已留给网页。'),
+    'api_cpu_busy': (503, '服务器 CPU 使用率过高。'),
+    'api_system_overloaded': (503, '服务器系统负载过高。'),
+    'api_memory_low': (503, '服务器可用内存不足。'),
+    'api_disk_io_busy': (503, '服务器磁盘读写压力过高。'),
+    'api_disk_space_low': (507, '扣除已接任务预留后磁盘余量不足。'),
+    'api_disk_reservation_failed': (507, '无法为本次上传预留临时文件和保存空间。'),
+    'api_resource_monitor_unavailable': (503, '资源监控或共享限流服务不可用。'),
+    'api_recovery_pending': (503, '服务器仍在恢复观察期。'),
+}
+UNAVAILABLE = 'api_resource_monitor_unavailable'
+
+
+def device(path):
+    dev = os.stat(path).st_dev
+    node = Path(f'/sys/dev/block/{os.major(dev)}:{os.minor(dev)}').resolve(strict=True)
+    return (node.parent if (node / 'partition').exists() else node).name
+
+
+def pressure(m, c):
+    if m['cpu'] >= c['cpu']:
+        return 'api_cpu_busy'
+    if m['memory'] <= c['memory']:
+        return 'api_memory_low'
+    if m['busy'] >= c['busy'] or m['psi'] >= c['psi']:
+        return 'api_disk_io_busy'
+    if m['load'] >= c['load']:
+        return 'api_system_overloaded'
+    if m['free'] - m['reserved'] <= c['disk']:
+        return 'api_disk_space_low'
+
+
+class ResourceGate:
+    def __init__(self, store, scheduler, root):
+        self.store, self.scheduler, self.root = store, scheduler, Path(root)
+        self.metrics = {}
+        self.previous = None
+        self.warmed = False
+        self.blocked = None
+        self.recovering = None
+        self.config = DEFAULT.copy()
+        self.last_warning = 0
+        self.clock = store.clock
+
+    def initialize(self):
+        with self.store.connect() as db:
+            db.executescript('''
+                CREATE TABLE IF NOT EXISTS direct_settings(owner TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS direct_calls(id TEXT PRIMARY KEY, owner TEXT, kind TEXT,
+                    started REAL, expires REAL, bytes INTEGER DEFAULT 0);
+                CREATE INDEX IF NOT EXISTS direct_started ON direct_calls(started);
+                CREATE INDEX IF NOT EXISTS direct_expires ON direct_calls(expires);
+                CREATE TABLE IF NOT EXISTS direct_denials(owner TEXT, code TEXT, bucket INTEGER,
+                    at REAL, count INTEGER, metrics TEXT, PRIMARY KEY(owner,code,bucket));
+                CREATE TABLE IF NOT EXISTS direct_cooling(owner TEXT PRIMARY KEY, until_at REAL);
+                CREATE TABLE IF NOT EXISTS direct_stats(owner TEXT, kind TEXT, hits INTEGER, bytes INTEGER,
+                    PRIMARY KEY(owner,kind));
+            ''')
+
+    def settings(self, db, owner=''):
+        row = db.execute('SELECT value FROM direct_settings WHERE owner=?', (owner,)).fetchone()
+        return {**({} if owner else DEFAULT), **(json.loads(row[0]) if row else {})}
+
+    def configure(self, actor, owner, changes, clear=False):
+        allowed = {'enabled': (1, 0, 1), 'interval': (60, 60, 86400)} if owner else FIELDS
+        if not isinstance(changes, dict):
+            raise ValueError('config')
+        for k, v in changes.items():
+            if k not in allowed or type(v) is not int or not allowed[k][1] <= v <= allowed[k][2]:
+                raise ValueError(k)
+        with self.store.connect(True) as db:
+            if clear and owner:
+                db.execute('DELETE FROM direct_cooling WHERE owner=?', (owner,))
+                db.execute('DELETE FROM direct_denials WHERE owner=? AND at>?', (owner, self.clock()-60))
+            if changes:
+                value = {**self.settings(db, owner), **changes}
+                db.execute('INSERT OR REPLACE INTO direct_settings VALUES(?,?)', (owner, json.dumps(value)))
+            self.store.event(db, actor, owner, None, 'direct_clear' if clear else 'direct_config', changes)
+
+    def queue(self):
+        if not self.scheduler:
+            return dict(queued=0, running=0, idle=None, reserved=0)
+        with closing(sqlite3.connect(self.scheduler.database, timeout=.2)) as db:
+            counts = dict(db.execute("SELECT status,count(*) FROM scheduler_jobs WHERE status IN ('running','queued') GROUP BY status"))
+            idle = db.execute('SELECT count(*) FROM scheduler_workers WHERE active_prompt_id IS NULL '
+                              'AND last_heartbeat>? AND quarantine_reason IS NULL', (self.clock()-60,)).fetchone()[0]
+            reserved = db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
+        return dict(queued=counts.get('queued', 0), running=counts.get('running', 0), idle=idle, reserved=reserved/GIB)
+
+    def sample(self):
+        now = self.clock()
+        busy = psi = 0
+        if sys.platform == 'linux':
+            disk = psutil.disk_io_counters(perdisk=True)[device(self.root)]
+            psi = float(Path('/proc/pressure/io').read_text().split()[1].split('=')[1])
+            if self.previous:
+                busy = min(100, max(0, (disk.busy_time-self.previous[1])/max(.001, now-self.previous[0])/10))
+            self.previous = (now, disk.busy_time)
+        with self.store.connect() as db:
+            c = self.settings(db)
+        m = dict(at=now, cpu=psutil.cpu_percent(), memory=psutil.virtual_memory().available/GIB,
+                 load=os.getloadavg()[0] if hasattr(os, 'getloadavg') else 0, busy=busy, psi=psi,
+                 free=shutil.disk_usage(self.root).free/GIB, **self.queue())
+        reason = pressure(m, c)
+        if reason:
+            self.recovering = None
+        elif self.blocked:
+            if m['cpu'] >= .8*c['cpu'] or m['busy'] >= .7*c['busy'] or psi >= .65*c['psi']:
+                self.recovering = None
+            else:
+                self.recovering = self.recovering or now
+            if not self.recovering or now-self.recovering < c['recover']:
+                reason = 'api_recovery_pending'
+        if reason != self.blocked:
+            LOG.warning('Direct API resource state: %s', reason or 'ready')
+        self.config, self.blocked = c, reason
+        if self.warmed:
+            self.metrics = m
+        self.warmed = True
+
+    async def lifecycle(self, app):
+        executor = ThreadPoolExecutor(1, thread_name_prefix="api-pressure")
+        async def monitor():
+            ready = False
+            while True:
+                try:
+                    if not ready:
+                        await asyncio.to_thread(self.initialize)
+                        ready = True
+                    await asyncio.get_running_loop().run_in_executor(executor, self.sample)
+                except Exception:
+                    self.metrics = {}
+                    if self.clock()-self.last_warning > 60:
+                        LOG.exception('Direct API monitor unavailable')
+                        self.last_warning = self.clock()
+                await asyncio.sleep(2)
+        task = asyncio.create_task(monitor())
+        try:
+            yield
+        finally:
+            executor.shutdown(wait=False)
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    def emergency(self):
+        m = self.metrics
+        return bool(m and self.clock()-m['at'] < 8 and (m['cpu'] >= 80 or m['memory'] < 6
+                    or m['busy'] >= 85 or m['psi'] >= 20 or m['free'] < min(60, self.config['disk'])))
+
+    def check(self, c, kind, active):
+        m = self.metrics
+        if not m or not 0 <= self.clock()-m['at'] < 8:
+            return UNAVAILABLE
+        if self.blocked:
+            return self.blocked
+        live = {**m, **self.queue(), 'free': shutil.disk_usage(self.root).free/GIB}
+        if reason := pressure(live, c):
+            return reason
+        if live['queued']:
+            return 'api_web_queue_active'
+        if live['running'] >= c['running'] or any(r['kind'] == 'web' for r in active):
+            return 'api_web_priority'
+        if live['idle'] is not None and live['idle'] <= c['workers']:
+            return 'api_web_capacity_reserved'
+        uploads = sum(r['kind'] == 'upload' for r in active) + int(kind == 'upload')
+        if live['free'] - live['reserved'] - uploads*48/1024 <= c['disk']:
+            return 'api_disk_reservation_failed'
+        if live['memory'] - uploads*.5 <= c['memory']:
+            return 'api_memory_low'
+
+    def admit(self, owner, kind):
+        with self.store.connect(True) as db:
+            now = self.clock()
+            c, user = self.settings(db), self.settings(db, owner)
+            def deny(code, delay=30):
+                bucket = int(now//60)
+                db.execute('INSERT INTO direct_denials VALUES(?,?,?,?,1,?) ON CONFLICT(owner,code,bucket) '
+                           'DO UPDATE SET count=count+1,at=excluded.at',
+                           (owner, code, bucket, now, json.dumps(self.metrics)))
+                db.execute('DELETE FROM direct_denials WHERE rowid IN (SELECT rowid FROM direct_denials '
+                           'ORDER BY rowid DESC LIMIT -1 OFFSET 2000)')
+                if code in ('api_user_rate_limited', 'api_user_poll_limited', 'api_user_upload_busy', 'api_user_download_limited', 'api_user_cooldown'):
+                    n = db.execute("SELECT sum(count) FROM direct_denials WHERE owner=? AND bucket=? AND code LIKE 'api_user_%'",
+                                   (owner, bucket)).fetchone()[0]
+                    if n >= 5 and (code != 'api_user_cooldown' or n in (20, 50)):
+                        delay = 7200 if n >= 50 else 1800 if n >= 20 else 300
+                        db.execute('INSERT OR REPLACE INTO direct_cooling VALUES(?,?)', (owner, now+delay))
+                        code = 'api_user_cooldown'
+                return dict(error=code, delay=math.ceil(delay))
+            if not c['enabled']:
+                return deny('api_globally_disabled', 0)
+            if not user.get('enabled', 1):
+                return deny('api_user_disabled', 0)
+            cool = db.execute('SELECT until_at FROM direct_cooling WHERE owner=?', (owner,)).fetchone()
+            if cool and cool[0] > now:
+                return deny('api_user_cooldown', cool[0]-now)
+            db.execute('DELETE FROM direct_calls WHERE started<=? AND expires<=?', (now-600, now))
+            active = db.execute('SELECT * FROM direct_calls WHERE expires>?', (now,)).fetchall()
+            if kind in ('upload', 'download'):
+                if reason := self.check(c, kind, active):
+                    return deny(reason, 120)
+                same = [r for r in active if r['kind'] == kind]
+                own = sum(r['owner'] == owner for r in same)
+            if kind == 'upload':
+                cfg = self.store._config(db)
+                interval = max(60, cfg['api_upload_interval_seconds'], user.get('interval', 0))
+                if own >= cfg['api_upload_max_concurrent']:
+                    return deny('api_user_upload_busy', 5)
+                if len(same) >= c['uploads']:
+                    return deny('api_global_upload_busy')
+                if len(same) >= c['heavy']:
+                    return deny('api_processing_busy')
+                previous = db.execute("SELECT last_started FROM api_uploads WHERE user_id=?", (owner,)).fetchone()
+                if previous and previous[0]+interval > now:
+                    return deny('api_user_rate_limited', previous[0]+interval-now)
+                starts = db.execute("SELECT started FROM direct_calls WHERE kind='upload' AND started>? ORDER BY started", (now-60,)).fetchall()
+                if len(starts) >= c['per_minute']:
+                    return deny('api_global_rate_limited', starts[-c['per_minute']][0]+60-now)
+                db.execute('INSERT OR REPLACE INTO api_uploads VALUES(?,?,1)', (owner, now))
+                c['limits'] = self.store.media_limits(cfg)
+            elif kind == 'download':
+                if own >= c['user_downloads']:
+                    return deny('api_user_download_limited', 10)
+                if len(same) >= c['downloads']:
+                    return deny('api_global_download_busy', 10)
+            else:
+                last = db.execute('SELECT max(started) FROM direct_calls WHERE owner=? AND kind=? AND started>?',
+                                  (owner, kind, now-c[kind])).fetchone()[0]
+                if last is not None:
+                    return deny('api_user_poll_limited', last+c[kind]-now)
+                if db.execute("SELECT count(*) FROM direct_calls WHERE kind IN ('poll','history') AND started>?", (now-1,)).fetchone()[0] >= c['queries']:
+                    return deny('api_global_poll_limited', 1)
+            key = uuid.uuid4().hex
+            db.execute('INSERT INTO direct_calls VALUES(?,?,?,?,?,0)', (key, owner, kind, now, now+180))
+            return dict(key=key, config=c)
+
+    def web(self, owner):
+        key = uuid.uuid4().hex
+        with self.store.connect(True) as db:
+            db.execute('INSERT INTO direct_calls VALUES(?,?,?,?,?,0)', (key, owner, 'web', self.clock(), self.clock()+180))
+        return key
+
+    def finish(self, key, size):
+        with self.store.connect(True) as db:
+            db.execute('INSERT INTO direct_stats SELECT owner,kind,1,? FROM direct_calls WHERE id=? AND kind<>? '
+                       'ON CONFLICT(owner,kind) DO UPDATE SET hits=hits+1, bytes=bytes+excluded.bytes', (size,key,'web'))
+            db.execute('DELETE FROM direct_calls WHERE id=? AND kind IN (?, ?)', (key,'web','download'))
+            db.execute('UPDATE direct_calls SET expires=0,bytes=? WHERE id=?', (size,key))
