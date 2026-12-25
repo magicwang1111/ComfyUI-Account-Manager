@@ -63,6 +63,11 @@ class ClientTests(IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.client.close)
         self.headers = {'Authorization':'Bearer demo'}
 
+    async def test_source_requires_clear_channel(self):
+        for headers in (self.headers,{},dict(self.headers,Cookie='am_editor_8180=expired')):
+            await self.client.get('/api/jobs',headers=headers)
+        self.assertEqual(self.g.sources.snapshot(self.now,[])['counts'],{'api':1,'unknown':2})
+
     async def test_range_and_download(self):
         for headers, status, block in [({'Range':'bytes=2-10'},206,slice(2,11)), ({},200,slice(None))]:
             response = await self.client.get('/view',headers=headers)
@@ -159,6 +164,7 @@ class ClientTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.g.overview()['denials'],[])
         self.assertEqual(self.g.overview()['web_activity']['owner'],{'reads':3,'tasks':1})
         self.assertEqual(self.g.overview()['web_usage'][0]['recent'],1)
+        self.assertEqual(self.g.sources.snapshot(self.now,[])['counts'],{'web':6})
 
     async def test_pause_download_until_recovery(self):
         import asyncio

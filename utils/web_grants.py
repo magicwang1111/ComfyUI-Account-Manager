@@ -123,6 +123,7 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
         identity = session(request)
         bound = identity and hmac.compare_digest(request.cookies.get(cookie, '').encode(), page_value(identity).encode())
         if not bound:
+            request['am_stale_editor'] = cookie in request.cookies
             request['am_binding'] = '网页标识失效或不匹配' if cookie in request.cookies else '缺少网页标识'
         return await direct.read(request, handler, bound, is_admin)
 
@@ -148,8 +149,11 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
             identity = session(request)
             if not (identity and hmac.compare_digest(request.cookies.get(cookie, '').encode(), page_value(identity).encode())):
                 if not await asyncio.to_thread(is_admin, request['user_id']):
+                    request['am_stale_editor'] = cookie in request.cookies
                     request['am_binding'] = '网页标识失效或不匹配' if cookie in request.cookies else '缺少网页标识'
                     return await direct.run(request, handler, 'task')
+            else:
+                direct.observe(request,'web','task')
         if (request.method not in METHODS or path not in TARGETS
                 or request.get('am_trusted_service') in TRUSTED):
             return await handler(request)
@@ -169,6 +173,7 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
                     try:
                         pid=json.loads(response.body).get('prompt_id')
                         if isinstance(pid,str) and pid:
+                            direct.observe(request,'web','prompt',pid)
                             direct.gate.web_activity.add(direct.gate.clock(),request['user_id'],pid)
                     except (ValueError,TypeError,AttributeError):
                         pass  # Metrics must never change the outcome of an accepted job.
@@ -180,6 +185,7 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
                 and 'X-AM-Web-Grant' not in request.headers
                 and request.headers.get('Authorization', '').startswith('Bearer ')):
             if direct:
+                request['am_stale_editor'] = cookie in request.cookies
                 return await direct.run(request, handler)
             return await api_upload(request, handler, upload_store)
         return denial()

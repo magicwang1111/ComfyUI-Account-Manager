@@ -299,6 +299,7 @@ class SharedGate(unittest.TestCase):
         db.executescript("""CREATE TABLE scheduler_workers(pid,port,active_prompt_id,last_heartbeat);
           CREATE TABLE scheduler_disk_reservations(prompt_id,inflight,write_kind);
           CREATE TABLE scheduler_jobs(prompt_id,owner_id);
+          CREATE TABLE scheduler_direct(prompt_id);
           INSERT INTO scheduler_workers VALUES(45,8184,'job',10000);
           INSERT INTO scheduler_jobs VALUES('job','alice');
           INSERT INTO scheduler_disk_reservations VALUES('job',123,'检查点');""")
@@ -324,3 +325,18 @@ class SharedGate(unittest.TestCase):
         self.now+=60
         self.assertIsInstance(self.g.web('limited'),str)
         self.assertEqual(self.g.overview()['denials'],[])
+
+    def test_port_sources_and_worker_origin_are_separate(self):
+        import json
+        port=self.g.sources
+        port.observe(self.now,'a','web','prompt','p')
+        port.observe(self.now,'b','api','upload')
+        workers=[dict(port=8186,owner='a',task='p'),dict(port=8187,owner='z',task='q',direct=True)]
+        report={'workers':workers}
+        folder=self.store.path.parent
+        (folder/'health-8180.json').write_text(json.dumps(dict(port=8180,pid=12,at=self.now,sources=port.snapshot(self.now,workers))))
+        view=gate.diag.instance_sources(folder,report,self.now)
+        self.assertEqual(view['ports'][8180]['counts'],{'web':1,'api':1})
+        self.assertEqual(view['tasks'],{'p':{'channel':'web','port':8180},'q':{'channel':'api'}})
+        self.assertFalse(gate.diag.instance_sources(folder,report,self.now+15)['ports'])
+        self.assertFalse(port.snapshot(self.now+60,workers)['recent'])

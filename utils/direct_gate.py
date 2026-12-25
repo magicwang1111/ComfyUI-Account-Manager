@@ -163,6 +163,7 @@ class SharedSampler:
         tmp = path.with_suffix(f'.{os.getpid()}.new')
         with g.store.stats_lock:
             stats = g.store.lock_stats.copy()
+        stats['sources']=g.sources.snapshot(g.health_at,g.report.get('workers',[]))
         stats.update(g.health, activity=g.web_activity.snapshot(g.health_at), at=g.health_at, port=int(g.port),pid=os.getpid(),leader=self.leader)
         tmp.write_text(json.dumps(stats),encoding='ascii')
         os.replace(tmp,path)
@@ -217,6 +218,7 @@ class ResourceGate:
         self.recovering = None
         self.config = DEFAULT.copy()
         self.trips = diag.Trips()
+        self.sources = diag.RequestSources()
         self.web_activity = diag.WebActivity()
         self.telemetry = diag.Telemetry()
         self.report = {}
@@ -643,6 +645,11 @@ class ResourceGate:
                        'ON CONFLICT(owner,kind) DO UPDATE SET hits=hits+1, bytes=bytes+excluded.bytes', (size,key,'web'))
             db.execute('DELETE FROM direct_calls WHERE id=? AND kind=?', (key,'download'))
             db.execute('UPDATE direct_calls SET expires=0,bytes=? WHERE id=?', (size,key))
+
+    def instance_sources(self):
+        now=self.clock()
+        fresh=0<=now-self.metrics.get('at',0)<self.config['sample_ttl']
+        return diag.instance_sources(self.folder,self.report if fresh else {},now)
 
     def overview(self):
         now = self.clock()

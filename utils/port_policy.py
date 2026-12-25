@@ -230,6 +230,10 @@ class PortPolicy:
             self.store.event(db, actor, uid, None, action, data['limit'] if action == 'concurrency' else None)
 
     async def admin_result(self, actor, data):
+        if data.get('action')=='read' and data.get('scope')=='instance_sources':
+            if not hasattr(self,'resource_gate'):
+                return web.json_response({'ports':{},'tasks':{}})
+            return web.json_response(await asyncio.to_thread(self.resource_gate.instance_sources))
         if data.get('action')!='read':
             try:
                 action = data.get('action')

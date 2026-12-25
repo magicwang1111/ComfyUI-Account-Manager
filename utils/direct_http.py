@@ -164,7 +164,11 @@ class DirectHTTP:
         self.gate = gate
         self.cache = OrderedDict()
 
+    def observe(self,request,channel,kind,prompt=None):
+        self.gate.sources.observe(self.gate.clock(),request['user_id'],channel,kind,prompt)
+
     async def web_upload(self, request, handler):
+        self.observe(request,'web','upload')
         try:
             key = await asyncio.to_thread(self.gate.web, request['user_id'])
         except (OSError, sqlite3.Error):
@@ -189,10 +193,13 @@ class DirectHTTP:
             kind = 'poll'
         else:
             return await handler(request)
+        if editor:
+            self.observe(request,'web',kind)
         if editor and kind in ('poll','history'):
             self.gate.web_activity.add(self.gate.clock(),request['user_id'])
         if editor or await asyncio.to_thread(is_admin, request['user_id']):
             return await handler(request)
+        self.observe_unbound(request,kind)
         if path == '/llm/agent-tasks' and request.query.get('summary') != '1':
             return reject('invalid_pagination', 0, 400, '直连查询 Agent 任务请指定 summary=1，按 next 游标翻页。')
         if path in ('/jobs', '/history', '/assets'):
@@ -207,7 +214,14 @@ class DirectHTTP:
             return reject('api_preview_disabled', 0, 400, '直连仅支持下载原文件，请在客户端生成预览。')
         return await self.run(request, handler, kind)
 
+    def observe_unbound(self,request,kind):
+        # A stale page cookie cannot establish either the application or the operator.
+        explicit = request.headers.get('Authorization','').startswith('Bearer ')
+        self.observe(request,'api' if explicit and not request.get('am_stale_editor') else 'unknown',kind)
+
     async def run(self, request, handler, kind='upload'):
+        if kind in ('task','upload'):
+            self.observe_unbound(request,kind)
         user = request['user_id']
         if kind == 'upload':
             invalid = check_body(request)

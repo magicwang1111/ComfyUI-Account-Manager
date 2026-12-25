@@ -5,7 +5,7 @@ import os
 import sqlite3
 import time
 import threading
-from collections import deque
+from collections import Counter, OrderedDict, deque
 from pathlib import Path
 
 import psutil
@@ -216,12 +216,13 @@ class Telemetry:
 
 def workers(db,now):
     try:
-        rows=db.execute('SELECT w.pid,w.port,w.active_prompt_id,j.owner_id,r.inflight,r.write_kind '
+        rows=db.execute('SELECT w.pid,w.port,w.active_prompt_id,j.owner_id,r.inflight,r.write_kind,d.prompt_id '
                         'FROM scheduler_workers w LEFT JOIN scheduler_jobs j ON j.prompt_id=w.active_prompt_id '
                         'LEFT JOIN scheduler_disk_reservations r ON r.prompt_id=w.active_prompt_id '
+                        'LEFT JOIN scheduler_direct d ON d.prompt_id=w.active_prompt_id '
                         'WHERE w.last_heartbeat>? ORDER BY w.port LIMIT 128',(now-60,))
-        return [dict(pid=pid,port=port,task=task,owner=owner,inflight=size,stage=stage if size else None)
-                for pid,port,task,owner,size,stage in rows]
+        return [dict(pid=pid,port=port,task=task,owner=owner,inflight=size,stage=stage if size else None,direct=bool(direct))
+                for pid,port,task,owner,size,stage,direct in rows]
     except sqlite3.OperationalError:
         return []  # Rolling upgrades can still have the previous reservation schema.
 
@@ -275,8 +276,65 @@ class WebActivity:
 def web_activity(health):
     totals={}
     for h in health:
+        h.pop('sources',None)
         for owner,(reads,tasks) in h.pop('activity',{}).items():
             row=totals.setdefault(owner,dict(reads=0,tasks=0))
             row['reads']+=reads
             row['tasks']+=tasks
     return totals
+
+
+class RequestSources:
+    """Compact, port-local counts. Keep business requests separate from worker assignments."""
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.seconds=deque(maxlen=60)
+        self.recent=deque(maxlen=12)
+        self.jobs=OrderedDict()
+
+    def observe(self,now,owner,channel,kind,prompt=None):
+        with self.lock:
+            stamp=int(now)
+            if not self.seconds or self.seconds[-1][0]!=stamp:
+                self.seconds.append((stamp,Counter()))
+            self.seconds[-1][1][channel]+=1
+            self.recent.append([stamp,owner,channel,kind])
+            if prompt:
+                self.jobs[prompt]=(owner,now)
+                if len(self.jobs)>1024:
+                    self.jobs.popitem(last=False)
+
+    def snapshot(self,now,workers):
+        with self.lock:
+            counts=Counter()
+            for second,values in self.seconds:
+                if 0<=int(now)-second<60:
+                    counts.update(values)
+            jobs=[]
+            for w in workers:
+                source=self.jobs.get(w['task'])
+                if source and source[0]==w['owner'] and 0<=now-source[1]<21600:
+                    jobs.append(w['task'])
+            return dict(counts=counts,recent=[r for r in reversed(self.recent) if 0<=int(now)-r[0]<60],web_jobs=jobs)
+
+
+def instance_sources(folder,report,now):
+    ports={}
+    origins={}
+    for h in health_files(folder,now):
+        if 'sources' not in h or now-h['at']>12:
+            continue
+        data=h['sources']
+        for prompt in data.pop('web_jobs',[]):
+            origins[prompt]=h['port']
+        ports[h['port']]=dict(data,pid=h['pid'],at=h['at'])
+    tasks={}
+    for w in report.get('workers',[]):
+        prompt=w['task']
+        if not prompt:
+            continue
+        if w.get('direct'):
+            tasks[prompt]=dict(channel='api')
+        elif prompt in origins:
+            tasks[prompt]=dict(channel='web',port=origins[prompt])
+    return dict(ports=ports,tasks=tasks,at=now)
