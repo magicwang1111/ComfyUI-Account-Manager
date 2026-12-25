@@ -64,10 +64,13 @@ async def api_upload(request, handler, store):
         lock.release()
 
 
-def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upload_store=None, direct=None, distributed=None):
+def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upload_store=None, direct=None, distributed=None, editor_secret=None):
     # Each worker owns its sockets and tickets. No database writes or shared secrets.
     pending = OrderedDict()
-    key = secrets.token_bytes(32)
+    # Keep the signed page binding valid through restarts. Upload tickets and
+    # WebSocket bindings stay local, short lived and single use.
+    key = (hmac.digest(editor_secret.encode(), f'am-editor-v1/{port}'.encode(), 'sha256')
+           if editor_secret else secrets.token_bytes(32))
     cookie = f'am_editor_{port}'
 
     def page_value(identity):

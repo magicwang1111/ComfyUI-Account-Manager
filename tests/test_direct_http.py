@@ -38,7 +38,17 @@ class ClientTests(IsolatedAsyncioTestCase):
             return web.json_response({'direct':bool(request.get('am_direct'))})
 
         app = web.Application(middlewares=[auth], client_max_size=32*1024**2)
-        grants.install_web_grants(app, types.SimpleNamespace(sockets={}), 8180, lambda u:u=='admin',
+        self.server = types.SimpleNamespace(sockets={})
+        async def socket(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            self.server.sockets['editor'] = ws
+            await ws.send_str('ready')
+            await ws.receive()
+            return ws
+        app.router.add_get('/ws', socket)
+        app.router.add_post('/account_manager/delivery-retry/test', echo)
+        grants.install_web_grants(app, self.server, 8180, lambda u:u=='admin', editor_secret='test-server',
                                   upload_store=self.store, direct=http.DirectHTTP(self.g))
         media.install_video_limits(app, lambda:self.g.root, lambda u:u=='admin')
         app.router.add_get('/view', result)
@@ -101,6 +111,41 @@ class ClientTests(IsolatedAsyncioTestCase):
         await self.client.get('/',cookies={'jwt_token':'demo'})
         r=await self.client.get('/view',cookies={'jwt_token':'demo'})
         self.assertEqual(await r.read(),self.file.read_bytes())
+
+    async def test_editor_survives_restart_and_pressure(self):
+        # A page loaded on another instance of the same port keeps its binding.
+        @web.middleware
+        async def auth(request, handler):
+            request['user_id']='owner'
+            return await handler(request)
+        async def page(request):
+            return web.Response(text='ok')
+        app=web.Application(middlewares=[auth])
+        grants.install_web_grants(app, self.server, 8180, lambda _:False, editor_secret='test-server')
+        app.router.add_get('/',page)
+        async with TestClient(TestServer(app)) as previous:
+            response=await previous.get('/',cookies={'jwt_token':'demo'})
+            cookie=response.cookies['am_editor_8180'].value
+        self.client.session.cookie_jar.update_cookies({'jwt_token':'demo','am_editor_8180':cookie})
+        self.gates[1].observe_io(98,self.g.config,self.now)
+        self.g.metrics={}
+        for _ in range(3):
+            r=await self.client.get('/api/jobs')
+            self.assertEqual(await r.json(),{'direct':False})
+        r=await self.client.post('/account_manager/delivery-retry/test')
+        self.assertEqual(await r.json(),{'direct':False})
+        origin=str(self.client.make_url('/')).rstrip('/')
+        async with self.client.ws_connect('/ws',origin=origin) as ws:
+            await ws.receive_str()
+            ticket=await self.client.post('/am/uploads/authorize',headers={'Origin':origin,
+                'X-AM-Method':'POST','X-AM-Client':'editor','X-AM-Path':'/upload/image'})
+            image=io.BytesIO()
+            Image.new('RGB',(256,256)).save(image,format='PNG')
+            data=FormData();data.add_field('image',image.getvalue(),filename='test.png')
+            r=await self.client.post('/api/upload/image',data=data,headers={'Origin':origin,
+                'X-AM-Web-Grant':(await ticket.json())['ticket']})
+            self.assertEqual(await r.json(),{'direct':False})
+        self.assertEqual(self.g.overview()['denials'],[])
 
     async def test_pause_download_until_recovery(self):
         import asyncio

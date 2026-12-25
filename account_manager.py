@@ -582,7 +582,7 @@ app.cleanup_ctx.append(resource_gate.lifecycle)
 if scheduler:
     scheduler.resource_gate = resource_gate
 install_web_grants(app, instance, INSTANCE_PORT, access_control.is_admin_user, upload_store=port_policy.store,
-                   direct=DirectHTTP(resource_gate), distributed=distributed_routes if scheduler else None)
+                   direct=DirectHTTP(resource_gate), editor_secret=SECRET_KEY, distributed=distributed_routes if scheduler else None)
 
 if SEPERATE_USERS and getattr(instance, 'input_archive', None) is not None:
     from .utils.reference_archive import input_middleware
