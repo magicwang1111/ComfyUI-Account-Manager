@@ -20,6 +20,7 @@ from .utils.frontend_reload import install_frontend_reload
 from .utils.connection_monitor import install_monitor
 from .utils.port_policy import PortPolicy
 from .utils.web_grants import install_web_grants
+from .utils.inline_video import inline_video_guard
 from .utils.video_limits import install_video_limits
 from .utils.port_leases import PortLeases, DEFAULTS as ACCESS_DEFAULTS
 from .utils.upload_monitor import UploadMonitor
@@ -579,12 +580,13 @@ if SEPERATE_USERS and getattr(instance, 'input_archive', None) is not None:
     from .utils.reference_archive import input_middleware
     app.middlewares.append(input_middleware(instance.input_archive, access_control.get_user_input_directory))
 
+app.middlewares.append(inline_video_guard(
+    access_control.get_user_input_directory if SEPERATE_USERS else folder_paths.get_input_directory,
+    access_control.is_admin_user))
+
 if SEPERATE_USERS:
     app.middlewares.append(access_control.create_view_access_control_middleware())
     app.middlewares.append(access_control.create_folder_access_control_middleware())
-
-    from .utils.inline_video import inline_video_guard
-    app.middlewares.append(inline_video_guard(access_control.get_user_input_directory, access_control.is_admin_user))
 
     access_control.patch_folder_paths()
     access_control.patch_prompt_queue()

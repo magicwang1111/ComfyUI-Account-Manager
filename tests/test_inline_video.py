@@ -59,3 +59,26 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
                 graph['3']['class_type'] = 'ComfyUI-LLM Gemini'
                 graph['2']['inputs']['file'] = '../input/test.mp4'
                 self.assertIsNone(mod.oversized_input(graph, lambda: root))
+
+    def test_per_request_budget_and_repeated_batch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for filename, size in [('a.png', 1024**2 + 1), ('v.mp4', 10 * 1024**2)]:
+                with (root / filename).open('wb') as f:
+                    f.truncate(size)
+            graph = {
+                '1': {'class_type': 'LoadImage', 'inputs': {'image': 'a.png [input]'}},
+                '2': {'class_type': 'LoadVideo', 'inputs': {'file': 'v.mp4'}},
+                '3': {'class_type': 'BatchImagesNode', 'inputs': {'images.image1': ['1', 0], 'images.image2': ['1', 0]}},
+                '4': {'class_type': 'ComfyUI-LLM Gemini', 'inputs': {'video': ['2', 0], 'image': ['1', 0]}},
+                '5': {'class_type': 'ComfyUI-LLM Gemini', 'inputs': {'video': ['2', 0]}},
+            }
+            self.assertIsNone(mod.oversized_input(graph, lambda: root))
+            graph['4']['inputs']['image'] = ['3', 0]
+            hit = mod.oversized_input(graph, lambda: root)
+            self.assertEqual((hit['node_id'], hit['image_count'], hit['video_count']), ('4', 2, 1))
+            self.assertEqual(hit['base64_bytes'], 4 * ((10 * 1024**2 + 2) // 3 + 2 * ((1024**2 + 3) // 3)))
+            graph['4']['class_type'] = 'ComfyUI-LLM Qwen Bailian'
+            self.assertIsNone(mod.oversized_input(graph, lambda: root))
+            graph['4']['inputs']['user_prompt'] = 'x' * mod.MAX_BASE64
+            self.assertIsNotNone(mod.oversized_input(graph, lambda: root))

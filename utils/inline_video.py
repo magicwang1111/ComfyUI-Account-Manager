@@ -1,42 +1,84 @@
-"""Reject oversized inline video before scheduling, without reading media contents."""
+"""Estimate inline request sizes before queueing, without decoding uploaded files."""
 import asyncio
+import json
+from functools import lru_cache
 from pathlib import Path
 
 from aiohttp import web
 
-# Local ceiling for the encoded video alone. Recent successes used up to 22.01 MiB
-# raw, while 23.12 MiB raw and above triggered provider body-buffer failures.
-MAX_BASE64 = 30 * 1024**2
+# Match ComfyUI-LLM's default JSON body budget. Reserve space for the envelope,
+# model defaults and generated text. Images may be re-encoded again at execution.
+MAX_BASE64 = 16 * 1024**2 - 256 * 1024
+PROVIDERS = {'ComfyUI-LLM ' + name for name in ('Gemini', 'GPT', 'Claude', 'Qwen', 'Qwen Bailian')}
 
 
 def oversized_input(graph, get_directory):
     root = Path(get_directory()).resolve()
-    for node_id, node in graph.items():
-        if not isinstance(node, dict) or node.get('class_type') != 'ComfyUI-LLM Gemini':
-            continue
-        inputs = node.get('inputs')
-        link = inputs.get('video') if isinstance(inputs, dict) else None
-        if not isinstance(link, list) or len(link) != 2 or link[1] != 0:
-            continue
-        source = graph.get(str(link[0]))
-        if not isinstance(source, dict) or source.get('class_type') != 'LoadVideo':
-            continue
-        fields = source.get('inputs')
-        name = fields.get('file') if isinstance(fields, dict) else None
-        if not isinstance(name, str) or not name.lower().removesuffix(' [input]').endswith('.mp4'):
-            continue
+    visiting = set()
+
+    @lru_cache(None)
+    def measure(node_id):
+        source = graph.get(node_id)
+        fields = source.get('inputs') if isinstance(source, dict) else None
+        if not isinstance(fields, dict):
+            return 0, 0, 0
+        kind = source.get('class_type')
+        if kind in ('BatchImagesNode', 'ImageBatch'):
+            visiting.add(node_id)
+            try:
+                raw = encoded = count = 0
+                for key, child in fields.items():
+                    if 'image' in key.lower():
+                        size, length, items = linked(child)
+                        raw += size
+                        encoded += length
+                        count += items
+                return raw, encoded, count
+            finally:
+                visiting.remove(node_id)
+        if kind not in ('LoadImage', 'LoadVideo'):
+            return 0, 0, 0
+        name = fields.get('image' if kind == 'LoadImage' else 'file')
+        if not isinstance(name, str):
+            return 0, 0, 0
         relative = Path(name.removesuffix(' [input]'))
         if relative.is_absolute() or '..' in relative.parts:
-            continue
+            return 0, 0, 0
         try:
             path = (root / relative).resolve(strict=True)
-            if not path.is_relative_to(root) or not path.is_file():
-                continue
-            size = path.stat().st_size
+            if path.is_relative_to(root) and path.is_file():
+                size = path.stat().st_size
+                return size, 4 * ((size + 2) // 3), 1
         except (OSError, ValueError, RuntimeError):
-            continue  # Leave missing or unsupported files to normal ComfyUI validation.
-        if 4 * ((size + 2) // 3) > MAX_BASE64:
-            return node_id, size
+            pass  # Let ComfyUI validate missing or computed inputs.
+        return 0, 0, 0
+
+    def linked(link):
+        if isinstance(link, list) and len(link) == 2 and link[1] == 0:
+            uid = str(link[0])
+            if uid not in visiting and len(visiting) < 100:
+                return measure(uid)
+        return 0, 0, 0
+
+    for node_id, node in graph.items():
+        if not isinstance(node, dict) or not isinstance(node.get('class_type'), str) or node['class_type'] not in PROVIDERS:
+            continue
+        inputs = node.get('inputs')
+        if not isinstance(inputs, dict):
+            continue
+        size, encoded, count = linked(inputs.get('image'))
+        video, video64, videos = linked(inputs.get('video'))
+        if node['class_type'] == 'ComfyUI-LLM Qwen Bailian' and video64 > 9_500_000:
+            video = video64 = videos = 0  # This provider sends a storage URL for larger clips.
+        if not count and not videos:
+            continue
+        text = sum(len(json.dumps(inputs[k], ensure_ascii=False).encode('utf-8'))
+                   for k in ('system_prompt', 'user_prompt') if isinstance(inputs.get(k), str))
+        budget = max(0, MAX_BASE64 - text)
+        if encoded + video64 > budget:
+            return {'node_id': node_id, 'provider': node['class_type'], 'input_bytes': size + video,
+                    'image_count': count, 'video_count': videos, 'base64_bytes': encoded + video64,
+                    'max_base64_bytes': budget, 'queued': False}
     return None
 
 
@@ -44,7 +86,7 @@ def inline_video_guard(get_directory, is_admin_user):
     @web.middleware
     async def guard(request, handler):
         if (request.method == 'POST' and request.path in ('/prompt', '/api/prompt')
-                and request.get('user_id') and b'ComfyUI-LLM Gemini' in await request.read()):
+                and request.get('user_id') and b'ComfyUI-LLM ' in await request.read()):
             try:
                 payload = await request.json()
             except (UnicodeError, ValueError):
@@ -53,13 +95,12 @@ def inline_video_guard(get_directory, is_admin_user):
             if isinstance(graph, dict):
                 hit = await asyncio.to_thread(oversized_input, graph, get_directory)
                 if hit and not await asyncio.to_thread(is_admin_user, request['user_id']):
-                    node_id, size = hit
+                    used, allowed = hit['base64_bytes'] / 1024**2, hit['max_base64_bytes'] / 1024**2
                     return web.json_response({'error': {
-                        'type': 'inline_video_too_large',
-                        'message': 'Gemini inline video exceeds the local request budget.',
-                        'details': 'Compress the input MP4 locally to 10 MiB or less before retrying.',
-                        'extra_info': {'node_id': node_id, 'input_bytes': size,
-                                       'max_base64_bytes': MAX_BASE64, 'queued': False},
+                        'type': 'inline_media_too_large' if hit['image_count'] else 'inline_video_too_large',
+                        'message': f"{hit['provider']} 节点 {hit['node_id']} 的素材编码后预计超过请求上限。",
+                        'details': f'预计 {used:.2f} MB，可用 {allowed:.2f} MB。请减少图片、压缩视频或缩短提示词后重试。',
+                        'extra_info': hit,
                     }, 'node_errors': {}}, status=413)
         return await handler(request)
     return guard
