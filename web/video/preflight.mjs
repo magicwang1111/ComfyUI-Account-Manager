@@ -1,17 +1,61 @@
-import { prepareMedia } from './prepare.mjs?v=5';
+import { mediaLimits, prepareMedia } from './prepare.mjs?v=5';
 
 const videoFields = new Map([['LoadVideo', 'file'], ['VHS_LoadVideo', 'video'], ['VHS_LoadVideoFFmpeg', 'video']]);
 const references = new Set(['ComfyUI-Seedance Multimodal-to-Video', 'ComfyUI-Seedance 2.5 Omni-to-Video',
     'HappyWan Preview Reference To Video', 'HappyWan Preview Frame To Video',
     'Wan 3.0 API Reference To Video', 'Wan 3.0 API Frame To Video']);
 // Leave space for Base64 expansion, prompts and the JSON envelope in an inline Gemini call.
-const inlineBytes = 10 * 1024 * 1024;
+const inlineNodes = new Set(['Gemini','GPT','Claude','Qwen','Qwen Bailian'].map(name=>'ComfyUI-LLM '+name));
+const batchNodes = new Set(['BatchImagesNode','ImageBatch']);
+const MiB = 1024**2;
+const normalize = path => path.replace(/ \[input\]$/, '').replaceAll('\\','/');
 const checked = new Map();
 let pending = Promise.resolve();
 
 function view(path) {
     const parts = path.split('/');
     return '/view?' + new URLSearchParams({filename: parts.pop(), type:'input', subfolder:parts.join('/')});
+}
+
+// Count each batch occurrence, including repeats, but only encode a shared file once.
+async function inlineBudgets(graph, signal) {
+    const caps = new Map();
+    let limits;
+    function cap(path, bytes) {
+        const key = normalize(path);
+        caps.set(key, Math.min(caps.get(key) ?? Infinity, Math.floor(bytes)));
+    }
+    function collect(link, images, visiting = new Set()) {
+        if (!Array.isArray(link) || link[1] !== 0) return;
+        const id = String(link[0]), source = graph[id];
+        if (!source?.inputs || visiting.has(id)) return;
+        if (source.class_type === 'LoadImage' && typeof source.inputs.image === 'string') {
+            images.push(source.inputs.image);
+        } else if (batchNodes.has(source.class_type)) {
+            visiting.add(id);
+            for (const [k,v] of Object.entries(source.inputs)) if (/image/i.test(k)) collect(v, images, visiting);
+            visiting.delete(id);
+        }
+    }
+    for (const node of Object.values(graph)) {
+        if (!inlineNodes.has(node?.class_type) || !node.inputs) continue;
+        const inputs = node.inputs, images = [];
+        collect(inputs.image, images);
+        const source = Array.isArray(inputs.video) && graph[inputs.video[0]];
+        const video = node.class_type === 'ComfyUI-LLM Gemini' && source?.class_type === 'LoadVideo' &&
+            typeof source.inputs?.file === 'string' ? source.inputs.file : null;
+        if (!images.length && !video) continue;
+        limits ??= await mediaLimits(signal);
+        const text = new TextEncoder().encode(JSON.stringify([inputs.system_prompt, inputs.user_prompt])).length;
+        // Aim below the 16 MiB transport budget to allow for MP4 remux and JPEG re-encoding.
+        const available = Math.floor((15 * MiB - text) / 4) * 3 - 2 * (images.length + 1);
+        if (available <= 0) throw new Error('提示词过长，无法为素材预留空间');
+        const imagePool = video ? Math.min(available / 2, images.length * 1.5 * MiB) : available;
+        const videoBytes = video ? Math.min(limits.video, 10 * MiB, available - imagePool) : 0;
+        if (video) cap(video, videoBytes);
+        for (const path of images) cap(path, Math.min(limits.image, (available - videoBytes) / images.length));
+    }
+    return caps;
 }
 
 // Read file headers from the authenticated input view. No server-side decoding.
@@ -79,7 +123,7 @@ async function inspect(api, path, video, signal, inline, snapshot = null) {
     } finally { info.close(); }
     if (fallback) return restart(fallback);
     const {Width:w, Height:h, FrameRate:fps, FrameRate_Maximum:maxFps, FrameRate_Mode:mode} = track || {};
-    const valid = (!inline || size <= inlineBytes) && w > 0 && h > 0 && (video ? Math.max(w,h) <= 1024 && fps > 0 && (mode !== 'VFR' || maxFps > 0) && Math.max(fps,maxFps || 0) <= 24 :
+    const valid = (!inline || size <= inline) && w > 0 && h > 0 && (video ? Math.max(w,h) <= 1024 && fps > 0 && (mode !== 'VFR' || maxFps > 0) && Math.max(fps,maxFps || 0) <= 24 :
         Math.min(w,h) >= 256 && Math.max(w,h) <= 5760);
     let result = path, resultTag;
     if (!valid) {
@@ -93,10 +137,10 @@ async function inspect(api, path, video, signal, inline, snapshot = null) {
         const body = new FormData();
         const file = new File([blob],path.split('/').pop(),{type:first.headers.get('Content-Type') || ''});
         body.append('image',file);
-        const budget = inline && Number.isFinite(seconds) && seconds > 0 ? {bytes:inlineBytes, seconds} : null;
+        const budget = inline ? {bytes:inline, seconds} : null;
         const ready = await prepareMedia(body, signal, budget);
         const converted = ready.get('image');
-        if (inline && converted.size > inlineBytes) throw new Error('Inline video too large');
+        if (inline && converted.size > inline) throw new Error('素材压缩后仍超过请求上限');
         if (converted !== file) {
             ready.set('image',converted, 'am_' + converted.name.slice(-100));
             const upload = await api.fetchApi('/upload/image', {method:'POST',body:ready,signal,timeoutMs:300000});
@@ -134,19 +178,14 @@ export async function preparePrompt(api, options) {
         options.signal?.throwIfAborted();
     }
     const files = new Map();
-    const inlineFiles = new Set();
-    for (const n of Object.values(graph)) {
-        if (n?.class_type !== 'ComfyUI-LLM Gemini' || !Array.isArray(n.inputs?.video)) continue;
-        const source = graph[n.inputs.video[0]];
-        if (source?.class_type === 'LoadVideo') inlineFiles.add(source.inputs.file);
-    }
+    const inlineFiles = await inlineBudgets(graph, options.signal);
     async function resolve(value, video) {
         if (typeof value !== 'string') return value;
-        const path = value.replace(/ \[input\]$/, '').replaceAll('\\','/');
+        const path = normalize(value);
         if (!path || path.includes(':') || path.startsWith('/') || path.split('/').includes('..') ||
             !(video ? /\.(mp4|m4v|mov|webm|mkv|avi|mts|m2ts|flv|wmv|3gp|mpg|mpeg|ts)$/i : /\.(png|jpe?g|webp|bmp|avif|gif)$/i).test(path)) return value;
         if (!files.has(path)) {
-            const task = pending.then(()=>inspect(api,path,video,options.signal,video && inlineFiles.has(value)));
+            const task = pending.then(()=>inspect(api,path,video,options.signal,inlineFiles.get(path) || false));
             pending = task.catch(()=>{});
             files.set(path,task);
         }
@@ -168,7 +207,7 @@ export async function preparePrompt(api, options) {
             const image = await resolve(source.inputs.image, false);
             if (image === source.inputs.image) return link;
             inputs = {...source.inputs, image};
-        } else if (source.class_type === 'BatchImagesNode') {
+        } else if (batchNodes.has(source.class_type)) {
             visiting.add(id);
             for (const [key, child] of Object.entries(source.inputs)) {
                 if (!/image/i.test(key)) continue;
@@ -198,7 +237,7 @@ export async function preparePrompt(api, options) {
         }
         const field = videoFields.get(node?.class_type);
         if (field && node.inputs) node.inputs[field] = await resolve(node.inputs[field],true);
-        if (!references.has(node?.class_type)) continue;
+        if (!references.has(node?.class_type) && !inlineNodes.has(node?.class_type)) continue;
         for (const [key, link] of Object.entries(node.inputs || {})) {
             if (/image/i.test(key)) node.inputs[key] = await reference(link);
         }
@@ -206,7 +245,7 @@ export async function preparePrompt(api, options) {
     if (!data.partial_execution_targets && Object.values(graph).some(n=>n?.class_type==='Video Preprocess Mask Faces')) {
         const task=pending.then(async()=>{
             const {prepareFaces}=await import('./face-prompt.mjs?v=5');
-            await prepareFaces(api,graph,options.signal,view,path=>checked.get(`true:${inlineFiles.has(path)}:${path}`));
+            await prepareFaces(api,graph,options.signal,view,path=>checked.get(`true:${inlineFiles.get(path) || false}:${path}`));
         });
         pending=task.catch(()=>{});
         await pending;

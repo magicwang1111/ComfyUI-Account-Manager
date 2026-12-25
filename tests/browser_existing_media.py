@@ -341,6 +341,26 @@ def main():
         })""", gemini) == 200
         assert jobs[-1]["prompt"]["2"]["inputs"]["file"] == "am_large.mp4"
         assert uploads.count("am_large.mp4") == 1
+        # A shared 9 MiB video and four copies of a 2 MiB image exceed the mixed request budget.
+        files['mixed.mp4'] = files['ok.mp4'] + (9*1024**2).to_bytes(4, 'big') + b'free' + bytes(9*1024**2-8)
+        files['mixed.png'] = files['ok.png'].ljust(2*1024**2, b'\0')
+        mixed = {
+            '1': dict(class_type='LoadImage', inputs={'image':'mixed.png'}),
+            '2': dict(class_type='LoadVideo', inputs={'file':'mixed.mp4'}),
+            '3': dict(class_type='BatchImagesNode', inputs={f'images.image{i}':['1',0] for i in range(4)}),
+            '4': dict(class_type='ComfyUI-LLM Gemini', inputs={'image':['3',0], 'video':['2',0]}),
+            '5': dict(class_type='PreviewImage', inputs={'images':['3',0]}),
+        }
+        assert page.evaluate(call, mixed) == 200
+        prepared = jobs[-1]['prompt']
+        assert prepared['5'] == mixed['5'] and prepared['3'] == mixed['3']
+        batch = prepared[prepared['4']['inputs']['image'][0]]
+        paths = [prepared[link[0]]['inputs']['image'] for link in batch['inputs'].values()]
+        assert len(paths) == 4 and len(set(paths)) == 1 and paths[0] != 'mixed.png'
+        paths.append(prepared['2']['inputs']['file'])
+        total = sum(4*((len(files[path])+2)//3) for path in paths)
+        assert total <= 15 * 1024**2, total
+        print('Gemini mixed request Base64 bytes', total)
         for mode in (200, 304, 416, "Tag"):
             name = f"retry{mode}.mp4"
             files[name] = files["large.mp4"]
