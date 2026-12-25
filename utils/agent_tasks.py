@@ -21,6 +21,7 @@ class AgentTaskStore:
         self.pending_per_user = max(1, int(pending_per_user))
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with closing(self.connect()) as db, db:
+            db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS agent_tasks (
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, submission_key TEXT NOT NULL,
@@ -28,6 +29,8 @@ class AgentTaskStore:
                     updated REAL NOT NULL, lease TEXT, lease_until REAL NOT NULL DEFAULT 0,
                     checkpoint TEXT, result TEXT, error TEXT NOT NULL DEFAULT '',
                     UNIQUE(owner, submission_key));
+                CREATE INDEX IF NOT EXISTS agent_due ON agent_tasks(state,lease_until);
+                CREATE INDEX IF NOT EXISTS agent_active_owner ON agent_tasks(owner) WHERE lease IS NOT NULL;
                 CREATE INDEX IF NOT EXISTS agent_owner_created ON agent_tasks(owner,created DESC,id DESC);
                 CREATE INDEX IF NOT EXISTS agent_workflow_prompt
                     ON agent_tasks(json_extract(job,'$.workflow_prompt_id'));
@@ -44,7 +47,6 @@ class AgentTaskStore:
     def connect(self):
         db = sqlite3.connect(self.path, timeout=30)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA journal_mode=WAL")
         return db
 
     @staticmethod
@@ -162,13 +164,21 @@ class AgentTaskStore:
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
 
-    def expire(self, db, now):
+    def expired_results(self, db, now):
+        # Verify potentially large files before taking the writer. Only the same
+        # expired lease may consume a result, and cancellation always wins.
+        results = []
         for row in db.execute("SELECT id,job,lease FROM agent_tasks WHERE state='running' "
                               "AND lease_until<? AND lease IS NOT NULL AND checkpoint IS NULL", (now,)).fetchall():
             checkpoint = self.saved_result(row)
             if checkpoint:
-                db.execute("UPDATE agent_tasks SET checkpoint=?,state='queued',lease=NULL,updated=?,error='' "
-                           "WHERE id=? AND lease=?", (checkpoint, now, row['id'], row['lease']))
+                results.append((checkpoint, now, row['id'], row['lease'], now))
+        return results
+
+    def expire(self, db, now, results):
+        if results:
+            db.executemany("UPDATE agent_tasks SET checkpoint=?,state='queued',lease=NULL,updated=?,error='' "
+                           "WHERE id=? AND lease=? AND state='running' AND checkpoint IS NULL AND lease_until<?", results)
         # Never replay an interrupted model/tool operation: it may already have charged money.
         db.execute("UPDATE agent_tasks SET state=CASE WHEN state='delivering' AND checkpoint IS NOT NULL THEN 'queued' "
                    "ELSE 'recovery_required' END, lease=NULL, updated=?, "
@@ -178,8 +188,14 @@ class AgentTaskStore:
     def claim(self):
         now = time.time()
         with closing(self.connect()) as db, db:
+            if not db.execute("SELECT 1 FROM agent_tasks WHERE state='queued' OR "
+                              "(state IN ('running','delivering','cancel_requested') AND lease_until<?) LIMIT 1",
+                              (now,)).fetchone():
+                return None
+            results = self.expired_results(db, now)
             db.execute("BEGIN IMMEDIATE")
-            self.expire(db, now)
+            self.expire(db, now, results)
+            now = time.time()
             active = db.execute("SELECT COUNT(*) FROM agent_tasks WHERE lease IS NOT NULL").fetchone()[0]
             if active >= self.concurrency:
                 return None
@@ -195,10 +211,13 @@ class AgentTaskStore:
             return self.decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (row['id'],)).fetchone())
 
     def update(self, task_id, lease, *, events=(), checkpoint=None, state=None, result=None, error=""):
+        encoded_events = [json.dumps(event) for event in events]
+        checkpoint_json = json.dumps(checkpoint) if checkpoint is not None else None
+        result_json = json.dumps(result) if result is not None else None
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             now = time.time()
-            row = db.execute("SELECT * FROM agent_tasks WHERE id=? AND lease=? AND lease_until>=?",
+            row = db.execute("SELECT state FROM agent_tasks WHERE id=? AND lease=? AND lease_until>=?",
                              (task_id, lease, now)).fetchone()
             if not row:
                 raise ValueError("Agent 执行租约已失效。")
@@ -207,13 +226,12 @@ class AgentTaskStore:
             target = state or row['state']
             if row['state'] == 'cancel_requested' and target in {'completed', 'delivering'}:
                 target = 'cancelled'
-            for event in events:
-                db.execute("INSERT INTO agent_events(task_id,event) VALUES(?,?)", (task_id, json.dumps(event)))
+            for event in encoded_events:
+                db.execute("INSERT INTO agent_events(task_id,event) VALUES(?,?)", (task_id, event))
             db.execute("UPDATE agent_tasks SET state=?,updated=?,lease_until=?,lease=?, "
                        "checkpoint=COALESCE(?,checkpoint),result=COALESCE(?,result),error=? WHERE id=?",
                        (target, now, now + 90, None if target in TERMINAL else lease,
-                        json.dumps(checkpoint) if checkpoint is not None else None,
-                        json.dumps(result) if result is not None else None, error[:1000], task_id))
+                        checkpoint_json, result_json, error[:1000], task_id))
             return target
 
     def cancel(self, task_id, owner):
@@ -224,8 +242,10 @@ class AgentTaskStore:
 
     def recover(self, task_id, owner):
         with closing(self.connect()) as db, db:
+            now = time.time()
+            results = self.expired_results(db, now)
             db.execute('BEGIN IMMEDIATE')
-            self.expire(db, time.time())
+            self.expire(db, now, results)
             row = db.execute('SELECT * FROM agent_tasks WHERE id=? AND owner=?', (task_id, owner)).fetchone()
             if not row or row['state'] != 'recovery_required':
                 raise ValueError('Only interrupted tasks can be recovered')

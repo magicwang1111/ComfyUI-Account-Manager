@@ -31,6 +31,21 @@ class StoreTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.store = Store(Path(self.temp.name) / 'tasks.db', concurrency=4, per_user=2)
 
+    def test_idle_claim_is_read_only_and_cancel_wins_during_file_check(self):
+        with closing(self.store.connect()) as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            self.assertIsNone(self.store.claim())
+        self.create()
+        task = self.store.claim()
+        with closing(self.store.connect()) as db, db:
+            db.execute('UPDATE agent_tasks SET lease_until=0')
+        def cancel(row):
+            self.store.cancel(row['id'], 'alice')
+            return '{}'
+        self.store.saved_result = cancel
+        self.assertIsNone(self.store.claim())
+        self.assertEqual(self.store.get(task['id'])['state'], 'recovery_required')
+
     def create(self, owner='alice', key=None):
         return self.store.create(owner, key or str(time.time_ns()), {'job_dir': self.temp.name})
 
