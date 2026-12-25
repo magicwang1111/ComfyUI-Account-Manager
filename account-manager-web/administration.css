@@ -76,3 +76,9 @@ main:has(#direct:not([hidden])) .warn,#direct-state.warn{color:#872f0b;backgroun
 #direct .hit{color:#8f320c;font-weight:650}
 #direct .diagnostic-block{background:#f2f6fa;padding:10px 14px;margin:8px 0;border-radius:8px}
 #direct :is(#web-feedback,#web-usage .hit){font-weight:600}
+
+#direct .resource-checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,212px),1fr));gap:8px;margin:10px 0 16px}
+#direct .resource-checks>div{display:grid;gap:5px;background:#f1f4f8;border-radius:8px;padding:10px 12px;color:#42576b;font-size:13px}
+#direct .resource-checks .pass{background:#edf9f2;color:#145b42}
+#direct .resource-checks .fail{background:#ffefed;color:#9a241b}
+#direct .resource-checks span{color:inherit;font-size:12px}

@@ -199,7 +199,7 @@ function renderDirect(data,reset=false){
  if(!d){state.textContent='服务端暂未提供直连保护状态，请确认各实例已更新并重启。';toggle.disabled=form.querySelector('button').disabled=true;return;}
  const m=d.metrics,c=d.config, name=id=>data.users.find(u=>u.id===id)?.username||id;
  state.className=d.warning?'warn':'';
- state.textContent=(d.warning?'保护中 · '+d.warning:'资源检查正常')+` · 采样 ${time(m.at)} · 管理开关 ${c.enabled?'开':'关'}`;
+ state.textContent=(d.warning?'❌ 保护中 · '+d.warning:'✅ 资源检查正常')+` · 采样 ${time(m.at)} · 管理开关 ${c.enabled?'开':'关'}`;
  const count=kind=>d.active.filter(r=>r.kind===kind).length;
  toggle.classList.toggle('pause',Boolean(c.enabled));
  const capacity=$('direct-capacity');capacity.replaceChildren();
@@ -257,21 +257,37 @@ const labelMap={cpu:'CPU',busy:'磁盘忙碌',psi:'IO PSI',memory:'可用内存'
 const metric=(v,u='',precision=1)=>v==null?'—':number(v,precision)+u;
 const pct=v=>metric(v,'%');
 const showHits=hits=>(hits||[]).map(([k,v,t])=>`${labelMap[k]||k} ${v}${units[k]||''} ${['memory','disk','workers'].includes(k)?'≤':'≥'} ${number(t,2)}${units[k]||''}`).join('，');
+function checks(m,limits,hits,age){
+ const grid=el('div');grid.className='resource-checks';
+ const values={...m,workers:m.idle,sample_ttl:age,disk:m.free==null||m.reserved==null?null:m.free-m.reserved};
+ const stale=age==null||age<0||age>=limits?.sample_ttl;
+ for(const [k,label] of Object.entries(labelMap)){
+  const v=values[k],t=limits?.[k],unit=units[k]||'';
+  const unknown=v==null||t==null||!hits||(stale&&k!=='sample_ttl')||age<0;
+  const fail=hits?.some(([key])=>key===k);
+  const row=el('div');row.className=unknown?'unknown':fail?'fail':'pass';
+  const status=unknown?'⚪ 数据不足':fail?'❌ 触发':'✅ 正常';
+  const op=['memory','disk','workers'].includes(k)?'≤':'≥';
+  row.append(el('b',`${status} · ${label}`),el('span',`${metric(v,unit,3)} · 暂停 ${op} ${metric(t,unit,3)}`));
+  grid.append(row);
+ }
+ return grid;
+}
 function explain(box,m,hits,missing){
  box.replaceChildren();
  const line=t=>box.append(el('p',t));
- if(missing)line('缺少资源快照 · '+missing);
- if(hits?.length)line('采样时达到阈值 · '+showHits(hits));
+ if(missing)line('⚪ 缺少资源快照 · '+missing);
+ if(hits?.length)line('❌ 采样时达到阈值 · '+showHits(hits));
  if(m.web_upload)line('网页正在上传，优先保留资源。');
  const {disk,other}=m.protection||{};
  const stable=t=>`${t.since==null?0:Math.max(0,Math.floor(m.at-t.since))} / ${t.required} 秒`;
  if(disk?.required){
-  line(`磁盘恢复要求低于 ${disk.target}% · 当前 ${pct(m.busy)} · 已稳定 ${stable(disk)}`);
+  line(`${disk.since==null?"❌ 未达恢复条件":"⏳ 恢复中"} · 磁盘恢复要求低于 ${disk.target}% · 当前 ${pct(m.busy)} · 已稳定 ${stable(disk)}`);
   line(disk.last?`首次触发 ${time(disk.first)} · 最近 ${time(disk.last)} · ${pct(disk.trigger)} ≥ ${disk.limit}%`:'沿用已有暂停标志，本轮采样未观察到最初触发值。');
   if(disk.reset)line(`最近重置 ${time(disk.reset)} · ${disk.why}`);
  }
  if(other?.required){
-  line(`其他资源已稳定 ${stable(other)} · 首次触发 ${time(other.first)} · 最近 ${time(other.last)} ${showHits(other.hits)}`);
+  line(`${other.since==null?"❌ 未达恢复条件":"⏳ 恢复中"} · 其他资源已稳定 ${stable(other)} · 首次触发 ${time(other.first)} · 最近 ${time(other.last)} ${showHits(other.hits)}`);
   if(other.reset)line(`最近重置 ${time(other.reset)} · ${showHits(other.criteria)}`);
  }
 }
@@ -287,7 +303,7 @@ function showDiagnosis(r,user){
  const reason=el('div');reason.className='diagnostic-block';box.append(reason);
  explain(reason,m,info?.hits,info?.missing||(!m.at?'旧记录未保存快照':''));
  const stats=x=>`CPU ${pct(x.cpu)} · 磁盘忙碌 ${pct(x.busy)} · IO PSI ${pct(x.psi)} · 可用内存 ${metric(x.memory,' GiB')} · 负载 ${number(x.load)}`;
- box.append(el('h4','资源快照'));
+ box.append(el('h4','拒绝时的暂停条件'),checks(m,info?.limits,info?.hits,info?.age),el('h4','资源快照'));
  line(`采样端口 ${m.sampler_port??'—'} · PID ${m.sampler??'—'} · 采样时间 ${time(m.at)} · 快照年龄 ${metric(info?.age,' 秒',3)}`);
  line(stats(m));
  if(m.device)line(`${m.device} · 读 / 写 ${number(m.read_rate)} / ${number(m.write_rate)} MiB/s · 延迟 ${number(m.read_ms)} / ${number(m.write_ms)} ms · 队列深度 ${number(m.queue_depth,2)}`);
@@ -320,6 +336,7 @@ function renderTrend(rows){
 function renderDiagnostics(d,name,users,reset){
  const m=d.metrics,r=d.report||{},health=d.health||[];
  explain($('direct-explain'),m,d.hits,d.missing);
+ $('direct-checks')?.replaceChildren(checks(m,d.config,d.hits,m.at?d.server_at-m.at:null));
  table('direct-denials',['最近时间','账号','详情','错误码','原因','次数','端口','CPU / IO / PSI','可用内存'],d.denials.map(row=>{
   const s=row.metrics;
   return [time(row.at),name(row.owner),button('诊断',()=>showDiagnosis(row,name(row.owner))),row.code,row.message,row.count,s.diagnosis?.port,

@@ -48,6 +48,11 @@ def check(args):
                 page.locator('#direct-denials button').first.click()
                 assert '98.5%' in page.locator('#diagnosis').inner_text()
                 assert '分钟聚合' in page.locator('#diagnosis').inner_text()
+                assert '❌ 触发 · 磁盘忙碌' in page.locator('#diagnosis').inner_text()
+                assert '✅ 正常 · CPU' in page.locator('#diagnosis').inner_text()
+                assert page.locator('#diagnosis .fail').count()==2
+                assert page.evaluate('checks({},null,null,null).querySelectorAll(".unknown").length')==10
+                assert page.locator('[name=recover]').input_value()=='20'
                 page.locator('#direct-detail button').click()
                 page.get_by_text('网页上传观察与账号保护',exact=True).click()
                 page.locator('#web-usage input').first.fill('4')
