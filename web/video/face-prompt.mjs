@@ -1,4 +1,4 @@
-import {maskedUpload} from './prepare.mjs?v=6';
+import {maskedUpload} from './prepare.mjs?v=7';
 import factory from './mediainfo.mjs';
 
 import {fills} from './face-track.mjs?v=2';

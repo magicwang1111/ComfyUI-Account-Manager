@@ -1,6 +1,12 @@
-import { mediaLimits, prepareMedia } from './prepare.mjs?v=6';
+import { app } from '/scripts/app.js';
+import { encodedSeconds, mediaLimits, prepareMedia } from './prepare.mjs?v=7';
 
 const videoFields = new Map([['LoadVideo', 'file'], ['VHS_LoadVideo', 'video'], ['VHS_LoadVideoFFmpeg', 'video']]);
+// Limits on input clips, independent of the requested output duration.
+const videoRules = new Map([
+    ['Wan 3.0 API Reference To Video', {field:/^reference_video_[1-5]$/, min:2, max:15, total:15}],
+    ['HappyWan Preview Reference To Video', {field:/^video_\d+$/, min:2, max:45, total:45}],
+]);
 const references = new Set(['ComfyUI-Seedance Multimodal-to-Video', 'ComfyUI-Seedance 2.5 Omni-to-Video',
     'HappyWan Preview Reference To Video', 'HappyWan Preview Frame To Video',
     'Wan 3.0 API Reference To Video', 'Wan 3.0 API Frame To Video']);
@@ -60,11 +66,11 @@ async function inlineBudgets(graph, signal) {
 
 // Read file headers from the authenticated input view. No server-side decoding.
 
-async function inspect(api, path, video, signal, inline, snapshot = null) {
+async function inspect(api, path, video, signal, inline, range, snapshot = null) {
     const url = view(path);
     const read = (start, count) => api.fetchApi(url, {signal, cache:'no-store',
         headers:{Range:`bytes=${start}-${start + count - 1}`}});
-    const key = `${video}:${inline}:${path}`;
+    const key = `${video}:${inline}:${range ? `${range.min}-${range.max}:` : ""}${path}`;
     const cached = !snapshot && checked.get(key);
     // Never splice bytes across revisions. Re-analyze one complete response at most once.
     async function restart(response) {
@@ -75,7 +81,7 @@ async function inspect(api, path, video, signal, inline, snapshot = null) {
             response = await api.fetchApi(url, {signal, cache:'no-store', timeoutMs:300000});
         }
         if (snapshot || response.status !== 200) throw new Error('Input unavailable');
-        return inspect(api, path, video, signal, inline, response);
+        return inspect(api, path, video, signal, inline, range, response);
     }
     const first = snapshot || await read(0, cached ? 1 : 65536);
     if (!snapshot && [304, 412, 416].includes(first.status)) return restart(first);
@@ -84,16 +90,16 @@ async function inspect(api, path, video, signal, inline, snapshot = null) {
     if (cached && (!tag || tag !== cached.tag)) {
         await first.body?.cancel();
         checked.delete(key);
-        return inspect(api, path, video, signal, inline);
+        return inspect(api, path, video, signal, inline, range);
     }
     if (tag && cached?.tag === tag) {
         await first.body?.cancel();
-        if (cached.path === path) return path;
+        if (cached.path === path) return cached;
         const probe = await api.fetchApi(view(cached.path), {signal, cache:'no-store', headers:{Range:'bytes=0-0'}});
         await probe.body?.cancel();
-        if (probe.ok && cached.resultTag && probe.headers.get('ETag') === cached.resultTag) return cached.path;
+        if (probe.ok && cached.resultTag && probe.headers.get('ETag') === cached.resultTag) return cached;
         checked.delete(key);
-        return inspect(api, path, video, signal, inline);
+        return inspect(api, path, video, signal, inline, range);
     }
     const head = new Uint8Array(await first.arrayBuffer());
     const size = first.status === 200 ? head.length : Number(first.headers.get('Content-Range')?.split('/')[1]);
@@ -123,9 +129,13 @@ async function inspect(api, path, video, signal, inline, snapshot = null) {
     } finally { info.close(); }
     if (fallback) return restart(fallback);
     const {Width:w, Height:h, FrameRate:fps, FrameRate_Maximum:maxFps, FrameRate_Mode:mode} = track || {};
-    const valid = (!inline || size <= inline) && w > 0 && h > 0 && (video ? Math.max(w,h) <= 1024 && fps > 0 && (mode !== 'VFR' || maxFps > 0) && Math.max(fps,maxFps || 0) <= 24 :
+    if (range && !(seconds >= range.min)) {
+        throw new Error(`${path} 无法读取时长或不足 ${range.min} 秒，请更换参考视频`);
+    }
+    const trim = range && seconds > range.max - 0.1;
+    const valid = !trim && (!inline || size <= inline) && w > 0 && h > 0 && (video ? Math.max(w,h) <= 1024 && fps > 0 && (mode !== 'VFR' || maxFps > 0) && Math.max(fps,maxFps || 0) <= 24 :
         Math.min(w,h) >= 256 && Math.max(w,h) <= 5760);
-    let result = path, resultTag;
+    let result = path, resultTag, outputSeconds = seconds;
     if (!valid) {
         let blob;
         if (head.length === size) blob = new Blob([head]);
@@ -137,12 +147,13 @@ async function inspect(api, path, video, signal, inline, snapshot = null) {
         const body = new FormData();
         const file = new File([blob],path.split('/').pop(),{type:first.headers.get('Content-Type') || ''});
         body.append('image',file);
-        const budget = inline ? {bytes:inline, seconds} : null;
+        const budget = inline || range ? {bytes:inline || undefined, seconds, range} : null;
         const ready = await prepareMedia(body, signal, budget);
         const converted = ready.get('image');
+        if (range) outputSeconds = encodedSeconds(converted);
         if (inline && converted.size > inline) throw new Error('素材压缩后仍超过请求上限');
         if (converted !== file) {
-            ready.set('image',converted, 'am_' + converted.name.slice(-100));
+            ready.set('image',converted, (trim ? `am_${range.max}s_` : 'am_') + converted.name.slice(-100));
             const upload = await api.fetchApi('/upload/image', {method:'POST',body:ready,signal,timeoutMs:300000});
             if (!upload.ok) throw new Error('Input upload failed');
             const saved = await upload.json();
@@ -155,9 +166,10 @@ async function inspect(api, path, video, signal, inline, snapshot = null) {
         }
     }
     if (checked.size >= 256) checked.delete(checked.keys().next().value);
-    if (tag) checked.set(key, {tag,path:result,resultTag,
-        media: video && valid ? {track, audio, size, seconds} : null});
-    return result;
+    const entry = {tag,path:result,resultTag, seconds:outputSeconds, trim, notice:range && seconds > range.max + 0.1,
+        media: video && valid ? {track, audio, size, seconds} : null};
+    if (tag) checked.set(key, entry);
+    return entry;
 }
 
 // The server remains authoritative when extensions submit unknown node types.
@@ -194,7 +206,7 @@ export async function preparePrompt(api, options, outputTypes) {
     if (!data.partial_execution_targets && !data.partial_execution_list && Object.values(graph).some(n=>['Video Slice','VideoTrim','VideoCrop',
             'Video Preprocess Remove Audio','GetVideoComponents','TrimAudioDuration'].includes(n?.class_type))) {
         const task=pending.then(async()=>{
-            const {prepareEdits}=await import('./edit-prompt.mjs?v=3');
+            const {prepareEdits}=await import('./edit-prompt.mjs?v=4');
             edited=await prepareEdits(api,graph,options.signal,view);
         });
         pending=task.catch(()=>{});
@@ -203,22 +215,65 @@ export async function preparePrompt(api, options, outputTypes) {
     }
     const files = new Map();
     const inlineFiles = await inlineBudgets(graph, options.signal);
-    async function resolve(value, video) {
+    async function resolve(value, video, range, totals) {
         if (typeof value !== 'string') return value;
         const path = normalize(value);
         if (!path || path.includes(':') || path.startsWith('/') || path.split('/').includes('..') ||
             !(video ? /\.(mp4|m4v|mov|webm|mkv|avi|mts|m2ts|flv|wmv|3gp|mpg|mpeg|ts)$/i : /\.(png|jpe?g|webp|bmp|avif|gif)$/i).test(path)) return value;
-        if (!files.has(path)) {
-            const task = pending.then(()=>inspect(api,path,video,options.signal,inlineFiles.get(path) || false));
+        const key = JSON.stringify([path, range?.min, range?.max]);
+        if (!files.has(key)) {
+            const task = pending.then(()=>inspect(api,path,video,options.signal,range ? false : inlineFiles.get(path) || false,range));
             pending = task.catch(()=>{});
-            files.set(path,task);
+            files.set(key,task);
         }
-        const result = await files.get(path);
-        return result === path ? value : result;
+        const result = await files.get(key);
+        if (range) {
+            if (!result.trim && !inlineFiles.has(path)) files.set(JSON.stringify([path,null,null]),files.get(key));
+            totals.seconds += result.seconds;
+            if (totals.seconds > range.total) throw new Error(`参考视频合计时长超过 ${range.total} 秒，请缩短素材后重试`);
+            if (result.notice) notices.add(`${path} 已截取前 ${range.max - 0.1} 秒`);
+        }
+        return result.path === path ? value : result.path;
+    }
+    // Group by loader before changing any links. Other consumers keep their full clip.
+    const notices = new Set(), uses = new Map();
+    for (const node of Object.values(graph)) {
+        const rule = videoRules.get(node?.class_type), totals = {seconds:0};
+        for (const [key, link] of Object.entries(node?.inputs || {})) {
+            if (!Array.isArray(link) || graph[link[0]]?.class_type !== 'LoadVideo') continue;
+            const id = String(link[0]);
+            if (!uses.has(id)) uses.set(id, []);
+            const range = link[1] === 0 && rule?.field.test(key) ? rule : null;
+            uses.get(id).push({node,key,range,totals});
+        }
     }
     let modeChanged = false;
     const clones = new Map();
     let next = 1;
+    const originalNodes = Object.entries(graph);
+    for (const [id, consumers] of uses) {
+        if (!consumers.some(c => c.range)) {
+            uses.delete(id);
+            continue;
+        }
+        const source = graph[id], original = source.inputs?.file;
+        const variants = new Map();
+        // Keep the longest variant on the original loader, cloning only different outputs.
+        consumers.sort((a,b) => (b.range?.max ?? Infinity) - (a.range?.max ?? Infinity));
+        for (const {node,key,range,totals} of consumers) {
+            const file = await resolve(original,true,range,totals);
+            if (!variants.has(file)) {
+                let target = id;
+                if (variants.size) {
+                    while (Object.hasOwn(graph, String(next))) next++;
+                    target = String(next++);
+                    graph[target] = {...source, inputs:{...source.inputs, file}};
+                } else if (source.inputs) source.inputs.file = file;
+                variants.set(file,target);
+            }
+            if (variants.get(file) !== id) node.inputs[key] = [variants.get(file),0];
+        }
+    }
     async function reference(link, visiting = new Set()) {
         if (!Array.isArray(link) || link[1] !== 0) return link;
         const id = String(link[0]);
@@ -249,7 +304,7 @@ export async function preparePrompt(api, options, outputTypes) {
         clones.set(id, clone);
         return [clone, 0];
     }
-    for (const node of Object.values(graph)) {
+    for (const [id,node] of originalNodes) {
         // The provider sometimes interprets auto as video editing even without a source video.
         if (node?.class_type === 'HappyWan Preview Reference To Video' && node.inputs?.reference_task_type === 'auto') {
             const keys = Object.keys(node.inputs);
@@ -260,7 +315,7 @@ export async function preparePrompt(api, options, outputTypes) {
             }
         }
         const field = videoFields.get(node?.class_type);
-        if (field && node.inputs) node.inputs[field] = await resolve(node.inputs[field],true);
+        if (field && node.inputs && !uses.has(id)) node.inputs[field] = await resolve(node.inputs[field],true);
         if (!references.has(node?.class_type) && !inlineNodes.has(node?.class_type)) continue;
         for (const [key, link] of Object.entries(node.inputs || {})) {
             if (/image/i.test(key)) node.inputs[key] = await reference(link);
@@ -268,12 +323,13 @@ export async function preparePrompt(api, options, outputTypes) {
     }
     if (!data.partial_execution_targets && Object.values(graph).some(n=>n?.class_type==='Video Preprocess Mask Faces')) {
         const task=pending.then(async()=>{
-            const {prepareFaces}=await import('./face-prompt.mjs?v=6');
+            const {prepareFaces}=await import('./face-prompt.mjs?v=7');
             await prepareFaces(api,graph,options.signal,view,path=>checked.get(`true:${inlineFiles.get(path) || false}:${path}`));
         });
         pending=task.catch(()=>{});
         await pending;
         options.signal?.throwIfAborted();
     }
+    for (const detail of notices) app.extensionManager?.toast?.add({severity:'warn',summary:'参考视频已自动裁剪',detail,life:7000});
     return edited || files.size || modeChanged ? {...options,body:JSON.stringify(data)} : options;
 }

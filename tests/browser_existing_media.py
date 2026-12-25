@@ -52,7 +52,7 @@ def main():
                     "-i",
                     f"testsrc2=s={size}:r={fps}",
                     "-t",
-                    "1",
+                    "2",
                     "-c:v",
                     "libx264",
                     str(output),
@@ -367,6 +367,49 @@ def main():
             before = len(jobs)
             assert page.evaluate(call, {"2": dict(class_type="LoadVideo", inputs=dict(file=name))}) == 200
             assert fallback_reads.count(name) == 1 and len(jobs) == before + 1, fallback_reads
+        # A 15 s picture can have an AAC tail beyond the model limit.
+        for name, length, audio in [('tail',15,15.018), ('long',46,46), ('short',1,1), ('eight',8,8)]:
+            target = Path(tmp) / f'{name}.mp4'
+            subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i',f'color=s=160x96:r=24:d={length}',
+                            '-f','lavfi','-i',f'sine=duration={audio}', '-c:v','libx264','-c:a','aac',str(target)],check=True)
+            files[target.name] = target.read_bytes()
+
+        def durations(name):
+            path = Path(tmp) / name
+            path.write_bytes(files[name])
+            info = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries',
+                'format=duration:stream=duration','-of','json',str(path)]))
+            return [float(t['duration']) for t in [info['format'], *info['streams']]]
+
+        shared = {
+            '1': dict(class_type='LoadVideo',inputs=dict(file='tail.mp4')),
+            '2': dict(class_type='Wan 3.0 API Reference To Video',inputs=dict(reference_video_1=['1',0])),
+            '3': dict(class_type='HappyWan Preview Reference To Video',inputs=dict(video_01=['1',0])),
+            '4': dict(class_type='Other',inputs=dict(video=['1',0])),
+        }
+        assert durations('tail.mp4')[0] > 15
+        for name in ['tail.mp4','long.mp4']:
+            shared['1']['inputs']['file'] = name
+            assert page.evaluate(call,shared)==200
+            out = jobs[-1]['prompt']
+            assert out['1']==shared['1'] and out['4']==shared['4']
+            for node, field, limit in [('2','reference_video_1',15), ('3','video_01',45)]:
+                result = out[out[node]['inputs'][field][0]]['inputs']['file']
+                if name=='tail.mp4' and limit==45:
+                    assert result==name
+                    continue
+                times = durations(result)
+                print(name,limit,times)
+                assert len(times)==3 and all(limit-.2 < t <= limit for t in times)
+            count = len(uploads)
+            assert page.evaluate(call,shared)==200 and len(uploads)==count
+        for name, message in [('short.mp4','不足 2 秒'),('eight.mp4','合计时长超过 15 秒')]:
+            shared['1']['inputs']['file']=name
+            shared['2']['inputs']['reference_video_2']=['1',0]
+            before=len(jobs)
+            error = page.evaluate("""async g=>{try {await window.api.fetchApi('/prompt',
+                {method:'POST',body:JSON.stringify({prompt:g})})} catch(e){return e.message}}""",shared)
+            assert message in error and len(jobs)==before, error
         browser.close()
         server.shutdown()
         server.server_close()

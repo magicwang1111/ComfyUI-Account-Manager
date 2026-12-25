@@ -1,6 +1,8 @@
 import { image, fitImage } from './image.mjs?v=2';
 const video = file => file instanceof File && (file.type.startsWith('video/') ||
     /\.(mp4|m4v|mov|webm|mkv|avi|mts|m2ts|flv|wmv|3gp|mpg|mpeg|ts)$/i.test(file.name));
+const durations = new WeakMap();
+export const encodedSeconds = file => durations.get(file);
 const prepared = new WeakSet();
 let queue = Promise.resolve();
 
@@ -19,19 +21,21 @@ async function convert(file, signal, budget) {
     signal?.throwIfAborted();
     let worker, abort;
     try {
-        worker = new Worker(new URL('./encode.mjs?v=5', import.meta.url), {type:'module'});
-        const bytes = await new Promise((resolve, reject) => {
+        worker = new Worker(new URL('./encode.mjs?v=6', import.meta.url), {type:'module'});
+        const {bytes, seconds} = await new Promise((resolve, reject) => {
             abort = () => reject(signal.reason);
             signal?.addEventListener('abort', abort, {once:true});
             worker.onerror = () => reject(new Error('worker'));
             worker.onmessage = ({data}) => {
-                if (data.bytes) resolve(data.bytes);
+                if (data.bytes) resolve(data);
                 else if (data.durationError) reject(new Error(`压缩后视频时长须在 ${budget.range.min} 至 ${budget.range.max} 秒之间，请调整素材`));
                 else if (data.failed) reject(new Error('视频压缩失败，请缩短时长后重试'));
             };
             worker.postMessage({file, budget});
         });
-        return new File([bytes], file.name.replace(/\.[^.]*$/, '') + '.mp4', {type:'video/mp4'});
+        const output = new File([bytes], file.name.replace(/\.[^.]*$/, '') + '.mp4', {type:'video/mp4'});
+        if (seconds) durations.set(output, seconds);
+        return output;
     } finally {
         worker?.terminate();
         if (abort) signal?.removeEventListener('abort', abort);

@@ -1,4 +1,4 @@
-import {maskedUpload as preparedUpload} from './prepare.mjs?v=6';
+import {maskedUpload as preparedUpload} from './prepare.mjs?v=7';
 
 const mute='Video Preprocess Remove Audio';
 const types=new Set(['Video Slice','VideoTrim','VideoCrop',mute,'GetVideoComponents','TrimAudioDuration']);

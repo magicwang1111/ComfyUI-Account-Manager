@@ -37,14 +37,15 @@ self.onmessage = async ({data}) => {
             if (status !== 0) throw new Error('encode failed');
             const bytes = fs.readFile('result.mp4');
             if (bytes.length && (!budget || bytes.length <= budget.bytes)) {
+                let actual;
                 if (range) {
-                    const actual = await duration(new Blob([bytes]));
+                    actual = await duration(new Blob([bytes]));
                     if (!(actual >= range.min && actual <= range.max)) {
                         self.postMessage({failed:true, durationError:true});
                         return;
                     }
                 }
-                self.postMessage({bytes}, [bytes.buffer]);
+                self.postMessage({bytes, seconds:actual}, [bytes.buffer]);
                 return;
             }
             fs.unlink('result.mp4');
