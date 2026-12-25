@@ -71,7 +71,7 @@ class DeliveryRetryTests(unittest.TestCase):
         guard = gate.ResourceGate(store, self.scheduler, self.temp.name)
         guard.initialize()
         guard.configure('admin', '', {'workers': 0})
-        guard.metrics = dict(at=time.time(), cpu=1, memory=20, busy=1, psi=0, free=300)
+        guard.metrics = dict(at=time.time(), cpu=1, memory=20, busy=1, psi=0, free=300, load=1, reserved=0)
         self.scheduler.resource_gate = guard
         for prompt in ('p1','p2'):
             self.failed_job(prompt)

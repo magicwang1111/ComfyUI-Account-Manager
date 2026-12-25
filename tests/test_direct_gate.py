@@ -136,7 +136,7 @@ class SharedGate(unittest.TestCase):
 
     def test_shared_io_stop_and_continuous_recovery(self):
         c = {**gate.DEFAULT,'recover':60}
-        self.assertEqual(self.g.observe_io(30,c,self.now),gate.IO_BUSY)
+        self.assertEqual(self.g.observe_io(60,c,self.now),gate.IO_BUSY)
         for other in self.gates:
             for kind in ('upload','download','history','task'):
                 self.assertEqual(other.admit('alice',kind)['error'],gate.IO_BUSY)
@@ -155,7 +155,7 @@ class SharedGate(unittest.TestCase):
             self.g.configure('admin','',{'recover':seconds})
             with self.store.connect() as db:
                 c=self.g.settings(db)
-            self.assertEqual(self.g.observe_io(30,c,self.now),gate.IO_BUSY)
+            self.assertEqual(self.g.observe_io(60,c,self.now),gate.IO_BUSY)
             for t in range(1,seconds+1):
                 self.assertEqual(self.g.observe_io(19,c,self.now+t),gate.RECOVERING)
             self.assertIsNone(self.g.observe_io(19,c,self.now+seconds+1))
@@ -182,6 +182,65 @@ class SharedGate(unittest.TestCase):
             row = instance.io_row(db)
         return instance.sampled_io(busy, config, now, row)
 
+    def test_cpu_delay_live_admission_and_evidence(self):
+        c = gate.DEFAULT
+        for t,v,expected in [(1,40,None),(2,54,None),(3,25,None),(4,40,None),(5,40,None),
+                             (6,40,'api_cpu_busy'),(7,20,None),(8,65,'api_cpu_busy')]:
+            m = dict(self.g.metrics,at=10000+t,cpu=v)
+            self.g.cpu_window(m,c)
+            self.g.metrics=m
+            self.now=m['at']
+            self.assertEqual(gate.pressure(m,c),expected)
+            self.assertEqual(self.g.check(c,'probe',[]),expected)
+            self.assertEqual(bool(self.g.overview()['warning']),bool(expected))
+            self.assertEqual(bool(gate.diag.conditions(m,c,self.now)),bool(expected))
+        m = dict(m,at=self.now+4,cpu=44)
+        self.g.cpu_window(m,c)
+        self.assertEqual(m['cpu_elapsed'],0)
+        self.assertEqual(gate.pressure(dict(m,psi=8),c),gate.IO_BUSY)
+        self.assertEqual(gate.pressure(dict(m,memory=12),c),'api_memory_low')
+        self.assertEqual(gate.pressure(dict(m,free=110),c),'api_disk_space_low')
+        self.assertEqual(gate.pressure(dict(m,load=8),c),'api_system_overloaded')
+
+    def test_io_short_sustained_critical_and_gap(self):
+        c=gate.DEFAULT
+        for hot,tier,duration in [([30],'short',5),([30,31],'short',5),([30]*3,'sustained',20),([60],'critical',20)]:
+            def step(value,seconds=1):
+                self.now+=seconds
+                return self.elected_io(self.g,value,c,self.now)
+            self.assertIsNone(step(1))
+            for value in hot:
+                self.assertEqual(step(value),gate.IO_BUSY)
+                self.assertEqual(self.gates[2].admit('bob','upload')['error'],gate.IO_BUSY)
+            self.assertEqual(self.g.io_tier,tier)
+            self.assertEqual(step(19),gate.RECOVERING)
+            self.assertEqual(step(20),gate.IO_BUSY)
+            for _ in range(duration):
+                self.assertEqual(step(19),gate.RECOVERING)
+                self.assertEqual(self.g.io_tier,tier)
+            self.assertIsNone(step(19))
+        self.assertEqual(step(31),gate.IO_BUSY)
+        self.assertEqual(step(4,4),gate.RECOVERING)
+        self.assertEqual(self.g.io_tier,'uncertain')
+
+    def test_configurable_tiers(self):
+        self.g.configure('admin','',dict(cpu_seconds=2,cpu_critical=55,io_seconds=2,
+                                         io_critical=45,io_resume=12,short_recover=2))
+        with self.store.connect() as db:
+            c=self.g.settings(db)
+        m=dict(self.g.metrics,cpu=55,cpu_limit=c['cpu'],cpu_elapsed=1)
+        self.assertEqual(gate.pressure(m,c),'api_cpu_busy')
+        self.assertIsNone(gate.pressure(dict(m,cpu=40),c))
+        self.assertEqual(gate.pressure(dict(m,cpu=40,cpu_elapsed=2),c),'api_cpu_busy')
+        for t,(v,want) in enumerate([(31,gate.IO_BUSY),(12,gate.IO_BUSY),(11,gate.RECOVERING),
+                                     (11,gate.RECOVERING),(11,None),(45,gate.IO_BUSY)]):
+            self.assertEqual(self.g.observe_io(v,c,self.now+t),want)
+        self.assertEqual(self.g.io_tier,'critical')
+        self.assertEqual(gate.diag.io_line(dict(c,busy=10)),7)
+        for key in ('cpu_seconds','cpu_critical','io_seconds','io_critical','io_resume','short_recover'):
+            with self.assertRaises(ValueError):
+                self.g.configure('admin','',{key:gate.FIELDS[key][2]+1})
+
     def test_elected_sampler_only_writes_trip_and_release(self):
         from unittest.mock import patch
         self.g.sampler_pid = 123
@@ -199,7 +258,7 @@ class SharedGate(unittest.TestCase):
         c = {**gate.DEFAULT,'recover':60}
         old, new = self.gates[:2]
         old.sampler_pid, new.sampler_pid = 12, 13
-        self.elected_io(old, 30, c, self.now)
+        self.elected_io(old, 60, c, self.now)
         for t in range(1,61):
             self.assertEqual(self.elected_io(old, 5, c, self.now+t), gate.RECOVERING)
         for t in range(61,121):

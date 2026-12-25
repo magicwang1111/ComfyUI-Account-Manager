@@ -40,17 +40,23 @@ FIELDS = {
     'poll': (5, 1, 300, '状态查询间隔（秒）'),
     'history': (15, 1, 600, '列表查询间隔（秒）'),
     'queries': (5, 1, 50, '全机每秒查询次数'),
-    'cpu': (50, 5, 80, 'CPU 使用率 ≥（%）'),
+    'cpu': (40, 5, 80, 'CPU 持续超标线 ≥（%）'),
+    'cpu_seconds': (3, 1, 5, 'CPU 连续超标时间（秒）'),
+    'cpu_critical': (65, 5, 95, 'CPU 立即暂停 ≥（%）'),
     'memory': (12, 1, 512, '可用内存 ≤（GiB）'),
     'disk': (100, 1, 10000, '扣除预留后剩余磁盘 ≤（GiB）'),
     'busy': (MAX_BUSY, 5, MAX_BUSY, '磁盘 IO 忙碌率 ≥（%）'),
+    'io_seconds': (3, 1, 5, '磁盘 IO 持续超标判定（秒）'),
+    'io_critical': (60, 30, 95, '磁盘 IO 严重压力 ≥（%）'),
+    'io_resume': (20, 1, 20, '磁盘 IO 恢复线上限（%）'),
+    'short_recover': (5, 1, 60, '短时 IO 波动恢复观察（秒）'),
     'psi': (8, 1, 20, 'IO PSI some avg10 ≥（%）'),
     'load': (8, 1, 256, '系统 1 分钟负载 ≥'),
     'workers': (3, 0, 128, '空闲 Worker ≤（个）'),
-    'running': (3, 1, 128, '网页运行数 ≥（个）'),
+    'running': (4, 1, 128, '网页运行数 ≥（个）'),
     'queued': (1, 1, 128, '网页等待数 ≥（个）'),
     'sample_ttl': (4, 2, 30, '监控数据失效 ≥（秒）'),
-    'recover': (20, 1, 600, '连续恢复观察（秒）'),
+    'recover': (20, 1, 600, '持续压力恢复观察（秒）'),
     'pixels': (16, 1, 34, '图片百万像素上限'),
     'isolate': (int(sys.platform == 'linux' and Path('/run/systemd/system').exists()), 0, 1, 'systemd 隔离检查（1 开 / 0 关）'),
     'cores': (2, 1, 8, '隔离检查 CPU 核数'),
@@ -99,7 +105,7 @@ def device(path):
 
 
 def pressure(m, c):
-    if m['cpu'] >= c['cpu']:
+    if diag.cpu_triggered(m,c):
         return 'api_cpu_busy'
     if m['memory'] <= c['memory']:
         return 'api_memory_low'
@@ -181,7 +187,7 @@ class SharedSampler:
                 g.missing = '共享快照尚未发布或采样失败'
                 g.metrics = {}
                 return
-            m, c = data['metrics'], data['config']
+            m, c = data['metrics'], {**DEFAULT, **data['config']}
             if not m or not 0 <= g.clock()-m['at'] < c['sample_ttl']:
                 g.health['missing']+=1
                 g.missing = '采样预热中' if not m else '共享快照已过期'
@@ -233,6 +239,8 @@ class ResourceGate:
         self.sampler_pid = None
         self.io_since = self.io_seen = self.io_marker = None
         self.io_pending = False
+        self.io_tier = None
+        self.io_hot_since = None
         self.last_warning = 0
         self.clock = store.clock
 
@@ -272,10 +280,37 @@ class ResourceGate:
     def io_row(db):
         return db.execute('SELECT seen FROM direct_io_stop WHERE id=1').fetchone()
 
+    def io_duration(self, busy, c, now, marker):
+        # The first elevated sample covers the preceding measurement interval.
+        # Lost continuity cannot prove a spike was short. Never downgrade a trip.
+        continuous = self.io_seen is not None and 0 <= now-self.io_seen < c['sample_ttl']
+        if marker is None:
+            self.io_tier = 'short' if busy >= c['busy'] and not self.io_pending else 'uncertain'
+            self.io_since = self.io_hot_since = None
+        elif not continuous or marker != self.io_marker or self.io_tier is None:
+            self.io_tier = 'uncertain'
+            self.io_since = self.io_hot_since = None
+        if busy >= c['busy']:
+            if self.io_hot_since is None:
+                self.io_hot_since = self.io_seen if continuous else now
+            if busy >= c['io_critical']:
+                self.io_tier = 'critical'
+            elif self.io_tier == 'short' and now-self.io_hot_since >= c['io_seconds']:
+                self.io_tier = 'sustained'
+        else:
+            self.io_hot_since = None
+        self.io_seen = now
+        return min(c['short_recover'],c['recover']) if self.io_tier=='short' else c['recover']
+
     def sampled_io(self, busy, c, now, row):
         # The durable row is the stop latch, including during a rolling upgrade.
         # Keep the countdown in the elected process. A takeover restarts it.
         hot = busy >= min(MAX_BUSY, c['busy'])
+        if not hot and not row and not self.io_pending:
+            self.io_seen = now
+            self.io_marker = self.io_since = self.io_tier = self.io_hot_since = None
+            return None
+        required = self.io_duration(busy, c, now, row[0] if row else None)
         if hot:
             self.io_pending = True
             self.io_since = None
@@ -284,17 +319,13 @@ class ResourceGate:
                 db.execute('INSERT OR IGNORE INTO direct_io_stop VALUES(1,?,NULL,?)', (IO_BUSY, now))
             row = (now,)
         self.io_pending = False
-        if not row or self.io_marker != row[0] or self.io_seen is None or not 0 <= now-self.io_seen < c['sample_ttl']:
-            self.io_since = None
-        self.io_seen, self.io_marker = now, row[0] if row else None
-        if not row:
-            return None
-        if hot or busy >= min(20, .7*c['busy']):
+        self.io_marker = row[0]
+        if hot or busy >= diag.io_line(c):
             self.io_since = None
             return IO_BUSY
         if self.io_since is None:
             self.io_since = now
-        if now-self.io_since < c['recover']:
+        if now-self.io_since < required:
             return RECOVERING
         with self.store.connect(True) as db:
             # Never clear a newer trip from another version of the service.
@@ -309,8 +340,10 @@ class ResourceGate:
         with self.store.connect() as db:
             row = db.execute('SELECT * FROM direct_io_stop WHERE id=1').fetchone()
             if not hot and not row:
+                self.io_seen = now
+                self.io_marker = self.io_since = self.io_tier = self.io_hot_since = None
                 return None
-            if row and row['reason'] == IO_BUSY and 0 <= now-row['seen'] < 1:
+            if row and row['reason'] == IO_BUSY and busy < c['io_critical'] and 0 <= now-row['seen'] < 1:
                 return IO_BUSY
         with self.store.connect(True) as db:
             row = db.execute('SELECT * FROM direct_io_stop WHERE id=1').fetchone()
@@ -318,18 +351,21 @@ class ResourceGate:
                 return None
             if row and now < row['seen'] and not hot:
                 return row['reason']
-            if hot or busy >= min(20, .7*c['busy']):
+            required = self.io_duration(busy, c, now, row['seen'] if row else None)
+            if hot or busy >= diag.io_line(c):
                 reason, since = IO_BUSY, None
             else:
                 reason = RECOVERING
                 since = row['healthy_since']
                 if since is None or not 0 <= now-row['seen'] < c['sample_ttl']:
                     since = now
-                if now-since >= c['recover']:
+                if now-since >= required:
                     db.execute('DELETE FROM direct_io_stop WHERE id=1')
                     return None
             if not row or row['reason'] != reason or row['healthy_since'] != since or now-row['seen'] >= 1:
                 db.execute('INSERT OR REPLACE INTO direct_io_stop VALUES(1,?,?,?)', (reason, since, now))
+                self.io_marker = now
+            self.io_since = since
             return reason
 
     def transfer_stop(self, config=None):
@@ -371,6 +407,16 @@ class ResourceGate:
             reserved = db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
         return dict(queued=counts.get('queued', 0), running=counts.get('running', 0), idle=idle, processing=processing, reserved=reserved/GIB)
 
+    def cpu_window(self, m, c):
+        previous = self.metrics
+        elapsed = m['at']-previous.get('at',m['at'])
+        seconds = 0
+        if m['cpu'] >= c['cpu'] and 0 < elapsed < c['sample_ttl']:
+            seconds = elapsed
+            if previous.get('cpu_limit') == c['cpu']:
+                seconds += previous.get('cpu_elapsed',0)
+        m.update(cpu_limit=c['cpu'],cpu_elapsed=seconds)
+
     def sample(self):
         started = time.monotonic()
         now = self.clock()
@@ -396,6 +442,9 @@ class ResourceGate:
         m = dict(at=now, cpu=psutil.cpu_percent(), memory=psutil.virtual_memory().available/GIB,
                  load=os.getloadavg()[0] if hasattr(os, 'getloadavg') else 0, busy=busy, psi=psi,
                  free=shutil.disk_usage(self.root).free/GIB, **self.queue(sample=True))
+        self.cpu_window(m,c)
+        if self.io_blocked:
+            m.update(io_tier=self.io_tier,io_elapsed=now-self.io_hot_since if self.io_hot_since is not None else 0)
         # Disk recovery has a shared timer. Keep CPU, memory and PSI recovery independent.
         reason = pressure({**m, 'busy': 0}, c)
         if reason:
@@ -600,6 +649,7 @@ class ResourceGate:
             with self.store.connect() as state:
                 c = self.settings(state)
                 if (not c['enabled'] or self.transfer_stop(c) or self.blocked or self.shared_io(state)
+                        or pressure(self.metrics,c)
                         or not self.settings(state, owner).get('enabled', 1)):
                     return False
                 uploads = state.execute("SELECT kind FROM direct_calls WHERE kind IN ('upload','web') AND expires>?",
@@ -674,6 +724,8 @@ class ResourceGate:
             row['metrics'] = json.loads(row['metrics'])
         m = self.metrics
         reason = shared or self.transfer_stop(config) or self.blocked
+        if not reason:
+            reason = pressure(m,config)
         if not config['enabled']:
             reason = 'api_globally_disabled'
         elif not reason and m['queued'] >= config['queued']:

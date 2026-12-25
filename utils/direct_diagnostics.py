@@ -11,7 +11,18 @@ from pathlib import Path
 import psutil
 
 
-LIMITS = ('cpu','memory','disk','busy','psi','load','queued','running','workers','sample_ttl','recover')
+METRICS = ('cpu','memory','disk','busy','psi','load','queued','running','workers','sample_ttl')
+LIMITS = METRICS + ('recover','cpu_seconds','cpu_critical','io_seconds','io_critical','io_resume','short_recover')
+
+
+def io_line(c):
+    return min(c['io_resume'], .7*c['busy'])
+
+
+def cpu_triggered(m,c):
+    # Unversioned samples and configuration changes retain the immediate guard.
+    return m['cpu'] >= c.get('cpu_critical',65) or (m['cpu'] >= c['cpu'] and (
+        m.get('cpu_limit') != c['cpu'] or m.get('cpu_elapsed',0) >= c.get('cpu_seconds',3)))
 
 
 def conditions(m, c, now):
@@ -21,8 +32,12 @@ def conditions(m, c, now):
     if 'at' in m:
         values['sample_ttl'] = now-m['at']
     hits = []
-    for k in LIMITS[:-1]:
+    for k in METRICS:
         value = values.get(k)
+        if k=='cpu' and value is not None:
+            if cpu_triggered(m,c):
+                hits.append([k,round(value,3),c['cpu_critical'] if value>=c['cpu_critical'] else c['cpu']])
+            continue
         low = k in ('memory','disk','workers')
         if value is not None and (value <= c[k] if low else value >= c[k]):
             hits.append([k,round(value,3),c[k]])
@@ -63,13 +78,15 @@ class Trips:
 
     def capture(self, m, c, io, since, blocked, recovering):
         now = m['at']
-        line = min(20, .7*c['busy'])
+        line = io_line(c)
         if not io:
             self.disk = {}
         else:
             d = self.disk
             d.setdefault('observed',now)
-            d.update(target=round(line,2),required=c['recover'],since=since)
+            tier=m.get('io_tier') or 'uncertain'
+            required=min(c['recover'],c['short_recover']) if tier=='short' else c['recover']
+            d.update(target=round(line,2),required=required,since=since,tier=tier)
             if m['busy'] >= c['busy']:
                 d.setdefault('first',now)
                 d.update(last=now,trigger=round(m['busy'],2),limit=c['busy'])
