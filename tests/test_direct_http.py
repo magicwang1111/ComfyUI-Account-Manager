@@ -35,6 +35,8 @@ class ClientTests(IsolatedAsyncioTestCase):
             return web.FileResponse(self.file)
 
         async def echo(request):
+            self.channel = request.get('am_source')
+            self.submission = grants.submission_source.get()
             if request.path=='/prompt':
                 return web.json_response({'prompt_id':'accepted-id'})
             return web.json_response({'direct':bool(request.get('am_direct'))})
@@ -67,6 +69,44 @@ class ClientTests(IsolatedAsyncioTestCase):
         for headers in (self.headers,{},dict(self.headers,Cookie='am_editor_8180=expired')):
             await self.client.get('/api/jobs',headers=headers)
         self.assertEqual(self.g.sources.snapshot(self.now,[])['counts'],{'api':1,'unknown':2})
+
+    async def test_admin_browser_renews_binding_and_skips_limits(self):
+        self.g.configure('admin','',{'enabled':0})
+        self.g.configure('admin','admin',{'web_max':1})
+        origin=str(self.client.make_url('/')).rstrip('/')
+        headers={'User':'admin','Origin':origin}
+        self.client.session.cookie_jar.update_cookies({'jwt_token':'demo','am_editor_8180':'expired'})
+        async with self.client.ws_connect('/ws',origin=origin,headers={'User':'admin'}) as ws:
+            await ws.receive_str()
+            for path in ('/prompt','/upload/image','/upload/image'):
+                auth=await self.client.post('/am/uploads/authorize',headers={**headers,
+                    'X-AM-Method':'POST','X-AM-Path':path,'X-AM-Client':'editor'})
+                self.assertEqual(auth.status,200)
+                grant=(await auth.json())['ticket']
+                response=await self.client.post('/api'+path if path!='/prompt' else path,
+                    headers={**headers,'X-AM-Web-Grant':grant})
+                self.assertEqual(response.status,200)
+                self.assertEqual((self.channel,self.submission),('web','web'))
+        self.assertEqual(self.g.sources.snapshot(self.now,[])['counts'],{'web':3})
+        self.assertEqual(self.g.overview()['web_activity']['admin']['tasks'],1)
+        self.assertFalse(self.g.overview()['denials'])
+
+    async def test_admin_direct_exempt_but_observed(self):
+        self.g.configure('admin','',{'enabled':0})
+        headers={'User':'admin',**self.headers}
+        for path in ('/prompt','/api/upload/image','/account_manager/delivery-retry/test'):
+            response=await self.client.post(path,headers=headers)
+            self.assertEqual(response.status,200)
+            self.assertEqual(self.channel,'api')
+            if path=='/prompt':
+                self.assertEqual(self.submission,'api')
+        self.assertEqual((await self.client.get('/api/jobs',headers=headers)).status,200)
+        self.assertEqual((await self.client.post('/prompt',headers={'User':'admin'})).status,200)
+        self.assertEqual(self.channel,'unknown')
+        sample=self.g.sources.snapshot(self.now,[dict(task='accepted-id',owner='admin')])
+        self.assertEqual(sample['counts'],{'api':4,'unknown':1})
+        self.assertFalse(sample['web_jobs'])
+        self.assertFalse(self.g.overview()['denials'])
 
     async def test_range_and_download(self):
         for headers, status, block in [({'Range':'bytes=2-10'},206,slice(2,11)), ({},200,slice(None))]:

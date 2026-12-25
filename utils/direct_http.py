@@ -197,9 +197,11 @@ class DirectHTTP:
             self.observe(request,'web',kind)
         if editor and kind in ('poll','history'):
             self.gate.web_activity.add(self.gate.clock(),request['user_id'])
-        if editor or await asyncio.to_thread(is_admin, request['user_id']):
+        if editor:
             return await handler(request)
         self.observe_unbound(request,kind)
+        if await asyncio.to_thread(is_admin, request['user_id']):
+            return await handler(request)
         if path == '/llm/agent-tasks' and request.query.get('summary') != '1':
             return reject('invalid_pagination', 0, 400, '直连查询 Agent 任务请指定 summary=1，按 next 游标翻页。')
         if path in ('/jobs', '/history', '/assets'):

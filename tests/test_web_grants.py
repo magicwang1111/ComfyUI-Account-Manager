@@ -107,6 +107,19 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.source,'internal')
         self.assertIsNone(mod.submission_source.get())
 
+    async def test_admin_binding_requires_matching_session_and_live_socket(self):
+        self.user='admin'
+        await self.issue(204)
+        await self.connect()
+        await self.issue(204,Origin='https://unrelated.invalid')
+        await self.issue(204,**{'X-AM-Client':'other'})
+        self.client.session.cookie_jar.update_cookies({'jwt_token':'session2'})
+        await self.issue(204)
+        self.client.session.cookie_jar.update_cookies({'jwt_token':'session1'})
+        ticket=await self.issue()
+        self.assertEqual((await self.client.post('/prompt',headers=ticket)).status,200)
+        self.assertEqual(self.source,'web')
+
     async def test_session(self):
         await self.issue(403)
         ws = await self.connect()
