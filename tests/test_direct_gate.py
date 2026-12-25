@@ -1,4 +1,4 @@
-﻿import importlib.util
+import importlib.util
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +26,7 @@ class SharedGate(unittest.TestCase):
         self.g = self.gates[0]
         self.g.initialize()
         for g in self.gates:
-            g.metrics = dict(cpu=1, memory=20, free=300, reserved=10, load=1, busy=5, psi=1, at=self.now)
+            g.metrics = dict(cpu=1, memory=20, free=300, reserved=10, load=1, busy=5, psi=1, queued=0, running=0, idle=8, at=self.now)
             g.queue = lambda: dict(queued=0, idle=8, running=0, reserved=0)
         from unittest.mock import patch
         disk = patch.object(gate.shutil, 'disk_usage', return_value=type('Disk', (), {'free':300*gate.GIB}))
@@ -72,3 +72,14 @@ class SharedGate(unittest.TestCase):
         self.assertEqual(self.g.admit('c','download')['error'],'api_global_download_busy')
         with self.assertRaises(ValueError):
             self.g.configure('admin','',{'daily_bytes':1})
+
+    def test_web_arrives_during_upload(self):
+        request = self.g.admit('alice','upload')
+        self.assertIsNone(self.g.recheck('alice'))
+        key = self.gates[1].web('bob')
+        self.assertEqual(self.g.recheck('alice'),'api_web_priority')
+        self.gates[1].finish(key,0)
+        self.g.finish(request['key'],100)
+        self.assertEqual(self.g.overview()['stats'][0]['bytes'],100)
+        self.g.metrics['at'] -= 8
+        self.assertEqual(self.g.recheck('alice'),gate.UNAVAILABLE)

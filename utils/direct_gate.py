@@ -3,13 +3,13 @@ import asyncio
 import json
 import logging
 import math
-from concurrent.futures import ThreadPoolExecutor
 import os
 import shutil
 import sqlite3
 import sys
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
 from pathlib import Path
 
@@ -154,10 +154,12 @@ class ResourceGate:
             return dict(queued=0, running=0, idle=None, reserved=0)
         with closing(sqlite3.connect(self.scheduler.database, timeout=.2)) as db:
             counts = dict(db.execute("SELECT status,count(*) FROM scheduler_jobs WHERE NOT EXISTS (SELECT 1 FROM scheduler_direct d WHERE d.prompt_id=scheduler_jobs.prompt_id) AND status IN ('running','queued') GROUP BY status"))
+            processing = db.execute("SELECT count(*) FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
+                                    "WHERE status='running'").fetchone()[0]
             idle = db.execute('SELECT count(*) FROM scheduler_workers WHERE active_prompt_id IS NULL '
                               'AND last_heartbeat>? AND quarantine_reason IS NULL', (self.clock()-60,)).fetchone()[0]
             reserved = db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
-        return dict(queued=counts.get('queued', 0), running=counts.get('running', 0), idle=idle, reserved=reserved/GIB)
+        return dict(queued=counts.get('queued', 0), running=counts.get('running', 0), idle=idle, processing=processing, reserved=reserved/GIB)
 
     def sample(self):
         now = self.clock()
@@ -236,10 +238,23 @@ class ResourceGate:
         if live['idle'] is not None and live['idle'] <= c['workers']:
             return 'api_web_capacity_reserved'
         uploads = sum(r['kind'] == 'upload' for r in active) + int(kind == 'upload')
+        if kind in ('upload', 'probe') and live.get('processing', 0) and uploads+live['processing'] > c['heavy']:
+            return 'api_processing_busy'
         if live['free'] - live['reserved'] - uploads*48/1024 <= c['disk']:
             return 'api_disk_reservation_failed'
         if live['memory'] - uploads*.5 <= c['memory']:
             return 'api_memory_low'
+
+    def recheck(self, owner):
+        # An upload may spend two minutes receiving data. Recheck before opening codecs.
+        with self.store.connect() as db:
+            c = self.settings(db)
+            if not c['enabled']:
+                return 'api_globally_disabled'
+            if not self.settings(db, owner).get('enabled', 1):
+                return 'api_user_disabled'
+            active = db.execute('SELECT kind FROM direct_calls WHERE expires>?', (self.clock(),)).fetchall()
+        return self.check(c, 'probe', active)
 
     def admit(self, owner, kind):
         with self.store.connect(True) as db:
@@ -257,6 +272,7 @@ class ResourceGate:
                                    (owner, bucket)).fetchone()[0]
                     if n >= 5 and (code != 'api_user_cooldown' or n in (20, 50)):
                         delay = 7200 if n >= 50 else 1800 if n >= 20 else 300
+                        LOG.warning('Direct API account cooldown owner=%s seconds=%s', owner, delay)
                         db.execute('INSERT OR REPLACE INTO direct_cooling VALUES(?,?)', (owner, now+delay))
                         code = 'api_user_cooldown'
                 return dict(error=code, delay=math.ceil(delay))
@@ -316,6 +332,10 @@ class ResourceGate:
         c, m = self.config, self.metrics
         if not c['enabled'] or not m or self.clock()-m['at'] >= 8 or self.blocked:
             return False
+        if self.scheduler and self.scheduler.disk_budget:
+            reserved = db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
+            if shutil.disk_usage(self.root).free-reserved <= c['disk']*GIB:
+                return False
         if db.execute("SELECT 1 FROM scheduler_jobs j LEFT JOIN scheduler_direct d USING(prompt_id) "
                       "WHERE status='queued' AND d.prompt_id IS NULL LIMIT 1").fetchone():
             return False
