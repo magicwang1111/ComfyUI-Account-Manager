@@ -51,8 +51,9 @@ FIELDS = {
     'busy': (MAX_BUSY, 5, MAX_BUSY, '磁盘 IO 忙碌率 ≥（%）'),
     'io_seconds': (3, 1, 5, '磁盘 IO 持续超标判定（秒）'),
     'io_critical': (60, 30, 95, '磁盘 IO 严重压力 ≥（%）'),
-    'io_resume': (20, 1, 20, '磁盘 IO 恢复线上限（%）'),
-    'short_recover': (5, 1, 60, '短时 IO 波动恢复观察（秒）'),
+    'io_resume': (20, 1, 20, '持续或严重 IO 压力恢复线上限（%）'),
+    'short_resume': (25, 1, 25, '短时 IO 波动恢复线上限（%）'),
+    'short_recover': (2, 1, 60, '短时 IO 波动恢复观察（秒）'),
     'psi': (12, 1, 20, 'IO PSI some avg10 ≥（%）'),
     'load': (8, 1, 256, '系统 1 分钟负载 ≥'),
     'workers': (3, 0, 128, '空闲 Worker ≤（个）'),
@@ -340,7 +341,7 @@ class ResourceGate:
             row = (now,)
         self.io_pending = False
         self.io_marker = row[0]
-        if hot or busy >= diag.io_line(c):
+        if hot or busy >= diag.io_line(c, self.io_tier):
             self.io_since = None
             return IO_BUSY
         if self.io_since is None:
@@ -372,7 +373,7 @@ class ResourceGate:
             if row and now < row['seen'] and not hot:
                 return row['reason']
             required = self.io_duration(busy, c, now, row['seen'] if row else None)
-            if hot or busy >= diag.io_line(c):
+            if hot or busy >= diag.io_line(c, self.io_tier):
                 reason, since = IO_BUSY, None
             else:
                 reason = RECOVERING

@@ -236,7 +236,7 @@ class SharedGate(unittest.TestCase):
 
     def test_io_short_sustained_critical_and_gap(self):
         c=gate.DEFAULT
-        for hot,tier,duration in [([30],'short',5),([30,31],'short',5),([30]*3,'sustained',20),([60],'critical',20)]:
+        for hot,tier,duration in [([30],'short',2),([30,31],'short',2),([30]*3,'sustained',20),([60],'critical',20)]:
             def step(value,seconds=1):
                 self.now+=seconds
                 return self.elected_io(self.g,value,c,self.now)
@@ -245,19 +245,29 @@ class SharedGate(unittest.TestCase):
                 self.assertEqual(step(value),gate.IO_BUSY)
                 self.assertEqual(self.gates[2].admit('bob','upload')['error'],gate.IO_BUSY)
             self.assertEqual(self.g.io_tier,tier)
-            self.assertEqual(step(19),gate.RECOVERING)
-            self.assertEqual(step(20),gate.IO_BUSY)
+            line = 25 if tier == 'short' else 20
+            self.assertEqual(step(line-.01),gate.RECOVERING)
+            self.assertEqual(step(line),gate.IO_BUSY)
+            snapshot = self.g.trips.capture(dict(at=self.now,busy=line,io_tier=tier),c,gate.IO_BUSY,None,{})['disk']
+            self.assertEqual((snapshot['target'],snapshot['required']), (line,duration))
             for _ in range(duration):
-                self.assertEqual(step(19),gate.RECOVERING)
+                self.assertEqual(step(line-.01),gate.RECOVERING)
                 self.assertEqual(self.g.io_tier,tier)
-            self.assertIsNone(step(19))
+            self.assertIsNone(step(line-.01))
         self.assertEqual(step(31),gate.IO_BUSY)
         self.assertEqual(step(4,4),gate.RECOVERING)
         self.assertEqual(self.g.io_tier,'uncertain')
 
+    def test_production_io_recovery(self):
+        c = dict(gate.DEFAULT, recover=5)
+        self.assertEqual(gate.diag.io_line(dict(c,busy=15),'short'),14)
+        for t, value in enumerate([30, 24, 30, 24, 24, 24, 60, 24, 20, 19, 19, 19, 19, 19, 19]):
+            expected = None if t in (5,14) else gate.IO_BUSY if t in (0,2,6,7,8) else gate.RECOVERING
+            self.assertEqual(self.elected_io(self.g,value,c,self.now+t),expected,t)
+
     def test_configurable_tiers(self):
         self.g.configure('admin','',dict(cpu_seconds=2,cpu_critical=55,io_seconds=2,
-                                         io_critical=45,io_resume=12,short_recover=2))
+                                         io_critical=45,io_resume=11,short_resume=12,short_recover=2))
         with self.store.connect() as db:
             c=self.g.settings(db)
         m=dict(self.g.metrics,cpu=55,cpu_limit=c['cpu'],cpu_elapsed=1)
@@ -269,7 +279,7 @@ class SharedGate(unittest.TestCase):
             self.assertEqual(self.g.observe_io(v,c,self.now+t),want)
         self.assertEqual(self.g.io_tier,'critical')
         self.assertEqual(gate.diag.io_line(dict(c,busy=10)),7)
-        for key in ('cpu_seconds','cpu_critical','io_seconds','io_critical','io_resume','short_recover'):
+        for key in ('cpu_seconds','cpu_critical','io_seconds','io_critical','io_resume','short_resume','short_recover'):
             with self.assertRaises(ValueError):
                 self.g.configure('admin','',{key:gate.FIELDS[key][2]+1})
 

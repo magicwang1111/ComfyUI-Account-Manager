@@ -12,10 +12,12 @@ import psutil
 
 
 METRICS = ('cpu','memory','disk','busy','psi','load','queued','running','workers','sample_ttl')
-LIMITS = METRICS + ('recover','cpu_seconds','cpu_critical','io_seconds','io_critical','io_resume','short_recover')
+LIMITS = METRICS + ('recover','cpu_seconds','cpu_critical','io_seconds','io_critical','io_resume','short_resume','short_recover')
 
 
-def io_line(c):
+def io_line(c, tier=None):
+    if tier == 'short' and 'short_resume' in c:
+        return min(c['short_resume'], c['busy'] - 1)
     return min(c['io_resume'], .7*c['busy'])
 
 
@@ -52,7 +54,7 @@ def record(db, owner, code, now, m, c, request, missing, delay):
     previous = prior.get('diagnosis',{})
     snapshot = dict(m)
     age = round(now-m['at'],3) if 'at' in m else None
-    info = dict(request, limits={k:c[k] for k in LIMITS}, hits=conditions(m,c,now),
+    info = dict(request, limits={k:c[k] for k in LIMITS if k in c}, hits=conditions(m,c,now),
                 age=age, retry=delay, missing=missing if age is None else None)
     first = previous.get('first')
     if not first:
@@ -77,13 +79,13 @@ class Trips:
 
     def capture(self, m, c, io, since, resources):
         now = m['at']
-        line = io_line(c)
         if not io:
             self.disk = {}
         else:
             d = self.disk
             d.setdefault('observed',now)
             tier=m.get('io_tier') or 'uncertain'
+            line = io_line(c, tier)
             required=min(c['recover'],c['short_recover']) if tier=='short' else c['recover']
             d.update(target=round(line,2),required=required,since=since,tier=tier)
             if m['busy'] >= c['busy']:

@@ -221,7 +221,7 @@ function renderDirect(data,reset=false){
  }
  toggle.disabled=false;toggle.textContent=c.enabled?'暂停直连 API':'恢复直连 API';
  toggle.onclick=()=>saveDirect({enabled:c.enabled?0:1}).catch(showError);
- const thresholds=['cpu','cpu_seconds','cpu_critical','memory','disk','busy','io_seconds','io_critical','io_resume','short_recover','psi','load','running','queued','workers','sample_ttl','recover'];
+ const thresholds=['cpu','cpu_seconds','cpu_critical','memory','disk','busy','io_seconds','io_critical','io_resume','short_resume','short_recover','psi','load','running','queued','workers','sample_ttl','recover'];
  const isolation=['pixels','isolate','cores','ram','read','write'];
  $('direct-version').hidden=thresholds.every(key=>key in d.fields);
  for(const [key,[initial,min,max,label]] of Object.entries(d.fields)){
