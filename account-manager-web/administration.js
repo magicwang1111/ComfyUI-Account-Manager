@@ -199,7 +199,7 @@ function renderDirect(data,reset=false){
  if(!d){state.textContent='服务端暂未提供直连保护状态，请确认各实例已更新并重启。';toggle.disabled=form.querySelector('button').disabled=true;return;}
  const m=d.metrics,c=d.config, name=id=>data.users.find(u=>u.id===id)?.username||id;
  state.className=d.warning?'warn':'';
- state.textContent=(d.warning||'资源正常')+` · 采样 ${time(m.at)} · 直连 ${c.enabled?'开启':'暂停'}`;
+ state.textContent=(d.warning?'保护中 · '+d.warning:'资源检查正常')+` · 采样 ${time(m.at)} · 管理开关 ${c.enabled?'开':'关'}`;
  const count=kind=>d.active.filter(r=>r.kind===kind).length;
  toggle.classList.toggle('pause',Boolean(c.enabled));
  const capacity=$('direct-capacity');capacity.replaceChildren();
@@ -248,7 +248,115 @@ function renderDirect(data,reset=false){
    return [u.username,enabled?'开启':'暂停',`${traffic('upload')} / ${traffic('download')}`,d.active.filter(r=>r.owner===u.id).map(r=>r.kind).join('、'),time(d.cooling[u.id]),interval,ops];
   }));
  }
- table('direct-denials',['最近时间','账号','错误码','原因','分钟内次数','CPU / IO 忙碌','可用内存'],d.denials.map(r=>[time(r.at),name(r.owner),r.code,r.message,r.count,`${number(r.metrics.cpu)}% / ${number(r.metrics.busy)}%`,number(r.metrics.memory)+' GiB']));
+ renderDiagnostics(d,name,data.users,reset);
 }
 
+
+const units={cpu:'%',busy:'%',psi:'%',memory:' GiB',disk:' GiB',sample_ttl:' 秒'};
+const labelMap={cpu:'CPU',busy:'磁盘忙碌',psi:'IO PSI',memory:'可用内存',disk:'扣除预留后磁盘',load:'负载',queued:'网页等待',running:'网页运行',workers:'空闲 Worker',sample_ttl:'快照年龄'};
+const metric=(v,u='',precision=1)=>v==null?'—':number(v,precision)+u;
+const pct=v=>metric(v,'%');
+const showHits=hits=>(hits||[]).map(([k,v,t])=>`${labelMap[k]||k} ${v}${units[k]||''} ${['memory','disk','workers'].includes(k)?'≤':'≥'} ${number(t,2)}${units[k]||''}`).join('，');
+function explain(box,m,hits,missing){
+ box.replaceChildren();
+ const line=t=>box.append(el('p',t));
+ if(missing)line('缺少资源快照 · '+missing);
+ if(hits?.length)line('采样时达到阈值 · '+showHits(hits));
+ if(m.web_upload)line('网页正在上传，优先保留资源。');
+ const {disk,other}=m.protection||{};
+ const stable=t=>`${t.since==null?0:Math.max(0,Math.floor(m.at-t.since))} / ${t.required} 秒`;
+ if(disk?.required){
+  line(`磁盘恢复要求低于 ${disk.target}% · 当前 ${pct(m.busy)} · 已稳定 ${stable(disk)}`);
+  line(disk.last?`首次触发 ${time(disk.first)} · 最近 ${time(disk.last)} · ${pct(disk.trigger)} ≥ ${disk.limit}%`:'沿用已有暂停标志，本轮采样未观察到最初触发值。');
+  if(disk.reset)line(`最近重置 ${time(disk.reset)} · ${disk.why}`);
+ }
+ if(other?.required){
+  line(`其他资源已稳定 ${stable(other)} · 首次触发 ${time(other.first)} · 最近 ${time(other.last)} ${showHits(other.hits)}`);
+  if(other.reset)line(`最近重置 ${time(other.reset)} · ${showHits(other.criteria)}`);
+ }
+}
+function showDiagnosis(r,user){
+ const m=r.metrics,info=m.diagnosis,box=$('diagnosis');
+ box.replaceChildren(el('h2',user+' · '+r.message),el('p',`${time(r.at)} · ${r.code} · 本分钟 ${r.count} 次`));
+ const line=t=>box.append(el('p',t));
+ if(info){
+  line(`${info.source||'直连判定'} · ${info.binding||'识别信息未知'} · ${info.phase} · 端口 ${info.port??'—'} · ${info.route||'—'}`);
+  if(info.interval)line(`最短间隔 ${info.interval} 秒 · 已间隔 ${metric(info.elapsed,' 秒',2)} · 建议等待 ${metric(info.retry,' 秒',0)}`);
+  if(info.retry!=null&&!info.interval)line(`当时建议等待 ${info.retry} 秒，恢复时间取决于实时资源。`);
+ }else line('旧记录未保存请求来源、触发阈值和恢复计时。合并记录可能保留的是首次采样。');
+ const reason=el('div');reason.className='diagnostic-block';box.append(reason);
+ explain(reason,m,info?.hits,info?.missing||(!m.at?'旧记录未保存快照':''));
+ const stats=x=>`CPU ${pct(x.cpu)} · 磁盘忙碌 ${pct(x.busy)} · IO PSI ${pct(x.psi)} · 可用内存 ${metric(x.memory,' GiB')} · 负载 ${number(x.load)}`;
+ box.append(el('h4','资源快照'));
+ line(`采样端口 ${m.sampler_port??'—'} · PID ${m.sampler??'—'} · 采样时间 ${time(m.at)} · 快照年龄 ${metric(info?.age,' 秒',3)}`);
+ line(stats(m));
+ if(m.device)line(`${m.device} · 读 / 写 ${number(m.read_rate)} / ${number(m.write_rate)} MiB/s · 延迟 ${number(m.read_ms)} / ${number(m.write_ms)} ms · 队列深度 ${number(m.queue_depth,2)}`);
+ if(info?.first&&r.count>1){
+  box.append(el('h4','分钟聚合'));
+  line(`首次 ${time(info.first.at)} · ${info.first.request.route||'—'} · ${stats(info.first.metrics)}`);
+  line('峰值（内存取最低） · '+stats(info.peak));
+ }
+ if(m.top_io?.length){
+  box.append(el('h4','附近采样的进程读写 · '+time(m.process_at)));
+  for(const p of m.top_io)line(`${p.name} (${p.pid}) · 读取 ${p.read} MiB/s · 写入 ${p.write} MiB/s`);
+ }
+ $('direct-detail').showModal();
+}
+function renderTrend(rows){
+ const box=$('disk-trend');box.replaceChildren();
+ if(!rows?.length){box.append(el('p','暂无趋势数据'));return;}
+ const node=tag=>document.createElementNS('http://www.w3.org/2000/svg',tag);
+ const svg=node('svg');svg.setAttribute('viewBox','0 0 900 100');svg.setAttribute('preserveAspectRatio','none');
+ for(const [at,io,psi,cpu] of rows){
+  const x=890-(rows.at(-1)[0]-at);
+  [io,psi,cpu].forEach((v,i)=>{
+   const rect=node('rect'),title=node('title');title.textContent=`${time(at)} · IO ${io}% · PSI ${psi}% · CPU ${cpu}%`;
+   for(const [key,value] of Object.entries({x:x+i*3,y:100-v,width:3,height:v,fill:['#006a55','#b84912','#315fb5'][i]}))rect.setAttribute(key,value);
+   rect.append(title);svg.append(rect);
+  });
+ }
+ box.append(svg,el('p',`${time(rows[0][0])} 至 ${time(rows.at(-1)[0])} · 绿为磁盘忙碌，橙为 IO PSI，蓝为 CPU（0–100%）`));
+}
+function renderDiagnostics(d,name,users,reset){
+ const m=d.metrics,r=d.report||{},health=d.health||[];
+ explain($('direct-explain'),m,d.hits,d.missing);
+ table('direct-denials',['最近时间','账号','详情','错误码','原因','次数','端口','CPU / IO / PSI','可用内存'],d.denials.map(row=>{
+  const s=row.metrics;
+  return [time(row.at),name(row.owner),button('诊断',()=>showDiagnosis(row,name(row.owner))),row.code,row.message,row.count,s.diagnosis?.port,
+   [s.cpu,s.busy,s.psi].map(pct).join(' / '),metric(s.memory,' GiB')];
+ }));
+ if(!d.denials.length)$('direct-denials').replaceChildren(el('p','暂无拒绝记录'));
+ const disk=$('disk-values');disk.replaceChildren();
+ for(const [label,value] of [['设备',m.device||'—'],['读 / 写 MiB/s',number(m.read_rate,2)+' / '+number(m.write_rate,2)],['读 / 写 IOPS',number(m.read_iops)+' / '+number(m.write_iops)],['读 / 写延迟 ms',number(m.read_ms,2)+' / '+number(m.write_ms,2)],['平均队列深度',number(m.queue_depth,2)],['CPU 等待 IO',pct(m.iowait)],['PSI some / full',pct(m.psi)+' / '+pct(m.psi_full)],['忙碌均值 10 秒 / 60 秒',pct(m.avg10)+' / '+pct(m.avg60)],['60 秒峰值 · 达线样本',`${pct(m.peak60)} · ${m.hot60??'—'} / ${m.samples60??'—'}`]]){
+  const card=el('div');card.className='card';card.append(el('span',label),el('strong',value));disk.append(card);
+ }
+ renderTrend(r.trend);
+ $('process-note').textContent=`进程 IO 前 12 项 · ${time(r.process_at)} · 约每 5 秒采样，CPU 按单核 100% 计算。${r.partial?'本轮扫描达到预算，仅展示部分进程。':''}`;
+ table('process-list',['进程','PID','端口','CPU','读取 MiB/s','写入 MiB/s'],(r.top||[]).map(p=>[p.name,p.pid,p.port,pct(p.cpu),p.read,p.write]));
+ table('worker-list',['端口','PID','账号','任务','写入阶段','预留写入','可写媒体'],(r.workers||[]).map(w=>[w.port,w.pid,w.owner?name(w.owner):'—',w.task||'空闲',w.stage,size(w.inflight),w.media?.join('、')||'—']));
+ table('transfer-list',['账号','通道','开始时间'],d.active.filter(a=>['web','upload','download'].includes(a.kind)).map(a=>[name(a.owner),{web:'网页上传',upload:'直连上传',download:'直连下载'}[a.kind],time(a.started)]));
+ $('health-note').textContent=`采样端口 ${m.sampler_port??'—'} · PID ${d.sampler_pid??'—'} · 耗时 ${metric(m.sample_ms,' ms',2)} · 快照年龄 ${metric(m.at&&d.server_at?d.server_at-m.at:null,' 秒',2)}。按实例启动后累计，写锁统计仅覆盖账号租约和直连共享库。`;
+ table('health-list',['端口','角色','最近成功','当选次数','采样或读取失败','缺快照轮次','诊断异常','写锁申请','等待 ≥10ms','锁错误','平均 / 最长等待 ms'],health.map(h=>[h.port,h.leader?'采样':'读取',time(h.last_ok),h.elections,h.failures,h.missing,h.diagnostic_errors,h.writes,h.slow,h.locked,`${h.writes?number(h.wait_ms/h.writes,2):'—'} / ${number(h.max_ms,2)}`]));
+ renderWebUsage(d,users,reset);
+}
+function renderWebUsage(d,users,reset){
+ const box=$('web-usage');
+ if(!d.web_usage){box.textContent='等待服务端更新并重启后提供网页统计。';return;}
+ if(!reset&&(box.contains(document.activeElement)||box.dataset.editing))return;
+ const usage=new Map(d.web_usage.map(x=>[x.owner,x]));
+ const sorted=users.filter(u=>!u.admin).sort((a,b)=>(usage.get(b.id)?.recent||0)-(usage.get(a.id)?.recent||0));
+ table('web-usage',['账号','任务 / 分','查询 / 分','上传 / 分','上传中','观察','网页上限（次 / 分钟）','操作'],sorted.map(u=>{
+  const {recent=0,active=0}=usage.get(u.id)||{},warn=recent>=10||active>=3;
+  const mark=el('span',warn?'建议复核':'—');if(warn)mark.className='hit';
+  const input=el('input');Object.assign(input,{type:'number',required:true,min:0,max:600,value:d.accounts[u.id]?.web_max||0});
+  input.setAttribute('aria-label',u.username+' 网页上传上限');input.oninput=()=>{box.dataset.editing='1';};
+  const usageInfo=d.web_activity?.[u.id];
+  return [u.username,usageInfo?.tasks??0,usageInfo?.reads??0,recent,active,mark,input,button('保存网页上限',async()=>{
+   if(!input.reportValidity()||directBusy)return;
+   const web_max=Number(input.value);
+   await saveDirect({web_max},u.id);delete box.dataset.editing;
+   $('web-feedback').textContent=`${u.username} · ${web_max?`网页上传每 60 秒最多 ${web_max} 次`:'已关闭网页上传频率限制'}`;
+  })];
+ }));
+}
 refresh();

@@ -16,6 +16,14 @@ async def serve():
         app, access, _ = make_app(root)
         access.resource_gate = gate.ResourceGate(access.store, None, root)
         access.resource_gate.initialize()
+        g=access.resource_gate
+        now=g.clock()
+        g.metrics=dict(at=now,cpu=11,memory=18,busy=98.5,psi=13.5,load=3,queued=0,running=1,
+                       idle=7,free=230,reserved=5,sampler_port=8184,device='sda')
+        g.metrics['protection']=g.trips.capture(g.metrics,g.config,gate.IO_BUSY,None,gate.IO_BUSY,None)
+        g.report={'trend':[[int(now),98.5,13.5,11]]}
+        g.admit('a','download',{'route':'GET /view','port':8180,'source':'直连判定 · Bearer'})
+        g.admit('a','download',{'route':'GET /view','port':8180,'source':'直连判定 · Bearer'})
         async with TestServer(app) as server:
             print(json.dumps([str(server.make_url('/am/admin')), token('root')]), flush=True)
             await asyncio.to_thread(sys.stdin.readline)
@@ -37,6 +45,16 @@ def check(args):
                 page.goto(url)
                 page.locator('[data-tab="direct"]').click()
                 assert page.locator('#uploads').is_hidden()
+                page.locator('#direct-denials button').first.click()
+                assert '98.5%' in page.locator('#diagnosis').inner_text()
+                assert '分钟聚合' in page.locator('#diagnosis').inner_text()
+                page.locator('#direct-detail button').click()
+                page.get_by_text('网页上传观察与账号保护',exact=True).click()
+                page.locator('#web-usage input').first.fill('4')
+                page.locator('#web-usage button').first.click()
+                page.get_by_text('网页上传每 60 秒最多 4 次',exact=False).wait_for()
+                page.reload()
+                page.wait_for_function("document.querySelector('#web-usage input')?.value==='4'")
                 page.locator('#direct-switch').click()
                 page.get_by_text('恢复直连 API',exact=True).wait_for()
                 assert page.locator('#direct-thresholds input').count()==11
@@ -72,6 +90,8 @@ def check(args):
                 page.goto(origin+'/#api-management')
                 frame=page.frame_locator('#view-workbench iframe')
                 frame.locator('#direct-thresholds [name=cpu]').wait_for()
+                frame.get_by_text('磁盘性能与近 15 分钟趋势',exact=True).click()
+                assert frame.locator('#disk-trend rect').count()==3
                 frame.locator('#direct-channels').locator('..').locator('summary').click()
                 frame.locator('#direct-isolation').locator('..').locator('summary').click()
                 assert frame.locator('#uploads').is_hidden()

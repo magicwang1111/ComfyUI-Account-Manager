@@ -61,3 +61,18 @@ main:has(#direct:not([hidden])) .warn,#direct-state.warn{color:#872f0b;backgroun
  #direct .card strong{font-size:18px}
  #direct h2{width:100%}
 }
+
+#direct #direct-explain:not(:empty){padding:6px 16px;background:#fff7e9;border-left:4px solid #bc5d09;margin-bottom:14px}
+#direct-explain p{color:#753407;margin:5px 0}
+#direct dialog{color:#162e43;background:white;border:1px solid #93abbd;border-radius:14px;padding:22px;max-width:880px;max-height:88vh;overflow:auto;overflow-wrap:anywhere}
+#direct dialog::backdrop{background:#102a4377}
+#direct dialog form{float:right}
+#direct h4{margin:16px 0 8px}
+#direct #direct-denials{max-height:350px}
+#direct-denials td:nth-child(4){white-space:normal;min-width:160px}
+#direct #direct-denials td:nth-child(5){white-space:normal;min-width:140px}
+#direct #disk-values{grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr))}
+#disk-trend svg{display:block;width:100%;height:132px;background:#f2f6fa;border-bottom:1px solid #bacbd6}
+#direct .hit{color:#8f320c;font-weight:650}
+#direct .diagnostic-block{background:#f2f6fa;padding:10px 14px;margin:8px 0;border-radius:8px}
+#direct :is(#web-feedback,#web-usage .hit){font-weight:600}

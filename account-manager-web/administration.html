@@ -20,10 +20,24 @@
 <h2>用户端口管理</h2><div id="accounts" class="scroll"></div><h2>最近操作记录</h2><div id="events" class="scroll"></div></section>
 <section id="direct" hidden><div class="api-heading"><h2>直连 API 资源保护</h2>
 <button id="direct-refresh">刷新状态</button><button id="direct-switch" disabled>暂停直连 API</button></div>
-<p id="direct-state" role="status">等待服务端数据</p><div id="direct-capacity" class="cards"></div>
+<p id="direct-state" role="status">等待服务端数据</p><div id="direct-explain"></div><div id="direct-capacity" class="cards"></div>
 <h3>服务器实时状态</h3><div id="direct-cards" class="cards"></div>
 <p>全机上限由所有端口共享。网页优先，资源紧张时可暂停新增直连请求。运行与排队上限仅适用于交付重试，普通账号不能直接提交工作流。</p>
 
+<details open><summary>最近拒绝原因与资源快照</summary>
+<p>只记录归入直连通道的准入与上传保护拒绝。相同账号和错误码按分钟合并，快速缓存拒绝不重复计数。网页标识缺失或过期时，也可能被判为直连。</p>
+<div class="scroll" id="direct-denials"></div></details>
+<dialog id="direct-detail"><form method="dialog"><button>关闭</button></form><div id="diagnosis"></div></dialog>
+<details><summary>磁盘性能与近 15 分钟趋势</summary><div id="disk-values" class="cards"></div>
+<p>每格为 10 秒内峰值，指向图形查看时间和数值。采样进程切换后重新累计。</p><div id="disk-trend"></div></details>
+<details><summary>进程读写、任务与传输</summary><p id="process-note"></p><div class="scroll" id="process-list"></div>
+<h4>Worker 任务</h4><p>任务与进程按采样时点关联。可写文件类型和预留写入量是线索，无法据此认定该账号造成磁盘压力。</p><div class="scroll" id="worker-list"></div>
+<h4>当前传输</h4><div class="scroll" id="transfer-list"></div></details>
+<details><summary>采样健康与数据库锁等待</summary><p id="health-note"></p><div class="scroll" id="health-list"></div></details>
+<details><summary>网页上传观察与账号保护</summary>
+<p>网页授权只证明请求经过编辑器流程。近 60 秒达到 10 次上传或同时达到 3 个上传时标记为「建议复核」，不会自动封号。批量选图也可能触发提示。</p>
+<p>网页上限默认 0（不限制），支持 1–600 次 / 60 秒，按账号跨端口共享。仅影响单独设置的账号，独立于直连资源保护。任务按成功返回的 prompt_id 统计，查询包含状态和列表，约每 5 秒更新。网页上限只计算获准开始的上传请求。</p>
+<div class="scroll" id="web-usage"></div><p id="web-feedback" role="status"></p></details>
 <form id="direct-form"><div id="direct-fields">
 <h3>资源保护阈值</h3><p>任一暂停条件触发时，拒绝新的高消耗直连请求。磁盘 IO 忙碌率最高可设 30%，触发后至少连续稳定 60 秒才恢复。提高网页等待数或延长监控有效期会放宽保护。</p>
 <p class="warn" id="direct-version" hidden>当前实例尚未提供全部阈值，待服务更新重启后刷新此页。</p>
@@ -35,7 +49,7 @@
 <button disabled>保存资源配置</button> <output id="direct-feedback" aria-live="polite"></output></form>
 <details><summary>账号开关、冷却与流量统计</summary><p>流量为已处理请求的统计值，缓存快速拒绝不重复记账。个人上传间隔不能低于全局间隔。</p>
 <div class="scroll" id="direct-accounts"></div></details>
-<details><summary>最近拒绝原因与资源快照</summary><div class="scroll" id="direct-denials"></div></details>
+
 <details open><summary>素材上传限制</summary>
 <p>图片和视频大小限制适用于网页和 API。间隔与并发仅限制普通用户直接调用 API，同一账号跨端口共享。</p>
 <form id="api-limits">
