@@ -166,9 +166,9 @@ class AgentTaskStore:
             return self.decode(db.execute("SELECT * FROM agent_tasks WHERE id=?", (row['id'],)).fetchone())
 
     def update(self, task_id, lease, *, events=(), checkpoint=None, state=None, result=None, error=""):
-        now = time.time()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            now = time.time()
             row = db.execute("SELECT * FROM agent_tasks WHERE id=? AND lease=? AND lease_until>=?",
                              (task_id, lease, now)).fetchone()
             if not row:
