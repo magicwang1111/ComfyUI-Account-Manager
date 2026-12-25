@@ -108,6 +108,10 @@ class ClientTests(IsolatedAsyncioTestCase):
         self.assertEqual(r.status,503)
         self.assertEqual((await r.json())['error'],'api_disk_io_busy')
         self.assertEqual(r.headers['Retry-After'],'120')
+        info=self.g.overview()['denials'][0]['metrics']['diagnosis']
+        self.assertEqual(info['route'],'GET /view')
+        self.assertEqual(info['kind'],'download')
+        self.assertIn('Bearer',info['source'])
         await self.client.get('/',cookies={'jwt_token':'demo'})
         r=await self.client.get('/view',cookies={'jwt_token':'demo'})
         self.assertEqual(await r.read(),self.file.read_bytes())

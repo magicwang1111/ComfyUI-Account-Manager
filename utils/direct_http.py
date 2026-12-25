@@ -147,6 +147,18 @@ async def send_file(response, request, file, offset, count):
     return await response._sendfile_fallback(writer, file, offset, count)
 
 
+def request_info(request, gate):
+    # Store only fixed route names. Never retain query strings, filenames or IDs.
+    path = request.path.removeprefix('/api')
+    for prefix in ('/jobs/', '/assets/', '/history/', '/llm/agent-tasks/', '/account_manager/delivery-retry/'):
+        if path.startswith(prefix):
+            path = prefix + '*' + ('/files/*' if '/files/' in path else '/recover' if path.endswith('/recover') else '')
+            break
+    auth = 'Bearer' if request.headers.get('Authorization','').startswith('Bearer ') else '会话'
+    return dict(port=gate.port,route=request.method+' '+path[:80],source='直连判定 · '+auth,
+                binding=request.get('am_binding','无网页上传授权'))
+
+
 class DirectHTTP:
     def __init__(self, gate):
         self.gate = gate
@@ -202,7 +214,8 @@ class DirectHTTP:
         if cached and now < cached[0]:
             return reject(cached[1], max(0, math.ceil(cached[2]-now)))
         try:
-            result = await asyncio.to_thread(self.gate.admit, user, kind)
+            context = request_info(request,self.gate)
+            result = await asyncio.to_thread(self.gate.admit, user, kind, context)
         except (OSError, sqlite3.Error, ValueError, KeyError):
             result = dict(error=UNAVAILABLE, delay=30)
         if 'error' in result:
@@ -223,6 +236,8 @@ class DirectHTTP:
                 except web.HTTPRequestEntityTooLarge:
                     return reject('request_body_too_large', 0, 413, '请求体超过服务端上限。')
                 except PressureChanged as exc:
+                    with suppress(OSError,sqlite3.Error,ValueError):
+                        await asyncio.to_thread(self.gate.interrupted,user,str(exc),context)
                     return reject(str(exc), 120 if str(exc) not in ('api_user_disabled','api_globally_disabled') else 0)
                 except ProbeUnavailable:
                     return reject('api_probe_unavailable', 60, 503, '素材隔离检查服务不可用，请稍后重试。')

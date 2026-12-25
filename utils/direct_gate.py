@@ -17,6 +17,8 @@ from pathlib import Path
 
 import psutil
 
+from . import direct_diagnostics as diag
+
 LOG = logging.getLogger(__name__)
 GIB = 1024**3
 MAX_BUSY = 30
@@ -157,10 +159,12 @@ class SharedSampler:
             try:
                 data = json.loads(self.snapshot.read_bytes())
             except FileNotFoundError:
+                g.missing = '共享快照尚未发布或采样失败'
                 g.metrics = {}
                 return
             m, c = data['metrics'], data['config']
             if not m or not 0 <= g.clock()-m['at'] < c['sample_ttl']:
+                g.missing = '采样预热中' if not m else '共享快照已过期'
                 g.metrics = {}
                 return
             # Do not publish a partial or invalid sample to concurrent admissions.
@@ -191,6 +195,9 @@ class ResourceGate:
         self.blocked = None
         self.recovering = None
         self.config = DEFAULT.copy()
+        self.trips = diag.Trips()
+        self.missing = '监控初始化中'
+        self.port = None
         self.sampler_pid = None
         self.io_since = self.io_seen = self.io_marker = None
         self.io_pending = False
@@ -362,6 +369,9 @@ class ResourceGate:
                 self.recovering = self.recovering or now
             if not self.recovering or now-self.recovering < c['recover']:
                 reason = 'api_recovery_pending'
+        m['protection'] = self.trips.capture(m,c,self.io_blocked,self.io_since,reason,self.recovering)
+        m['sampler'] = self.sampler_pid or os.getpid()
+        m['sampler_port'] = self.port
         state = self.io_blocked or reason
         if state != getattr(self, '_logged_state', None):
             LOG.warning('Direct API resource state: %s', state or 'ready')
@@ -382,7 +392,8 @@ class ResourceGate:
                         await asyncio.to_thread(self.initialize)
                         ready = True
                     await asyncio.get_running_loop().run_in_executor(executor, sampler.tick if sampler else self.sample)
-                except Exception:
+                except Exception as exc:
+                    self.missing = '采样异常 '+type(exc).__name__
                     self.metrics = {}
                     if self.clock()-self.last_warning > 60:
                         LOG.exception('Direct API monitor unavailable')
@@ -405,13 +416,16 @@ class ResourceGate:
         return bool(m and self.clock()-m['at'] < 8 and (m['cpu'] >= 80 or m['memory'] < 6
                     or m['busy'] >= 85 or m['psi'] >= 20 or m['free'] < min(60, self.config['disk'])))
 
-    def check(self, c, kind, active):
+    def check(self, c, kind, active, evidence=None):
         m = self.metrics
         if stop := self.transfer_stop(c):
             return stop
         if self.blocked:
             return self.blocked
         live = {**m, **self.queue(), 'free': shutil.disk_usage(self.root).free/GIB}
+        if evidence is not None:
+            evidence.update(live)
+            evidence['web_upload'] = any(r['kind']=='web' for r in active)
         if reason := pressure(live, c):
             return reason
         if live['queued'] >= c['queued']:
@@ -441,17 +455,20 @@ class ResourceGate:
             active = db.execute('SELECT kind FROM direct_calls WHERE expires>?', (self.clock(),)).fetchall()
         return self.check(c, 'probe', active)
 
-    def admit(self, owner, kind):
+    def interrupted(self, owner, code, context):
+        with self.store.connect(True) as db:
+            diag.record(db,owner,code,self.clock(),self.metrics,self.settings(db),
+                        dict(context,kind='upload',phase='接收或检查'),self.missing,None)
+
+    def admit(self, owner, kind, context=None):
         with self.store.connect(True) as db:
             now = self.clock()
             c, user = self.settings(db), self.settings(db, owner)
+            evidence = dict(self.metrics)
+            request = dict(context or {},kind=kind,phase='准入')
             def deny(code, delay=30):
                 bucket = int(now//60)
-                db.execute('INSERT INTO direct_denials VALUES(?,?,?,?,1,?) ON CONFLICT(owner,code,bucket) '
-                           'DO UPDATE SET count=count+1,at=excluded.at',
-                           (owner, code, bucket, now, json.dumps(self.metrics)))
-                db.execute('DELETE FROM direct_denials WHERE rowid IN (SELECT rowid FROM direct_denials '
-                           'ORDER BY rowid DESC LIMIT -1 OFFSET 2000)')
+                diag.record(db,owner,code,now,evidence,c,request,self.missing,math.ceil(delay))
                 if code in ('api_user_rate_limited', 'api_user_poll_limited', 'api_user_upload_busy', 'api_user_download_limited', 'api_user_cooldown'):
                     n = db.execute("SELECT sum(count) FROM direct_denials WHERE owner=? AND bucket=? AND code LIKE 'api_user_%'",
                                    (owner, bucket)).fetchone()[0]
@@ -473,7 +490,7 @@ class ResourceGate:
             db.execute('DELETE FROM direct_calls WHERE started<=? AND expires<=?', (now-600, now))
             active = db.execute('SELECT * FROM direct_calls WHERE expires>?', (now,)).fetchall()
             if kind in ('download', 'task', 'history'):
-                if reason := self.check(c, kind, active):
+                if reason := self.check(c, kind, active, evidence):
                     return deny(reason, 120)
             if kind in ('upload', 'download'):
                 same = [r for r in active if r['kind'] == kind]
@@ -481,6 +498,7 @@ class ResourceGate:
             if kind == 'upload':
                 cfg = self.store._config(db)
                 interval = max(60, cfg['api_upload_interval_seconds'], user.get('interval', 0))
+                request['interval'] = interval
                 if own >= cfg['api_upload_max_concurrent']:
                     return deny('api_user_upload_busy', 5)
                 if len(same) >= c['uploads']:
@@ -494,7 +512,7 @@ class ResourceGate:
                 if len(starts) >= c['per_minute']:
                     return deny('api_global_rate_limited', starts[-c['per_minute']][0]+60-now)
                 # Only budget a second probe if a channel is actually available.
-                if reason := self.check(c, kind, active):
+                if reason := self.check(c, kind, active, evidence):
                     return deny(reason, 120)
                 db.execute('INSERT OR REPLACE INTO api_uploads VALUES(?,?,1)', (owner, now))
                 c['limits'] = self.store.media_limits(cfg)
@@ -511,6 +529,7 @@ class ResourceGate:
                 last = db.execute('SELECT max(started) FROM direct_calls WHERE owner=? AND kind=? AND started>?',
                                   (owner, kind, now-c[kind])).fetchone()[0]
                 if last is not None:
+                    request.update(interval=c[kind],elapsed=round(now-last,3))
                     return deny('api_user_poll_limited', last+c[kind]-now)
                 if db.execute("SELECT count(*) FROM direct_calls WHERE kind IN ('poll','history') AND started>?", (now-1,)).fetchone()[0] >= c['queries']:
                     return deny('api_global_poll_limited', 1)
@@ -593,5 +612,6 @@ class ResourceGate:
                 active.extend(dict(kind=status, owner=uid) for uid,status in db.execute(
                     "SELECT owner_id,status FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
                     "WHERE status IN ('running','queued')"))
-        return dict(sampler_pid=self.sampler_pid, config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
+        return dict(hits=diag.conditions(m,config,now), missing=self.missing if not m else '',
+                    sampler_pid=self.sampler_pid, config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
                     warning=ERRORS[reason][1] if reason else '', cooling=cooling, stats=stats, denials=denials)

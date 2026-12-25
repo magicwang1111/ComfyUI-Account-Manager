@@ -121,6 +121,8 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
             return await handler(request)
         identity = session(request)
         bound = identity and hmac.compare_digest(request.cookies.get(cookie, '').encode(), page_value(identity).encode())
+        if not bound:
+            request['am_binding'] = '网页标识失效或不匹配' if cookie in request.cookies else '缺少网页标识'
         return await direct.read(request, handler, bound, is_admin)
 
     if direct:
@@ -145,6 +147,7 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
             identity = session(request)
             if not (identity and hmac.compare_digest(request.cookies.get(cookie, '').encode(), page_value(identity).encode())):
                 if not await asyncio.to_thread(is_admin, request['user_id']):
+                    request['am_binding'] = '网页标识失效或不匹配' if cookie in request.cookies else '缺少网页标识'
                     return await direct.run(request, handler, 'task')
         if (request.method not in METHODS or path not in TARGETS
                 or request.get('am_trusted_service') in TRUSTED):

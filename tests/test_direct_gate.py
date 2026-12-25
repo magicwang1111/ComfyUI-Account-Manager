@@ -1,4 +1,6 @@
 import importlib.util
+import sys
+import types
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -6,7 +8,9 @@ from pathlib import Path
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).parents[1]/'utils'/f'{name}.py')
+    pkg = sys.modules.setdefault('gate_tests', types.ModuleType('gate_tests'))
+    pkg.__path__ = [str(Path(__file__).parents[1]/'utils')]
+    spec = importlib.util.spec_from_file_location('gate_tests.'+name, Path(__file__).parents[1]/'utils'/f'{name}.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -238,3 +242,29 @@ class SharedGate(unittest.TestCase):
             child.join(6)
         self.assertEqual(child.exitcode, 0)
         self.assertTrue(follower.elect())
+
+    def test_minute_keeps_first_latest_and_peaks(self):
+        for busy,psi in [(80,4),(90,9),(31,13)]:
+            self.g.metrics.update(busy=busy, psi=psi, at=self.now)
+            self.g.admit('u','download',{'port':8180,'route':'GET /view'})
+            self.now+=1
+        row=self.g.overview()['denials'][0]
+        info=row['metrics']['diagnosis']
+        self.assertEqual((row['count'],row['metrics']['busy'],info['first']['metrics']['busy'],info['peak']['busy']),(3,31,80,90))
+        self.assertEqual(info['hits'],[['busy',31,30],['psi',13,8]])
+        self.assertEqual(info['port'],8180)
+        self.assertNotIn('diagnosis',info['first']['metrics'])
+        self.g.metrics={}
+        self.g.admit('u','download')
+        self.assertTrue(self.g.overview()['denials'][0]['metrics']['diagnosis']['missing'])
+
+    def test_recovery_explains_reset_without_mutating_old_sample(self):
+        m={**self.g.metrics,'busy':97,'psi':12}
+        one=self.g.trips.capture(m,gate.DEFAULT,gate.IO_BUSY,None,gate.IO_BUSY,None)
+        m.update(at=self.now+1,busy=23,psi=1)
+        two=self.g.trips.capture(m,gate.DEFAULT,gate.IO_BUSY,None,gate.RECOVERING,None)
+        self.assertEqual(one['disk']['reset'],self.now)
+        self.assertEqual(two['disk']['reset'],self.now+1)
+        self.assertEqual(two['disk']['trigger'],97)
+        self.assertEqual(two['disk']['target'],20)
+        self.assertEqual(two['other']['hits'][0][0],'psi')
