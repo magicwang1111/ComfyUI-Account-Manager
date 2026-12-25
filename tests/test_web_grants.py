@@ -189,7 +189,7 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
     async def test_adjust_limits_with_active_uploads(self):
         other = leases.PortLeases(self.store.path, clock=lambda: self.now)
         first, _, limits = self.store.reserve_api_upload('demo')
-        self.assertEqual(limits, {'image': 10 * 1024**2, 'video': 15 * 1024**2})
+        self.assertEqual(limits, {'image': 3 * 1024**2, 'video': 15 * 1024**2})
         self.addCleanup(first.release)
         other.configure({'api_upload_interval_seconds': 3, 'api_upload_max_concurrent': 2,
                          'api_upload_video_mb': 9, 'api_upload_image_mb': 4}, 'admin')
@@ -217,3 +217,15 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(retry.status, 429)
         self.assertEqual(retry.headers['Retry-After'], '60')
         self.assertEqual(self.calls, [])
+
+    async def test_editor_media_limits(self):
+        limits = await self.client.get('/am/uploads/limits')
+        self.assertEqual(await limits.json(), {'image': 3 * 1024**2, 'video': 15 * 1024**2})
+        await self.client.get('/')
+        await self.connect()
+        headers = await self.issue(**{'X-AM-Path': '/upload/image'})
+        form = FormData()
+        form.add_field('image', b'bad image', filename='bad.png', content_type='image/png')
+        response = await self.client.post('/upload/image', data=form, headers=headers)
+        self.assertEqual(response.status, 422)
+        self.assertEqual((await self.client.post('/upload/image', headers=self.bearer)).status, 200)

@@ -25,6 +25,11 @@ def main():
                 super().__init__(*args, directory=str(ROOT / 'web'))
 
             def do_GET(self):
+                if self.path == '/am/uploads/limits':
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(json.dumps({'image': 1024**2, 'video': 1024**2}).encode())
+                    return
                 scripts = {'/scripts/app.js': 'export const app={registerExtension:x=>x.setup()}',
                            '/scripts/api.js': 'export const api=window.api={clientId:123,fetchApi:(url,o)=>fetch(url,o)}'}
                 if self.path not in scripts:
@@ -118,6 +123,31 @@ def main():
                     assert img.getpixel((0,0))[3] == 0
             if original:
                 assert bytes(original) == data
+        from random import Random
+        noisy = Image.frombytes('RGB', (1536, 1536), Random(1).randbytes(1536**2 * 3))
+        noisy.save(root / 'noise.png')
+        path = root / 'motion.mp4'
+        subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','testsrc2=s=1024x576:r=24',
+                        '-t','5','-c:v','libx264','-preset','ultrafast',str(path)],check=True)
+        for source in (root / 'noise.png', path):
+            assert source.stat().st_size > 1024**2
+            page.set_input_files('input', source)
+            assert page.evaluate("""async()=>{
+                const body=new FormData(); body.append('image',document.querySelector('input').files[0]);
+                return (await fetch('/upload/image',{method:'POST',body})).status;
+            }""") == 200
+            name, data = received[-1][0]
+            print(source.name, source.stat().st_size, len(data))
+            assert 0 < len(data) <= 1024**2
+            if source == path:
+                output = root / 'compressed.mp4'
+                output.write_bytes(data)
+                duration = subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration',
+                                                    '-of','csv=p=0',str(output)])
+                assert abs(float(duration)-5)<.05
+            else:
+                width, height = Image.open(BytesIO(data)).size
+                assert 256 <= width == height <= noisy.width
         assert page.evaluate('window.uploadNotices') == []
         browser.close()
         server.shutdown()

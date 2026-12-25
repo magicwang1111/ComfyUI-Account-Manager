@@ -56,7 +56,7 @@ async def api_upload(request, handler, store):
     if lock is None:
         return limited('upload_in_progress', 5)
     try:
-        request['am_api_upload'] = limits
+        request['am_media_limits'] = limits
         return await handler(request)
     finally:
         lock.release()
@@ -81,6 +81,12 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
         if owner and hmac.compare_digest(request.cookies.get(cookie, '').encode(), page_value(owner[0]).encode()):
             return owner
         return None
+
+    async def media_limits(request):
+        if not request.get('user_id'):
+            raise web.HTTPUnauthorized()
+        return web.json_response(await asyncio.to_thread(upload_store.media_limits),
+                                 headers={'Cache-Control': 'no-store'})
 
     async def authorize(request):
         user = request.get('user_id')
@@ -122,6 +128,8 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
             ws = server.sockets.get(sid)
             if (expires > clock() and method == request.method and target == path and owner == editor(request)
                     and ws is not None and ws.get('am_connection') is socket_id and not ws.closed):
+                if upload_store and path in UPLOADS and path != '/upload/mask':
+                    request['am_media_limits'] = await asyncio.to_thread(upload_store.media_limits)
                 return await handler(request)
         user = request.get('user_id')
         if user and await asyncio.to_thread(is_admin, user):
@@ -132,6 +140,8 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
             return await api_upload(request, handler, upload_store)
         return denial()
 
+    if upload_store:
+        app.router.add_get('/am/uploads/limits', media_limits)
     app.on_response_prepare.append(bind_socket)
     app.router.add_post('/am/uploads/authorize', authorize)
     app.middlewares.append(guard)

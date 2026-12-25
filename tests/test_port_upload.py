@@ -222,7 +222,7 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
     async def test_api_upload_admin_settings(self):
         url = '/am/admin/config'
         changes = {'api_upload_interval_seconds': 10, 'api_upload_max_concurrent': 2,
-                   'api_upload_image_mb': 8, 'api_upload_video_mb': 12}
+                   'api_upload_image_mb': 4, 'api_upload_video_mb': 12}
         body = {'action': 'configure', 'config': changes}
         root = {'Authorization': 'Bearer ' + token('root'), 'X-AM-Action': '1'}
         user = {**self.headers, 'X-AM-Action': '1'}
@@ -235,7 +235,7 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         for interval, cap in [(0,1), (86401,1), (True,1), (1,0), (1,17), (1,1.5)]:
             body['config'] = {'api_upload_interval_seconds': interval, 'api_upload_max_concurrent': cap}
             self.assertEqual((await self.clients[0].post(url, headers=root, json=body)).status, 400)
-        for setting in ({'api_upload_video_mb': 16}, {'api_upload_video_mb': 0}, {'api_upload_image_mb': -1}):
+        for setting in ({'api_upload_video_mb': 16}, {'api_upload_video_mb': 0}, {'api_upload_image_mb': -1}, {'api_upload_image_mb': 6}):
             body['config'] = setting
             self.assertEqual((await self.clients[0].post(url, headers=root, json=body)).status, 400)
         self.assertEqual(self.access[1].store.config()['api_upload_video_mb'], 12)

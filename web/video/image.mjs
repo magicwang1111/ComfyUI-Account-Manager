@@ -3,7 +3,7 @@ const MIN = 256, MAX = 5760;
 export const image = file => file instanceof File &&
     (/^image\/(png|jpeg|webp|bmp|avif|gif)$/i.test(file.type) || /\.(png|jpe?g|webp|bmp|avif|gif)$/i.test(file.name));
 
-export async function fitImage(file) {
+export async function fitImage(file, maxBytes = 3 * 1024**2) {
     const source = new Image();
     const url = URL.createObjectURL(file);
     try {
@@ -11,7 +11,7 @@ export async function fitImage(file) {
         await source.decode();
         const w = source.naturalWidth, h = source.naturalHeight;
         const small = Math.min(w, h), large = Math.max(w, h);
-        if (small >= MIN && large <= MAX) return file;
+        if (small >= MIN && large <= MAX && file.size <= maxBytes) return file;
         if (!small) throw new Error('invalid dimensions');
         // Never flatten an animated file to its first frame.
         const bytes = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
@@ -21,23 +21,39 @@ export async function fitImage(file) {
             throw new Error('animated image');
         }
         const scale = Math.min(MAX / large, Math.max(1, MIN / small));
-        const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
+        let width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
         const canvas = document.createElement('canvas');
-        canvas.width = Math.max(width, MIN);
-        canvas.height = Math.max(height, MIN);
         const ctx = canvas.getContext('2d');
-        ctx.imageSmoothingQuality = 'high';
         const jpeg = file.type === 'image/jpeg' || /\.jpe?g$/i.test(file.name);
-        if (jpeg) {
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        // WebP retains alpha. Keep PNG when the first resize already fits.
+        const encode = (type, quality) => new Promise(resolve => canvas.toBlob(resolve, type, quality));
+        for (let pass = 0; pass < 8; pass++) {
+            canvas.width = Math.max(width, MIN);
+            canvas.height = Math.max(height, MIN);
+            ctx.imageSmoothingQuality = 'high';
+            if (jpeg) {
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+            ctx.drawImage(source, Math.floor((canvas.width-width)/2), Math.floor((canvas.height-height)/2), width, height);
+            let blob;
+            if (!jpeg && !pass && file.size <= maxBytes) blob = await encode('image/png');
+            for (const quality of [.92, .8, .68]) {
+                if (blob && blob.size <= maxBytes) break;
+                blob = await encode(jpeg ? 'image/jpeg' : 'image/webp', quality);
+            }
+            if (!blob?.size) throw new Error('图片压缩失败，请转换格式后重试');
+            if (blob.size <= maxBytes) {
+                canvas.width = canvas.height = 0;
+                const ext = blob.type === 'image/webp' ? '.webp' : jpeg ? '.jpg' : '.png';
+                const name = file.name.replace(/\.[^.]*$/, '') + ext;
+                return new File([blob], name, {type:blob.type});
+            }
+            const factor = Math.min(.85, .94 * Math.sqrt(maxBytes / blob.size));
+            width = Math.max(1, Math.round(width * factor));
+            height = Math.max(1, Math.round(height * factor));
         }
-        ctx.drawImage(source, Math.floor((canvas.width-width)/2), Math.floor((canvas.height-height)/2), width, height);
-        const blob = await new Promise(resolve => canvas.toBlob(resolve, jpeg ? 'image/jpeg' : 'image/png', .95));
-        canvas.width = canvas.height = 0;
-        if (!blob) throw new Error('image encode');
-        const name = jpeg || /\.png$/i.test(file.name) ? file.name : file.name.replace(/\.[^.]+$/, '') + '.png';
-        return new File([blob], name, {type:blob.type});
+        throw new Error('图片仍超过体积上限，请降低分辨率后重试');
     } finally {
         URL.revokeObjectURL(url);
     }

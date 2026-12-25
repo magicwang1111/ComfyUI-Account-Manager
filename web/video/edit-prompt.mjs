@@ -1,4 +1,4 @@
-import {maskedUpload as preparedUpload} from './prepare.mjs?v=4';
+import {maskedUpload as preparedUpload} from './prepare.mjs?v=5';
 
 const mute='Video Preprocess Remove Audio';
 const types=new Set(['Video Slice','VideoTrim','VideoCrop',mute,'GetVideoComponents','TrimAudioDuration']);
@@ -117,13 +117,13 @@ async function render(api,view,{path,edit},signal) {
     const suffix=edit.audio?'wav':'mp4';
     const uuid=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('');
     const name=`am_edit_${uuid}.${suffix}`;
-    const body=preparedUpload(new File([bytes],name,{type:edit.audio?'audio/wav':'video/mp4'}));
+    const body=await preparedUpload(new File([bytes],name,{type:edit.audio?'audio/wav':'video/mp4'}),signal);
     const upload=await api.fetchApi('/upload/image',{method:'POST',body,signal,timeoutMs:120000});
     if (!upload.ok) return;
     const saved=await upload.json();
     if (saved.name!==name || saved.subfolder || saved.type!=='input') return;
     const output=await inspect(name);
-    if (!output.tag || output.size!==bytes.length) return;
+    if (!output.tag || output.size!==body.get('image').size) return;
     if (results.size>=64) results.delete(results.keys().next().value);
     results.set(key,{name,tag:output.tag});
     return name;

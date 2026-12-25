@@ -1,4 +1,4 @@
-import {maskedUpload} from './prepare.mjs?v=4';
+import {maskedUpload} from './prepare.mjs?v=5';
 import factory from './mediainfo.mjs';
 
 import {fills} from './face-track.mjs?v=2';
@@ -98,7 +98,7 @@ async function convert(api,path,entry,settings,view,signal) {
     if (!result?.bytes?.length || result.bytes.length>maxBytes || !await validate(result.bytes,job,audio)) return;
     const id=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('');
     const name=`am_mask_${id}.mp4`;
-    const body=maskedUpload(new File([result.bytes],name,{type:'video/mp4'}));
+    const body=await maskedUpload(new File([result.bytes],name,{type:'video/mp4'}),signal);
     const upload=await api.fetchApi('/upload/image',{method:'POST',body,signal,timeoutMs:90000});
     if (!upload.ok) return;
     const saved=await upload.json();
@@ -107,7 +107,7 @@ async function convert(api,path,entry,settings,view,signal) {
     await probe.body?.cancel();
     const tag=probe.headers.get('ETag');
     if (!probe.ok || !tag) return;
-    const value={name,tag,frames,faces:result.faces,size_bytes:result.bytes.length};
+    const value={name,tag,frames,faces:result.faces,size_bytes:body.get('image').size};
     if (cache.size>=32) cache.delete(cache.keys().next().value);
     cache.set(key,value);
     return value;

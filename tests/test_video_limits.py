@@ -40,13 +40,13 @@ class VideoTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.admin = False
-        self.api_upload = False
+        self.media_limits = False
         self.saved = []
 
         @web.middleware
         async def auth(request, handler):
             request['user_id'] = 'demo'
-            request['am_api_upload'] = self.api_upload
+            request['am_media_limits'] = self.media_limits
             return await handler(request)
 
         async def save(request):
@@ -112,7 +112,7 @@ class VideoTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(path.exists())
 
     async def test_direct_media_limits(self):
-        self.api_upload = {'image': 10 * 1024**2, 'video': 15 * 1024**2}
+        self.media_limits = {'image': 10 * 1024**2, 'video': 15 * 1024**2}
 
         async def send(data, name, path='/api/upload/image', mime='application/octet-stream'):
             form = FormData()
@@ -138,7 +138,7 @@ class VideoTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.saved[-1], boundary)
         self.assertEqual((await send(clip(), 'valid.mp4')).status, 200)
         self.assertEqual((await send(b'other', 'audio.wav')).status, 200)
-        self.api_upload = False
+        self.media_limits = False
         self.assertEqual((await send(image(64, 64), 'mask.png', '/upload/mask')).status, 200)
 
     async def test_api_image_asset_cleanup(self):
@@ -154,7 +154,7 @@ class VideoTests(unittest.IsolatedAsyncioTestCase):
 
         routes = SimpleNamespace(parse_multipart_upload=parse, UploadError=ValueError, delete_temp_file_if_exists=Path.unlink)
         mod.guard_assets(routes, run)
-        request = {'am_check_video': True, 'am_api_upload': {'image': 1024**2, 'video': 1024**2}}
+        request = {'am_check_video': True, 'am_media_limits': {'image': 1024**2, 'video': 1024**2}}
         path.write_bytes(image(255, 400))
         with self.assertRaisesRegex(ValueError, 'image_limit_exceeded'):
             await routes.parse_multipart_upload(request)
@@ -170,9 +170,9 @@ class VideoTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(path.exists())
 
     async def test_api_byte_boundaries(self):
-        self.api_upload = {'image': 1024**2, 'video': 15 * 1024**2}
+        self.media_limits = {'image': 1024**2, 'video': 15 * 1024**2}
         for kind, content in [('image', image(256, 256)), ('video', clip())]:
-            limit = self.api_upload[kind]
+            limit = self.media_limits[kind]
             for extra in (0, 1):
                 form = FormData()
                 form.add_field('image', io.BytesIO(content.ljust(limit + extra, b'\0')), filename='file.bin',

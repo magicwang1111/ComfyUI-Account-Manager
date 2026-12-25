@@ -1,4 +1,4 @@
-import { prepareMedia } from './prepare.mjs?v=4';
+import { prepareMedia } from './prepare.mjs?v=5';
 
 const videoFields = new Map([['LoadVideo', 'file'], ['VHS_LoadVideo', 'video'], ['VHS_LoadVideoFFmpeg', 'video']]);
 const references = new Set(['ComfyUI-Seedance Multimodal-to-Video', 'ComfyUI-Seedance 2.5 Omni-to-Video',
@@ -126,7 +126,7 @@ export async function preparePrompt(api, options) {
     if (!data.partial_execution_targets && !data.partial_execution_list && Object.values(graph).some(n=>['Video Slice','VideoTrim','VideoCrop',
             'Video Preprocess Remove Audio','GetVideoComponents','TrimAudioDuration'].includes(n?.class_type))) {
         const task=pending.then(async()=>{
-            const {prepareEdits}=await import('./edit-prompt.mjs?v=1');
+            const {prepareEdits}=await import('./edit-prompt.mjs?v=2');
             edited=await prepareEdits(api,graph,options.signal,view);
         });
         pending=task.catch(()=>{});
@@ -205,7 +205,7 @@ export async function preparePrompt(api, options) {
     }
     if (!data.partial_execution_targets && Object.values(graph).some(n=>n?.class_type==='Video Preprocess Mask Faces')) {
         const task=pending.then(async()=>{
-            const {prepareFaces}=await import('./face-prompt.mjs?v=4');
+            const {prepareFaces}=await import('./face-prompt.mjs?v=5');
             await prepareFaces(api,graph,options.signal,view,path=>checked.get(`true:${inlineFiles.has(path)}:${path}`));
         });
         pending=task.catch(()=>{});

@@ -73,13 +73,13 @@ def video_name(name):
     return Path(name or '').suffix.lower() in SUFFIXES
 
 
-def inspect_upload(file, names, mime, api_upload):
+def inspect_upload(file, names, mime, media_limits):
     mime = (mime or '').lower().split(';', 1)[0].strip()
     video = mime.startswith('video/') or any(video_name(name) for name in names)
     if video:
-        check_bytes(file, 'video', api_upload)
-    error = inspect_file(file, video, None if video else api_upload)
-    if error or video or not api_upload:
+        check_bytes(file, 'video', media_limits)
+    error = inspect_file(file, video, None if video else media_limits)
+    if error or video or not media_limits:
         return error
 
     # Probe the actual header even for generic file names. Audio and other assets
@@ -91,7 +91,7 @@ def inspect_upload(file, names, mime, api_upload):
         file.seek(0)
         formats = [fmt for fmt in IMAGE_FORMATS if fmt in Image.registered_extensions().values()]
         with Image.open(file, formats=formats) as source:
-            check_bytes(file, 'image', api_upload)
+            check_bytes(file, 'image', media_limits)
             if min(source.size) < IMAGE_MIN or max(source.size) > IMAGE_MAX:
                 return 'image_limit_exceeded'
     except UnidentifiedImageError:
@@ -105,10 +105,10 @@ def inspect_upload(file, names, mime, api_upload):
         file.seek(position)
 
 
-def check_form(form, api_upload=False):
+def check_form(form, media_limits=False):
     for field in form.values():
         if isinstance(field, web.FileField):
-            error = inspect_upload(field.file, (field.filename,), field.content_type, api_upload)
+            error = inspect_upload(field.file, (field.filename,), field.content_type, media_limits)
             if error:
                 return error
 
@@ -173,11 +173,11 @@ def guard_assets(routes, run):
         def inspect():
             with open(parsed.tmp_path, 'rb') as file:
                 return inspect_upload(file, (parsed.file_client_name, parsed.provided_name),
-                                      parsed.provided_mime_type, request.get('am_api_upload'))
+                                      parsed.provided_mime_type, request.get('am_media_limits'))
         try:
             # The asset parser streams to its own temporary file instead of request.post().
             limit = getattr(request, 'client_max_size', 0)
-            if request.get('am_api_upload') and limit and parsed.file_written > limit:
+            if request.get('am_media_limits') and limit and parsed.file_written > limit:
                 raise routes.UploadError(413, 'upload_too_large', f'File exceeds {limit} bytes.')
             try:
                 error = await run(inspect)
@@ -206,9 +206,9 @@ def install_video_limits(app, get_directory, is_admin, asset_routes=None):
     @web.middleware
     async def limit(request, handler):
         path = request.path.removeprefix('/api')
-        api_upload = request.get('am_api_upload', False)
+        media_limits = request.get('am_media_limits', False)
         if (request.method not in ('POST', 'PUT')
-                or (not api_upload and path not in ('/prompt', '/upload/image', '/upload/video', '/assets'))
+                or (not media_limits and path not in ('/prompt', '/upload/image', '/upload/video', '/assets'))
                 or not request.get('user_id') or request.get('am_trusted_service')):
             return await handler(request)
         if await asyncio.to_thread(is_admin, request['user_id']):
@@ -228,7 +228,7 @@ def install_video_limits(app, get_directory, is_admin, asset_routes=None):
         elif request.content_type == 'multipart/form-data':
             # aiohttp caches post() and the native handler reuses the same FileField.
             try:
-                error = await run(check_form, await request.post(), api_upload)
+                error = await run(check_form, await request.post(), media_limits)
             except OversizedMedia as exc:
                 return web.json_response({'error': {'type': f'{exc.kind}_too_large', 'message': str(exc),
                                           'extra_info': {'input_bytes': exc.size, 'max_bytes': exc.limit}}}, status=413)

@@ -17,7 +17,7 @@ DEFAULTS = {
     'default_max_active_ports': 1, 'frontend_ports': [8180, 8181, 8182, 8183],
     'port_lease_ttl_seconds': 300, 'port_heartbeat_interval_seconds': 60,
     'api_upload_interval_seconds': 60, 'api_upload_max_concurrent': 1,
-    'api_upload_image_mb': 10, 'api_upload_video_mb': MAX_API_VIDEO_MB,
+    'api_upload_image_mb': 3, 'api_upload_video_mb': MAX_API_VIDEO_MB,
     'upload_monitor_enabled': True, 'upload_min_bytes': 5_000_000,
     'upload_slow_bytes_per_second': 1_000_000, 'upload_slow_seconds': 15,
     'upload_stall_seconds': 15, 'upload_retention_days': 7,
@@ -37,7 +37,7 @@ def validate_config(data):
             or any(type(p) is not int or not 1 <= p <= 65535 for p in ports)
             or len(set(ports)) != len(ports)): raise ValueError('frontend_ports')
     ranges = {'api_upload_interval_seconds': (1, 86400), 'api_upload_max_concurrent': (1, 16),
-              'api_upload_image_mb': (1, 4096), 'api_upload_video_mb': (1, MAX_API_VIDEO_MB),
+              'api_upload_image_mb': (1, 5), 'api_upload_video_mb': (1, MAX_API_VIDEO_MB),
               'default_max_active_ports': (0, 64), 'port_lease_ttl_seconds': (30, 86400),
               'port_heartbeat_interval_seconds': (10, 3600), 'upload_min_bytes': (1, 10**12),
               'upload_slow_bytes_per_second': (1, 10**10), 'upload_slow_seconds': (1, 3600),
@@ -93,6 +93,11 @@ class PortLeases:
                 db.execute('ALTER TABLE api_uploads ADD COLUMN slots INTEGER NOT NULL DEFAULT 1')
             db.commit()
 
+    def media_limits(self, config=None):
+        config = config or self.config()
+        return {'image': min(config['api_upload_image_mb'], 5) * 1024**2,
+                'video': min(config['api_upload_video_mb'], MAX_API_VIDEO_MB) * 1024**2}
+
     def reserve_api_upload(self, user_id):
         digest = hashlib.sha256(str(user_id).encode()).hexdigest()
         with self.connect(True) as db:
@@ -126,15 +131,18 @@ class PortLeases:
                         return None, 0, None
             slots = max(highest, free) + 1
             db.execute('INSERT OR REPLACE INTO api_uploads VALUES (?, ?, ?)', (user_id, now, slots))
-            limits = {'image': config['api_upload_image_mb'] * 1024**2,
-                      'video': min(config['api_upload_video_mb'], MAX_API_VIDEO_MB) * 1024**2}
+            limits = self.media_limits(config)
             lock = slot_lock(free)
             lock.acquire()
             return lock, 0, limits
 
     def _config(self, db):
         row = db.execute('SELECT value FROM settings WHERE id=1').fetchone()
-        return {**self.defaults, **json.loads(row[0])} if row else dict(self.defaults)
+        config = {**self.defaults, **json.loads(row[0])} if row else dict(self.defaults)
+        # Earlier versions allowed much larger files. Keep old saved settings editable.
+        if config['api_upload_image_mb'] > 5:
+            config['api_upload_image_mb'] = 3
+        return config
 
     def consume_bridge_nonce(self, nonce):
         with self.connect(True) as db:
