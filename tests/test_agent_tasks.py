@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -158,6 +159,36 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.client.close()
         self.temp.cleanup()
+
+    async def test_summary_page_is_small_stable_and_owner_scoped(self):
+        foreign = self.store.create('bob', 'foreign', {})
+        with closing(self.store.connect()) as db, db:
+            for i in range(25):
+                db.execute("INSERT INTO agent_tasks(id,owner,submission_key,job,state,created,updated) "
+                           "VALUES(?, 'alice', ?, '{}', 'queued', 1, 1)", (str(i), str(i)))
+        url = '/llm/agent-tasks?summary=1'
+        first = await (await self.client.get(url)).json()
+        second = await (await self.client.get(url + '&before=' + first['next'])).json()
+        self.assertEqual((len(first['items']), len(second['items']), second['next']), (20, 6, None))
+        self.assertEqual(len({t['id'] for t in first['items'] + second['items']}), 26)
+        self.assertEqual(set(first['items'][0]), {'id', 'state', 'created'})
+        self.assertEqual((await (await self.client.get(url + '&before=' + foreign['id'])).json())['items'], [])
+        self.assertIsInstance(await (await self.client.get('/llm/agent-tasks')).json(), list)
+
+    async def test_snapshot_reads_incremental_events_and_child_states_in_one_query(self):
+        path = Path(self.temp.name) / 'queue.db'
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute('CREATE TABLE scheduler_jobs(prompt_id TEXT,owner_id TEXT,status TEXT)')
+            for owner in ['alice', 'bob']:
+                child, _ = self.store.reserve_child(self.task['id'], owner, 'fp')
+                db.execute("INSERT INTO scheduler_jobs VALUES(?,?,'running')", (child['prompt_id'], owner))
+        self.scheduler._connect.side_effect = lambda: sqlite3.connect(path)
+        self.store.update(self.task['id'], self.task['lease'], events=[{'event': 'a'}, {'event': 'b'}])
+        detail = await (await self.client.get('/llm/agent-tasks/' + self.task['id'] + '?after=1')).json()
+        self.assertEqual(detail['events'], [{'seq': 2, 'event': 'b'}])
+        self.assertEqual(sorted(x['state'] for x in detail['children']), ['running', 'submission_unknown'])
+        self.scheduler._connect.assert_called_once()
+        self.scheduler.get_job.assert_not_called()
 
     async def test_full_video_pool_still_accepts_and_deduplicates_child(self):
         self.scheduler.idle_worker_ports.return_value = []

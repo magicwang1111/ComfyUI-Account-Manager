@@ -28,6 +28,7 @@ class AgentTaskStore:
                     updated REAL NOT NULL, lease TEXT, lease_until REAL NOT NULL DEFAULT 0,
                     checkpoint TEXT, result TEXT, error TEXT NOT NULL DEFAULT '',
                     UNIQUE(owner, submission_key));
+                CREATE INDEX IF NOT EXISTS agent_owner_created ON agent_tasks(owner,created DESC,id DESC);
                 CREATE INDEX IF NOT EXISTS agent_workflow_prompt
                     ON agent_tasks(json_extract(job,'$.workflow_prompt_id'));
                 CREATE TABLE IF NOT EXISTS agent_events (
@@ -106,6 +107,34 @@ class AgentTaskStore:
         with closing(self.connect()) as db, db:
             db.execute("UPDATE agent_tasks SET job=json_set(job, '$.workflow_finished', 1) "
                        "WHERE json_extract(job, '$.workflow_prompt_id')=?", (prompt_id,))
+
+    def summaries(self, owner, before=None):
+        params = [owner]
+        cursor = ''
+        if before:
+            cursor = ' AND (created,id)<(SELECT created,id FROM agent_tasks WHERE owner=? AND id=?)'
+            params.extend((owner, before))
+        with closing(self.connect()) as db:
+            return [dict(row) for row in db.execute(
+                'SELECT id,created,state,lease_until FROM agent_tasks WHERE owner=?' + cursor +
+                ' ORDER BY created DESC,id DESC LIMIT 21', params)]
+
+    def poll_snapshot(self, owner, task_id, after):
+        # Read a consistent terminal state and final events without decoding the job or checkpoint.
+        with closing(self.connect()) as db:
+            db.execute('BEGIN')
+            row = db.execute('SELECT id,owner,state,created,updated,lease_until,error,result, '
+                             'checkpoint IS NOT NULL AS checkpoint FROM agent_tasks WHERE id=? AND owner=?',
+                             (task_id, owner)).fetchone()
+            if not row:
+                return None
+            ids = [r[0] for r in db.execute('SELECT prompt_id FROM agent_children WHERE task_id=?', (task_id,))]
+            events = db.execute('SELECT seq,event FROM agent_events WHERE task_id=? AND seq>? ORDER BY seq LIMIT 200',
+                                (task_id, after)).fetchall()
+        task = dict(row)
+        if task['result']:
+            task['result'] = json.loads(task['result'])
+        return task, ids, [{'seq': r['seq'], **json.loads(r['event'])} for r in events]
 
     def list(self, owner):
         with closing(self.connect()) as db:

@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 import time
+from contextlib import closing
 from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
@@ -41,14 +42,27 @@ class AgentTaskRoutes:
         )
         return {'COMFY_TASK_TOKEN': token, 'COMFY_TASK_BASE_URL': f'http://127.0.0.1:{self.server.port}'}
 
-    def public_task(self, task):
-        children = []
-        for child in self.store.children(task['id']):
-            job = self.scheduler.get_job(child['prompt_id']) if self.scheduler else None
-            children.append({'prompt_id': child['prompt_id'], 'state': job['status'] if job else 'submission_unknown'})
+    @staticmethod
+    def visible_state(task):
         state = task['state']
         if state in {'running', 'delivering', 'cancel_requested'} and task['lease_until'] < time.time():
-            state = 'recovery_required'
+            return 'recovery_required'
+        return state
+
+    def child_states(self, owner, ids):
+        if not ids or not self.scheduler:
+            return {}
+        # One narrow scheduler read instead of fetching every child's workflow and log metadata.
+        with closing(self.scheduler._connect()) as db:
+            return dict(db.execute('SELECT prompt_id,status FROM scheduler_jobs WHERE owner_id=? '
+                                   'AND prompt_id IN (SELECT value FROM json_each(?))', (owner, json.dumps(ids))))
+
+    def public_task(self, task, ids=None):
+        if ids is None:
+            ids = [child['prompt_id'] for child in self.store.children(task['id'])]
+        states = self.child_states(task['owner'], ids)
+        children = [{'prompt_id': pid, 'state': states.get(pid, 'submission_unknown')} for pid in ids]
+        state = self.visible_state(task)
         result = task['result']
         if result:
             result = dict(result)
@@ -68,19 +82,32 @@ class AgentTaskRoutes:
         return task
 
     async def listing(self, request):
+        summary = request.query.get('summary') == '1'
+        before = request.query.get('before')
+
         def load(owner):
+            if summary:
+                rows = self.store.summaries(owner, before)
+                items = [{'id': r['id'], 'created': r['created'], 'state': self.visible_state(r)} for r in rows[:20]]
+                return web.json_response({'items': items, 'next': items[-1]['id'] if len(rows) > 20 else None},
+                                         headers={'Cache-Control': 'no-store'})
             return web.json_response([self.public_task(task) for task in self.store.list(owner)])
         return await asyncio.to_thread(load, request['user_id'])
 
     async def detail(self, request):
-        task = self.owned(request)
         try:
-            after = max(0, int(request.query.get('after', '0')))
+            after = min(2**63 - 1, max(0, int(request.query.get('after', '0'))))
         except ValueError:
             raise web.HTTPBadRequest(reason='Invalid event sequence')
-        def load():
-            return web.json_response(self.public_task(task) | {'events': self.store.events(task['id'], after)})
-        return await asyncio.to_thread(load)
+
+        def load(owner, task_id):
+            snapshot = self.store.poll_snapshot(owner, task_id, after)
+            if snapshot is None:
+                raise web.HTTPNotFound()
+            task, ids, events = snapshot
+            return web.json_response(self.public_task(task, ids) | {'events': events},
+                                     headers={'Cache-Control': 'no-store'})
+        return await asyncio.to_thread(load, request['user_id'], request.match_info['task_id'])
 
     async def cancel(self, request):
         task = self.owned(request)
