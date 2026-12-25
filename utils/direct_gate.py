@@ -50,7 +50,7 @@ FIELDS = {
     'running': (3, 1, 128, '网页运行数 ≥（个）'),
     'queued': (1, 1, 128, '网页等待数 ≥（个）'),
     'sample_ttl': (4, 2, 30, '监控数据失效 ≥（秒）'),
-    'recover': (60, 1, 600, '连续恢复观察（秒）'),
+    'recover': (20, 1, 600, '连续恢复观察（秒）'),
     'pixels': (16, 1, 34, '图片百万像素上限'),
     'isolate': (int(sys.platform == 'linux' and Path('/run/systemd/system').exists()), 0, 1, 'systemd 隔离检查（1 开 / 0 关）'),
     'cores': (2, 1, 8, '隔离检查 CPU 核数'),
@@ -292,7 +292,7 @@ class ResourceGate:
             return IO_BUSY
         if self.io_since is None:
             self.io_since = now
-        if now-self.io_since < max(60, c['recover']):
+        if now-self.io_since < c['recover']:
             return RECOVERING
         with self.store.connect(True) as db:
             # Never clear a newer trip from another version of the service.
@@ -323,7 +323,7 @@ class ResourceGate:
                 since = row['healthy_since']
                 if since is None or not 0 <= now-row['seen'] < c['sample_ttl']:
                     since = now
-                if now-since >= max(60, c['recover']):
+                if now-since >= c['recover']:
                     db.execute('DELETE FROM direct_io_stop WHERE id=1')
                     return None
             if not row or row['reason'] != reason or row['healthy_since'] != since or now-row['seen'] >= 1:
@@ -399,6 +399,8 @@ class ResourceGate:
         if reason:
             self.recovering = None
         elif self.blocked:
+            if not 0 <= now-self.metrics.get('at',0) < c['sample_ttl']:
+                self.recovering = None
             if m['cpu'] >= .8*c['cpu'] or m['busy'] >= .7*c['busy'] or psi >= .65*c['psi']:
                 self.recovering = None
             else:

@@ -39,7 +39,7 @@
 <p>网页上限默认 0（不限制），支持 1–600 次 / 60 秒，按账号跨端口共享。仅影响单独设置的账号，独立于直连资源保护。任务按成功返回的 prompt_id 统计，查询包含状态和列表，约每 5 秒更新。网页上限只计算获准开始的上传请求。</p>
 <div class="scroll" id="web-usage"></div><p id="web-feedback" role="status"></p></details>
 <form id="direct-form"><div id="direct-fields">
-<h3>资源保护阈值</h3><p>任一暂停条件触发时，拒绝新的高消耗直连请求。磁盘 IO 忙碌率最高可设 30%，触发后至少连续稳定 60 秒才恢复。提高网页等待数或延长监控有效期会放宽保护。</p>
+<h3>资源保护阈值</h3><p>任一暂停条件触发时，拒绝新的高消耗直连请求。磁盘 IO 忙碌率最高可设 30%，触发后按「连续恢复观察」计时，默认 20 秒，期间达到恢复线会重新计时。提高网页等待数或延长监控有效期会放宽保护。</p>
 <p class="warn" id="direct-version" hidden>当前实例尚未提供全部阈值，待服务更新重启后刷新此页。</p>
 <div class="fields" id="direct-thresholds"></div>
 <details><summary>并发、带宽与查询频率</summary><div class="fields" id="direct-channels"></div></details>

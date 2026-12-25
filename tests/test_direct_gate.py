@@ -113,7 +113,7 @@ class SharedGate(unittest.TestCase):
         self.assertEqual(self.g.admit('alice','download')['error'],gate.IO_BUSY)
 
     def test_shared_io_stop_and_continuous_recovery(self):
-        c = {**gate.DEFAULT,'recover':1}
+        c = {**gate.DEFAULT,'recover':60}
         self.assertEqual(self.g.observe_io(30,c,self.now),gate.IO_BUSY)
         for other in self.gates:
             for kind in ('upload','download','history','task'):
@@ -127,6 +127,17 @@ class SharedGate(unittest.TestCase):
             self.assertEqual(self.gates[1].observe_io(19,c,self.now+second),gate.RECOVERING)
         self.assertIsNone(self.g.observe_io(19,c,self.now+160))
         self.assertIn('key',self.gates[2].admit('bob','upload'))
+
+    def test_configurable_io_recovery(self):
+        for seconds in (1,20,35):
+            self.g.configure('admin','',{'recover':seconds})
+            with self.store.connect() as db:
+                c=self.g.settings(db)
+            self.assertEqual(self.g.observe_io(30,c,self.now),gate.IO_BUSY)
+            for t in range(1,seconds+1):
+                self.assertEqual(self.g.observe_io(19,c,self.now+t),gate.RECOVERING)
+            self.assertIsNone(self.g.observe_io(19,c,self.now+seconds+1))
+            self.now+=100
 
     def test_shared_queue_and_sample_thresholds(self):
         other = self.gates[1]
@@ -152,17 +163,18 @@ class SharedGate(unittest.TestCase):
     def test_elected_sampler_only_writes_trip_and_release(self):
         from unittest.mock import patch
         self.g.sampler_pid = 123
-        c = {**gate.DEFAULT, 'recover':1}
+        c = gate.DEFAULT
+        self.assertEqual(c['recover'],20)
         with patch.object(self.store, 'connect', wraps=self.store.connect) as connect:
             for t in range(10):
                 self.assertEqual(self.elected_io(self.g, 30, c, self.now+t), gate.IO_BUSY)
-            for t in range(10,70):
+            for t in range(10,30):
                 self.assertEqual(self.elected_io(self.g, 19, c, self.now+t), gate.RECOVERING)
-            self.assertIsNone(self.elected_io(self.g, 19, c, self.now+70))
+            self.assertIsNone(self.elected_io(self.g, 19, c, self.now+30))
             self.assertEqual(sum(call.args == (True,) for call in connect.call_args_list), 2)
 
     def test_elected_recovery_gap_and_handover(self):
-        c = gate.DEFAULT
+        c = {**gate.DEFAULT,'recover':60}
         old, new = self.gates[:2]
         old.sampler_pid, new.sampler_pid = 12, 13
         self.elected_io(old, 30, c, self.now)
@@ -267,6 +279,7 @@ class SharedGate(unittest.TestCase):
         self.assertEqual(two['disk']['reset'],self.now+1)
         self.assertEqual(two['disk']['trigger'],97)
         self.assertEqual(two['disk']['target'],20)
+        self.assertEqual(two['disk']['required'],20)
         self.assertEqual(two['other']['hits'][0][0],'psi')
 
     def test_disk_statistics_reset_and_rollover(self):

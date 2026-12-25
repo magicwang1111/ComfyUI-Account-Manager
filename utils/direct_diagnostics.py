@@ -69,7 +69,7 @@ class Trips:
         else:
             d = self.disk
             d.setdefault('observed',now)
-            d.update(target=round(line,2),required=max(60,c['recover']),since=since)
+            d.update(target=round(line,2),required=c['recover'],since=since)
             if m['busy'] >= c['busy']:
                 d.setdefault('first',now)
                 d.update(last=now,trigger=round(m['busy'],2),limit=c['busy'])
