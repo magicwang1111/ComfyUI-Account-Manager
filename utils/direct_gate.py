@@ -285,9 +285,10 @@ class ResourceGate:
                 return deny('api_user_cooldown', cool[0]-now)
             db.execute('DELETE FROM direct_calls WHERE started<=? AND expires<=?', (now-600, now))
             active = db.execute('SELECT * FROM direct_calls WHERE expires>?', (now,)).fetchall()
-            if kind in ('upload', 'download', 'task', 'history'):
+            if kind in ('download', 'task', 'history'):
                 if reason := self.check(c, kind, active):
                     return deny(reason, 120)
+            if kind in ('upload', 'download'):
                 same = [r for r in active if r['kind'] == kind]
                 own = sum(r['owner'] == owner for r in same)
             if kind == 'upload':
@@ -305,6 +306,9 @@ class ResourceGate:
                 starts = db.execute("SELECT started FROM direct_calls WHERE kind='upload' AND started>? ORDER BY started", (now-60,)).fetchall()
                 if len(starts) >= c['per_minute']:
                     return deny('api_global_rate_limited', starts[-c['per_minute']][0]+60-now)
+                # Only budget a second probe if a channel is actually available.
+                if reason := self.check(c, kind, active):
+                    return deny(reason, 120)
                 db.execute('INSERT OR REPLACE INTO api_uploads VALUES(?,?,1)', (owner, now))
                 c['limits'] = self.store.media_limits(cfg)
             elif kind == 'task':

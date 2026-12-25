@@ -34,6 +34,7 @@ class SharedGate(unittest.TestCase):
         self.addCleanup(disk.stop)
 
     def test_race(self):
+        self.g.configure('admin','',{'isolate':1, 'ram':4})
         with ThreadPoolExecutor(8) as threads:
             result = list(threads.map(lambda i: self.gates[i].admit(str(i), 'upload'), range(8)))
         self.assertEqual(sum('key' in r for r in result), 1)
