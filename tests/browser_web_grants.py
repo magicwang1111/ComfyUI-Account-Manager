@@ -29,7 +29,7 @@ async def main():
         return web.Response(text='<html></html>', content_type='text/html')
 
     async def scripts(request):
-        source = ('export const app={registerExtension:x=>x.setup()}' if request.path.endswith('/app.js')
+        source = ('export const app={registerExtension:x=>{x.beforeRegisterNodeDef?.(null,{name:"PreviewImage",output_node:true});x.setup()}}' if request.path.endswith('/app.js')
                   else 'export const api=window.api={fetchApi:(url,o)=>fetch(url,o)}')
         return web.Response(text=source, content_type='text/javascript')
 
@@ -76,6 +76,14 @@ async def main():
                 api.clientId = await new Promise(resolve=>ws.onmessage=e=>resolve(e.data));
             }''', bool(index))
         for page in pages:
+            message = await page.evaluate("""async()=>{
+                const prompt = {15:{class_type:'LoadImage',inputs:{image:''}},
+                    43:{class_type:'BatchImagesNode',inputs:{'images.image0':['15',0]}},
+                    44:{class_type:'PreviewImage',inputs:{images:['43',0]}}};
+                try { await api.fetchApi('/prompt',{method:'POST',body:JSON.stringify({prompt})}); }
+                catch (error) { return error.message; }
+            }""")
+            assert message == '15 号节点「加载图像」尚未选择图片，请上传或选择图片后再运行。', message
             statuses = await page.evaluate('''async()=>{
                 const opt={method:'POST',body:'{}'};
                 return [(await direct('/api/prompt',opt)).status,

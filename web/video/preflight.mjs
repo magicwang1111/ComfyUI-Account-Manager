@@ -160,12 +160,36 @@ async function inspect(api, path, video, signal, inline, snapshot = null) {
     return result;
 }
 
+// The server remains authoritative when extensions submit unknown node types.
+function checkImages(graph, targets, outputTypes) {
+    if (!outputTypes?.size) return;
+    const stack = (Array.isArray(targets) ? targets : Object.keys(graph))
+        .filter(id => outputTypes.has(graph[id]?.class_type));
+    const seen = new Set();
+    while (stack.length) {
+        const id = stack.pop();
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const node = graph[id];
+        const image = node?.inputs?.image;
+        if (node?.class_type === 'LoadImage' && (image == null ||
+            (typeof image === 'string' && ['', '.'].includes(normalize(image).trim())))) {
+            throw new Error(`${id} 号节点「加载图像」尚未选择图片，请上传或选择图片后再运行。`);
+        }
+        for (const value of Object.values(node?.inputs || {})) {
+            if (Array.isArray(value) && value.length === 2 && typeof value[0] === 'string' &&
+                Number.isInteger(value[1])) stack.push(value[0]);
+        }
+    }
+}
+
 // Only rewrite the execution copy. Preserve the saved graph and unrelated image branches.
-export async function preparePrompt(api, options) {
+export async function preparePrompt(api, options, outputTypes) {
     if (typeof options.body !== 'string') return options;
     const data = JSON.parse(options.body);
     const graph = data?.prompt;
     if (!graph) return options;
+    if (options.body.includes('LoadImage')) checkImages(graph, data.partial_execution_targets, outputTypes);
     let edited=false;
     if (!data.partial_execution_targets && !data.partial_execution_list && Object.values(graph).some(n=>['Video Slice','VideoTrim','VideoCrop',
             'Video Preprocess Remove Audio','GetVideoComponents','TrimAudioDuration'].includes(n?.class_type))) {

@@ -3,7 +3,7 @@ import { app } from '/scripts/app.js';
 import { api } from '/scripts/api.js';
 
 import { needsMedia, prepareMedia } from '../video/prepare.mjs?v=5';
-import { preparePrompt } from '../video/preflight.mjs?v=10';
+import { preparePrompt } from '../video/preflight.mjs?v=11';
 
 const routes = new Set(['/upload/video','/upload/image','/upload/mask','/easyuse/upload/csv','/assets']);
 const selectedAt = new WeakMap();
@@ -33,13 +33,18 @@ function report(upload_id, data) {
     fetch('/am/uploads/client',{method:'POST',headers:{'Content-Type':'application/json','X-AM-Action':'1'},
         body:JSON.stringify({upload_id,page_id:window.__amDiagnosticPageId,...data}),keepalive:true}).catch(()=>{});
 }
-app.registerExtension({name:'AccountManager.UploadExperience',setup() {
+const outputTypes = new Set();
+app.registerExtension({name:'AccountManager.UploadExperience',
+beforeRegisterNodeDef(_type, data) {
+    if (data.output_node) outputTypes.add(data.name);
+},
+setup() {
     const preparedPrompts = new Map();
     const installed = registerRequestHook(api, 'uploads', 10,
         (route, options) => ['POST','PUT'].includes(options?.method?.toUpperCase()) && (route === '/prompt' || ingress(route)),
         async (original, route, options, ...extra) => {
         if (route === '/prompt' && options?.method?.toUpperCase() === 'POST' && typeof options.body === 'string') {
-            options = await preparePrompt(api, options);
+            options = await preparePrompt(api, options, outputTypes);
             const body = options.body;
             preparedPrompts.set(body, (preparedPrompts.get(body) || 0) + 1);
             try { return await original(route,options,...extra); }
@@ -92,7 +97,7 @@ app.registerExtension({name:'AccountManager.UploadExperience',setup() {
             }
         }
         if (target?.path === '/prompt' && typeof init?.body === 'string' && !preparedPrompts.has(init.body)) {
-            init = await preparePrompt(api, init);
+            init = await preparePrompt(api, init, outputTypes);
         }
         if (target && routes.has(target.path) && target.path !== '/upload/mask' && needsMedia(init?.body)) {
             init = {...init, body: await prepareMedia(init.body, init.signal)};
@@ -128,7 +133,7 @@ app.registerExtension({name:'AccountManager.UploadExperience',setup() {
             (async () => {
                 let converted = body;
                 if (data.target.path === '/prompt' && typeof body === 'string') {
-                    converted = (await preparePrompt(api, {body, signal:controller.signal})).body;
+                    converted = (await preparePrompt(api, {body, signal:controller.signal}, outputTypes)).body;
                 } else if (data.media && needsMedia(body)) {
                     converted = await prepareMedia(body, controller.signal);
                 }
