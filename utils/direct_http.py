@@ -169,6 +169,8 @@ class DirectHTTP:
             key = await asyncio.to_thread(self.gate.web, request['user_id'])
         except (OSError, sqlite3.Error):
             return await handler(request)
+        if isinstance(key,int):
+            return reject('web_account_upload_limited',key,429,'该账号已达到管理员单独设置的网页上传频率上限，请稍后重试。')
         try:
             return await handler(request)
         finally:

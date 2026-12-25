@@ -305,3 +305,22 @@ class SharedGate(unittest.TestCase):
         task=gate.diag.workers(db,10000)[0]
         self.assertEqual((task['stage'],task['owner'],task['inflight']),('检查点','alice',123))
         self.assertEqual(gate.diag.workers(db,10070),[])
+
+    def test_optional_web_policy_is_independent_and_shared(self):
+        self.g.configure('admin','',{'enabled':0})
+        self.g.observe_io(98,gate.DEFAULT,self.now)
+        for g in self.gates:
+            key=g.web('normal')
+            self.assertIsInstance(key,str)
+            g.finish(key,0)
+        self.g.configure('admin','limited',{'web_max':2})
+        with ThreadPoolExecutor(8) as pool:
+            result=list(pool.map(lambda g:g.web('limited'),self.gates))
+        self.assertEqual(result.count(60),6)
+        usage={row['owner']:row for row in self.g.overview()['web_usage']}
+        self.assertEqual(usage['limited']['active'],2)
+        self.assertEqual(usage['normal']['recent'],8)
+        self.assertEqual(usage['normal']['active'],0)
+        self.now+=60
+        self.assertIsInstance(self.g.web('limited'),str)
+        self.assertEqual(self.g.overview()['denials'],[])

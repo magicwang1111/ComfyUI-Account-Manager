@@ -239,6 +239,7 @@ class ResourceGate:
                 CREATE TABLE IF NOT EXISTS direct_settings(owner TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS direct_calls(id TEXT PRIMARY KEY, owner TEXT, kind TEXT,
                     started REAL, expires REAL, bytes INTEGER DEFAULT 0);
+                CREATE INDEX IF NOT EXISTS direct_web_counts ON direct_calls(kind,owner,started);
                 CREATE INDEX IF NOT EXISTS direct_started ON direct_calls(started);
                 CREATE INDEX IF NOT EXISTS direct_expires ON direct_calls(expires);
                 CREATE TABLE IF NOT EXISTS direct_denials(owner TEXT, code TEXT, bucket INTEGER,
@@ -336,7 +337,7 @@ class ResourceGate:
         return self.io_blocked
 
     def configure(self, actor, owner, changes, clear=False):
-        allowed = {'enabled': (1, 0, 1), 'interval': (60, 60, 86400)} if owner else FIELDS
+        allowed = {'enabled': (1, 0, 1), 'interval': (60, 60, 86400), 'web_max': (0, 0, 600)} if owner else FIELDS
         if not isinstance(changes, dict):
             raise ValueError('config')
         for k, v in changes.items():
@@ -617,8 +618,17 @@ class ResourceGate:
 
     def web(self, owner):
         key = uuid.uuid4().hex
+        # A separate, admin opt-in account policy. Never consult the direct resource gate here.
         with self.store.connect(True) as db:
-            db.execute('INSERT INTO direct_calls VALUES(?,?,?,?,?,0)', (key, owner, 'web', self.clock(), self.clock()+180))
+            now = self.clock()
+            db.execute("DELETE FROM direct_calls WHERE kind='web' AND started<=? AND expires<=?",(now-60,now))
+            limit = self.settings(db,owner).get('web_max',0)
+            if limit:
+                last = db.execute("SELECT started FROM direct_calls WHERE kind='web' AND owner=? AND started>? "
+                                  'ORDER BY started DESC LIMIT 1 OFFSET ?', (owner,now-60,limit-1)).fetchone()
+                if last:
+                    return max(1,math.ceil(last[0]+60-now))
+            db.execute('INSERT INTO direct_calls VALUES(?,?,?,?,?,0)', (key, owner, 'web', now, now+180))
         return key
 
     def renew(self, key):
@@ -630,7 +640,7 @@ class ResourceGate:
         with self.store.connect(True) as db:
             db.execute('INSERT INTO direct_stats SELECT owner,kind,1,? FROM direct_calls WHERE id=? AND kind<>? '
                        'ON CONFLICT(owner,kind) DO UPDATE SET hits=hits+1, bytes=bytes+excluded.bytes', (size,key,'web'))
-            db.execute('DELETE FROM direct_calls WHERE id=? AND kind IN (?, ?)', (key,'web','download'))
+            db.execute('DELETE FROM direct_calls WHERE id=? AND kind=?', (key,'download'))
             db.execute('UPDATE direct_calls SET expires=0,bytes=? WHERE id=?', (size,key))
 
     def overview(self):
@@ -640,6 +650,10 @@ class ResourceGate:
             shared = self.shared_io(db)
             accounts = {u: json.loads(v) for u,v in db.execute("SELECT * FROM direct_settings WHERE owner<>''")}
             active = [dict(row) for row in db.execute('SELECT kind,owner,started FROM direct_calls WHERE expires>?', (now,))]
+            web_usage = [dict(r) for r in db.execute(
+                "SELECT owner,sum(started>?) AS recent,sum(expires>?) AS active FROM direct_calls "
+                "WHERE kind='web' AND (started>? OR expires>?) GROUP BY owner ORDER BY recent DESC LIMIT 200",
+                (now-60,now,now-60,now))]
             cooling = dict(db.execute('SELECT * FROM direct_cooling WHERE until_at>?', (now,)))
             stats = [dict(row) for row in db.execute('SELECT * FROM direct_stats')]
             denials = [dict(r) for r in db.execute('SELECT * FROM direct_denials ORDER BY at DESC LIMIT 60')]
@@ -661,7 +675,7 @@ class ResourceGate:
                 active.extend(dict(kind=status, owner=uid) for uid,status in db.execute(
                     "SELECT owner_id,status FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
                     "WHERE status IN ('running','queued')"))
-        return dict(report=self.report,health=diag.health_files(self.folder,now),server_at=now,
+        return dict(web_usage=web_usage,report=self.report,health=diag.health_files(self.folder,now),server_at=now,
                     hits=diag.conditions(m,config,now), missing=self.missing if not m else '',
                     sampler_pid=self.sampler_pid, config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
                     warning=ERRORS[reason][1] if reason else '', cooling=cooling, stats=stats, denials=denials)
