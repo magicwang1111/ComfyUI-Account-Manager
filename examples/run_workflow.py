@@ -1,4 +1,4 @@
-"""读取 ComfyUI API 格式工作流。仅 --submit 会提交一次，当前需要管理员权限。"""
+"""读取 ComfyUI API 格式工作流。仅 --submit 会提交一次，请确认账号已启用 API 提交权限。"""
 import argparse
 import json
 import math
@@ -63,7 +63,7 @@ def run(args):
             json.dump(graph, f, ensure_ascii=False, indent=2, allow_nan=False)
         print('已保存工作流', args.save)
         return
-    reply = api.call('POST', '/prompt', json={'prompt': graph})
+    reply = api.call('POST', '/am/api/prompt', json={'prompt': graph})
     job_id = reply['prompt_id']
     print('prompt_id:', job_id, flush=True)
     if reply.get('node_errors'):
