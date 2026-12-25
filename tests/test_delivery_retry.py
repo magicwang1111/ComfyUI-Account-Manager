@@ -77,6 +77,8 @@ class DeliveryRetryTests(unittest.TestCase):
             self.failed_job(prompt)
             self.retry.record_failure(prompt, [DOWNLOAD_ERROR])
         self.retry.retry('p1', 'alice', direct=guard.config)
+        self.assertEqual(self.scheduler.get_job('p1')['retry_source'],'api')
+        self.assertIsNone(self.scheduler.get_job('p1')['request_source'])
         with self.assertRaisesRegex(delivery.DirectRefused, 'api_user_queue_full'):
             self.retry.retry('p2', 'alice', direct=guard.config)
         self.scheduler.enqueue((99,'web',{}, {}, [], {}),'bob',8180)

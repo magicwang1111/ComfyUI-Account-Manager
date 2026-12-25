@@ -217,7 +217,8 @@ class DirectHTTP:
     def observe_unbound(self,request,kind):
         # A stale page cookie cannot establish either the application or the operator.
         explicit = request.headers.get('Authorization','').startswith('Bearer ')
-        self.observe(request,'api' if explicit and not request.get('am_stale_editor') else 'unknown',kind)
+        request['am_source']='api' if explicit and not request.get('am_stale_editor') else 'unknown'
+        self.observe(request,request['am_source'],kind)
 
     async def run(self, request, handler, kind='upload'):
         if kind in ('task','upload'):

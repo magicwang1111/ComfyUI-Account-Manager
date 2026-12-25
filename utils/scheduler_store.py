@@ -308,6 +308,8 @@ class SchedulerStore:
                 self._ensure_column(connection, "scheduler_jobs", "log_file", "TEXT")
                 self._ensure_column(connection, "scheduler_jobs", "disk_wait", "TEXT")
                 # Older submissions have no reliable admin flag, so retain their fixed cap.
+                for column in ("request_source", "retry_source"):
+                    self._ensure_column(connection, "scheduler_jobs", column, "TEXT")
                 self._ensure_column(connection, "scheduler_jobs", "api_burst_eligible", "INTEGER NOT NULL DEFAULT 0")
                 self._ensure_column(
                     connection, "scheduler_api_logs", "repeat_count", "INTEGER NOT NULL DEFAULT 0"
@@ -439,6 +441,7 @@ class SchedulerStore:
         ingress_port: int,
         concurrency_exempt: bool = False,
         resource_class: str = None,
+        request_source: Optional[str] = None,
     ) -> None:
         prompt_id = str(item[1])
         extra_data = item[3] if isinstance(item[3], dict) else {}
@@ -460,8 +463,8 @@ class SchedulerStore:
                     INSERT INTO scheduler_jobs (
                         prompt_id, owner_id, client_id, ingress_port, priority,
                         payload, status, concurrency_limit, resource_class,
-                        submitted_at, api_burst_eligible
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        submitted_at, api_burst_eligible, request_source
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         prompt_id,
@@ -475,6 +478,7 @@ class SchedulerStore:
                         resource_class,
                         now,
                         int(resource_class == "api" and not concurrency_exempt),
+                        request_source if request_source in ("web", "api", "internal") else None,
                     ),
                 )
                 connection.execute("COMMIT")

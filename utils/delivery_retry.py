@@ -167,7 +167,7 @@ class DeliveryRetry:
     def _manifest(self, prompt_id):
         return self.checkpoint_root / hashlib.sha256(prompt_id.encode()).hexdigest() / "manifest.json"
 
-    def retry(self, prompt_id, user_id, admin=False, direct=None):
+    def retry(self, prompt_id, user_id, admin=False, direct=None, source=None):
         """Put the failed prompt back in the queue under the same id."""
         now = time.time()
         with closing(self.scheduler._connect()) as db:
@@ -210,9 +210,9 @@ class DeliveryRetry:
                     db.execute('INSERT INTO scheduler_direct VALUES(?)', (prompt_id,))
                 db.execute(
                     "UPDATE scheduler_jobs SET status='queued', worker_port=NULL, started_at=NULL, "
-                    "finished_at=NULL, heartbeat_at=NULL, error=NULL, disk_wait=NULL "
+                    "finished_at=NULL, heartbeat_at=NULL, error=NULL, disk_wait=NULL, retry_source=? "
                     "WHERE prompt_id=? AND status='failed'",
-                    (prompt_id,),
+                    (source or ('api' if direct else 'unknown'), prompt_id),
                 )
                 db.execute(
                     "UPDATE scheduler_delivery_retries SET state=?, retries=retries+1, updated_at=? WHERE prompt_id=?",
@@ -240,7 +240,8 @@ def make_retry_handler(retry, is_admin, notify=None):
             raise web.HTTPUnauthorized()
         try:
             row = await asyncio.to_thread(retry.retry, request.match_info["prompt_id"], user_id,
-                                          admin=bool(is_admin(user_id)), direct=request.get('am_direct'))
+                                          admin=bool(is_admin(user_id)), direct=request.get('am_direct'),
+                                          source=request.get('am_source'))
         except DirectRefused as error:
             from .direct_http import reject
             return reject(str(error), 60)

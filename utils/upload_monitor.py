@@ -63,6 +63,7 @@ class Upload:
         self.encoded_file = False
         self.row = {'upload_id': uuid.uuid4().hex, 'authenticated_user_id': request.get('user_id'),
                     'authenticated_username': request.get('user'), 'instance_port': port,
+                    'request_source': request.get('am_source') or 'unknown',
                     'route': request.path.removeprefix('/api'), 'method': request.method,
                     'upload_method': request.content_type, 'direction': 'authenticated_ingress',
                     'started_at': time.time(), 'expected_body_bytes': request.content_length,

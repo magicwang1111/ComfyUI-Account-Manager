@@ -55,6 +55,7 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
         async def sink(request):
             if request.method != 'GET':
                 self.calls.append(request.path)
+                self.source = mod.submission_source.get()
             return web.Response(text='ok')
 
         app = web.Application(middlewares=[auth])
@@ -95,6 +96,16 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
         self.user = 'demo'
         for self.service in mod.TRUSTED:
             self.assertEqual((await self.client.post('/upload/image')).status, 200)
+
+    async def test_submission_origin(self):
+        await self.client.get('/')
+        await self.connect()
+        await self.client.post('/prompt',headers=await self.issue())
+        self.assertEqual(self.source,'web')
+        self.service='signed_internal'
+        await self.client.post('/prompt')
+        self.assertEqual(self.source,'internal')
+        self.assertIsNone(mod.submission_source.get())
 
     async def test_session(self):
         await self.issue(403)

@@ -35,6 +35,14 @@ class SchedulerStoreTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_source_retained_independent_of_payload_and_resource_class(self):
+        for channel in ('web','api','internal',None):
+            pid=str(channel)
+            item=queue_item(1,pid)
+            item[3]['request_source']='web'
+            self.store.enqueue(item,'alice',8180,resource_class='api',request_source=channel)
+            self.assertEqual(self.store.get_job(pid)['request_source'],channel)
+
     def test_cancel_audit_tracks_authenticated_request_targets_not_body_identity(self):
         import asyncio
         from types import SimpleNamespace

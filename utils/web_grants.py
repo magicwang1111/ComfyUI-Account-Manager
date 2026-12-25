@@ -1,5 +1,6 @@
 """One-use editor grants for authenticated uploads and queue submissions."""
 import asyncio
+from contextvars import ContextVar
 import hashlib
 import hmac
 import json
@@ -9,6 +10,19 @@ import time
 from collections import OrderedDict
 
 from aiohttp import web
+
+
+# Set only by the authenticated ingress. Never derive this from workflow metadata.
+submission_source = ContextVar('submission_source', default=None)
+
+
+async def attributed(request, handler, channel):
+    request['am_source'] = channel
+    token = submission_source.set(channel)
+    try:
+        return await handler(request)
+    finally:
+        submission_source.reset(token)
 
 
 UPLOADS = {'/upload/image', '/upload/video', '/upload/mask', '/easyuse/upload/csv', '/assets'}
@@ -153,10 +167,12 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
                     request['am_binding'] = '网页标识失效或不匹配' if cookie in request.cookies else '缺少网页标识'
                     return await direct.run(request, handler, 'task')
             else:
+                request['am_source']='web'
                 direct.observe(request,'web','task')
-        if (request.method not in METHODS or path not in TARGETS
-                or request.get('am_trusted_service') in TRUSTED):
+        if request.method not in METHODS or path not in TARGETS:
             return await handler(request)
+        if request.get('am_trusted_service') in TRUSTED:
+            return await attributed(request,handler,'internal')
         # Consume atomically before awaiting any upload or queue processing.
         grant = pending.pop(request.headers.get('X-AM-Web-Grant'), None)
         if grant:
@@ -166,9 +182,10 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
                     and ws is not None and ws.get('am_connection') is socket_id and not ws.closed):
                 if upload_store and path in UPLOADS and path != '/upload/mask':
                     request['am_media_limits'] = await asyncio.to_thread(upload_store.media_limits)
+                request['am_source']='web'
                 if direct and path in UPLOADS:
                     return await direct.web_upload(request, handler)
-                response = await handler(request)
+                response = await attributed(request,handler,'web')
                 if direct and path=='/prompt' and response.status==200 and isinstance(response,web.Response):
                     try:
                         pid=json.loads(response.body).get('prompt_id')
@@ -180,7 +197,8 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
                 return response
         user = request.get('user_id')
         if user and await asyncio.to_thread(is_admin, user):
-            return await handler(request)
+            channel='web' if editor(request) else ('api' if cookie not in request.cookies and request.headers.get('Authorization','').startswith('Bearer ') else None)
+            return await attributed(request,handler,channel)
         if (upload_store is not None and user and path in UPLOADS
                 and 'X-AM-Web-Grant' not in request.headers
                 and request.headers.get('Authorization', '').startswith('Bearer ')):
