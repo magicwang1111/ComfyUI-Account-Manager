@@ -2,12 +2,39 @@
 import argparse
 import asyncio
 import csv
+import json
+import subprocess
 from pathlib import Path
 import re
 import sys
 
 PLUGINS = ('ComfyUI-Seedance', 'Comfyui-Kling-Wrapper', 'ComfyUI-Wan3.0-API',
            'ComfyUI-Happyhorse-Wrapper', 'ComfyUI-MiniMax-H3-API', 'ComfyUI-Veo3.1', 'ComfyUI-Sora2')
+
+
+def duration_policies():
+    # Read the actual browser table, including conditional rows and computed limits.
+    module = Path(__file__).resolve().parents[1] / 'web/video/video-rules.mjs'
+    script = """
+        const {videoRules} = await import(process.argv[1]);
+        console.log(JSON.stringify(videoRules, (_, v) => v instanceof RegExp ? v.source : v));
+    """
+    raw = subprocess.check_output(['node','--input-type=module','-e',script,module.as_uri()])
+    policies = {}
+    for rule in json.loads(raw):
+        conditions = ' '.join(f'{k}={v}' for k,v in rule.get('when',{}).items())
+        total = f" / total {rule['total']}" if 'total' in rule else ''
+        text = f"{conditions} {rule['field']} {rule['min']:g}-{rule['max']:g}{total}"
+        policies.setdefault(rule['node'],[]).append(text.strip())
+    return policies
+
+
+def nested_video(value):
+    if isinstance(value,dict):
+        return any(nested_video(v) for v in value.values())
+    if isinstance(value,(list,tuple)):
+        return any(nested_video(v) for v in value)
+    return value == 'VIDEO'
 
 
 async def scan(root, output, plugins):
@@ -39,6 +66,7 @@ async def scan(root, output, plugins):
         if not await nodes.load_custom_node(str(root/'custom_nodes'/plugin)):
             failed.append(plugin)
         sources.update({n: plugin for n in nodes.NODE_CLASS_MAPPINGS if n not in before})
+    policies = duration_policies()
     rows = []
     for name, source in sorted(sources.items()):
         cls = nodes.NODE_CLASS_MAPPINGS[name]
@@ -46,22 +74,26 @@ async def scan(root, output, plugins):
             schema = cls.INPUT_TYPES()
             fields = {k:v for group in ('required','optional') for k,v in schema.get(group,{}).items()}
             ports = [k for k,v in fields.items() if v[0]=='VIDEO']
+            dynamic = [k for k,v in fields.items() if k not in ports and nested_video(v)]
             optional = schema.get('optional',{})
             for i in range(1,11):
                 key = f'video_{i:02}'
                 if key not in fields and key in optional and optional[key][0] == 'VIDEO':
                     ports.append(key)
             outputs = ','.join(map(str,cls.RETURN_TYPES))
-            if source not in plugins and not ports and 'VIDEO' not in outputs and not re.search('video|motion|lip.?sync|avatar',name,re.I):
+            if source not in plugins and not ports and not dynamic and 'VIDEO' not in outputs and not re.search('video|motion|lip.?sync|avatar',name,re.I):
                 continue
-            rows.append((source,name,','.join(ports),outputs,','.join(k for k in fields if 'video' in k.lower() and k not in ports)))
+            rows.append((source,name,','.join(ports),outputs,
+                         ','.join(k for k in fields if 'video' in k.lower() and k not in ports),
+                         ','.join(dynamic), ' | '.join(policies.get(name,[]))))
         except Exception as exc:
             failed.append(f'{name} ({type(exc).__name__})')
     with output.open('w',encoding='utf-8-sig',newline='') as f:
         writer = csv.writer(f)
-        writer.writerow(['module','class_type','VIDEO inputs','outputs','other video fields'])
+        writer.writerow(['module','class_type','VIDEO inputs','outputs','other video fields','nested VIDEO groups','configured input seconds'])
         writer.writerows(sorted(rows))
     print(len(rows), 'schemas, failures:',failed)
+    print('Configured nodes absent locally:',sorted(set(policies)-{r[1] for r in rows}))
     return int(bool(failed))
 
 
