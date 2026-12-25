@@ -19,7 +19,9 @@ CAPACITY = 4096
 
 
 def denial():
-    return web.json_response({'error': 'web_authorization_required'}, status=403,
+    return web.json_response({'error': 'web_authorization_required', 'success': False,
+                              'message': '该操作需要网页编辑器授权，直连上传请提供有效的 Bearer 凭证。',
+                              'retryable': False, 'retry_after': 0, 'request_id': secrets.token_hex(16)}, status=403,
                              headers={'Cache-Control': 'no-store'})
 
 

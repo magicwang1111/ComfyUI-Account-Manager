@@ -81,7 +81,9 @@ class InvalidForm(Exception):
 
 class PacedWriter:
     """Preserve aiohttp framing and Range handling, pacing before every socket write."""
-    def __init__(self, writer, rate, gate):
+    def __init__(self, writer, rate, gate, key):
+        self.key = key
+        self.renew_at = time.monotonic()+45
         self.writer, self.rate, self.gate = writer, rate, gate
         self.size = 0
 
@@ -99,9 +101,15 @@ class PacedWriter:
     async def write(self, data, **kwargs):
         for i in range(0, len(data), 65536):
             chunk = data[i:i+65536]
-            factor = 8 if self.gate.blocked or self.gate.emergency() else 1
+            if time.monotonic() >= self.renew_at:
+                if not await asyncio.to_thread(self.gate.renew, self.key):
+                    raise ConnectionResetError('download reservation expired')
+                self.renew_at = time.monotonic()+45
+            m = self.gate.metrics
+            priority = not m or m.get('queued') or self.gate.clock()-m['at'] >= 8
+            factor = 8 if priority or self.gate.blocked or self.gate.emergency() else 1
             await asyncio.sleep(factor*len(chunk)/self.rate)
-            await self.writer.write(chunk, **kwargs)
+            await asyncio.wait_for(self.writer.write(chunk, **kwargs), 60)
             self.size += len(chunk)
 
     async def write_eof(self, data=b''):
@@ -145,6 +153,8 @@ class DirectHTTP:
             return await handler(request)
         if editor or await asyncio.to_thread(is_admin, request['user_id']):
             return await handler(request)
+        if path == '/llm/agent-tasks' and request.query.get('summary') != '1':
+            return reject('invalid_pagination', 0, 400, '直连查询 Agent 任务请指定 summary=1，按 next 游标翻页。')
         if path in ('/jobs', '/history', '/assets'):
             field = 'max_items' if path == '/history' else 'limit'
             try:
@@ -202,10 +212,10 @@ class DirectHTTP:
                 return await handler(request)
             # Equal shares bound aggregate bandwidth even across independent ports.
             rate = MIB*min(c['speed']/c['user_downloads'], c['total_speed']/c['downloads'])
-            writer = PacedWriter(request._payload_writer, rate, self.gate)
+            writer = PacedWriter(request._payload_writer, rate, self.gate, result['key'])
             request._payload_writer = writer
             try:
-                async with asyncio.timeout(150):
+                async with asyncio.timeout(3600):
                     response = await handler(request)
                     if isinstance(response, web.FileResponse) and not response.prepared:
                         response._sendfile = send_file.__get__(response)

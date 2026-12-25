@@ -83,3 +83,13 @@ class SharedGate(unittest.TestCase):
         self.assertEqual(self.g.overview()['stats'][0]['bytes'],100)
         self.g.metrics['at'] -= 8
         self.assertEqual(self.g.recheck('alice'),gate.UNAVAILABLE)
+
+    def test_long_download_renewal(self):
+        key = self.g.admit('alice','download')['key']
+        self.now += 100
+        self.assertEqual(self.gates[1].renew(key),1)
+        self.now += 100
+        self.g.metrics['at'] = self.now
+        self.assertEqual(self.g.admit('alice','download')['error'],'api_user_download_limited')
+        self.g.finish(key,100)
+        self.assertFalse(self.g.renew(key))

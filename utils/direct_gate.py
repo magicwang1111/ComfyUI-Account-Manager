@@ -242,7 +242,7 @@ class ResourceGate:
             return 'api_processing_busy'
         if live['free'] - live['reserved'] - uploads*48/1024 <= c['disk']:
             return 'api_disk_reservation_failed'
-        if live['memory'] - uploads*.5 <= c['memory']:
+        if live['memory'] - uploads*(c['ram'] if c['isolate'] else .5) <= c['memory']:
             return 'api_memory_low'
 
     def recheck(self, owner):
@@ -285,7 +285,7 @@ class ResourceGate:
                 return deny('api_user_cooldown', cool[0]-now)
             db.execute('DELETE FROM direct_calls WHERE started<=? AND expires<=?', (now-600, now))
             active = db.execute('SELECT * FROM direct_calls WHERE expires>?', (now,)).fetchall()
-            if kind in ('upload', 'download', 'task'):
+            if kind in ('upload', 'download', 'task', 'history'):
                 if reason := self.check(c, kind, active):
                     return deny(reason, 120)
                 same = [r for r in active if r['kind'] == kind]
@@ -361,6 +361,11 @@ class ResourceGate:
         with self.store.connect(True) as db:
             db.execute('INSERT INTO direct_calls VALUES(?,?,?,?,?,0)', (key, owner, 'web', self.clock(), self.clock()+180))
         return key
+
+    def renew(self, key):
+        now = self.clock()
+        with self.store.connect(True) as db:
+            return db.execute('UPDATE direct_calls SET expires=? WHERE id=? AND expires>?', (now+180, key, now)).rowcount
 
     def finish(self, key, size):
         with self.store.connect(True) as db:
