@@ -22,7 +22,7 @@ async def serve():
         (Path(root)/'worker-8182.json').write_text(json.dumps(dict(at=now,port=8182,sqlite={
             'scheduler_store.heartbeat':dict(attempts=77,count60=12,count300=60,busy60=2,busy300=4,
                                              retried_ok=2,exhausted=0,wait_ms=dict(p95=3.25))})))
-        g.metrics=dict(at=now,cpu=11,memory=18,busy=98.5,psi=13.5,load=3,queued=0,running=1,
+        g.metrics=dict(at=now,cpu=11,memory=18,busy=98.5,io_tier="critical",psi=13.5,load=3,queued=0,running=1,
                        idle=7,free=230,reserved=5,sampler_port=8184,device='sda')
         g.metrics['protection']=g.trips.capture(g.metrics,g.config,gate.IO_BUSY,None,gate.IO_BUSY,None)
         g.report={'trend':[[int(now),98.5,13.5,11]]}
@@ -61,6 +61,9 @@ def check(args):
                 assert '❌ 触发 · 磁盘忙碌' in page.locator('#diagnosis').inner_text()
                 assert '✅ 正常 · CPU' in page.locator('#diagnosis').inner_text()
                 assert page.locator('#diagnosis .fail').count()==2
+                assert '严重压力' in page.locator('#diagnosis').inner_text()
+                preview=page.evaluate('''checks({cpu:48,cpu_elapsed:2,running:4},{cpu:40,cpu_seconds:3,cpu_critical:65,running:4,sample_ttl:4},[['running',4,4]],1).textContent''')
+                assert '🟡 观察中' in preview and '2 / 3 秒' in preview and '4 个 · 暂停 ≥ 4 个' in preview
                 assert page.evaluate('checks({},null,null,null).querySelectorAll(".unknown").length')==10
                 assert page.locator('[name=recover]').input_value()=='20'
                 page.locator('#direct-detail button').click()
@@ -72,11 +75,13 @@ def check(args):
                 page.wait_for_function("document.querySelector('#web-usage input')?.value==='4'")
                 page.locator('#direct-switch').click()
                 page.get_by_text('恢复直连 API',exact=True).wait_for()
-                assert page.locator('#direct-thresholds input').count()==11
+                assert page.locator('#direct-thresholds input').count()==17
                 busy=page.locator('#direct-fields [name=busy]')
                 busy.fill('31')
                 assert not busy.evaluate('e=>e.checkValidity()')
                 busy.fill('30')
+                for field,value in {'short_recover':4,'io_critical':62,'io_seconds':4,'io_resume':18,'cpu_seconds':2,'cpu_critical':68}.items():
+                    page.locator(f'#direct-fields [name={field}]').fill(str(value))
                 page.locator('#direct-fields [name=queued]').fill('2')
                 page.locator('#direct-fields [name=sample_ttl]').fill('3')
                 page.locator('#direct-fields [name="cpu"]').fill('45')
@@ -88,6 +93,8 @@ def check(args):
                 page.locator('#direct-accounts button').filter(has_text='暂停').first.click()
                 page.locator('#direct-accounts button').filter(has_text='恢复').first.wait_for()
                 assert page.locator('[name=queued]').input_value()=='2'
+                assert page.locator('[name=short_recover]').input_value()=='4'
+                assert page.locator('[name=cpu_seconds]').input_value()=='2'
                 assert page.locator('[name=sample_ttl]').input_value()=='3'
                 root=Path(__file__).resolve().parents[1]
                 static=root/'monitor/static'

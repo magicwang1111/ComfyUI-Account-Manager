@@ -200,7 +200,7 @@ function renderDirect(data,reset=false){
  if(!d){state.textContent='服务端暂未提供直连保护状态，请确认各实例已更新并重启。';toggle.disabled=form.querySelector('button').disabled=true;return;}
  const m=d.metrics,c=d.config, name=id=>data.users.find(u=>u.id===id)?.username||id;
  state.className=d.warning?'warn':'';
- state.textContent=(d.warning?'❌ 保护中 · '+d.warning:'✅ 资源检查正常')+` · 采样 ${time(m.at)} · 管理开关 ${c.enabled?'开':'关'}`;
+ state.textContent=(d.warning?'❌ 保护中 · '+d.warning:cpuPending(m,c,d.hits)?'🟡 CPU 观察中 · 暂未触发保护':'✅ 资源检查正常')+` · 采样 ${time(m.at)} · 管理开关 ${c.enabled?'开':'关'}`;
  const count=kind=>d.active.filter(r=>r.kind===kind).length;
  toggle.classList.toggle('pause',Boolean(c.enabled));
  const capacity=$('direct-capacity');capacity.replaceChildren();
@@ -221,7 +221,7 @@ function renderDirect(data,reset=false){
  }
  toggle.disabled=false;toggle.textContent=c.enabled?'暂停直连 API':'恢复直连 API';
  toggle.onclick=()=>saveDirect({enabled:c.enabled?0:1}).catch(showError);
- const thresholds=['cpu','memory','disk','busy','psi','load','running','queued','workers','sample_ttl','recover'];
+ const thresholds=['cpu','cpu_seconds','cpu_critical','memory','disk','busy','io_seconds','io_critical','io_resume','short_recover','psi','load','running','queued','workers','sample_ttl','recover'];
  const isolation=['pixels','isolate','cores','ram','read','write'];
  $('direct-version').hidden=thresholds.every(key=>key in d.fields);
  for(const [key,[initial,min,max,label]] of Object.entries(d.fields)){
@@ -253,23 +253,32 @@ function renderDirect(data,reset=false){
 }
 
 
-const units={cpu:'%',busy:'%',psi:'%',memory:' GiB',disk:' GiB',sample_ttl:' 秒'};
+const units={running:' 个',queued:' 个',workers:' 个',cpu:'%',busy:'%',psi:'%',memory:' GiB',disk:' GiB',sample_ttl:' 秒'};
 const labelMap={cpu:'CPU',busy:'磁盘忙碌',psi:'IO PSI',memory:'可用内存',disk:'扣除预留后磁盘',load:'负载',queued:'网页等待',running:'网页运行',workers:'空闲 Worker',sample_ttl:'快照年龄'};
 const metric=(v,u='',precision=1)=>v==null?'—':number(v,precision)+u;
 const pct=v=>metric(v,'%');
-const showHits=hits=>(hits||[]).map(([k,v,t])=>`${labelMap[k]||k} ${v}${units[k]||''} ${['memory','disk','workers'].includes(k)?'≤':'≥'} ${number(t,2)}${units[k]||''}`).join('，');
+const reading=(k,v)=>v==null?'—':Number(v.toFixed(3))+(units[k]||'');
+const cpuPending=(m,c,hits)=>m.cpu>=c?.cpu && m.cpu_elapsed!=null && m.cpu_elapsed<c.cpu_seconds && !hits?.some(([k])=>k==='cpu');
+const showHits=hits=>(hits||[]).map(([k,v,t])=>`${labelMap[k]||k} ${v}${units[k]||''} ${['memory','disk','workers'].includes(k)?'≤':'≥'} ${reading(k,t)}`).join('，');
 function checks(m,limits,hits,age){
  const grid=el('div');grid.className='resource-checks';
  const values={...m,workers:m.idle,sample_ttl:age,disk:m.free==null||m.reserved==null?null:m.free-m.reserved};
  const stale=age==null||age<0||age>=limits?.sample_ttl;
  for(const [k,label] of Object.entries(labelMap)){
-  const v=values[k],t=limits?.[k],unit=units[k]||'';
+  const v=values[k],t=limits?.[k];
   const unknown=v==null||t==null||!hits||(stale&&k!=='sample_ttl')||age<0;
   const fail=hits?.some(([key])=>key===k);
-  const row=el('div');row.className=unknown?'unknown':fail?'fail':'pass';
-  const status=unknown?'⚪ 数据不足':fail?'❌ 触发':'✅ 正常';
+  const pending=k==='cpu'&&cpuPending(m,limits,hits);
+  const row=el('div');row.className=unknown?'unknown':fail?'fail':pending?'pending':'pass';
+  const status=unknown?'⚪ 数据不足':fail?'❌ 触发':pending?'🟡 观察中':'✅ 正常';
   const op=['memory','disk','workers'].includes(k)?'≤':'≥';
-  row.append(el('b',`${status} · ${label}`),el('span',`${metric(v,unit,3)} · 暂停 ${op} ${metric(t,unit,3)}`));
+  let text=`${reading(k,v)} · 暂停 ${op} ${reading(k,t)}`;
+  if(k==='cpu'&&limits?.cpu_seconds){
+   text=`${reading(k,v)} · ≥ ${t}% 持续 ${limits.cpu_seconds} 秒或 ≥ ${limits.cpu_critical}% 立即暂停`;
+   if(!unknown&&pending)text+=` · 已连续 ${Math.floor(m.cpu_elapsed*10)/10} / ${limits.cpu_seconds} 秒`;
+  }
+  if(k==='busy'&&limits?.io_critical)text+=` · ≥ ${limits.io_critical}% 严重`;
+  row.append(el('b',`${status} · ${label}`),el('span',text));
   grid.append(row);
  }
  return grid;
@@ -283,7 +292,8 @@ function explain(box,m,hits,missing){
  const {disk,other}=m.protection||{};
  const stable=t=>`${t.since==null?0:Math.max(0,Math.floor(m.at-t.since))} / ${t.required} 秒`;
  if(disk?.required){
-  line(`${disk.since==null?"❌ 未达恢复条件":"⏳ 恢复中"} · 磁盘恢复要求低于 ${disk.target}% · 当前 ${pct(m.busy)} · 已稳定 ${stable(disk)}`);
+  const tier={short:'短时波动',sustained:'持续压力',critical:'严重压力',uncertain:'采样连续性待确认'}[disk.tier]||'磁盘保护';
+  line(`${disk.since==null?"❌ 未达恢复条件":"⏳ 恢复中"} · ${tier} · 磁盘恢复要求低于 ${disk.target}% · 当前 ${pct(m.busy)} · 已稳定 ${stable(disk)}`);
   line(disk.last?`首次触发 ${time(disk.first)} · 最近 ${time(disk.last)} · ${pct(disk.trigger)} ≥ ${disk.limit}%`:'沿用已有暂停标志，本轮采样未观察到最初触发值。');
   if(disk.reset)line(`最近重置 ${time(disk.reset)} · ${disk.why}`);
  }

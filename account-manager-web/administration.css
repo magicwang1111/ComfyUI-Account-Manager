@@ -82,3 +82,5 @@ main:has(#direct:not([hidden])) .warn,#direct-state.warn{color:#872f0b;backgroun
 #direct .resource-checks .pass{background:#edf9f2;color:#145b42}
 #direct .resource-checks .fail{background:#ffefed;color:#9a241b}
 #direct .resource-checks span{color:inherit;font-size:12px}
+
+#direct .resource-checks .pending{background:#fff4d5;color:#754300}
