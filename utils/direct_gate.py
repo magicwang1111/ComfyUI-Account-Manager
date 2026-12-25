@@ -1,11 +1,13 @@
 """Shared, short-lived direct API admissions. No cumulative usage quotas."""
 import asyncio
+import hashlib
 import json
 import logging
 import math
 import os
 import shutil
 import sqlite3
+import stat
 import sys
 import time
 import uuid
@@ -107,6 +109,78 @@ def pressure(m, c):
         return 'api_disk_space_low'
 
 
+class SharedSampler:
+    """One Linux sampler per local lease database. Only the lock owner publishes."""
+    def __init__(self, gate, directory=Path('/dev/shm')):
+        self.gate = gate
+        key = hashlib.sha256(os.fsencode(gate.store.path.resolve())).hexdigest()[:24]
+        self.folder = directory / f'am-pressure-{os.geteuid()}-{key}'
+        self.snapshot = self.folder / 'sample.json'
+        self.lock = None
+        self.leader = False
+
+    def elect(self):
+        import fcntl
+        if self.leader:
+            return True
+        if self.lock is None:
+            self.folder.mkdir(mode=0o700, exist_ok=True)
+            info = self.folder.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                raise PermissionError('Unsafe API monitor directory')
+            self.lock = (self.folder / 'leader.lock').open('ab')
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        self.leader = True
+        self.snapshot.unlink(missing_ok=True)
+        self.gate.metrics = {}
+        self.gate.previous = None
+        self.gate.warmed = False
+        self.gate.recovering = None
+        self.gate.io_since = self.gate.io_seen = None
+        self.gate.io_blocked = None
+        self.gate.sampler_pid = os.getpid()
+        LOG.info('Direct API sampler elected pid=%s', os.getpid())
+        return True
+
+    def close(self):
+        if self.lock:
+            self.lock.close()
+            self.lock = None
+        self.leader = False
+
+    def tick(self):
+        g = self.gate
+        if not self.elect():
+            try:
+                data = json.loads(self.snapshot.read_bytes())
+            except FileNotFoundError:
+                g.metrics = {}
+                return
+            m, c = data['metrics'], data['config']
+            if not m or not 0 <= g.clock()-m['at'] < c['sample_ttl']:
+                g.metrics = {}
+                return
+            # Do not publish a partial or invalid sample to concurrent admissions.
+            pressure(m, c)
+            g.config, g.io_blocked, g.blocked = c, data['io'], data['blocked']
+            g.sampler_pid, g.metrics = data['pid'], m
+            return
+        try:
+            g.sample()
+            data = dict(metrics=g.metrics, config=g.config, io=g.io_blocked,
+                        blocked=g.blocked, pid=g.sampler_pid)
+            tmp = self.snapshot.with_suffix('.new')
+            tmp.write_text(json.dumps(data, allow_nan=False), encoding='ascii')
+            os.replace(tmp, self.snapshot)
+        except Exception:
+            g.metrics = {}
+            self.snapshot.unlink(missing_ok=True)
+            raise
+
+
 class ResourceGate:
     def __init__(self, store, scheduler, root):
         self.store, self.scheduler, self.root = store, scheduler, Path(root)
@@ -117,6 +191,9 @@ class ResourceGate:
         self.blocked = None
         self.recovering = None
         self.config = DEFAULT.copy()
+        self.sampler_pid = None
+        self.io_since = self.io_seen = self.io_marker = None
+        self.io_pending = False
         self.last_warning = 0
         self.clock = store.clock
 
@@ -145,10 +222,46 @@ class ResourceGate:
             config['busy'] = min(MAX_BUSY, config['busy'])
         return config
 
-    @staticmethod
-    def shared_io(db):
+    def shared_io(self, db):
         row = db.execute('SELECT reason FROM direct_io_stop WHERE id=1').fetchone()
+        if row and self.sampler_pid and self.io_blocked == RECOVERING:
+            return RECOVERING
         return row[0] if row else None
+
+    @staticmethod
+    def io_row(db):
+        return db.execute('SELECT seen FROM direct_io_stop WHERE id=1').fetchone()
+
+    def sampled_io(self, busy, c, now, row):
+        # The durable row is the stop latch, including during a rolling upgrade.
+        # Keep the countdown in the elected process. A takeover restarts it.
+        hot = busy >= min(MAX_BUSY, c['busy'])
+        if hot:
+            self.io_pending = True
+            self.io_since = None
+        if self.io_pending and not row:
+            with self.store.connect(True) as db:
+                db.execute('INSERT OR IGNORE INTO direct_io_stop VALUES(1,?,NULL,?)', (IO_BUSY, now))
+            row = (now,)
+        self.io_pending = False
+        if not row or self.io_marker != row[0] or self.io_seen is None or not 0 <= now-self.io_seen < c['sample_ttl']:
+            self.io_since = None
+        self.io_seen, self.io_marker = now, row[0] if row else None
+        if not row:
+            return None
+        if hot or busy >= min(20, .7*c['busy']):
+            self.io_since = None
+            return IO_BUSY
+        if self.io_since is None:
+            self.io_since = now
+        if now-self.io_since < max(60, c['recover']):
+            return RECOVERING
+        with self.store.connect(True) as db:
+            # Never clear a newer trip from another version of the service.
+            if not db.execute('DELETE FROM direct_io_stop WHERE id=1 AND seen=?', (self.io_marker,)).rowcount:
+                return IO_BUSY
+        self.io_since = None
+        return None
 
     def observe_io(self, busy, c, now):
         # Serialize changes only during a trip. Healthy sampling does no writes.
@@ -220,6 +333,7 @@ class ResourceGate:
         now = self.clock()
         with self.store.connect() as db:
             c = self.settings(db)
+            row = self.io_row(db) if self.sampler_pid else None
         busy = psi = 0
         if sys.platform == 'linux':
             disk = psutil.disk_io_counters(perdisk=True)[device(self.root)]
@@ -232,7 +346,8 @@ class ResourceGate:
             self.previous = (tick, disk.busy_time)
         # Publish before scheduler queries so a busy scheduler cannot hide a disk trip.
         if self.warmed or busy >= c['busy']:
-            self.io_blocked = self.observe_io(busy, c, now)
+            self.io_blocked = (self.sampled_io(busy, c, now, row) if self.sampler_pid
+                               else self.observe_io(busy, c, now))
         m = dict(at=now, cpu=psutil.cpu_percent(), memory=psutil.virtual_memory().available/GIB,
                  load=os.getloadavg()[0] if hasattr(os, 'getloadavg') else 0, busy=busy, psi=psi,
                  free=shutil.disk_usage(self.root).free/GIB, **self.queue())
@@ -258,6 +373,7 @@ class ResourceGate:
 
     async def lifecycle(self, app):
         executor = ThreadPoolExecutor(1, thread_name_prefix="api-pressure")
+        sampler = SharedSampler(self) if sys.platform == 'linux' else None
         async def monitor():
             ready = False
             while True:
@@ -265,21 +381,24 @@ class ResourceGate:
                     if not ready:
                         await asyncio.to_thread(self.initialize)
                         ready = True
-                    await asyncio.get_running_loop().run_in_executor(executor, self.sample)
+                    await asyncio.get_running_loop().run_in_executor(executor, sampler.tick if sampler else self.sample)
                 except Exception:
                     self.metrics = {}
                     if self.clock()-self.last_warning > 60:
                         LOG.exception('Direct API monitor unavailable')
                         self.last_warning = self.clock()
-                await asyncio.sleep(1)
+                await asyncio.sleep(.25 if sampler and not sampler.leader else 1)
         task = asyncio.create_task(monitor())
         try:
             yield
         finally:
-            executor.shutdown(wait=False)
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+            # Queue release after any in-flight sample, even on cancellation.
+            if sampler:
+                await asyncio.get_running_loop().run_in_executor(executor, sampler.close)
+            executor.shutdown(wait=False)
 
     def emergency(self):
         m = self.metrics
@@ -474,5 +593,5 @@ class ResourceGate:
                 active.extend(dict(kind=status, owner=uid) for uid,status in db.execute(
                     "SELECT owner_id,status FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
                     "WHERE status IN ('running','queued')"))
-        return dict(config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
+        return dict(sampler_pid=self.sampler_pid, config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
                     warning=ERRORS[reason][1] if reason else '', cooling=cooling, stats=stats, denials=denials)

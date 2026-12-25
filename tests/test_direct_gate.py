@@ -139,3 +139,102 @@ class SharedGate(unittest.TestCase):
         for k,v in [('queued',0),('queued',129),('sample_ttl',1),('sample_ttl',31),('sample_ttl',True)]:
             with self.assertRaises(ValueError):
                 self.g.configure('admin','',{k:v})
+
+    def elected_io(self, instance, busy, config, now):
+        with instance.store.connect() as db:
+            row = instance.io_row(db)
+        return instance.sampled_io(busy, config, now, row)
+
+    def test_elected_sampler_only_writes_trip_and_release(self):
+        from unittest.mock import patch
+        self.g.sampler_pid = 123
+        c = {**gate.DEFAULT, 'recover':1}
+        with patch.object(self.store, 'connect', wraps=self.store.connect) as connect:
+            for t in range(10):
+                self.assertEqual(self.elected_io(self.g, 30, c, self.now+t), gate.IO_BUSY)
+            for t in range(10,70):
+                self.assertEqual(self.elected_io(self.g, 19, c, self.now+t), gate.RECOVERING)
+            self.assertIsNone(self.elected_io(self.g, 19, c, self.now+70))
+            self.assertEqual(sum(call.args == (True,) for call in connect.call_args_list), 2)
+
+    def test_elected_recovery_gap_and_handover(self):
+        c = gate.DEFAULT
+        old, new = self.gates[:2]
+        old.sampler_pid, new.sampler_pid = 12, 13
+        self.elected_io(old, 30, c, self.now)
+        for t in range(1,61):
+            self.assertEqual(self.elected_io(old, 5, c, self.now+t), gate.RECOVERING)
+        for t in range(61,121):
+            self.assertEqual(self.elected_io(new, 5, c, self.now+t), gate.RECOVERING)
+        self.assertEqual(self.elected_io(new, 5, c, self.now+124), gate.RECOVERING)
+        self.assertEqual(self.elected_io(new, 20, c, self.now+125), gate.IO_BUSY)
+        self.assertEqual(self.gates[2].admit('a','upload')['error'], gate.IO_BUSY)
+        for t in range(126,186):
+            self.assertEqual(self.elected_io(new, 5, c, self.now+t), gate.RECOVERING)
+        self.assertIsNone(self.elected_io(new, 5, c, self.now+186))
+
+    def test_busy_writer_cannot_hide_trip(self):
+        import sqlite3
+        from unittest.mock import patch
+        self.g.sampler_pid = 123
+        connect = self.store.connect
+        def contested(write=False):
+            if write:
+                raise sqlite3.OperationalError('database is locked')
+            return connect()
+        with patch.object(self.store, 'connect', contested), self.assertRaises(sqlite3.OperationalError):
+            self.elected_io(self.g, 31, gate.DEFAULT, self.now)
+        self.assertEqual(self.elected_io(self.g, 1, gate.DEFAULT, self.now+1), gate.RECOVERING)
+        self.assertEqual(self.gates[1].admit('a','download')['error'], gate.IO_BUSY)
+
+    @unittest.skipUnless(gate.sys.platform == 'linux', 'Linux flock')
+    def test_election_snapshot_stale_and_failover(self):
+        from unittest.mock import Mock
+        monitors = [gate.SharedSampler(g, self.store.path.parent) for g in self.gates]
+        metrics = self.g.metrics.copy()
+        def sample():
+            self.g.metrics = metrics.copy()
+        for m in monitors:
+            self.addCleanup(m.close)
+            m.gate.sample = Mock(side_effect=sample)
+        for m in monitors:
+            m.tick()
+        self.assertEqual(sum(m.gate.sample.call_count for m in monitors), 1)
+        for m in monitors:
+            self.assertEqual(m.gate.metrics, metrics)
+        self.now += 4
+        monitors[1].tick()
+        self.assertEqual(self.gates[1].transfer_stop(), gate.UNAVAILABLE)
+        self.g.sample.side_effect = OSError('sample failed')
+        with self.assertRaises(OSError):
+            monitors[0].tick()
+        monitors[2].tick()
+        self.assertFalse(self.gates[2].metrics)
+        monitors[0].close()
+        monitors[1].tick()
+        self.assertTrue(monitors[1].leader)
+        self.assertEqual(monitors[1].gate.sample.call_count, 1)
+
+    @unittest.skipUnless(gate.sys.platform == 'linux', 'Linux flock')
+    def test_process_exit_releases_sampler_lock(self):
+        import multiprocessing
+        ctx = multiprocessing.get_context('fork')
+        ready, finish = ctx.Event(), ctx.Event()
+        def leader():
+            sampler = gate.SharedSampler(self.g, self.store.path.parent)
+            if sampler.elect():
+                ready.set()
+            finish.wait(5)
+            gate.os._exit(0)  # Crash without explicit sampler cleanup.
+        child = ctx.Process(target=leader)
+        child.start()
+        follower = gate.SharedSampler(self.gates[1], self.store.path.parent)
+        self.addCleanup(follower.close)
+        try:
+            self.assertTrue(ready.wait(3))
+            self.assertFalse(follower.elect())
+        finally:
+            finish.set()
+            child.join(6)
+        self.assertEqual(child.exitcode, 0)
+        self.assertTrue(follower.elect())
