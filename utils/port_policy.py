@@ -241,6 +241,8 @@ class PortPolicy:
                         raise ValueError('user_id')
                     await asyncio.to_thread(self.resource_gate.configure, actor, owner, data['config'], data.get('clear') is True)
                 elif action == 'configure':
+                    if not isinstance(data['config'], dict):
+                        raise ValueError('config')
                     if hasattr(self, 'resource_gate') and data['config'].get('api_upload_interval_seconds',60) < 60:
                         raise ValueError('api_upload_interval_seconds')
                     await asyncio.to_thread(self.store.configure, data['config'], actor)

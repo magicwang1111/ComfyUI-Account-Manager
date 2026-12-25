@@ -1,4 +1,4 @@
-﻿import importlib
+import importlib
 import io
 import sys
 import types
@@ -9,7 +9,7 @@ from aiohttp import FormData, web
 from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 
-from test_direct_gate import SharedGate as Fixture
+import test_direct_gate
 
 pkg = types.ModuleType('direct_tests')
 pkg.__path__ = [str(Path(__file__).parents[1]/'utils')]
@@ -21,7 +21,7 @@ media = importlib.import_module('direct_tests.video_limits')
 
 class ClientTests(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        Fixture.setUp(self)
+        test_direct_gate.SharedGate.setUp(self)
         self.g.configure('admin','',{'isolate':0})
         self.file = self.g.root/'data.bin'
         self.file.write_bytes(bytes(range(256))*512)
@@ -80,3 +80,14 @@ class ClientTests(IsolatedAsyncioTestCase):
         await self.client.get('/',cookies={'jwt_token':'demo'})
         response=await self.client.get('/api/jobs',cookies={'jwt_token':'demo'})
         self.assertEqual(await response.json(),{'direct':False})
+
+    async def test_body_and_preview(self):
+        async def chunked():
+            yield b'unknown size'
+        response=await self.client.post('/api/upload/image',data=chunked(),headers=self.headers)
+        self.assertEqual(response.status,411)
+        response=await self.client.get('/view?preview=png')
+        self.assertEqual((await response.json())['error'],'api_preview_disabled')
+        response=await self.client.get('/view?preview=png',headers={'User':'admin'})
+        self.assertEqual(response.status,200)
+        await response.read()

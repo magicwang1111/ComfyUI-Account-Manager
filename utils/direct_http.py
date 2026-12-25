@@ -62,6 +62,19 @@ def check_body(request):
     request.multipart = multipart
 
 
+class PressureChanged(Exception):
+    pass
+
+
+def recheck(request):
+    try:
+        code = request['am_resource_gate'].recheck(request['user_id'])
+    except (OSError, sqlite3.Error, ValueError, KeyError):
+        code = UNAVAILABLE
+    if code:
+        raise PressureChanged(code)
+
+
 class InvalidForm(Exception):
     pass
 
@@ -120,7 +133,9 @@ class DirectHTTP:
 
     async def read(self, request, handler, editor, is_admin):
         path = request.path.removeprefix('/api')
-        if (path.startswith('/llm/agent-tasks/') and '/files/' in path) or path in ('/view', '/vhs/viewvideo') or (path.startswith('/assets/') and path.endswith('/content')):
+        if path in ('/viewvideo','/vhs/viewvideo','/vhs/viewaudio','/vhs/queryvideo'):
+            kind = 'preview'
+        elif (path.startswith('/llm/agent-tasks/') and '/files/' in path) or path == '/view' or (path.startswith('/assets/') and path.endswith('/content')):
             kind = 'download'
         elif path in ('/history','/assets','/jobs','/queue','/tags','/llm/agent-tasks'):
             kind = 'history'
@@ -138,7 +153,7 @@ class DirectHTTP:
                     raise ValueError()
             except ValueError:
                 return reject('invalid_pagination', 0, 400, f'请指定 {field}=1 至 20，offset 为 0 至 1000。')
-        if path == '/view' and ('preview' in request.query or request.query.get('channel', 'rgba') != 'rgba'):
+        if kind == 'preview' or (path == '/view' and ('preview' in request.query or request.query.get('channel', 'rgba') != 'rgba')):
             return reject('api_preview_disabled', 0, 400, '直连仅支持下载原文件，请在客户端生成预览。')
         return await self.run(request, handler, kind)
 
@@ -166,12 +181,15 @@ class DirectHTTP:
         size = 0
         try:
             if kind == 'upload':
+                request['am_resource_gate'] = self.gate
                 request['am_media_limits'] = {**c['limits'], 'pixels': c['pixels']*1000000}
                 try:
                     async with asyncio.timeout(120):
                         response = await handler(request)
                 except web.HTTPRequestEntityTooLarge:
                     return reject('request_body_too_large', 0, 413, '请求体超过服务端上限。')
+                except PressureChanged as exc:
+                    return reject(str(exc), 120 if str(exc) not in ('api_user_disabled','api_globally_disabled') else 0)
                 except ProbeUnavailable:
                     return reject('api_probe_unavailable', 60, 503, '素材隔离检查服务不可用，请稍后重试。')
                 except InvalidForm:
