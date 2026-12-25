@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from aiohttp import web
+from aiohttp import FormData, web
 from aiohttp.test_utils import TestClient, TestServer
 
 spec = importlib.util.spec_from_file_location('web_grants', Path(__file__).parents[1] / 'utils/web_grants.py')
@@ -16,6 +16,11 @@ spec.loader.exec_module(mod)
 spec = importlib.util.spec_from_file_location('leases', Path(__file__).parents[1] / 'utils/port_leases.py')
 leases = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(leases)
+
+
+spec = importlib.util.spec_from_file_location('video_limits', Path(__file__).parents[1] / 'utils/video_limits.py')
+media = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(media)
 
 
 class EditorTests(unittest.IsolatedAsyncioTestCase):
@@ -55,6 +60,7 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
         app = web.Application(middlewares=[auth])
         mod.install_web_grants(app, server, 8180, lambda uid: uid == 'admin', lambda: self.now,
                                upload_store=self.store)
+        media.install_video_limits(app, lambda: directory.name, lambda uid: uid == 'admin')
         app.router.add_get('/ws', socket)
         app.router.add_route('*', '/{tail:.*}', sink)
         self.client = TestClient(TestServer(app))
@@ -182,18 +188,32 @@ class EditorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_adjust_limits_with_active_uploads(self):
         other = leases.PortLeases(self.store.path, clock=lambda: self.now)
-        first, _ = self.store.reserve_api_upload('demo')
+        first, _, limits = self.store.reserve_api_upload('demo')
+        self.assertEqual(limits, {'image': 10 * 1024**2, 'video': 15 * 1024**2})
         self.addCleanup(first.release)
-        other.configure({'api_upload_interval_seconds': 3, 'api_upload_max_concurrent': 2}, 'admin')
+        other.configure({'api_upload_interval_seconds': 3, 'api_upload_max_concurrent': 2,
+                         'api_upload_video_mb': 9, 'api_upload_image_mb': 4}, 'admin')
         self.now = 2
-        self.assertEqual(self.store.reserve_api_upload('demo'), (None, 1))
+        self.assertEqual(self.store.reserve_api_upload('demo'), (None, 1, None))
         self.now = 3
-        second, _ = other.reserve_api_upload('demo')
+        second, _, limits = other.reserve_api_upload('demo')
+        self.assertEqual(limits, {'image': 4 * 1024**2, 'video': 9 * 1024**2})
         self.addCleanup(second.release)
         self.now = 6
-        self.assertEqual(self.store.reserve_api_upload('demo'), (None, 0))
+        self.assertEqual(self.store.reserve_api_upload('demo'), (None, 0, None))
         first.release()
         other.configure({'api_upload_max_concurrent': 1}, 'admin')
-        self.assertEqual(self.store.reserve_api_upload('demo'), (None, 0))
+        self.assertEqual(self.store.reserve_api_upload('demo'), (None, 0, None))
         second.release()
         self.assertEqual((await self.client.post('/upload/image', headers=self.bearer)).status, 200)
+
+    async def test_direct_media_rejection_counts_toward_cooldown(self):
+        form = FormData()
+        form.add_field('image', b'bad image', filename='test.png', content_type='image/png')
+        response = await self.client.post('/api/upload/image', data=form, headers=self.bearer)
+        self.assertEqual(response.status, 422)
+        self.assertEqual((await response.json())['error']['type'], 'invalid_image_metadata')
+        retry = await self.client.post('/upload/image', headers=self.bearer)
+        self.assertEqual(retry.status, 429)
+        self.assertEqual(retry.headers['Retry-After'], '60')
+        self.assertEqual(self.calls, [])

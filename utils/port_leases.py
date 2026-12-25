@@ -11,11 +11,13 @@ from pathlib import Path
 from filelock import FileLock, Timeout
 
 
+MAX_API_VIDEO_MB = 15
 DEFAULTS = {
     'port_limit_enabled': True, 'port_limit_mode': 'observe',
     'default_max_active_ports': 1, 'frontend_ports': [8180, 8181, 8182, 8183],
     'port_lease_ttl_seconds': 300, 'port_heartbeat_interval_seconds': 60,
     'api_upload_interval_seconds': 60, 'api_upload_max_concurrent': 1,
+    'api_upload_image_mb': 10, 'api_upload_video_mb': MAX_API_VIDEO_MB,
     'upload_monitor_enabled': True, 'upload_min_bytes': 5_000_000,
     'upload_slow_bytes_per_second': 1_000_000, 'upload_slow_seconds': 15,
     'upload_stall_seconds': 15, 'upload_retention_days': 7,
@@ -35,6 +37,7 @@ def validate_config(data):
             or any(type(p) is not int or not 1 <= p <= 65535 for p in ports)
             or len(set(ports)) != len(ports)): raise ValueError('frontend_ports')
     ranges = {'api_upload_interval_seconds': (1, 86400), 'api_upload_max_concurrent': (1, 16),
+              'api_upload_image_mb': (1, 4096), 'api_upload_video_mb': (1, MAX_API_VIDEO_MB),
               'default_max_active_ports': (0, 64), 'port_lease_ttl_seconds': (30, 86400),
               'port_heartbeat_interval_seconds': (10, 3600), 'upload_min_bytes': (1, 10**12),
               'upload_slow_bytes_per_second': (1, 10**10), 'upload_slow_seconds': (1, 3600),
@@ -100,7 +103,7 @@ class PortLeases:
             if row:
                 remaining = row[0] + config['api_upload_interval_seconds'] - now
                 if remaining > 0:
-                    return None, math.ceil(remaining)
+                    return None, math.ceil(remaining), None
 
             # Previous high slots may still be busy after an administrator lowers the cap.
             # BEGIN IMMEDIATE serializes admissions, but transfers hold only an OS lock.
@@ -120,12 +123,14 @@ class PortLeases:
                     highest = max(highest, index)
                     busy += 1
                     if busy >= limit:
-                        return None, 0
+                        return None, 0, None
             slots = max(highest, free) + 1
             db.execute('INSERT OR REPLACE INTO api_uploads VALUES (?, ?, ?)', (user_id, now, slots))
+            limits = {'image': config['api_upload_image_mb'] * 1024**2,
+                      'video': min(config['api_upload_video_mb'], MAX_API_VIDEO_MB) * 1024**2}
             lock = slot_lock(free)
             lock.acquire()
-            return lock, 0
+            return lock, 0, limits
 
     def _config(self, db):
         row = db.execute('SELECT value FROM settings WHERE id=1').fetchone()

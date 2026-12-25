@@ -48,7 +48,7 @@ def limited(error, seconds):
 
 async def api_upload(request, handler, store):
     try:
-        lock, delay = await asyncio.to_thread(store.reserve_api_upload, request['user_id'])
+        lock, delay, limits = await asyncio.to_thread(store.reserve_api_upload, request['user_id'])
     except (sqlite3.Error, OSError):
         raise web.HTTPServiceUnavailable(reason='Upload limit unavailable')
     if delay:
@@ -56,6 +56,7 @@ async def api_upload(request, handler, store):
     if lock is None:
         return limited('upload_in_progress', 5)
     try:
+        request['am_api_upload'] = limits
         return await handler(request)
     finally:
         lock.release()

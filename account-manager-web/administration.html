@@ -25,8 +25,11 @@
 <div class="fields">
 <label>最短间隔（秒）<input name="api_upload_interval_seconds" type="number" min="1" max="86400" required></label>
 <label>每账号最大并发<input name="api_upload_max_concurrent" type="number" min="1" max="16" required></label>
+<label>单张图片上限（MB）<input name="api_upload_image_mb" type="number" min="1" max="4096" required></label>
+<label>单个视频上限（MB）<input name="api_upload_video_mb" type="number" min="1" max="15" required></label>
 </div>
-<p>间隔从上次放行时算起，范围为 1–86400 秒。并发上限为 1–16 个请求。两项同时生效，保存后不会中断正在上传的文件。</p>
+<p>间隔从上次放行时算起，范围为 1–86400 秒。并发上限为 1–16 个请求。保存后不会中断正在上传的文件。</p>
+<p>图片宽高均为 256–5760 像素，视频长边最多 1024 像素、帧率最高 24 fps。视频最多 15 MB，Gemini 内联视频建议不超过 10 MB。按原文件计算（1 MB = 1024² 字节），同时受服务器上传上限约束。</p>
 <button disabled>保存 API 上传限制</button> <output aria-live="polite"></output>
 </form></details>
 <details><summary>监控与告警设置</summary><form id="upload-config"><div id="upload-fields" class="fields"></div><button>保存上传配置</button></form></details>
