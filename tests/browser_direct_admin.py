@@ -117,6 +117,28 @@ def check(args):
                 assert old.is_detached() and frame.locator('#direct').is_hidden()
                 page.locator('[data-view="api-management"]').first.click()
                 frame.locator('#direct-thresholds [name=queued]').wait_for()
+                task=dict(prompt_id='job42',owner_id='alice',status='running',request_source='web')
+                port=dict(port=8184,connection='online',work_state='busy',prompt_id='job42',owner_id='alice',
+                          ingress=dict(counts=dict(api=2,web=3,unknown=1),at=100,recent=[[99,'alice','api','upload']]))
+                page.route('**/api/overview',lambda r:r.fulfill(json=dict(instances=[port],active_jobs=[task],
+                    recent=[dict(task,status='completed',retry_source='api'),dict(task,prompt_id='old',request_source=None)])))
+                page.route('**/api/series?*',lambda r:r.fulfill(json={}))
+                page.route('**/api/jobs?*',lambda r:r.fulfill(json=dict(items=[task],total=1)))
+                page.locator('[data-view="overview"]').first.click()
+                card=page.locator('.instance-card').first
+                card.get_by_text('直连 API 2',exact=True).wait_for()
+                assert '网页授权 3' in card.inner_text() and '执行中' in card.inner_text()
+                card.locator('summary').click()
+                assert '上传' in card.inner_text()
+                assert '最近重试' in page.locator('#recent-jobs').inner_text()
+                assert '待确认' in page.locator('#recent-jobs').inner_text()
+                if os.getenv('API_PREVIEW'):
+                    page.locator('#overview-instances').screenshot(path=f"{os.environ['API_PREVIEW']}-sources.png")
+                page.locator('[data-view="jobs"]').first.click()
+                page.locator('#jobs-filters [name=request_source]').select_option('web')
+                with page.expect_request('**/api/jobs?*request_source=web*'):
+                    page.locator('#jobs-filters').evaluate('e=>e.requestSubmit()')
+                page.locator('#jobs-table .source-web').first.wait_for()
                 assert not errors,errors
                 print('PASS admin pause, persistent thresholds, account switch')
                 browser.close()

@@ -1911,3 +1911,14 @@ th {
 .error-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .error-message { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--line); border-radius: 8px; max-height: 360px; overflow: auto; user-select: text; }
 .error-detail { margin: 16px 0; }
+
+.source-list {display:flex; flex-wrap:wrap; gap:4px; align-items:center; color:#465665; margin:5px 0; font-size:12px; overflow-wrap:anywhere}
+.source-tag {display:inline-block; font-size:12px; line-height:1.5; padding:2px 6px; border-radius:5px; font-weight:600; white-space:nowrap}
+.source-web {background:#dcf5e9;color:#126042}
+.source-api {background:#e2edff;color:#204e9c}
+.source-internal {background:#efe9fc;color:#5a4194}
+.source-unknown {background:#f1f2f4;color:#505d6c}
+.source-recent {font-size:12px; margin:8px 0; color:#385b77}
+.source-recent summary {cursor:pointer}
+.source-recent .source-list {border-top:1px solid #dce7eb;padding-top:5px}
+.source-recent strong {min-width:0}

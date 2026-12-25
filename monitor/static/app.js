@@ -99,6 +99,44 @@
     headers.forEach(label => tr.append(el("th", null, label))); head.append(tr); root.append(head);
     const body = el("tbody"); rows.forEach(cells => { const row = el("tr"); cells.forEach(value => { const td = el("td"); if (value instanceof Node) td.append(value); else td.textContent = safeValue(value); row.append(td); }); body.append(row); }); root.append(body); return root;
   }
+  const channels = {web: "网页授权", api: "直连 API", internal: "内部服务", unknown: "待确认"};
+  const operations = {upload:"上传", download:"下载", preview:"预览", task:"重试 / 恢复", prompt:"提交成功", history:"列表", poll:"查询"};
+  function sourceBadge(value, suffix = "") {
+    const key = Object.hasOwn(channels, value) ? value : "unknown";
+    return el("span", `source-tag source-${key}`, channels[key] + suffix);
+  }
+  function jobSource(job) {
+    const node = el("div", "source-list"); node.append(sourceBadge(job.request_source));
+    if (job.retry_source) node.append(el("span", "table-sub", "最近重试"), sourceBadge(job.retry_source));
+    return node;
+  }
+  function activeSource(row) {
+    const task = state.snapshot?.active_jobs?.find(j => j.prompt_id === row.prompt_id);
+    return sourceBadge(task?.retry_source || task?.request_source, task?.retry_source ? " · 重试" : "");
+  }
+  function ingress(row) {
+    const sample = row.ingress;
+    const wrap = el("div", "source-list");
+    if (!sample || state.snapshot?.alerts?.some(a => a.code === "stale")) {
+      wrap.append(el("span", "muted", "入口采样 —")); return wrap;
+    }
+    for (const key of ["web", "api", "unknown"]) wrap.append(sourceBadge(key, ` ${num(sample.counts[key])}`));
+    return wrap;
+  }
+  const expandedPorts = new Set();
+  function recentRequests(row) {
+    const details = el("details", "source-recent"); details.open = expandedPorts.has(row.port);
+    details.append(el("summary", null, `入口明细 · ${date(row.ingress.at).slice(-8)}`));
+    details.addEventListener("toggle", () => {
+      if (details.isConnected) { if (details.open) expandedPorts.add(row.port); else expandedPorts.delete(row.port); }
+    });
+    for (const [at, id, channel, kind] of row.ingress.recent) {
+      const line = el("div", "source-list");
+      line.append(el("time", null, date(at).slice(-8)), sourceBadge(channel), el("span", null, operations[kind] || "其他"), el("strong", null, state.names.get(String(id)) || id));
+      details.append(line);
+    }
+    return details;
+  }
   function jobsTable(target, jobs, active = false) {
     if (!jobs || !jobs.length) return empty(target, active ? "当前没有活动任务" : "暂无符合条件的运行记录", active ? "新提交的任务会在下一次采集后显示。" : "仅显示已同步记录，或调整筛选条件查看更多。");
     const rows = jobs.map(job => {
@@ -108,9 +146,9 @@
       const summary = el("div", "summary-cell"); summary.append(el("span", null, job.summary || (job.status === "completed" ? "执行完成" : active ? "当前调度状态" : "未记录明确原因")));
       if (job.error_preview || job.message_note) summary.append(el("span", "error-preview table-sub", job.error_preview || job.message_note));
       const more = button("查看详情 →", () => openDetail(job.prompt_id)); more.style.marginTop = "3px"; summary.append(more);
-      return [time, ownerLink(job), badge(job.status), ports, el("span", "nowrap", duration(active ? job.observed_seconds : job.total_seconds)), summary, jobLink(job)];
+      return [time, ownerLink(job), jobSource(job), badge(job.status), ports, el("span", "nowrap", duration(active ? job.observed_seconds : job.total_seconds)), summary, jobLink(job)];
     });
-    target.replaceChildren(table([active ? "提交时间" : "结束时间", "归属账号 / 用户 ID", "任务结果", "提交 → 执行端口", active ? "连续观测" : "总耗时", "结果说明", "任务 ID"], rows, "recent-table"));
+    target.replaceChildren(table([active ? "提交时间" : "结束时间", "归属账号 / 用户 ID", "提交来源", "任务结果", "提交 → 执行端口", active ? "连续观测" : "总耗时", "结果说明", "任务 ID"], rows, "recent-table"));
   }
   function metric(label, value, unit = "", caption = "", meter = null, action = null) {
     const card = el("div", `metric-card${action ? " clickable" : ""}`);
@@ -140,14 +178,19 @@
       }
       if (instance.draining) foot.append(badge("draining"));
       else if (instance.draining === null) foot.append(el("span", null, "维护标记未知"));
-      card.append(head, metrics, job, foot);
+      card.append(head, metrics, ingress(instance));
+      if (instance.ingress?.recent?.length && !state.snapshot.alerts?.some(a => a.code === "stale")) card.append(recentRequests(instance));
+      if (instance.prompt_id) {
+        const origin = el("div", "source-list", "执行中"); origin.append(activeSource(instance)); card.append(origin);
+      }
+      card.append(job, foot);
       if (instance.anomaly) card.append(el("div", "instance-warning", typeof instance.anomaly === "string" ? instance.anomaly : "状态待核对"));
       grid.append(card);
     }); target.replaceChildren(grid);
   }
   function detailedInstances(instances) {
-    const rows = instances.map(row => [el("b", "mono", row.port), badge(row.connection), badge(row.work_state), badge(row.worker_thread), row.draining === null ? "未知" : row.draining ? badge("draining") : "—", row.pid, pct(row.cpu_percent), bytes(row.rss_bytes), duration(row.heartbeat_age), row.prompt_id ? jobLink(row) : "—", row.owner_id ? ownerLink(row) : "—", duration(row.observed_seconds), row.anomaly || "—"]);
-    const wrap = el("div", "table-container"); wrap.append(table(["端口", "连接状态", "工作状态", "执行线程", "维护标记", "PID", "CPU / 单核", "RSS 内存", "心跳延迟", "当前任务", "归属账号", "观测执行下限", "异常提示"], rows, "instance-detail-table")); $("instances-detail").replaceChildren(wrap);
+    const rows = instances.map(row => [el("b", "mono", row.port), badge(row.connection), badge(row.work_state), ingress(row), row.prompt_id ? activeSource(row) : "—", badge(row.worker_thread), row.draining === null ? "未知" : row.draining ? badge("draining") : "—", row.pid, pct(row.cpu_percent), bytes(row.rss_bytes), duration(row.heartbeat_age), row.prompt_id ? jobLink(row) : "—", row.owner_id ? ownerLink(row) : "—", duration(row.observed_seconds), row.anomaly || "—"]);
+    const wrap = el("div", "table-container"); wrap.append(table(["端口", "连接状态", "工作状态", "近 60 秒入口", "执行来源", "执行线程", "维护标记", "PID", "CPU / 单核", "RSS 内存", "心跳延迟", "当前任务", "归属账号", "观测执行下限", "异常提示"], rows, "instance-detail-table")); $("instances-detail").replaceChildren(wrap);
   }
   let ioExpanded = false;
   function ioMetric(pressure) {
@@ -232,7 +275,7 @@
     $("host-detail-table").replaceChildren(table(["资源 / 监测路径", "总容量", "已使用", "可用", "使用率"], [["内存", bytes(host.memory_total), bytes(host.memory_used), bytes(host.memory_available), pct(host.memory_percent)], ["Swap", bytes(host.swap_total), bytes(host.swap_used), host.swap_total != null && host.swap_used != null ? bytes(host.swap_total - host.swap_used) : "—", pct(host.swap_percent)], ...disks.map(volume => [volume.path, bytes(volume.total), bytes(volume.used), bytes(volume.free), pct(volume.percent)])]));
     jobsTable($("active-jobs"), snapshot.active_jobs || [], true);
   }
-  function recentFingerprint(rows) { return JSON.stringify(rows.map(row => [row.prompt_id, row.status, row.finished_at, row.summary, row.error_preview, row.message_state])); }
+  function recentFingerprint(rows) { return JSON.stringify(rows.map(row => [row.prompt_id, row.request_source, row.retry_source, row.status, row.finished_at, row.summary, row.error_preview, row.message_state])); }
   function applyRecent(rows, force = false) {
     if (!force && (state.detailId || $("recent-jobs").scrollTop > 5) && state.recent.length && recentFingerprint(rows) !== recentFingerprint(state.recent)) {
       state.pendingRecent = rows; const previous = new Map(state.recent.map(row => [row.prompt_id, recentFingerprint([row])]));
@@ -494,9 +537,9 @@
     state.detailReturn = document.activeElement; state.detailId = promptId; $("task-detail").hidden = false; $("detail-backdrop").hidden = false; document.body.style.overflow = "hidden"; loading($("detail-content")); $("detail-close").focus();
     try {
       const result = await api(`jobs/${encodeURIComponent(promptId)}`); if (state.detailId !== promptId) return; const job = result.item || result.job || result;
-      const content = $("detail-content"); content.replaceChildren(); const top = el("div", "detail-status"); top.append(badge(job.status), el("span", "muted", `核对 ${date(job.last_checked_at)}`)); content.append(top, el("p", "detail-id mono", job.prompt_id));
+      const content = $("detail-content"); content.replaceChildren(); const top = el("div", "detail-status"); top.append(badge(job.status), jobSource(job), el("span", "muted", `核对 ${date(job.last_checked_at)}`)); content.append(top, el("p", "detail-id mono", job.prompt_id));
       const actions = el("div", "detail-actions");
-      const diagnostic = {prompt_id: job.prompt_id, owner_id: job.owner_id, username: job.username, status: job.status, submitted_at: job.submitted_at, started_at: job.started_at, finished_at: job.finished_at, ingress_port: job.ingress_port, worker_port: job.worker_port, wait_round: job.wait_round, reason_code: job.reason_code, node_id: job.node_id, node_type: job.node_type, provider: job.provider, error_code: job.error_code, summary: job.summary, suggestion: job.suggestion, diagnostic_source: job.diagnostic_source, last_checked_at: job.last_checked_at};
+      const diagnostic = {request_source: job.request_source, retry_source: job.retry_source, prompt_id: job.prompt_id, owner_id: job.owner_id, username: job.username, status: job.status, submitted_at: job.submitted_at, started_at: job.started_at, finished_at: job.finished_at, ingress_port: job.ingress_port, worker_port: job.worker_port, wait_round: job.wait_round, reason_code: job.reason_code, node_id: job.node_id, node_type: job.node_type, provider: job.provider, error_code: job.error_code, summary: job.summary, suggestion: job.suggestion, diagnostic_source: job.diagnostic_source, last_checked_at: job.last_checked_at};
       Object.assign(diagnostic, {error_message: job.error_message, message_state: job.message_state, exception_type: job.exception_type});
       actions.append(button("⧉ 复制任务 ID", () => copy(job.prompt_id), "button"), button("⧉ 复制脱敏诊断", () => copy(JSON.stringify(diagnostic, null, 2)), "button"), button("查看该用户历史 →", () => goOwner(job.owner_id, job.username), "button")); content.append(actions);
       const diagnosis = el("div", `diagnosis${job.status === "completed" ? " success" : ""}`); diagnosis.append(el("p", null, job.summary || (job.status === "completed" ? "执行完成" : "未记录明确原因"))); if (job.suggestion) diagnosis.append(el("p", "suggestion", job.suggestion)); content.append(diagnosis);
