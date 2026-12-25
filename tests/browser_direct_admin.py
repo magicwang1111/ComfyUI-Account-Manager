@@ -26,6 +26,7 @@ async def serve():
                        idle=7,free=230,reserved=5,sampler_port=8184,device='sda')
         g.resource_recovery(g.metrics,g.config)
         g.metrics['protection']=g.trips.capture(g.metrics,g.config,gate.IO_BUSY,None,g.recovery)
+        g.audit_prompt('a',dict(peer='127.0.0.1',port=8180,client='curl',bytes=1024,nodes=4,ms=10,status=200,prompt_id='test-job'))
         g.report={'trend':[[int(now),98.5,13.5,11]]}
         g.admit('a','download',{'route':'GET /view','port':8180,'source':'直连判定 · Bearer'})
         g.admit('a','download',{'route':'GET /view','port':8180,'source':'直连判定 · Bearer'})
@@ -91,6 +92,12 @@ def check(args):
                 page.reload()
                 page.wait_for_function("document.querySelector('#direct-fields [name=cpu]')?.value === '45'")
                 page.get_by_text('账号开关、冷却与流量统计').click()
+                page.locator('#direct-prompts').get_by_text('test-job').wait_for()
+                page.locator('.api-permissions button').filter(has_text='提交 关').first.click()
+                page.locator('.api-permissions button').filter(has_text='提交 开').first.wait_for()
+                page.reload()
+                page.get_by_text('账号开关、冷却与流量统计').click()
+                page.locator('.api-permissions button').filter(has_text='提交 开').first.wait_for()
                 page.locator('#direct-accounts button').filter(has_text='暂停').first.click()
                 page.locator('#direct-accounts button').filter(has_text='恢复').first.wait_for()
                 assert page.locator('[name=queued]').input_value()=='2'

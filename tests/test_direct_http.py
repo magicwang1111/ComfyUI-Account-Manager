@@ -86,11 +86,15 @@ class ClientTests(IsolatedAsyncioTestCase):
         self.assertEqual((await res.json())['error'], 'api_permission_denied')
         for user in ('allowed','bad'):
             self.g.configure('admin', user, {'prompt':1})
-        hdr = dict(self.headers, User='allowed')
+        hdr = dict(self.headers, User='allowed', **{'User-Agent':'curl/8 demo-private','X-Forwarded-For':'203.0.113.2'})
         self.assertEqual((await post('/prompt', json=data, headers=hdr)).status, 403)
         self.assertEqual((await post(url, json=dict(data,front=True), headers=dict(hdr,User='bad'))).status,400)
         res = await post(url, json=data, headers=hdr)
         self.assertEqual(res.status,200,await res.text())
+        audit = self.g.overview()['prompts'][0]
+        self.assertEqual((audit['peer'],audit['client'],audit['nodes'],audit['prompt_id']),
+                         ('127.0.0.1','curl',1,'submitted'))
+        self.assertNotIn('demo-private',str(audit))
         self.assertEqual(self.owner,'allowed')
         self.assertEqual(scheduler.get_job('submitted')['request_source'],'api')
         self.assertIsNone(grants.direct_owner.get())

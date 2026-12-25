@@ -276,6 +276,8 @@ class ResourceGate:
                 CREATE TABLE IF NOT EXISTS direct_denials(owner TEXT, code TEXT, bucket INTEGER,
                     at REAL, count INTEGER, metrics TEXT, PRIMARY KEY(owner,code,bucket));
                 CREATE TABLE IF NOT EXISTS direct_cooling(owner TEXT PRIMARY KEY, until_at REAL);
+                CREATE TABLE IF NOT EXISTS direct_prompt_audit(at REAL, owner TEXT, detail TEXT);
+                CREATE INDEX IF NOT EXISTS direct_prompt_time ON direct_prompt_audit(at);
                 CREATE TABLE IF NOT EXISTS direct_stats(owner TEXT, kind TEXT, hits INTEGER, bytes INTEGER,
                     PRIMARY KEY(owner,kind));
             ''')
@@ -761,6 +763,14 @@ class ResourceGate:
         with self.store.connect(True) as db:
             return db.execute('UPDATE direct_calls SET expires=? WHERE id=? AND expires>?', (now+180, key, now)).rowcount
 
+    def audit_prompt(self, owner, entry):
+        now = self.clock()
+        with self.store.connect(True) as db:
+            db.execute('INSERT INTO direct_prompt_audit VALUES(?,?,?)', (now, owner, json.dumps(entry)))
+            db.execute('DELETE FROM direct_prompt_audit WHERE at<?', (now-7*86400,))
+            db.execute('DELETE FROM direct_prompt_audit WHERE rowid <= '
+                       '(SELECT rowid FROM direct_prompt_audit ORDER BY rowid DESC LIMIT 1 OFFSET 1999) - 1')
+
     def finish(self, key, size):
         with self.store.connect(True) as db:
             db.execute('INSERT INTO direct_stats SELECT owner,kind,1,? FROM direct_calls WHERE id=? AND kind<>? '
@@ -786,6 +796,8 @@ class ResourceGate:
                 (now-60,now,now-60,now))]
             cooling = dict(db.execute('SELECT * FROM direct_cooling WHERE until_at>?', (now,)))
             stats = [dict(row) for row in db.execute('SELECT * FROM direct_stats')]
+            prompts = [dict(json.loads(detail), at=at, owner=uid) for at,uid,detail in db.execute(
+                'SELECT at,owner,detail FROM direct_prompt_audit WHERE at>=? ORDER BY at DESC LIMIT 60', (now-7*86400,))]
             denials = [dict(r) for r in db.execute('SELECT * FROM direct_denials ORDER BY at DESC LIMIT 60')]
         for row in denials:
             row['message'] = ERRORS.get(row['code'], (None, row['code']))[1]
@@ -813,7 +825,7 @@ class ResourceGate:
         else:
             activity=diag.web_activity(health)
         writers = diag.writer_report(self.monitor_dir, now, self.database_paths)
-        return dict(writers=writers,web_activity=activity,web_usage=web_usage,report=self.report,health=health,server_at=now,
+        return dict(prompts=prompts,writers=writers,web_activity=activity,web_usage=web_usage,report=self.report,health=health,server_at=now,
                     hits=diag.conditions(m,config,now), missing=self.missing if not m else '',
                     sampler_pid=self.sampler_pid, config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
                     warning=ERRORS[reason][1] if reason else '', cooling=cooling, stats=stats, denials=denials)

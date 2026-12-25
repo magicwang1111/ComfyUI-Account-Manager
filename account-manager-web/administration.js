@@ -240,14 +240,27 @@ function renderDirect(data,reset=false){
  form.oninput=()=>{directDirty=true;$('direct-feedback').textContent='尚未保存';};
  form.onsubmit=e=>{e.preventDefault();saveDirect(Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]))).catch(showError);};
  if(reset||!$('direct-accounts').contains(document.activeElement)){
-  table('direct-accounts',['用户','直连状态','上传 / 下载','当前请求','冷却至','个人间隔（秒）','操作'],data.users.filter(u=>!u.admin).map(u=>{
+  table('direct-accounts',['用户','直连状态','分项权限 · 点击切换','上传 / 下载','当前请求','冷却至','上传间隔（秒）','操作'],data.users.filter(u=>!u.admin).map(u=>{
    const a=d.accounts[u.id]||{},enabled=a.enabled!==0,stats=d.stats.filter(r=>r.owner===u.id);
    const traffic=k=>size(stats.find(r=>r.kind===k)?.bytes||0);
    const interval=el('input');Object.assign(interval,{type:'number',min:60,max:86400,value:a.interval||60});
    const ops=el('div');ops.append(button('保存间隔',()=>{if(interval.reportValidity())return saveDirect({interval:Number(interval.value)},u.id);}),
     button(enabled?'暂停':'恢复',()=>saveDirect({enabled:enabled?0:1},u.id)),button('解除冷却',()=>saveDirect({},u.id,true)));
-   return [u.username,enabled?'开启':'暂停',`${traffic('upload')} / ${traffic('download')}`,d.active.filter(r=>r.owner===u.id).map(r=>r.kind).join('、'),time(d.cooling[u.id]),interval,ops];
+   const permissions=el('div');permissions.className='api-permissions';
+   for(const [key,label] of [['prompt','提交'],['upload','上传'],['query','查询'],['download','下载']]){
+    const on=(a[key]??(key==='prompt'?0:1))===1;
+    const toggle=button(`${label} ${on?'开':'关'}`,()=>saveDirect({[key]:on?0:1},u.id));
+    toggle.setAttribute('aria-pressed',String(on));toggle.disabled=!('task_interval' in d.fields);
+    toggle.setAttribute('aria-label',`${u.username} ${label} ${on?'已开':'已关'}`);permissions.append(toggle);
+   }
+   return [u.username,enabled?'开启':'暂停',permissions,`${traffic('upload')} / ${traffic('download')}`,d.active.filter(r=>r.owner===u.id).map(r=>r.kind).join('、'),time(d.cooling[u.id]),interval,ops];
   }));
+ }
+ if($('direct-prompts')){
+  if(d.prompts?.length)table('direct-prompts',['时间','账号','端口','对端 IP','客户端','请求大小','节点数','耗时','结果','任务 ID'],
+   d.prompts.map(r=>[time(r.at),name(r.owner),r.port,r.peer,r.client,size(r.bytes),r.nodes,`${r.ms} ms`,
+    `${r.status===200?'✅':'❌'} ${r.status} ${r.code||''}`,r.prompt_id]));
+  else $('direct-prompts').textContent=d.prompts?'暂无提交记录。拒绝信息见下方。':'等待实例加载提交记录功能。';
  }
  renderDiagnostics(d,name,data.users,reset);
 }
@@ -314,6 +327,7 @@ function showDiagnosis(r,user){
  const line=t=>box.append(el('p',t));
  if(info){
   line(`${info.source||'直连判定'} · ${info.binding||'识别信息未知'} · ${info.phase} · 端口 ${info.port??'—'} · ${info.route||'—'}`);
+  if(info.client)line(`对端 IP ${info.peer||'—'} · 客户端 ${info.client} · 请求大小 ${size(info.bytes)}`);
   if(info.interval)line(`最短间隔 ${info.interval} 秒 · 已间隔 ${metric(info.elapsed,' 秒',2)} · 建议等待 ${metric(info.retry,' 秒',0)}`);
   if(info.retry!=null&&!info.interval)line(`当时建议等待 ${info.retry} 秒，恢复时间取决于实时资源。`);
  }else line('旧记录未保存请求来源、触发阈值和恢复计时。合并记录可能保留的是首次采样。');

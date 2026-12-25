@@ -84,3 +84,8 @@ main:has(#direct:not([hidden])) .warn,#direct-state.warn{color:#872f0b;backgroun
 #direct .resource-checks span{color:inherit;font-size:12px}
 
 #direct .resource-checks .pending{background:#fff4d5;color:#754300}
+
+#direct .api-permissions{display:grid;grid-template-columns:repeat(2,max-content);gap:4px}
+#direct .api-permissions button{margin:0;padding:5px 9px;font-size:13px;background:#f2f5f8;color:#475569;border:1px solid #bdc9d8;border-radius:6px}
+#direct .api-permissions button[aria-pressed=true]{background:#dcfce7;color:#166534;border-color:#86ceab}
+#direct .api-permissions button:hover{border-color:#2563eb}

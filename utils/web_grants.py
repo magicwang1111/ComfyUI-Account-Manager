@@ -196,10 +196,11 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
                 or not all(isinstance(n, dict) and isinstance(n.get('class_type'), str)
                            and isinstance(n.get('inputs'), dict) for n in body['prompt'].values())):
             return reject('invalid_workflow', 0, 400, '仅接受 prompt 字段，请使用 API 格式的节点表。')
+        request['am_node_count'] = len(body['prompt'])
         request['am_prompt_checked'] = True
         token = direct_owner.set(None if admin else request['user_id'])
         try:
-            return await tracked(request, handler, '/prompt', 'api')
+            return await attributed(request, handler, 'api')
         finally:
             direct_owner.reset(token)
 
@@ -216,10 +217,9 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
                 return reject('invalid_workflow', 0, 415, '请使用未压缩的 application/json。')
             if request.content_length is None or request.content_length > BODY:
                 return reject('request_body_too_large', 0, 413, '请提供长度明确且不超过 16 MiB 的工作流。')
-            if await asyncio.to_thread(is_admin, user):
-                return await submit(request, handler, True)
+            admin = await asyncio.to_thread(is_admin, user)
             request['am_binding'] = '专用 API 工作流提交'
-            return await direct.run(request, lambda r: submit(r, handler, False), 'prompt')
+            return await direct.prompt(request, lambda r: submit(r, handler, admin), admin)
         if request.method == 'GET' and path in ('/', '/index.html'):
             response = await handler(request)
             identity = session(request)

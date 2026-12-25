@@ -1,6 +1,9 @@
 """HTTP boundary for ordinary direct clients, after authentication and editor checks."""
 import asyncio
 import math
+import ipaddress
+import json
+import re
 import sqlite3
 import time
 import uuid
@@ -147,6 +150,19 @@ async def send_file(response, request, file, offset, count):
     return await response._sendfile_fallback(writer, file, offset, count)
 
 
+def prompt_info(request):
+    # Only the TCP peer is known. Forwarding headers and raw UA strings are untrusted.
+    peer = request.transport.get_extra_info('peername') if request.transport else None
+    address = None
+    if isinstance(peer, tuple) and peer:
+        with suppress(ValueError):
+            address = str(ipaddress.ip_address(peer[0]))
+    ua = request.headers.get('User-Agent', '')[:256].lower()
+    client = next((tag for tag in ('python-requests', 'httpx', 'aiohttp', 'curl', 'node', 'go-http-client',
+                                    'postman', 'mozilla') if tag in ua), 'other' if ua else 'unknown')
+    return dict(peer=address, client=client, bytes=request.content_length)
+
+
 def request_info(request, gate):
     # Store only fixed route names. Never retain query strings, filenames or IDs.
     path = request.path.removeprefix('/api')
@@ -166,6 +182,30 @@ class DirectHTTP:
 
     def observe(self,request,channel,kind,prompt=None):
         self.gate.sources.observe(self.gate.clock(),request['user_id'],channel,kind,prompt)
+
+    async def prompt(self, request, handler, admin):
+        started = time.monotonic()
+        response = None
+        self.observe(request, 'api', 'prompt')
+        try:
+            response = await handler(request) if admin else await self.run(request, handler, 'prompt')
+            return response
+        finally:
+            # Admission denials already have a minute aggregate. Never write per cache hit.
+            if admin or request.get('am_direct'):
+                with suppress(Exception):
+                    data = {}
+                    if isinstance(response, web.Response) and response.body:
+                        with suppress(ValueError, TypeError):
+                            data = json.loads(response.body)
+                    error = data.get('error')
+                    if isinstance(error, dict):
+                        error = error.get('type')
+                    code = error if isinstance(error,str) and re.fullmatch('[a-z_]{1,64}', error) else None
+                    entry = dict(prompt_info(request), port=self.gate.port, nodes=request.get('am_node_count'),
+                                 status=response.status if response is not None else 500, code=code,
+                                 prompt_id=data.get('prompt_id'), ms=round((time.monotonic()-started)*1000))
+                    await asyncio.to_thread(self.gate.audit_prompt,request['user_id'],entry)
 
     async def web_upload(self, request, handler):
         self.observe(request,'web','upload')
@@ -236,6 +276,8 @@ class DirectHTTP:
             return reject(cached[1], max(0, math.ceil(cached[2]-now)))
         try:
             context = request_info(request,self.gate)
+            if kind == 'prompt':
+                context.update(prompt_info(request))
             result = await asyncio.to_thread(self.gate.admit, user, kind, context)
         except (OSError, sqlite3.Error, ValueError, KeyError):
             result = dict(error=UNAVAILABLE, delay=30)

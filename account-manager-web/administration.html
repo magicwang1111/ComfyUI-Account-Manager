@@ -22,8 +22,14 @@
 <button id="direct-refresh">刷新状态</button><button id="direct-switch" disabled>暂停直连 API</button></div>
 <p id="direct-state" role="status">等待服务端数据</p><div id="direct-explain"></div><div id="direct-checks"></div><div id="direct-capacity" class="cards"></div>
 <h3>服务器实时状态</h3><div id="direct-cards" class="cards"></div>
-<p>全机上限由所有端口共享。网页优先，资源紧张时可暂停新增直连请求。运行与排队上限仅适用于交付重试，普通账号不能直接提交工作流。</p>
+<p>全机上限由所有端口共享。网页优先，资源紧张时可暂停新增直连请求。直连工作流和交付重试共享提交间隔与队列。实际并发还受素材处理通道和网页占用限制。</p>
 
+<details><summary>账号开关、冷却与流量统计</summary>
+<p>点击权限按钮立即保存。工作流提交默认关闭，只影响新提交。暂停账号将同时暂停待执行直连任务。个人上传间隔不能低于全局间隔。</p>
+<div class="scroll" id="direct-accounts"></div></details>
+<details open><summary>工作流提交记录 · POST /am/api/prompt</summary>
+<p>展示最近 7 天内最新 60 条已准入请求，最多存储 2000 条。IP 为连接对端，可能是代理。客户端类型来自请求头，仅供参考。耗时截至提交响应，不含排队与生成。</p>
+<div class="scroll" id="direct-prompts"></div></details>
 <details open><summary>最近拒绝原因与资源快照</summary>
 <p>只记录归入直连通道的准入与上传保护拒绝。相同账号和错误码按分钟合并，快速缓存拒绝不重复计数。网页标识缺失或过期时，也可能被判为直连。</p>
 <div class="scroll" id="direct-denials"></div></details>
@@ -52,8 +58,7 @@
 </div>
 <p>单个隔离进程的限额仅用于直连素材检查。下载带宽按并发上限均分。输入值保存后用于新请求。</p>
 <button disabled>保存资源配置</button> <output id="direct-feedback" aria-live="polite"></output></form>
-<details><summary>账号开关、冷却与流量统计</summary><p>流量为已处理请求的统计值，缓存快速拒绝不重复记账。个人上传间隔不能低于全局间隔。</p>
-<div class="scroll" id="direct-accounts"></div></details>
+
 
 <details open><summary>素材上传限制</summary>
 <p>图片和视频大小限制适用于网页和 API。间隔与并发仅限制普通用户直接调用 API，同一账号跨端口共享。</p>
