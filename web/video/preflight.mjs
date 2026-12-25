@@ -1,12 +1,8 @@
+import { videoRules } from './video-rules.mjs?v=1';
 import { app } from '/scripts/app.js';
 import { encodedSeconds, mediaLimits, prepareMedia } from './prepare.mjs?v=7';
 
 const videoFields = new Map([['LoadVideo', 'file'], ['VHS_LoadVideo', 'video'], ['VHS_LoadVideoFFmpeg', 'video']]);
-// Limits on input clips, independent of the requested output duration.
-const videoRules = new Map([
-    ['Wan 3.0 API Reference To Video', {field:/^reference_video_[1-5]$/, min:2, max:15, total:15}],
-    ['HappyWan Preview Reference To Video', {field:/^video_\d+$/, min:2, max:45, total:45}],
-]);
 const references = new Set(['ComfyUI-Seedance Multimodal-to-Video', 'ComfyUI-Seedance 2.5 Omni-to-Video',
     'HappyWan Preview Reference To Video', 'HappyWan Preview Frame To Video',
     'Wan 3.0 API Reference To Video', 'Wan 3.0 API Frame To Video']);
@@ -230,7 +226,7 @@ export async function preparePrompt(api, options, outputTypes) {
         if (range) {
             if (!result.trim && !inlineFiles.has(path)) files.set(JSON.stringify([path,null,null]),files.get(key));
             totals.seconds += result.seconds;
-            if (totals.seconds > range.total) throw new Error(`参考视频合计时长超过 ${range.total} 秒，请缩短素材后重试`);
+            if (range.total != null && totals.seconds > range.total) throw new Error(`参考视频合计时长超过 ${range.total} 秒，请缩短素材后重试`);
             if (result.notice) notices.add(`${path} 已截取前 ${range.max - 0.1} 秒`);
         }
         return result.path === path ? value : result.path;
@@ -238,12 +234,15 @@ export async function preparePrompt(api, options, outputTypes) {
     // Group by loader before changing any links. Other consumers keep their full clip.
     const notices = new Set(), uses = new Map();
     for (const node of Object.values(graph)) {
-        const rule = videoRules.get(node?.class_type), totals = {seconds:0};
+        const rules = videoRules.filter(rule => rule.node === node?.class_type &&
+            Object.entries(rule.when || {}).every(([key,pattern]) =>
+                typeof node.inputs?.[key] === 'string' && pattern.test(node.inputs[key])));
+        const totals = {seconds:0};
         for (const [key, link] of Object.entries(node?.inputs || {})) {
             if (!Array.isArray(link) || graph[link[0]]?.class_type !== 'LoadVideo') continue;
             const id = String(link[0]);
             if (!uses.has(id)) uses.set(id, []);
-            const range = link[1] === 0 && rule?.field.test(key) ? rule : null;
+            const range = link[1] === 0 ? rules.find(rule => rule.field.test(key)) : null;
             uses.get(id).push({node,key,range,totals});
         }
     }

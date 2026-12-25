@@ -403,6 +403,33 @@ def main():
                 assert len(times)==3 and all(limit-.2 < t <= limit for t in times)
             count = len(uploads)
             assert page.evaluate(call,shared)==200 and len(uploads)==count
+        # The same source must be isolated across models, dynamic ports and orientation modes.
+        graph = {'1':dict(class_type='LoadVideo',inputs=dict(file='long.mp4'))}
+        cases = [
+            ('ComfyUI-Seedance Multimodal-to-Video','video_1',{},15),
+            ('ComfyUI-Seedance 2.5 Omni-to-Video','video_01',{'model':'doubao-seedance-2-5-260628'},30),
+            ('ComfyUI-Seedance 2.5 Omni-to-Video','video_10',{'model':'doubao-seedance-2-6-flash-261215'},30),
+            ('Comfyui-Kling-Wrapper Kling 4.0 OmniVideo','feature_video_5',{},30),
+            ('Comfyui-Kling-Wrapper Multi Modal Video Edit','reference_video_input',{'model':'kling-v3-omni'},10),
+            ('Comfyui-Kling-Wrapper Motion Control','reference_video_input',{'character_orientation':'image'},10),
+            ('Comfyui-Kling-Wrapper Motion Control','reference_video_input',{'character_orientation':'video'},30),
+            ('MiniMax H3 Content Builder','video_3',{},15),
+            ('ByteDance2ReferenceNodeV2','model.reference_videos.video_1',{'model':'Seedance 2.5'},30),
+            ('ByteDance2ReferenceNodeV2','model.reference_videos.video_1',{'model':'Seedance 2.0 Fast'},15),
+            ('KlingMotionControl','reference_video',{'character_orientation':['90',0]},None),
+            ('Other','video',{},None),
+        ]
+        for index,(node,field,options,limit) in enumerate(cases,2):
+            graph[str(index)] = dict(class_type=node,inputs={field:['1',0], **options})
+        assert page.evaluate(call,graph)==200
+        out=jobs[-1]['prompt']
+        for index,(node,field,options,limit) in enumerate(cases,2):
+            file=out[out[str(index)]['inputs'][field][0]]['inputs']['file']
+            if limit is None:
+                assert file=='long.mp4'
+            else:
+                assert all(limit-.2 < t <= limit for t in durations(file)), (node,field,file)
+        print('Model-specific duration cases passed:',len(cases))
         for name, message in [('short.mp4','不足 2 秒'),('eight.mp4','合计时长超过 15 秒')]:
             shared['1']['inputs']['file']=name
             shared['2']['inputs']['reference_video_2']=['1',0]
