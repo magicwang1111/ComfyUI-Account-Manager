@@ -23,6 +23,9 @@ FIELDS = {
     'uploads': (1, 1, 8, '全机同时上传'),
     'per_minute': (3, 1, 60, '全机每 60 秒上传次数'),
     'heavy': (1, 1, 4, '全机同时处理素材'),
+    'tasks': (2, 1, 8, '全机直连运行上限'),
+    'waiting': (2, 1, 16, '全机直连排队上限'),
+    'delivery': (10, 1, 100, '直连结果落盘 MiB/s'),
     'downloads': (2, 1, 8, '全机同时下载'),
     'user_downloads': (1, 1, 4, '每账号同时下载'),
     'speed': (5, 1, 50, '每账号下载 MiB/s'),
@@ -48,6 +51,11 @@ FIELDS = {
 }
 DEFAULT = {k: v[0] for k, v in FIELDS.items()}
 ERRORS = {
+    'api_user_queue_full': (429, '您的直连任务已经在排队。'),
+    'api_global_queue_full': (429, '全机直连任务等待队列已满。'),
+    'api_user_concurrency_exceeded': (429, '您的直连任务正在运行。'),
+    'api_global_concurrency_exceeded': (429, '全机直连任务运行数已达上限。'),
+    'api_task_rate_limited': (429, '直连任务提交间隔至少 60 秒。'),
     'api_globally_disabled': (503, '管理员已暂停直连 API。'),
     'api_user_disabled': (403, '管理员已暂停您的直连 API 权限。'),
     'api_user_cooldown': (429, '连续超频，请等待冷却结束。'),
@@ -145,7 +153,7 @@ class ResourceGate:
         if not self.scheduler:
             return dict(queued=0, running=0, idle=None, reserved=0)
         with closing(sqlite3.connect(self.scheduler.database, timeout=.2)) as db:
-            counts = dict(db.execute("SELECT status,count(*) FROM scheduler_jobs WHERE status IN ('running','queued') GROUP BY status"))
+            counts = dict(db.execute("SELECT status,count(*) FROM scheduler_jobs WHERE NOT EXISTS (SELECT 1 FROM scheduler_direct d WHERE d.prompt_id=scheduler_jobs.prompt_id) AND status IN ('running','queued') GROUP BY status"))
             idle = db.execute('SELECT count(*) FROM scheduler_workers WHERE active_prompt_id IS NULL '
                               'AND last_heartbeat>? AND quarantine_reason IS NULL', (self.clock()-60,)).fetchone()[0]
             reserved = db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
@@ -261,7 +269,7 @@ class ResourceGate:
                 return deny('api_user_cooldown', cool[0]-now)
             db.execute('DELETE FROM direct_calls WHERE started<=? AND expires<=?', (now-600, now))
             active = db.execute('SELECT * FROM direct_calls WHERE expires>?', (now,)).fetchall()
-            if kind in ('upload', 'download'):
+            if kind in ('upload', 'download', 'task'):
                 if reason := self.check(c, kind, active):
                     return deny(reason, 120)
                 same = [r for r in active if r['kind'] == kind]
@@ -283,6 +291,10 @@ class ResourceGate:
                     return deny('api_global_rate_limited', starts[-c['per_minute']][0]+60-now)
                 db.execute('INSERT OR REPLACE INTO api_uploads VALUES(?,?,1)', (owner, now))
                 c['limits'] = self.store.media_limits(cfg)
+            elif kind == 'task':
+                last = db.execute("SELECT max(started) FROM direct_calls WHERE owner=? AND kind='task'", (owner,)).fetchone()[0]
+                if last and last+60 > now:
+                    return deny('api_task_rate_limited', last+60-now)
             elif kind == 'download':
                 if own >= c['user_downloads']:
                     return deny('api_user_download_limited', 10)
@@ -298,6 +310,31 @@ class ResourceGate:
             key = uuid.uuid4().hex
             db.execute('INSERT INTO direct_calls VALUES(?,?,?,?,?,0)', (key, owner, kind, now, now+180))
             return dict(key=key, config=c)
+
+    def can_claim(self, db, owner):
+        # Called in the scheduler write transaction. Do not open a second writer.
+        c, m = self.config, self.metrics
+        if not c['enabled'] or not m or self.clock()-m['at'] >= 8 or self.blocked:
+            return False
+        if db.execute("SELECT 1 FROM scheduler_jobs j LEFT JOIN scheduler_direct d USING(prompt_id) "
+                      "WHERE status='queued' AND d.prompt_id IS NULL LIMIT 1").fetchone():
+            return False
+        idle = db.execute('SELECT count(*) FROM scheduler_workers WHERE active_prompt_id IS NULL '
+                          'AND last_heartbeat>? AND quarantine_reason IS NULL', (self.clock()-60,)).fetchone()[0]
+        active = db.execute("SELECT j.owner_id,d.prompt_id FROM scheduler_jobs j LEFT JOIN scheduler_direct d "
+                            "USING(prompt_id) WHERE status='running'").fetchall()
+        direct = [uid for uid, pid in active if pid]
+        web = len(active) - len(direct)
+        if idle <= c['workers'] or web >= c['running'] or owner in direct or len(direct) >= (1 if web else c['tasks']):
+            return False
+        try:
+            with self.store.connect() as state:
+                uploads = state.execute("SELECT kind FROM direct_calls WHERE kind IN ('upload','web') AND expires>?",
+                                        (self.clock(),)).fetchall()
+                return (self.settings(state)['enabled'] and self.settings(state, owner).get('enabled',1)
+                        and not any(row[0]=='web' for row in uploads) and len(uploads)+len(direct) < c['heavy'])
+        except (OSError, sqlite3.Error, ValueError):
+            return False
 
     def web(self, owner):
         key = uuid.uuid4().hex

@@ -15,6 +15,7 @@ succeeded, the checkpoint is gone, or the window ran out (the provider URL
 expires about 26 hours after generation and failed checkpoints are kept 24).
 """
 
+import asyncio
 import hashlib
 import json
 import time
@@ -37,6 +38,10 @@ RETRYABLE = "retryable"
 REQUEUED = "requeued"
 DELIVERED = "delivered"
 EXPIRED = "expired"
+
+
+class DirectRefused(Exception):
+    pass
 
 
 class RetryRefused(Exception):
@@ -162,7 +167,7 @@ class DeliveryRetry:
     def _manifest(self, prompt_id):
         return self.checkpoint_root / hashlib.sha256(prompt_id.encode()).hexdigest() / "manifest.json"
 
-    def retry(self, prompt_id, user_id, admin=False):
+    def retry(self, prompt_id, user_id, admin=False, direct=None):
         """Put the failed prompt back in the queue under the same id."""
         now = time.time()
         with closing(self.scheduler._connect()) as db:
@@ -188,6 +193,21 @@ class DeliveryRetry:
                     raise RetryRefused("该任务的云端调用并非全部成功，重新运行可能再次付费，已拒绝。")
                 if not self._manifest(prompt_id).is_file():
                     raise RetryRefused("任务检查点已回收，重新运行会重复执行上游节点，已拒绝。")
+                db.execute('DELETE FROM scheduler_direct WHERE prompt_id=?', (prompt_id,))
+                if direct:
+                    entries = db.execute("SELECT owner_id,status FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
+                                         "WHERE status IN ('running','queued')").fetchall()
+                    for state, limit, code in [('queued', direct['waiting'], 'queue_full'),
+                                               ('running', direct['tasks'], 'concurrency_exceeded')]:
+                        users = [uid for uid, status in entries if status == state]
+                        if user_id in users:
+                            raise DirectRefused('api_user_'+code)
+                        if len(users) >= limit:
+                            raise DirectRefused('api_global_'+code)
+                    budget = self.scheduler.disk_budget
+                    if budget and not budget.reserve(db, prompt_id, budget.delivery_bytes):
+                        raise DirectRefused('api_disk_reservation_failed')
+                    db.execute('INSERT INTO scheduler_direct VALUES(?)', (prompt_id,))
                 db.execute(
                     "UPDATE scheduler_jobs SET status='queued', worker_port=NULL, started_at=NULL, "
                     "finished_at=NULL, heartbeat_at=NULL, error=NULL, disk_wait=NULL "
@@ -219,7 +239,11 @@ def make_retry_handler(retry, is_admin, notify=None):
         if not user_id:
             raise web.HTTPUnauthorized()
         try:
-            row = retry.retry(request.match_info["prompt_id"], user_id, admin=bool(is_admin(user_id)))
+            row = await asyncio.to_thread(retry.retry, request.match_info["prompt_id"], user_id,
+                                          admin=bool(is_admin(user_id)), direct=request.get('am_direct'))
+        except DirectRefused as error:
+            from .direct_http import reject
+            return reject(str(error), 60)
         except KeyError:
             raise web.HTTPNotFound()
         except RetryRefused as error:

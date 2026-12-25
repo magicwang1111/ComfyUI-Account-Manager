@@ -133,6 +133,14 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
             if identity and response.status == 200 and not response.prepared:
                 response.set_cookie(cookie, page_value(identity), httponly=True, samesite='Strict', secure=request.secure)
             return response
+        if (direct and request.method == 'POST' and request.get('user_id')
+                and request.get('am_trusted_service') not in TRUSTED
+                and (path.startswith('/account_manager/delivery-retry/')
+                     or (path.startswith('/llm/agent-tasks/') and path.endswith('/recover')))):
+            identity = session(request)
+            if not (identity and hmac.compare_digest(request.cookies.get(cookie, '').encode(), page_value(identity).encode())):
+                if not await asyncio.to_thread(is_admin, request['user_id']):
+                    return await direct.run(request, handler, 'task')
         if (request.method not in METHODS or path not in TARGETS
                 or request.get('am_trusted_service') in TRUSTED):
             return await handler(request)

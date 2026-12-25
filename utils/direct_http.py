@@ -51,7 +51,11 @@ def check_body(request):
                 files += int(getattr(part, 'filename', None) is not None)
                 if (parts > 16 or files > 1 or not hasattr(part, 'filename') or part.headers.get('Content-Encoding')
                         or part.headers.get('Content-Transfer-Encoding', '').lower() not in ('', 'binary', '8bit', '7bit')):
-                    raise InvalidForm()
+                    if request.path.removeprefix('/api') == '/assets':
+                        raise InvalidForm()
+                    # Finish request.post() so aiohttp owns and closes earlier FileFields.
+                    request['am_invalid_form'] = True
+                    return None
             return part
         reader.next = checked
         return reader

@@ -43,6 +43,7 @@ class CheckpointStorage:
         self.collection_lock = FileLock(scheduler.database + '.checkpoint-gc.lock', timeout=0)
         with closing(scheduler._connect()) as db:
             db.executescript('''
+                CREATE TABLE IF NOT EXISTS scheduler_delivery_pace(id INTEGER PRIMARY KEY, next_at REAL);
                 CREATE TABLE IF NOT EXISTS scheduler_disk_reservations (
                     prompt_id TEXT PRIMARY KEY, remaining INTEGER NOT NULL,
                     inflight INTEGER NOT NULL DEFAULT 0);
@@ -113,6 +114,7 @@ class CheckpointStorage:
             return self.reserve(db, prompt_id, self.delivery_bytes)
 
     def before_write(self, prompt_id, size, *, delivery=False):
+        pause = 0
         with self._budget_transaction() as db:
             # Delivery already paid for can use its reservation even when new
             # admissions are blocked. Only growth needs additional free space.
@@ -129,6 +131,22 @@ class CheckpointStorage:
             if ok:
                 db.execute('UPDATE scheduler_disk_reservations SET inflight=? WHERE prompt_id=?',
                            (int(size), prompt_id))
+            gate = getattr(self.scheduler, 'resource_gate', None)
+            if ok and delivery and size > 0 and gate:
+                direct = db.execute('SELECT 1 FROM scheduler_direct WHERE prompt_id=?', (prompt_id,)).fetchone()
+                if direct or gate.emergency():
+                    now = time.time()
+                    rate = gate.config['delivery'] * 1024**2
+                    if gate.emergency() or gate.blocked:
+                        rate = min(rate, 2*1024**2)
+                    row = db.execute('SELECT next_at FROM scheduler_delivery_pace WHERE id=1').fetchone()
+                    start = max(now, min(now+30, row[0])) if row else now
+                    end = start + size/rate
+                    db.execute('INSERT OR REPLACE INTO scheduler_delivery_pace VALUES(1,?)', (end,))
+                    pause = end-now
+        if pause:
+            # Never hold a SQLite writer while waiting for the next delivery chunk.
+            time.sleep(pause)
         if not ok:
             raise OSError(DISK_WAIT + ' 检查点未覆盖；请勿重新提交已付费任务。')
 

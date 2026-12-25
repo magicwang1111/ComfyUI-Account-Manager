@@ -187,6 +187,8 @@ class SchedulerStore:
             connection.execute("PRAGMA synchronous=NORMAL")
             connection.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS scheduler_direct(prompt_id TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS scheduler_direct_turn(owner TEXT PRIMARY KEY, last_run REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS scheduler_draining_workers (port INTEGER PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS scheduler_cpu_limits (
                     owner_id TEXT PRIMARY KEY, expires REAL NOT NULL, cpu REAL NOT NULL
@@ -821,6 +823,7 @@ class SchedulerStore:
                     """
                     WITH candidate AS (
                         SELECT job.prompt_id, job.owner_id, job.priority, job.sequence,
+                               d.prompt_id IS NOT NULL AS direct, COALESCE(turn.last_run, 0) AS last_run,
                                CASE WHEN hot.owner_id IS NOT NULL THEN 1 ELSE COALESCE(limits.max_jobs, CASE WHEN ? AND job.api_burst_eligible = 1
                                    AND job.resource_class = 'api' THEN ? ELSE job.concurrency_limit END) END AS effective_limit,
                                (
@@ -832,6 +835,8 @@ class SchedulerStore:
                                           OR active.resource_class = job.resource_class)
                                ) AS owner_active
                         FROM scheduler_jobs AS job
+                        LEFT JOIN scheduler_direct d ON d.prompt_id=job.prompt_id
+                        LEFT JOIN scheduler_direct_turn turn ON d.prompt_id IS NOT NULL AND turn.owner=job.owner_id
                         LEFT JOIN scheduler_user_limits AS limits ON limits.owner_id = job.owner_id
                         LEFT JOIN scheduler_cpu_limits AS hot ON hot.owner_id=job.owner_id AND hot.expires>?
                         WHERE job.status = ?
@@ -846,7 +851,7 @@ class SchedulerStore:
                     FROM candidate
                     WHERE candidate.effective_limit = 0
                        OR candidate.owner_active < candidate.effective_limit
-                    ORDER BY candidate.owner_active ASC,
+                    ORDER BY candidate.direct, candidate.last_run, candidate.owner_active ASC,
                              candidate.priority ASC,
                              candidate.sequence ASC
                     LIMIT 100
@@ -855,6 +860,8 @@ class SchedulerStore:
                 ).fetchall()
                 row = None
                 for candidate in candidates:
+                    if candidate['direct'] and (not gate or not gate.can_claim(connection, candidate['owner_id'])):
+                        continue
                     if self.disk_budget is None or self.disk_budget.admit(connection, candidate['prompt_id']):
                         row = candidate
                         break
@@ -918,6 +925,8 @@ class SchedulerStore:
                     """,
                     (int(port), int(pid), row["prompt_id"], now, resource_class, claim_id),
                 )
+                if row['direct']:
+                    connection.execute('INSERT OR REPLACE INTO scheduler_direct_turn VALUES(?,?)', (row['owner_id'], now))
                 # Only fetch the winning payload. Other queued workflows may contain large media.
                 payload = connection.execute(
                     "SELECT payload FROM scheduler_jobs WHERE prompt_id = ?", (row["prompt_id"],)

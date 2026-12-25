@@ -61,6 +61,29 @@ class DeliveryRetryTests(unittest.TestCase):
 
     # -- recording -----------------------------------------------------------
 
+    def test_direct_retry_yields_to_web_and_limits_queue(self):
+        from test_direct_gate import gate, leases
+        store = leases.PortLeases(Path(self.temp.name)/'port.db')
+        store.initialize()
+        guard = gate.ResourceGate(store, self.scheduler, self.temp.name)
+        guard.initialize()
+        guard.config['workers'] = 0
+        guard.metrics = dict(at=time.time(), cpu=1, memory=20, busy=1, psi=0, free=300)
+        self.scheduler.resource_gate = guard
+        for prompt in ('p1','p2'):
+            self.failed_job(prompt)
+            self.retry.record_failure(prompt, [DOWNLOAD_ERROR])
+        self.retry.retry('p1', 'alice', direct=guard.config)
+        with self.assertRaisesRegex(delivery.DirectRefused, 'api_user_queue_full'):
+            self.retry.retry('p2', 'alice', direct=guard.config)
+        self.scheduler.enqueue((99,'web',{}, {}, [], {}),'bob',8180)
+        self.assertEqual(self.scheduler.claim(8180, 1)[1], 'web')
+        self.scheduler.complete('web',8180,True)
+        guard.blocked = 'api_cpu_busy'
+        self.assertIsNone(self.scheduler.claim(8180,1))
+        guard.blocked = None
+        self.assertEqual(self.scheduler.claim(8180,1)[1], 'p1')
+
     def test_a_download_failure_after_a_paid_success_is_retryable(self):
         self.failed_job()
         row = self.retry.record_failure("p1", [("execution_start", {}), DOWNLOAD_ERROR])
