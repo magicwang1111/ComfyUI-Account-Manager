@@ -57,8 +57,9 @@ FIELDS = {
     'psi': (12, 1, 20, 'IO PSI some avg10 ≥（%）'),
     'load': (8, 1, 256, '系统 1 分钟负载 ≥'),
     'workers': (3, 0, 128, '空闲 Worker ≤（个）'),
-    'running': (4, 1, 128, '网页运行数 ≥（个）'),
-    'queued': (1, 1, 128, '网页等待数 ≥（个）'),
+    'running': (6, 1, 128, '网页运行数 ≥（个）'),
+    'web_uploads': (5, 1, 128, '网页并发上传数 ≥（个）'),
+    'queued': (3, 1, 128, '网页等待数 ≥（个）'),
     'sample_ttl': (4, 2, 30, '监控数据失效 ≥（秒）'),
     'recover': (20, 1, 600, '持续压力恢复观察（秒）'),
     'pixels': (16, 1, 34, '图片百万像素上限'),
@@ -120,6 +121,18 @@ PERMISSIONS = {'upload': 'upload', 'download': 'download', 'history': 'query',
 def permitted(user, kind):
     key = PERMISSIONS.get(kind)
     return key is None or bool(user.get(key, 1))
+
+
+def web_pressure(m, c):
+    if m['queued'] >= c['queued']:
+        return 'api_web_queue_active', f"网页等待 {m['queued']} 个 ≥ {c['queued']} 个"
+    if m['running'] >= c['running']:
+        return 'api_web_priority', f"网页运行 {m['running']} 个 ≥ {c['running']} 个"
+    if m['web_uploads'] >= c['web_uploads']:
+        return 'api_web_priority', f"网页正在上传素材 {m['web_uploads']} 个 ≥ {c['web_uploads']} 个"
+    if m['idle'] is not None and m['idle'] <= c['workers']:
+        return 'api_web_capacity_reserved', f"空闲 Worker {m['idle']} 个 ≤ {c['workers']} 个"
+    return None, ''
 
 
 def pressure(m, c):
@@ -563,17 +576,11 @@ class ResourceGate:
         if self.blocked:
             return self.blocked
         live = {**m, **self.queue(), 'free': shutil.disk_usage(self.root).free/GIB}
+        live['web_uploads'] = sum(r['kind']=='web' for r in active)
         if evidence is not None:
             evidence.update(live)
-            evidence['web_upload'] = any(r['kind']=='web' for r in active)
-        if reason := pressure(live, c):
+        if reason := pressure(live, c) or web_pressure(live, c)[0]:
             return reason
-        if live['queued'] >= c['queued']:
-            return 'api_web_queue_active'
-        if live['running'] >= c['running'] or any(r['kind'] == 'web' for r in active):
-            return 'api_web_priority'
-        if live['idle'] is not None and live['idle'] <= c['workers']:
-            return 'api_web_capacity_reserved'
         uploads = sum(r['kind'] == 'upload' for r in active) + int(kind == 'upload')
         if kind in ('upload', 'probe') and live.get('processing', 0) and uploads+live['processing'] > c['heavy']:
             return 'api_processing_busy'
@@ -742,10 +749,11 @@ class ResourceGate:
         web = len(active) - len(direct)
         if idle <= c['workers'] or web >= c['running'] or direct.count(owner) >= c['user_tasks'] or len(direct) >= (1 if web else c['tasks']):
             return False
-        return not any(row[0]=='web' for row in uploads) and len(uploads)+len(direct) < c['heavy']
+        web_uploads = sum(row[0]=='web' for row in uploads)
+        return web_uploads < c['web_uploads'] and len(uploads)-web_uploads+len(direct) < c['heavy']
 
     def web(self, owner):
-        key = uuid.uuid4().hex
+        key = f"{self.port or 0}:{uuid.uuid4().hex}"
         # A separate, admin opt-in account policy. Never consult the direct resource gate here.
         with self.store.connect(True) as db:
             now = self.clock()
@@ -790,7 +798,9 @@ class ResourceGate:
             config = self.settings(db)
             shared = self.shared_io(db)
             accounts = {u: json.loads(v) for u,v in db.execute("SELECT * FROM direct_settings WHERE owner<>''")}
-            active = [dict(row) for row in db.execute('SELECT kind,owner,started FROM direct_calls WHERE expires>?', (now,))]
+            active = [dict(row) for row in db.execute(
+                "SELECT kind,owner,started,CASE WHEN kind='web' AND instr(id,':')>0 "
+                "THEN CAST(id AS INTEGER) END AS port FROM direct_calls WHERE expires>?", (now,))]
             web_usage = [dict(r) for r in db.execute(
                 "SELECT owner,sum(started>?) AS recent,sum(expires>?) AS active FROM direct_calls "
                 "WHERE kind='web' AND (started>? OR expires>?) GROUP BY owner ORDER BY recent DESC LIMIT 200",
@@ -803,18 +813,19 @@ class ResourceGate:
         for row in denials:
             row['message'] = ERRORS.get(row['code'], (None, row['code']))[1]
             row['metrics'] = json.loads(row['metrics'])
-        m = self.metrics
+        web = [r for r in active if r['kind']=='web']
+        m = dict(self.metrics, web_uploads=len(web)) if self.metrics else {}
+        message = ''
         reason = shared or self.transfer_stop(config) or self.blocked
         if not reason:
             reason = pressure(m,config)
         if not config['enabled']:
             reason = 'api_globally_disabled'
-        elif not reason and m['queued'] >= config['queued']:
-            reason = 'api_web_queue_active'
-        elif not reason and (m['running'] >= config['running'] or any(r['kind']=='web' for r in active)):
-            reason = 'api_web_priority'
-        elif not reason and m['idle'] is not None and m['idle'] <= config['workers']:
-            reason = 'api_web_capacity_reserved'
+        elif not reason:
+            reason, message = web_pressure(m, config)
+            if reason == 'api_web_priority' and m['running'] < config['running']:
+                oldest = min(web, key=lambda r:r['started'])
+                message += f" · 最早上传 {oldest['port'] or '未知端口'} · 已持续 {max(0,int(now-oldest['started']))} 秒"
         if self.scheduler:
             with closing(sqlite3.connect(self.scheduler.database, timeout=.2)) as db:
                 active.extend(dict(kind=status, owner=uid) for uid,status in db.execute(
@@ -829,4 +840,4 @@ class ResourceGate:
         return dict(prompts=prompts,writers=writers,web_activity=activity,web_usage=web_usage,report=self.report,health=health,server_at=now,
                     hits=diag.conditions(m,config,now), missing=self.missing if not m else '',
                     sampler_pid=self.sampler_pid, config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
-                    warning=ERRORS[reason][1] if reason else '', cooling=cooling, stats=stats, denials=denials)
+                    warning=message or (ERRORS[reason][1] if reason else ''), cooling=cooling, stats=stats, denials=denials)

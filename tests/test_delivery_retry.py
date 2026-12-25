@@ -70,7 +70,7 @@ class DeliveryRetryTests(unittest.TestCase):
         store.initialize()
         guard = gate.ResourceGate(store, self.scheduler, self.temp.name)
         guard.initialize()
-        guard.configure('admin', '', {'workers': 0})
+        guard.configure('admin', '', {'workers': 0, 'queued': 1})
         guard.metrics = dict(at=time.time(), cpu=1, memory=20, busy=1, psi=0, free=300, load=1, reserved=0)
         self.scheduler.resource_gate = guard
         for prompt in ('p1','p2'):
@@ -85,7 +85,12 @@ class DeliveryRetryTests(unittest.TestCase):
         with closing(self.scheduler._connect()) as db:
             self.assertFalse(guard.can_claim(db, 'alice'))
             guard.configure('admin', '', {'queued': 2})
+            uploads = [guard.web('bob') for _ in range(4)]
             self.assertTrue(guard.can_claim(db, 'alice'))
+            uploads.append(guard.web('bob'))
+            self.assertFalse(guard.can_claim(db, 'alice'))
+            for key in uploads:
+                guard.finish(key,0)
         self.assertEqual(self.scheduler.claim(8180, 1)[1], 'web')
         self.scheduler.complete('web',8180,True)
         guard.blocked = 'api_cpu_busy'

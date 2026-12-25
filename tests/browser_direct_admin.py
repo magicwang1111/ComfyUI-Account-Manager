@@ -66,7 +66,7 @@ def check(args):
                 assert '严重压力' in page.locator('#diagnosis').inner_text()
                 preview=page.evaluate('''checks({cpu:48,cpu_elapsed:2,running:4},{cpu:40,cpu_seconds:3,cpu_critical:65,running:4,sample_ttl:4},[['running',4,4]],1).textContent''')
                 assert '🟡 观察中' in preview and '2 / 3 秒' in preview and '4 个 · 暂停 ≥ 4 个' in preview
-                assert page.evaluate('checks({},null,null,null).querySelectorAll(".unknown").length')==10
+                assert page.evaluate('checks({},null,null,null).querySelectorAll(".unknown").length')==11
                 assert page.locator('[name=recover]').input_value()=='20'
                 page.locator('#direct-detail button').click()
                 page.get_by_text('网页上传观察与账号保护',exact=True).click()
@@ -77,12 +77,12 @@ def check(args):
                 page.wait_for_function("document.querySelector('#web-usage input')?.value==='4'")
                 page.locator('#direct-switch').click()
                 page.get_by_text('恢复直连 API',exact=True).wait_for()
-                assert page.locator('#direct-thresholds input').count()==18
+                assert page.locator('#direct-thresholds input').count()==19
                 busy=page.locator('#direct-fields [name=busy]')
                 busy.fill('31')
                 assert not busy.evaluate('e=>e.checkValidity()')
                 busy.fill('30')
-                for field,value in {'short_resume':23,'short_recover':4,'io_critical':62,'io_seconds':4,'io_resume':18,'cpu_seconds':2,'cpu_critical':68}.items():
+                for field,value in {'web_uploads':7,'short_resume':23,'short_recover':4,'io_critical':62,'io_seconds':4,'io_resume':18,'cpu_seconds':2,'cpu_critical':68}.items():
                     page.locator(f'#direct-fields [name={field}]').fill(str(value))
                 page.locator('#direct-fields [name=queued]').fill('2')
                 page.locator('#direct-fields [name=sample_ttl]').fill('3')
@@ -101,6 +101,7 @@ def check(args):
                 page.locator('#direct-accounts button').filter(has_text='暂停').first.click()
                 page.locator('#direct-accounts button').filter(has_text='恢复').first.wait_for()
                 assert page.locator('[name=queued]').input_value()=='2'
+                assert page.locator('[name=web_uploads]').input_value()=='7'
                 assert page.locator('[name=short_resume]').input_value()=='23'
                 assert page.locator('[name=short_recover]').input_value()=='4'
                 assert page.locator('[name=cpu_seconds]').input_value()=='2'

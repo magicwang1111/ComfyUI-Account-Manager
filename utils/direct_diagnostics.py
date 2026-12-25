@@ -11,7 +11,7 @@ from pathlib import Path
 import psutil
 
 
-METRICS = ('cpu','memory','disk','busy','psi','load','queued','running','workers','sample_ttl')
+METRICS = ('cpu','memory','disk','busy','psi','load','queued','running','web_uploads','workers','sample_ttl')
 LIMITS = METRICS + ('recover','cpu_seconds','cpu_critical','io_seconds','io_critical','io_resume','short_resume','short_recover')
 
 

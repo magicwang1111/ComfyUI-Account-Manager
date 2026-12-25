@@ -215,13 +215,13 @@ function renderDirect(data,reset=false){
  const cards=$('direct-cards');cards.replaceChildren();
  for(const [label,value] of [['CPU',number(m.cpu)+'%'],['系统负载',number(m.load)],['可用内存',number(m.memory)+' GiB'],
   ['磁盘扣除预留后',number(m.free==null||m.reserved==null?null:m.free-m.reserved)+' GiB'],['空闲 Worker',m.idle??'—'],['磁盘忙碌 / IO PSI',`${number(m.busy)}% / ${number(m.psi)}%`],
-  ['网页优先队列 运行 / 等待',`${m.running??'—'} / ${m.queued??'—'}`],['直连上传 / 下载',`${count('upload')} / ${count('download')}`],
+  ['网页优先队列 运行 / 等待',`${m.running??'—'} / ${m.queued??'—'}`],['网页并发上传 / 暂停线',`${count('web')} / ${c.web_uploads??'—'}`],['直连上传 / 下载',`${count('upload')} / ${count('download')}`],
   ['交付重试 运行 / 等待',`${count('running')} / ${count('queued')}`]]){
   const card=el('div');card.className='card';card.append(el('span',label),el('strong',value));cards.append(card);
  }
  toggle.disabled=false;toggle.textContent=c.enabled?'暂停直连 API':'恢复直连 API';
  toggle.onclick=()=>saveDirect({enabled:c.enabled?0:1}).catch(showError);
- const thresholds=['cpu','cpu_seconds','cpu_critical','memory','disk','busy','io_seconds','io_critical','io_resume','short_resume','short_recover','psi','load','running','queued','workers','sample_ttl','recover'];
+ const thresholds=['cpu','cpu_seconds','cpu_critical','memory','disk','busy','io_seconds','io_critical','io_resume','short_resume','short_recover','psi','load','running','queued','web_uploads','workers','sample_ttl','recover'];
  const isolation=['pixels','isolate','cores','ram','read','write'];
  $('direct-version').hidden=thresholds.every(key=>key in d.fields);
  for(const [key,[initial,min,max,label]] of Object.entries(d.fields)){
@@ -266,8 +266,8 @@ function renderDirect(data,reset=false){
 }
 
 
-const units={running:' 个',queued:' 个',workers:' 个',cpu:'%',busy:'%',psi:'%',memory:' GiB',disk:' GiB',sample_ttl:' 秒'};
-const labelMap={cpu:'CPU',busy:'磁盘忙碌',psi:'IO PSI',memory:'可用内存',disk:'扣除预留后磁盘',load:'负载',queued:'网页等待',running:'网页运行',workers:'空闲 Worker',sample_ttl:'快照年龄'};
+const units={web_uploads:' 个',running:' 个',queued:' 个',workers:' 个',cpu:'%',busy:'%',psi:'%',memory:' GiB',disk:' GiB',sample_ttl:' 秒'};
+const labelMap={cpu:'CPU',busy:'磁盘忙碌',psi:'IO PSI',memory:'可用内存',disk:'扣除预留后磁盘',load:'负载',web_uploads:'网页并发上传',queued:'网页等待',running:'网页运行',workers:'空闲 Worker',sample_ttl:'快照年龄'};
 const metric=(v,u='',precision=1)=>v==null?'—':number(v,precision)+u;
 const pct=v=>metric(v,'%');
 const reading=(k,v)=>v==null?'—':Number(v.toFixed(3))+(units[k]||'');

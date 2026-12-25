@@ -104,10 +104,11 @@ class SharedGate(unittest.TestCase):
         self.assertEqual(self.g.admit('a','upload')['delay'], 60)
 
     def test_web_pressure_and_fail_closed(self):
+        self.g.configure('admin','',dict(web_uploads=1))
         key = self.g.web('web')
         self.assertEqual(self.g.admit('a','upload')['error'], 'api_web_priority')
         self.g.finish(key, 0)
-        for field, value, expected in [('queued',1,'web_queue_active'),('idle',3,'web_capacity_reserved'),('reserved',201,'disk_space_low')]:
+        for field, value, expected in [('queued',3,'web_queue_active'),('running',6,'web_priority'),('idle',3,'web_capacity_reserved'),('reserved',201,'disk_space_low')]:
             self.g.queue = lambda: {**self.gates[1].queue(), field:value}
             self.assertEqual(self.g.admit('a','upload')['error'], 'api_'+expected)
         self.g.metrics = {}
@@ -135,7 +136,15 @@ class SharedGate(unittest.TestCase):
     def test_web_arrives_during_upload(self):
         request = self.g.admit('alice','upload')
         self.assertIsNone(self.g.recheck('alice'))
+        for i in range(4):
+            self.gates[i].port = 8180+i
+            self.gates[i].web('bob')
+        self.assertIsNone(self.g.recheck('alice'))
+        self.assertFalse(self.g.overview()['warning'])
         key = self.gates[1].web('bob')
+        view = self.g.overview()
+        self.assertIn('5 个 ≥ 5 个',view['warning'])
+        self.assertIn(['web_uploads',5,5],view['hits'])
         self.assertEqual(self.g.recheck('alice'),'api_web_priority')
         self.gates[1].finish(key,0)
         self.g.finish(request['key'],100)
@@ -195,6 +204,7 @@ class SharedGate(unittest.TestCase):
 
     def test_shared_queue_and_sample_thresholds(self):
         other = self.gates[1]
+        self.g.configure('admin', '', {'queued':1})
         other.queue = lambda: dict(queued=1, idle=8, running=0, reserved=0)
         other.metrics['queued'] = 1
         self.assertEqual(other.recheck('a'), 'api_web_queue_active')
