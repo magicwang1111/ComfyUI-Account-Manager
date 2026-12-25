@@ -1,8 +1,8 @@
 # 普通账号调用 ComfyUI API · Kling 4.5 多图参考生视频
 
-用两张图生成一段 5 秒、480p 的视频。Python 负责上传图片、填写工作流、查询进度和下载 MP4。**提交生成需要在网页点一次「运行」**。普通账号仅凭 JWT 调用 `POST /prompt` 或 `/api/prompt` 会返回 `403 web_authorization_required`。
+普通账号用 **`POST /am/api/prompt`** 提交工作流。下面用两张图生成一段 5 秒、480p 的 Kling 视频，依次完成登录、上传、提交、轮询和下载。提交生成可能计费。`/prompt` 和 `/api/prompt` 保留给网页流程，直连请使用专用接口。
 
-示例使用 `20261225_Kling4.5_多图参考生视频.json`。这是网页画布格式，包含 `nodes` 和 `links`。下面的代码直接读取它，不需要导出 API 版，也不需要下载其他脚本。
+示例基于 `20261225_Kling4.5_多图参考生视频.json`。它是包含 `nodes`、`links` 的画布文件。代码会读取模板中的参数并构造 API 节点表，不需要手动转换或点击网页。如果已经有导出的 API 格式 `workflow.json`，可以直接看第 3 节的简写。
 
 ## 1. 准备图片并登录
 
@@ -52,73 +52,65 @@ headers['Authorization'] = 'Bearer ' + auth['jwt_token']
 
 ## 2. 上传图片，填入工作流
 
-原模板的 `image_2`、`image_3` 和 `image_4` 指向同一张图，提示词只提到了前两路。Kling 会检查已连接的每一路是否都在提示词中出现。双图示例会从副本移除多余的节点 9、10 和连线 7、8，保留原文件。
+原模板的第 2～4 路引用同一张图，提示词却只提到了前两路。Kling 要求每一路都在提示词中出现。这里仅连接传入的两张图片，保留原模板不变。请一次执行第 1～4 节的主代码块，避免重复提交。
 
 ```python
 canvas = json.loads(workflow.read_text(encoding='utf-8-sig'))
 nodes = {n['id']: n for n in canvas['nodes']}
 if nodes[2]['type'] != 'Comfyui-Kling-Wrapper Kling 4.5 Reference2Video':
     raise ValueError('请核对工作流版本和节点 2')
-
-if len(images) == 2:
-    canvas['nodes'] = [n for n in canvas['nodes'] if n['id'] not in (9, 10)]
-    canvas['links'] = [link for link in canvas['links'] if link[0] not in (7, 8)]
-    for field in nodes[2]['inputs']:
-        if field['name'] in ('image_3', 'image_4'):
-            field['link'] = None
-elif len(images) != 4:
+if len(images) not in (2, 4):
     raise ValueError('本示例支持两张或四张图')
 
-# 节点 2 的前五个参数依次是提示词、分辨率、时长、模式和画幅。
-nodes[2]['widgets_values'][:5] = [text, '480p', '5', 'director', 'adaptive']
 limit = call('GET', '/am/uploads/limits')['image']
 for path in images:
     if path.suffix.lower() not in ('.png', '.jpg', '.jpeg') or not 0 < path.stat().st_size <= limit:
         raise ValueError(f'请检查格式或压缩图片：{path.name}')
 
 uploaded = {}
-for node_id, path in zip((3, 4, 9, 10), images):
+graph = {}
+inputs = dict(zip(('prompt', 'resolution', 'duration', 'prompt_mode', 'aspect_ratio', 'watermark'),
+                  nodes[2]['widgets_values'][:6]))
+inputs.update(prompt=text, resolution='480p', duration='5')
+for index, (node_id, path) in enumerate(zip((3, 4, 9, 10), images), 1):
     if path not in uploaded:
         if uploaded:
-            time.sleep(61)  # 默认同一账号每 60 秒允许上传一次
+            time.sleep(61)  # 同一账号默认每 60 秒可上传一次
         with path.open('rb') as f:
             item = call('POST', '/upload/image', data={'type': 'input'},
                         files={'image': (path.name, f, mimetypes.guess_type(path.name)[0])})
         uploaded[path] = '/'.join(filter(None, [item.get('subfolder'), item['name']]))
         print('上传成功', uploaded[path], flush=True)
-    nodes[node_id]['widgets_values'][0] = uploaded[path]
+    graph[str(node_id)] = {'class_type': 'LoadImage', 'inputs': {'image': uploaded[path]}}
+    inputs[f'image_{index}'] = [str(node_id), 0]
 
-ready = folder / 'Kling_待运行.json'
-with ready.open('x', encoding='utf-8') as f:
-    json.dump(canvas, f, ensure_ascii=False, indent=2)
-print('请拖入网页编辑器：', ready)
+graph['2'] = {'class_type': nodes[2]['type'], 'inputs': inputs}
+graph['5'] = {'class_type': nodes[5]['type'], 'inputs': {'video_url': ['2', 0]}}
 ```
 
-**需要四张图时**，在第 1 步把 `images` 换成四张图片的路径列表，并替换 `text`。第 2 步会保留四路连线。以下代码只替换这两个变量。
+**要用四张图**，在执行第 2 步前将第 1 步的 `images` 替换为四个 `Path` 对象组成的列表，并在 `text` 中逐一说明 `@image_1`、`@image_2`、`@image_3`、`@image_4` 的用途。例如「将 @image_1 的商品放在 @image_2 的场景中，参考 @image_3 的灯光和 @image_4 的构图，镜头缓慢推近」。
+
+## 3. 提交一次并获取任务 ID
 
 ```python
-images = [folder / name for name in ('商品.png', '场景.png', '灯光.png', '构图.png')]
-text = ('将 @image_1 的商品置于 @image_2 的场景中，参考 @image_3 的灯光和 '
-        '@image_4 的构图，镜头缓慢推近。')
+reply = call('POST', '/am/api/prompt', json={'prompt': graph})
+job_id = reply['prompt_id']
+print('已入队，请保存任务 ID', job_id, flush=True)
 ```
 
-## 3. 在网页运行一次，找到任务 ID
+成功响应示例
 
-把 `Kling_待运行.json` 拖入同一入口的 ComfyUI 网页，确认图片预览、提示词和时长，点击一次「运行」。这一步可能计费。上传图片不会自动生成视频。
-
-```python
-page = call('GET', '/api/jobs', params={'limit': 20, 'offset': 0})
-for job in page['jobs']:
-    print(job['id'], job['status'], job.get('created_at', ''))
+```json
+{"prompt_id":"12345678-1234-4321-8123-123456789abc","number":12,"node_errors":{}}
 ```
 
-按提交时间核对任务，复制对应行的 `id`。这里用的是 ComfyUI 的 `prompt_id`，不要填 Kling 节点显示的 `task_id` 或 `draft_id`。已有任务 ID 时可跳过列表查询。
+**已有 API 格式的工作流**时，在第 1 步登录后用 `graph = json.loads(Path('workflow.json').read_text(encoding='utf-8-sig'))` 替代第 2 步，确认文件引用已在服务器上，再执行第 3 步。外层只传 `prompt`，节点参数写在 `graph[节点编号]['inputs']` 中。其他工作流的输出节点编号和文件格式可能不同。
+
+超时或断线时，先调用 `call('GET', '/api/jobs', params={'limit': 20, 'offset': 0})` 查找已有任务。取对应的 `id` 赋给 `job_id`，继续第 4 步。不要用 Kling 的 `task_id` 或 `draft_id`，也不要盲目重新提交。
 
 ## 4. 等待完成，下载 MP4
 
 ```python
-from uuid import UUID
-job_id = str(UUID(input('ComfyUI 任务 ID：').strip()))
 for _ in range(100):
     time.sleep(6)  # 单任务查询和历史详情共用默认 5 秒间隔
     state = call('GET', f'/api/jobs/{job_id}')['status']
@@ -155,8 +147,11 @@ print('已保存', target)
 | 遇到的情况 | 处理方式 |
 |---|---|
 | 登录返回 401 或 409 | 检查账号密码，确认入口与当前网页一致。不要跨端口反复登录。 |
+| 403 `api_permission_denied` 或 `api_user_disabled` | 联系管理员确认账号的提交、上传、查询、下载权限。 |
+| 403 `web_authorization_required` | 检查是否误用了 `/prompt` 或 `/api/prompt`。 |
+| 400 `invalid_workflow` | 检查是否把画布 JSON 直接提交，或多包了一层 `prompt`。 |
 | `提示词缺少引用` | 检查每条已连接图片是否有对应的 `@image_数字`，删除未连接图片的引用。 |
 | 上传返回 413 或 422 | 检查图片体积、格式、尺寸和宽高比。 |
-| 429 或 503 | 默认上传间隔 60 秒，状态和详情共用 5 秒，列表间隔 15 秒。按 `Retry-After` 和 `retry_after` 较大值等待。 |
+| 429 或 503 | 默认工作流提交与上传各自间隔 60 秒，状态和详情共用 5 秒，列表间隔 15 秒。按 `Retry-After` 和 `retry_after` 较大值等待。 |
 | 上传超时或生成后断线 | 先核对已上传的文件或任务列表。已有 ID 时继续第 4 步，避免重复计费。 |
 | 输出文件已存在 | 示例不覆盖本地文件。再次运行前换一个保存名称，下载中断时检查并移走未完成的文件。 |
