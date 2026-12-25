@@ -246,6 +246,8 @@ def install_video_limits(app, get_directory, is_admin, asset_routes=None):
                 from .direct_http import recheck, reject
                 from .direct_probe import probe
                 form = await request.post()
+                if stop := request.get('am_io_interrupted'):
+                    return reject(stop, 120)
                 files = [v for v in form.values() if isinstance(v, web.FileField)]
                 if request.get('am_invalid_form') or len(files) != 1:
                     return reject('invalid_upload_form', 0, 422, '每次必须上传一个文件。')

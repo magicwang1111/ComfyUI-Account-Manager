@@ -137,7 +137,7 @@ class CheckpointStorage:
                 if direct or gate.emergency():
                     now = time.time()
                     rate = gate.config['delivery'] * 1024**2
-                    if gate.emergency() or gate.blocked:
+                    if gate.emergency() or gate.blocked or gate.transfer_stop():
                         rate = min(rate, 2*1024**2)
                     row = db.execute('SELECT next_at FROM scheduler_delivery_pace WHERE id=1').fetchone()
                     start = max(now, min(now+30, row[0])) if row else now

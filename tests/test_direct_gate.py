@@ -94,3 +94,32 @@ class SharedGate(unittest.TestCase):
         self.assertEqual(self.g.admit('alice','download')['error'],'api_user_download_limited')
         self.g.finish(key,100)
         self.assertFalse(self.g.renew(key))
+
+    def test_io_ceiling_and_legacy_settings(self):
+        with self.store.connect(True) as db:
+            db.execute('INSERT INTO direct_settings VALUES(?,?)', ('', '{"busy":85}'))
+            self.assertEqual(self.g.settings(db)['busy'],30)
+        self.assertEqual(self.g.overview()['fields']['busy'][:3],(30,5,30))
+        with self.assertRaises(ValueError):
+            self.g.configure('admin','',{'busy':31})
+        for busy,expected in [(29.99,None),(30,gate.IO_BUSY),(30.01,gate.IO_BUSY)]:
+            self.assertEqual(gate.pressure({**self.g.metrics,'busy':busy},{**gate.DEFAULT,'busy':85}),expected)
+        self.g.configure('admin','',{'busy':15})
+        self.g.metrics['busy']=15
+        self.assertEqual(self.g.admit('alice','download')['error'],gate.IO_BUSY)
+
+    def test_shared_io_stop_and_continuous_recovery(self):
+        c = {**gate.DEFAULT,'recover':1}
+        self.assertEqual(self.g.observe_io(30,c,self.now),gate.IO_BUSY)
+        for other in self.gates:
+            for kind in ('upload','download','history','task'):
+                self.assertEqual(other.admit('alice',kind)['error'],gate.IO_BUSY)
+        self.assertIn('key', self.g.admit('alice','poll'))
+        for second in range(1,62):
+            busy = 20 if second == 58 else 19
+            self.assertIsNotNone(self.g.observe_io(busy,c,self.now+second))
+        # A monitoring gap resets the timer even after a long wall-clock wait.
+        for second in range(100,160):
+            self.assertEqual(self.gates[1].observe_io(19,c,self.now+second),gate.RECOVERING)
+        self.assertIsNone(self.g.observe_io(19,c,self.now+160))
+        self.assertIn('key',self.gates[2].admit('bob','upload'))

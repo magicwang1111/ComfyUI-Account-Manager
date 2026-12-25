@@ -17,6 +17,10 @@ import psutil
 
 LOG = logging.getLogger(__name__)
 GIB = 1024**3
+MAX_BUSY = 30
+IO_BUSY = 'api_disk_io_busy'
+RECOVERING = 'api_recovery_pending'
+SAMPLE_TTL = 4
 # Default, minimum, maximum and admin label. All values are integers.
 FIELDS = {
     'enabled': (1, 0, 1, '开放直连 API（1 开 / 0 关）'),
@@ -36,7 +40,7 @@ FIELDS = {
     'cpu': (50, 5, 80, 'CPU 暂停阈值 %'),
     'memory': (12, 1, 512, '保留可用内存 GiB'),
     'disk': (100, 1, 10000, '扣除预留后保留磁盘 GiB'),
-    'busy': (50, 5, 85, '磁盘忙碌阈值 %'),
+    'busy': (MAX_BUSY, 5, MAX_BUSY, '磁盘忙碌阈值 %（最高 30）'),
     'psi': (8, 1, 20, 'IO PSI some avg10 %'),
     'load': (8, 1, 256, '一分钟负载上限'),
     'workers': (3, 0, 128, '为网页保留 Worker'),
@@ -94,7 +98,7 @@ def pressure(m, c):
         return 'api_cpu_busy'
     if m['memory'] <= c['memory']:
         return 'api_memory_low'
-    if m['busy'] >= c['busy'] or m['psi'] >= c['psi']:
+    if m['busy'] >= min(MAX_BUSY, c['busy']) or m['psi'] >= c['psi']:
         return 'api_disk_io_busy'
     if m['load'] >= c['load']:
         return 'api_system_overloaded'
@@ -108,6 +112,7 @@ class ResourceGate:
         self.metrics = {}
         self.previous = None
         self.warmed = False
+        self.io_blocked = None
         self.blocked = None
         self.recovering = None
         self.config = DEFAULT.copy()
@@ -117,6 +122,8 @@ class ResourceGate:
     def initialize(self):
         with self.store.connect() as db:
             db.executescript('''
+                CREATE TABLE IF NOT EXISTS direct_io_stop(id INTEGER PRIMARY KEY CHECK(id=1),
+                    reason TEXT NOT NULL, healthy_since REAL, seen REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS direct_settings(owner TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS direct_calls(id TEXT PRIMARY KEY, owner TEXT, kind TEXT,
                     started REAL, expires REAL, bytes INTEGER DEFAULT 0);
@@ -131,7 +138,53 @@ class ResourceGate:
 
     def settings(self, db, owner=''):
         row = db.execute('SELECT value FROM direct_settings WHERE owner=?', (owner,)).fetchone()
-        return {**({} if owner else DEFAULT), **(json.loads(row[0]) if row else {})}
+        config = {**({} if owner else DEFAULT), **(json.loads(row[0]) if row else {})}
+        if not owner:
+            # Saved values from earlier releases must never relax the ceiling.
+            config['busy'] = min(MAX_BUSY, config['busy'])
+        return config
+
+    @staticmethod
+    def shared_io(db):
+        row = db.execute('SELECT reason FROM direct_io_stop WHERE id=1').fetchone()
+        return row[0] if row else None
+
+    def observe_io(self, busy, c, now):
+        # Serialize changes only during a trip. Healthy sampling does no writes.
+        hot = busy >= min(MAX_BUSY, c['busy'])
+        with self.store.connect() as db:
+            row = db.execute('SELECT * FROM direct_io_stop WHERE id=1').fetchone()
+            if not hot and not row:
+                return None
+            if row and row['reason'] == IO_BUSY and 0 <= now-row['seen'] < 1:
+                return IO_BUSY
+        with self.store.connect(True) as db:
+            row = db.execute('SELECT * FROM direct_io_stop WHERE id=1').fetchone()
+            if not hot and not row:
+                return None
+            if row and now < row['seen'] and not hot:
+                return row['reason']
+            if hot or busy >= min(20, .7*c['busy']):
+                reason, since = IO_BUSY, None
+            else:
+                reason = RECOVERING
+                since = row['healthy_since']
+                if since is None or not 0 <= now-row['seen'] < SAMPLE_TTL:
+                    since = now
+                if now-since >= max(60, c['recover']):
+                    db.execute('DELETE FROM direct_io_stop WHERE id=1')
+                    return None
+            if not row or row['reason'] != reason or row['healthy_since'] != since or now-row['seen'] >= 1:
+                db.execute('INSERT OR REPLACE INTO direct_io_stop VALUES(1,?,?,?)', (reason, since, now))
+            return reason
+
+    def transfer_stop(self):
+        m = self.metrics
+        if not m or not 0 <= self.clock()-m['at'] < SAMPLE_TTL:
+            return UNAVAILABLE
+        if m['busy'] >= min(MAX_BUSY, self.config['busy']):
+            return IO_BUSY
+        return self.io_blocked
 
     def configure(self, actor, owner, changes, clear=False):
         allowed = {'enabled': (1, 0, 1), 'interval': (60, 60, 86400)} if owner else FIELDS
@@ -167,15 +220,22 @@ class ResourceGate:
         if sys.platform == 'linux':
             disk = psutil.disk_io_counters(perdisk=True)[device(self.root)]
             psi = float(Path('/proc/pressure/io').read_text().split()[1].split('=')[1])
+            tick = time.monotonic()
             if self.previous:
-                busy = min(100, max(0, (disk.busy_time-self.previous[1])/max(.001, now-self.previous[0])/10))
-            self.previous = (now, disk.busy_time)
+                elapsed = tick-self.previous[0]
+                delta = disk.busy_time-self.previous[1]
+                busy = 100 if delta < 0 or not 0 < elapsed < SAMPLE_TTL else min(100, delta/(elapsed*10))
+            self.previous = (tick, disk.busy_time)
         with self.store.connect() as db:
             c = self.settings(db)
+        # Publish before scheduler queries so a busy scheduler cannot hide a disk trip.
+        if self.warmed or busy >= c['busy']:
+            self.io_blocked = self.observe_io(busy, c, now)
         m = dict(at=now, cpu=psutil.cpu_percent(), memory=psutil.virtual_memory().available/GIB,
                  load=os.getloadavg()[0] if hasattr(os, 'getloadavg') else 0, busy=busy, psi=psi,
                  free=shutil.disk_usage(self.root).free/GIB, **self.queue())
-        reason = pressure(m, c)
+        # Disk recovery has a shared timer. Keep CPU, memory and PSI recovery independent.
+        reason = pressure({**m, 'busy': 0}, c)
         if reason:
             self.recovering = None
         elif self.blocked:
@@ -185,8 +245,10 @@ class ResourceGate:
                 self.recovering = self.recovering or now
             if not self.recovering or now-self.recovering < c['recover']:
                 reason = 'api_recovery_pending'
-        if reason != self.blocked:
-            LOG.warning('Direct API resource state: %s', reason or 'ready')
+        state = self.io_blocked or reason
+        if state != getattr(self, '_logged_state', None):
+            LOG.warning('Direct API resource state: %s', state or 'ready')
+            self._logged_state = state
         self.config, self.blocked = c, reason
         if self.warmed:
             self.metrics = m
@@ -207,7 +269,7 @@ class ResourceGate:
                     if self.clock()-self.last_warning > 60:
                         LOG.exception('Direct API monitor unavailable')
                         self.last_warning = self.clock()
-                await asyncio.sleep(2)
+                await asyncio.sleep(1)
         task = asyncio.create_task(monitor())
         try:
             yield
@@ -224,8 +286,8 @@ class ResourceGate:
 
     def check(self, c, kind, active):
         m = self.metrics
-        if not m or not 0 <= self.clock()-m['at'] < 8:
-            return UNAVAILABLE
+        if stop := self.transfer_stop():
+            return stop
         if self.blocked:
             return self.blocked
         live = {**m, **self.queue(), 'free': shutil.disk_usage(self.root).free/GIB}
@@ -253,6 +315,8 @@ class ResourceGate:
                 return 'api_globally_disabled'
             if not self.settings(db, owner).get('enabled', 1):
                 return 'api_user_disabled'
+            if stop := self.shared_io(db):
+                return stop
             active = db.execute('SELECT kind FROM direct_calls WHERE expires>?', (self.clock(),)).fetchall()
         return self.check(c, 'probe', active)
 
@@ -283,6 +347,8 @@ class ResourceGate:
             cool = db.execute('SELECT until_at FROM direct_cooling WHERE owner=?', (owner,)).fetchone()
             if cool and cool[0] > now:
                 return deny('api_user_cooldown', cool[0]-now)
+            if kind != 'poll' and (stop := self.shared_io(db) or self.transfer_stop()):
+                return deny(stop, 120)
             db.execute('DELETE FROM direct_calls WHERE started<=? AND expires<=?', (now-600, now))
             active = db.execute('SELECT * FROM direct_calls WHERE expires>?', (now,)).fetchall()
             if kind in ('download', 'task', 'history'):
@@ -334,7 +400,7 @@ class ResourceGate:
     def can_claim(self, db, owner):
         # Called in the scheduler write transaction. Do not open a second writer.
         c, m = self.config, self.metrics
-        if not c['enabled'] or not m or self.clock()-m['at'] >= 8 or self.blocked:
+        if not c['enabled'] or self.transfer_stop() or self.blocked:
             return False
         if self.scheduler and self.scheduler.disk_budget:
             reserved = db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
@@ -353,6 +419,8 @@ class ResourceGate:
             return False
         try:
             with self.store.connect() as state:
+                if self.shared_io(state) or m['busy'] >= self.settings(state)['busy']:
+                    return False
                 uploads = state.execute("SELECT kind FROM direct_calls WHERE kind IN ('upload','web') AND expires>?",
                                         (self.clock(),)).fetchall()
                 return (self.settings(state)['enabled'] and self.settings(state, owner).get('enabled',1)
@@ -382,6 +450,7 @@ class ResourceGate:
         now = self.clock()
         with self.store.connect() as db:
             config = self.settings(db)
+            shared = self.shared_io(db)
             accounts = {u: json.loads(v) for u,v in db.execute("SELECT * FROM direct_settings WHERE owner<>''")}
             active = [dict(row) for row in db.execute('SELECT kind,owner,started FROM direct_calls WHERE expires>?', (now,))]
             cooling = dict(db.execute('SELECT * FROM direct_cooling WHERE until_at>?', (now,)))
@@ -391,16 +460,14 @@ class ResourceGate:
             row['message'] = ERRORS.get(row['code'], (None, row['code']))[1]
             row['metrics'] = json.loads(row['metrics'])
         m = self.metrics
-        reason = self.blocked
-        if not m or now-m['at'] >= 8:
-            reason = UNAVAILABLE
-        elif not config['enabled']:
+        reason = shared or self.transfer_stop() or self.blocked
+        if not config['enabled']:
             reason = 'api_globally_disabled'
-        elif m['queued']:
+        elif not reason and m['queued']:
             reason = 'api_web_queue_active'
-        elif m['running'] >= config['running'] or any(r['kind']=='web' for r in active):
+        elif not reason and (m['running'] >= config['running'] or any(r['kind']=='web' for r in active)):
             reason = 'api_web_priority'
-        elif m['idle'] is not None and m['idle'] <= config['workers']:
+        elif not reason and m['idle'] is not None and m['idle'] <= config['workers']:
             reason = 'api_web_capacity_reserved'
         if self.scheduler:
             with closing(sqlite3.connect(self.scheduler.database, timeout=.2)) as db:

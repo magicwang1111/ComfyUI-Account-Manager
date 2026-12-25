@@ -45,6 +45,8 @@ def check_body(request):
 
         async def checked():
             nonlocal parts, files
+            if request.get('am_io_interrupted'):
+                return None
             part = await advance()
             if part is not None:
                 parts += 1
@@ -56,6 +58,20 @@ def check_body(request):
                     # Finish request.post() so aiohttp owns and closes earlier FileFields.
                     request['am_invalid_form'] = True
                     return None
+                if not part.filename:
+                    return part
+                read = part.read_chunk
+
+                async def read_chunk(*args, **kwargs):
+                    chunk = await read(*args, **kwargs)
+                    if stop := request['am_resource_gate'].transfer_stop():
+                        if request.path.removeprefix('/api') == '/assets':
+                            raise PressureChanged(stop)
+                        # Let aiohttp finish constructing its FileField for deterministic cleanup.
+                        request['am_io_interrupted'] = stop
+                        return b''
+                    return chunk
+                part.read_chunk = read_chunk
             return part
         reader.next = checked
         return reader
@@ -109,6 +125,14 @@ class PacedWriter:
             priority = not m or m.get('queued') or self.gate.clock()-m['at'] >= 8
             factor = 8 if priority or self.gate.blocked or self.gate.emergency() else 1
             await asyncio.sleep(factor*len(chunk)/self.rate)
+            # Headers may already be on the wire. Pause at the chunk boundary instead
+            # of appending an error document to a partially downloaded media file.
+            while self.gate.transfer_stop():
+                if time.monotonic() >= self.renew_at:
+                    if not await asyncio.to_thread(self.gate.renew, self.key):
+                        raise ConnectionResetError('download reservation expired')
+                    self.renew_at = time.monotonic()+45
+                await asyncio.sleep(.5)
             await asyncio.wait_for(self.writer.write(chunk, **kwargs), 60)
             self.size += len(chunk)
 

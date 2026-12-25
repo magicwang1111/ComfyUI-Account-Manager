@@ -91,3 +91,36 @@ class ClientTests(IsolatedAsyncioTestCase):
         response=await self.client.get('/view?preview=png',headers={'User':'admin'})
         self.assertEqual(response.status,200)
         await response.read()
+
+    async def test_io_stops_direct_but_not_web(self):
+        self.gates[1].observe_io(31,self.g.config,self.now)
+        r=await self.client.get('/view',headers=self.headers)
+        self.assertEqual(r.status,503)
+        self.assertEqual((await r.json())['error'],'api_disk_io_busy')
+        self.assertEqual(r.headers['Retry-After'],'120')
+        await self.client.get('/',cookies={'jwt_token':'demo'})
+        r=await self.client.get('/view',cookies={'jwt_token':'demo'})
+        self.assertEqual(await r.read(),self.file.read_bytes())
+
+    async def test_pause_download_until_recovery(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        writer=AsyncMock()
+        self.g.io_blocked='api_disk_io_busy'
+        sender=http.PacedWriter(writer,1024**2,self.g,'test')
+        task=asyncio.create_task(sender.write(b'test'))
+        await asyncio.sleep(.05)
+        writer.write.assert_not_called()
+        self.g.io_blocked=None
+        await asyncio.wait_for(task,2)
+        writer.write.assert_awaited_once_with(b'test')
+
+    async def test_upload_stop_during_reception(self):
+        from unittest.mock import patch
+        form=FormData()
+        form.add_field('type','input')
+        form.add_field('image',b'x'*300000,filename='sample.png')
+        with patch.object(self.g,'transfer_stop',side_effect=[None,None,'api_disk_io_busy']):
+            r=await self.client.post('/api/upload/image',data=form,headers=self.headers)
+            self.assertEqual(r.status,503,await r.text())
+            self.assertEqual((await r.json())['error'],'api_disk_io_busy')

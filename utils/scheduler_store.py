@@ -801,7 +801,7 @@ class SchedulerStore:
             dynamic = self.dynamic.enabled and resource_class in ("api", "default")
             gate = getattr(self, 'resource_gate', None)
             emergency = gate and gate.emergency()
-            can_borrow = dynamic and not (gate and gate.blocked) and self.dynamic.healthy()
+            can_borrow = dynamic and not (gate and (gate.blocked or gate.transfer_stop())) and self.dynamic.healthy()
             connection.execute("BEGIN IMMEDIATE")
             try:
                 now = time.time()
