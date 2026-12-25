@@ -52,6 +52,7 @@ class CheckpointStorage:
                     reclaimed_bytes INTEGER NOT NULL DEFAULT 0, checked_at REAL NOT NULL);
             ''')
             scheduler._ensure_column(db, 'scheduler_disk_reservations', 'inflight', 'INTEGER NOT NULL DEFAULT 0')
+            scheduler._ensure_column(db, 'scheduler_disk_reservations', 'write_kind', 'TEXT')
             # Adopt work that predates the rollout before allowing new claims.
             db.execute("INSERT OR IGNORE INTO scheduler_disk_reservations(prompt_id,remaining) SELECT prompt_id,? "
                        "FROM scheduler_jobs WHERE status IN ('running','waiting')", (self.job_bytes,))
@@ -129,8 +130,8 @@ class CheckpointStorage:
             if not ok:
                 ok = room and self.reserve(db, prompt_id, minimum)
             if ok:
-                db.execute('UPDATE scheduler_disk_reservations SET inflight=? WHERE prompt_id=?',
-                           (int(size), prompt_id))
+                db.execute('UPDATE scheduler_disk_reservations SET inflight=?,write_kind=? WHERE prompt_id=?',
+                           (int(size), '视频交付' if delivery else '检查点', prompt_id))
             gate = getattr(self.scheduler, 'resource_gate', None)
             if ok and delivery and size > 0 and gate:
                 direct = db.execute('SELECT 1 FROM scheduler_direct WHERE prompt_id=?', (prompt_id,)).fetchone()
@@ -152,7 +153,7 @@ class CheckpointStorage:
 
     def written(self, prompt_id, net_bytes):
         with self._budget_transaction() as db:
-            db.execute('UPDATE scheduler_disk_reservations SET remaining=MAX(0,remaining-?),inflight=0 '
+            db.execute('UPDATE scheduler_disk_reservations SET remaining=MAX(0,remaining-?),inflight=0,write_kind=NULL '
                        'WHERE prompt_id=?', (int(net_bytes), prompt_id))
 
     def _connect_collection(self):

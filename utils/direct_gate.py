@@ -136,6 +136,7 @@ class SharedSampler:
         except BlockingIOError:
             return False
         self.leader = True
+        self.gate.health['elections'] += 1
         self.snapshot.unlink(missing_ok=True)
         self.gate.metrics = {}
         self.gate.previous = None
@@ -153,17 +154,35 @@ class SharedSampler:
             self.lock = None
         self.leader = False
 
+    def publish_health(self):
+        g = self.gate
+        if not g.port or not self.lock or g.clock()-g.health_at<5:
+            return
+        g.health_at = g.clock()
+        path = self.folder / f'health-{int(g.port)}.json'
+        tmp = path.with_suffix(f'.{os.getpid()}.new')
+        with g.store.stats_lock:
+            stats = g.store.lock_stats.copy()
+        stats.update(g.health, at=g.health_at, port=int(g.port),pid=os.getpid(),leader=self.leader)
+        tmp.write_text(json.dumps(stats),encoding='ascii')
+        os.replace(tmp,path)
+
     def tick(self):
         g = self.gate
+        g.folder = self.folder
+        with suppress(OSError):
+            self.publish_health()
         if not self.elect():
             try:
                 data = json.loads(self.snapshot.read_bytes())
             except FileNotFoundError:
+                g.health['missing']+=1
                 g.missing = '共享快照尚未发布或采样失败'
                 g.metrics = {}
                 return
             m, c = data['metrics'], data['config']
             if not m or not 0 <= g.clock()-m['at'] < c['sample_ttl']:
+                g.health['missing']+=1
                 g.missing = '采样预热中' if not m else '共享快照已过期'
                 g.metrics = {}
                 return
@@ -171,11 +190,13 @@ class SharedSampler:
             pressure(m, c)
             g.config, g.io_blocked, g.blocked = c, data['io'], data['blocked']
             g.sampler_pid, g.metrics = data['pid'], m
+            g.report = data.get('report',{})
+            g.health['last_ok']=m['at']
             return
         try:
             g.sample()
             data = dict(metrics=g.metrics, config=g.config, io=g.io_blocked,
-                        blocked=g.blocked, pid=g.sampler_pid)
+                        blocked=g.blocked, pid=g.sampler_pid, report=g.report)
             tmp = self.snapshot.with_suffix('.new')
             tmp.write_text(json.dumps(data, allow_nan=False), encoding='ascii')
             os.replace(tmp, self.snapshot)
@@ -196,6 +217,12 @@ class ResourceGate:
         self.recovering = None
         self.config = DEFAULT.copy()
         self.trips = diag.Trips()
+        self.telemetry = diag.Telemetry()
+        self.report = {}
+        self.folder = None
+        self.health_at = 0
+        self.health = dict(elections=0,failures=0,missing=0,diagnostic_errors=0,last_ok=None)
+        self.workers = []
         self.missing = '监控初始化中'
         self.port = None
         self.sampler_pid = None
@@ -324,10 +351,12 @@ class ResourceGate:
                 db.execute('INSERT OR REPLACE INTO direct_settings VALUES(?,?)', (owner, json.dumps(value)))
             self.store.event(db, actor, owner, None, 'direct_clear' if clear else 'direct_config', changes)
 
-    def queue(self):
+    def queue(self, *, sample=False):
         if not self.scheduler:
             return dict(queued=0, running=0, idle=None, reserved=0)
         with closing(sqlite3.connect(self.scheduler.database, timeout=.2)) as db:
+            if sample:
+                self.workers = diag.workers(db,self.clock())
             counts = dict(db.execute("SELECT status,count(*) FROM scheduler_jobs WHERE NOT EXISTS (SELECT 1 FROM scheduler_direct d WHERE d.prompt_id=scheduler_jobs.prompt_id) AND status IN ('running','queued') GROUP BY status"))
             processing = db.execute("SELECT count(*) FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
                                     "WHERE status='running'").fetchone()[0]
@@ -337,14 +366,17 @@ class ResourceGate:
         return dict(queued=counts.get('queued', 0), running=counts.get('running', 0), idle=idle, processing=processing, reserved=reserved/GIB)
 
     def sample(self):
+        started = time.monotonic()
         now = self.clock()
         with self.store.connect() as db:
             c = self.settings(db)
             row = self.io_row(db) if self.sampler_pid else None
         busy = psi = 0
         if sys.platform == 'linux':
-            disk = psutil.disk_io_counters(perdisk=True)[device(self.root)]
-            psi = float(Path('/proc/pressure/io').read_text().split()[1].split('=')[1])
+            name = device(self.root)
+            disk = psutil.disk_io_counters(perdisk=True)[name]
+            lines = Path('/proc/pressure/io').read_text().splitlines()
+            psi = float(lines[0].split()[1].split('=')[1])
             tick = time.monotonic()
             if self.previous:
                 elapsed = tick-self.previous[0]
@@ -357,7 +389,7 @@ class ResourceGate:
                                else self.observe_io(busy, c, now))
         m = dict(at=now, cpu=psutil.cpu_percent(), memory=psutil.virtual_memory().available/GIB,
                  load=os.getloadavg()[0] if hasattr(os, 'getloadavg') else 0, busy=busy, psi=psi,
-                 free=shutil.disk_usage(self.root).free/GIB, **self.queue())
+                 free=shutil.disk_usage(self.root).free/GIB, **self.queue(sample=True))
         # Disk recovery has a shared timer. Keep CPU, memory and PSI recovery independent.
         reason = pressure({**m, 'busy': 0}, c)
         if reason:
@@ -369,6 +401,21 @@ class ResourceGate:
                 self.recovering = self.recovering or now
             if not self.recovering or now-self.recovering < c['recover']:
                 reason = 'api_recovery_pending'
+        if self.warmed and sys.platform == 'linux':
+            try:
+                m['device'] = name
+                self.telemetry.history(m,c)
+                weighted = None
+                with suppress(OSError,ValueError,IndexError):
+                    weighted = int(Path(f'/sys/class/block/{name}/stat').read_text().split()[10])
+                self.telemetry.io(m,disk,tick,lines,weighted)
+                self.report = self.telemetry.report(now,self.workers)
+                m['process_at'] = self.report['process_at']
+                m['top_io'] = self.report['top'][:3]
+            except Exception:
+                # Optional diagnostics must never make admission fail or authorize traffic.
+                self.health['diagnostic_errors']+=1
+        m['sample_ms'] = round((time.monotonic()-started)*1000,2)
         m['protection'] = self.trips.capture(m,c,self.io_blocked,self.io_since,reason,self.recovering)
         m['sampler'] = self.sampler_pid or os.getpid()
         m['sampler_port'] = self.port
@@ -379,6 +426,7 @@ class ResourceGate:
         self.config, self.blocked = c, reason
         if self.warmed:
             self.metrics = m
+            self.health['last_ok']=now
         self.warmed = True
 
     async def lifecycle(self, app):
@@ -393,6 +441,7 @@ class ResourceGate:
                         ready = True
                     await asyncio.get_running_loop().run_in_executor(executor, sampler.tick if sampler else self.sample)
                 except Exception as exc:
+                    self.health['failures']+=1
                     self.missing = '采样异常 '+type(exc).__name__
                     self.metrics = {}
                     if self.clock()-self.last_warning > 60:
@@ -612,6 +661,7 @@ class ResourceGate:
                 active.extend(dict(kind=status, owner=uid) for uid,status in db.execute(
                     "SELECT owner_id,status FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
                     "WHERE status IN ('running','queued')"))
-        return dict(hits=diag.conditions(m,config,now), missing=self.missing if not m else '',
+        return dict(report=self.report,health=diag.health_files(self.folder,now),server_at=now,
+                    hits=diag.conditions(m,config,now), missing=self.missing if not m else '',
                     sampler_pid=self.sampler_pid, config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
                     warning=ERRORS[reason][1] if reason else '', cooling=cooling, stats=stats, denials=denials)

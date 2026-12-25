@@ -1,5 +1,13 @@
 """Bounded administrative observations. These values never authorize a request."""
+import itertools
 import json
+import os
+import sqlite3
+import time
+from collections import deque
+from pathlib import Path
+
+import psutil
 
 
 LIMITS = ('cpu','memory','disk','busy','psi','load','queued','running','workers','sample_ttl','recover')
@@ -82,3 +90,149 @@ class Trips:
                          [('cpu',.8),('busy',.7),('psi',.65)] if m[key]>=c[key]*factor]
                 o.update(reset=now,criteria=hits or reset)
         return dict(disk=self.disk.copy(),other=self.other.copy())
+
+
+def disk_rates(old, disk, seconds):
+    result = {}
+    for side in ('read','write'):
+        def delta(field):
+            key = side+'_'+field
+            return max(0,getattr(disk,key)-getattr(old,key))
+        count = delta('count')
+        result[side+'_rate'] = round(delta('bytes')/seconds/2**20,3)
+        result[side+'_iops'] = round(count/seconds,1)
+        result[side+'_ms'] = round(delta('time')/count,2) if count else None
+    return result
+
+
+def media_activity(pid):
+    # Only classify open writable descriptors on active workers. Do not walk media directories.
+    found=set()
+    with os.scandir(f'/proc/{pid}/fd') as entries:
+        for fd in itertools.islice(entries,192):
+            try:
+                ext=Path(os.readlink(fd.path)).suffix.lower()
+                if ext not in ('.png','.jpeg','.jpg','.webp','.mp4','.mov','.mkv','.webm'):
+                    continue
+                flags=Path(f'/proc/{pid}/fdinfo/{fd.name}').read_text().split('flags:',1)[1].split()[0]
+                if int(flags,8) & os.O_ACCMODE:
+                    found.add('图片' if ext in ('.png','.jpeg','.jpg','.webp') else '视频')
+            except (OSError,IndexError,ValueError):
+                continue
+    return sorted(found)
+
+
+class Telemetry:
+    def __init__(self):
+        self.window = deque(maxlen=61)
+        self.trend = deque(maxlen=90)
+        self.process_at = None
+        self.previous = {}
+        self.top = []
+        self.disk = None
+        self.partial = False
+        self.media = {}
+
+    def io(self, m, disk, tick, lines, weighted):
+        m['iowait'] = getattr(psutil.cpu_times_percent(), 'iowait', None)
+        m['psi_full'] = next((float(line.split()[1].split('=')[1]) for line in lines if line.startswith('full ')), None)
+        if self.disk:
+            old, ts, depth = self.disk
+            if tick > ts:
+                m.update(disk_rates(old,disk,tick-ts))
+                if weighted is not None and depth is not None:
+                    m['queue_depth'] = round(max(0,weighted-depth)/(1000*(tick-ts)),3)
+        self.disk = disk,tick,weighted
+
+    def history(self,m,c):
+        now = m['at']
+        self.window.append((now,m['busy'],int(m['busy']>=c['busy'])))
+        minute = [(v,h) for ts,v,h in self.window if 0<=now-ts<60]
+        recent = [v for ts,v,_ in self.window if 0<=now-ts<10]
+        m.update(avg10=round(sum(recent)/len(recent),2),avg60=round(sum(v for v,_ in minute)/len(minute),2),
+                 peak60=round(max(v for v,_ in minute),2),hot60=sum(h for _,h in minute),samples60=len(minute))
+        bucket = int(now//10)*10
+        if not self.trend or self.trend[-1][0]!=bucket:
+            self.trend.append([bucket,0,0,0])
+        row = self.trend[-1]
+        row[1] = max(row[1],round(m['busy'],1))
+        row[2] = max(row[2],round(m['psi'],1))
+        row[3] = max(row[3],round(m['cpu'],1))
+        while self.trend and bucket-self.trend[0][0]>=900:
+            self.trend.popleft()
+
+    def processes(self,now,workers):
+        # Never export command lines, filenames or environment variables.
+        if self.process_at is not None and 0<=now-self.process_at<5:
+            return
+        start=time.monotonic()
+        current,rows={},[]
+        self.media={}
+        self.partial=False
+        for index,proc in enumerate(psutil.process_iter()):
+            if index>=1500 or time.monotonic()-start>.12:
+                self.partial=True
+                break
+            try:
+                with proc.oneshot():
+                    pid=proc.pid
+                    key=(pid,proc.create_time())
+                    cpu=proc.cpu_times()
+                    io=proc.io_counters()
+                    values=(io.read_bytes,io.write_bytes,cpu.user+cpu.system)
+                    current[key]=values
+                    if workers.get(pid,{}).get('task'):
+                        self.media[(pid,workers[pid]['task'])]=media_activity(pid)
+                    if key not in self.previous:
+                        continue
+                    elapsed=now-self.process_at
+                    if elapsed<=0:
+                        continue
+                    r,w,u=[max(0,x-y)/elapsed for x,y in zip(values,self.previous[key])]
+                    if not (r or w or u or pid in workers):
+                        continue
+                    name=proc.name()[:36]
+                    port=workers.get(pid,{}).get('port')
+                    if name.startswith('python'):
+                        args=proc.cmdline()[:10]
+                        if any(arg.endswith('/direct_probe.py') for arg in args):
+                            name='素材检查'
+                        elif '--port' in args and 'main.py' in args:
+                            port=int(args[args.index('--port')+1])
+                    rows.append(dict(pid=pid,name=name,port=port,cpu=round(100*u,1),
+                                     read=round(r/2**20,3),write=round(w/2**20,3)))
+            except (psutil.Error,OSError,ValueError,IndexError):
+                continue
+        self.previous,self.process_at=current,now
+        self.top=sorted(rows,key=lambda x:(x['read']+x['write'],x['cpu']),reverse=True)[:12]
+
+    def report(self,now,workers):
+        self.processes(now,{w['pid']:w for w in workers})
+        tasks=[dict(w,media=self.media.get((w['pid'],w['task']),[])) for w in workers]
+        return dict(top=self.top,workers=tasks,partial=self.partial,process_at=self.process_at,
+                    trend=[r.copy() for r in self.trend])
+
+
+def workers(db,now):
+    try:
+        rows=db.execute('SELECT w.pid,w.port,w.active_prompt_id,j.owner_id,r.inflight,r.write_kind '
+                        'FROM scheduler_workers w LEFT JOIN scheduler_jobs j ON j.prompt_id=w.active_prompt_id '
+                        'LEFT JOIN scheduler_disk_reservations r ON r.prompt_id=w.active_prompt_id '
+                        'WHERE w.last_heartbeat>? ORDER BY w.port LIMIT 128',(now-60,))
+        return [dict(pid=pid,port=port,task=task,owner=owner,inflight=size,stage=stage if size else None)
+                for pid,port,task,owner,size,stage in rows]
+    except sqlite3.OperationalError:
+        return []  # Rolling upgrades can still have the previous reservation schema.
+
+
+def health_files(folder,now):
+    rows=[]
+    if folder:
+        for path in list(folder.glob('health-*.json'))[:128]:
+            try:
+                row=json.loads(path.read_bytes())
+                if 0<=now-row['at']<20:
+                    rows.append(row)
+            except (OSError,ValueError,KeyError):
+                continue
+    return sorted(rows,key=lambda row:row['port'])

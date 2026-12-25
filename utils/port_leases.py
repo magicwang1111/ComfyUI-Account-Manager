@@ -5,6 +5,7 @@ import math
 import sqlite3
 import time
 import uuid
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -53,6 +54,8 @@ class PortLeases:
     def __init__(self, path, defaults=None, clock=time.time):
         self.path, self.clock = Path(path), clock
         self.defaults = validate_config(defaults or {})
+        self.lock_stats = dict(writes=0,slow=0,locked=0,wait_ms=0,max_ms=0)
+        self.stats_lock = threading.Lock()
 
     @contextmanager
     def connect(self, write=False):
@@ -60,9 +63,25 @@ class PortLeases:
         db.row_factory = sqlite3.Row
         try:
             db.execute('PRAGMA busy_timeout=500')
-            if write: db.execute('BEGIN IMMEDIATE')
+            if write:
+                started=time.monotonic()
+                try:
+                    db.execute('BEGIN IMMEDIATE')
+                finally:
+                    elapsed=round(1000*(time.monotonic()-started),3)
+                    with self.stats_lock:
+                        stats=self.lock_stats
+                        stats['writes']+=1
+                        stats['slow']+=int(elapsed>=10)
+                        stats['wait_ms']+=elapsed
+                        stats['max_ms']=max(stats['max_ms'],elapsed)
             yield db
             if write: db.commit()
+        except sqlite3.OperationalError as exc:
+            if 'locked' in str(exc).lower() or 'busy' in str(exc).lower():
+                with self.stats_lock:
+                    self.lock_stats['locked']+=1
+            raise
         finally:
             db.close()
 

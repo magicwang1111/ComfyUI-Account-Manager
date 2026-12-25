@@ -268,3 +268,40 @@ class SharedGate(unittest.TestCase):
         self.assertEqual(two['disk']['trigger'],97)
         self.assertEqual(two['disk']['target'],20)
         self.assertEqual(two['other']['hits'][0][0],'psi')
+
+    def test_disk_statistics_reset_and_rollover(self):
+        def disk(count):
+            return types.SimpleNamespace(read_count=count,write_count=0,read_time=count*3,
+                write_time=0,read_bytes=count*2**20,write_bytes=0)
+        stats=gate.diag.disk_rates(disk(1),disk(5),2)
+        self.assertEqual((stats['read_rate'],stats['read_iops'],stats['read_ms']),(2,2,3))
+        self.assertIsNone(stats['write_ms'])
+        self.assertEqual(gate.diag.disk_rates(disk(5),disk(0),1)['read_rate'],0)
+        for second in range(951):
+            m=dict(at=second,busy=30 if second%2 else 10,psi=4,cpu=10)
+            self.g.telemetry.history(m,gate.DEFAULT)
+        self.assertEqual((m['hot60'],m['avg10'],m['peak60']),(30,20,30))
+        self.assertEqual(len(self.g.telemetry.trend),90)
+
+    def test_lock_health_is_accounted_without_another_transaction(self):
+        import sqlite3
+        with self.store.connect(True):
+            with self.assertRaises(sqlite3.OperationalError):
+                with self.store.connect(True):
+                    pass
+        self.assertEqual(self.store.lock_stats['locked'],1)
+        self.assertGreater(self.store.lock_stats['max_ms'],100)
+
+    def test_worker_write_attribution(self):
+        import sqlite3
+        db=sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.executescript("""CREATE TABLE scheduler_workers(pid,port,active_prompt_id,last_heartbeat);
+          CREATE TABLE scheduler_disk_reservations(prompt_id,inflight,write_kind);
+          CREATE TABLE scheduler_jobs(prompt_id,owner_id);
+          INSERT INTO scheduler_workers VALUES(45,8184,'job',10000);
+          INSERT INTO scheduler_jobs VALUES('job','alice');
+          INSERT INTO scheduler_disk_reservations VALUES('job',123,'检查点');""")
+        task=gate.diag.workers(db,10000)[0]
+        self.assertEqual((task['stage'],task['owner'],task['inflight']),('检查点','alice',123))
+        self.assertEqual(gate.diag.workers(db,10070),[])
