@@ -24,6 +24,13 @@ WORKER_LOST = "worker_lost"
 TERMINAL_STATES = (COMPLETED, FAILED, CANCELLED, WORKER_LOST)
 
 
+def _beat_delay(port, interval, now):
+    # Monotonic time is shared across processes on the deployment host. Each
+    # worker owns one of eight slots. Late beats never cause a catch-up burst.
+    phase = (int(port) - 8180) % 8 * interval / 8
+    return (phase - now) % interval or interval
+
+
 def _begin_heartbeat(connection):
     # Retry only acquisition. Never replay a transaction or extend the old 1s budget.
     deadline = time.monotonic() + 1.0
@@ -607,7 +614,7 @@ class SchedulerStore:
         pid: int,
         stale_seconds: int,
         resource_class: str = "default",
-        *, worker_epoch=None,
+        *, worker_epoch=None, job_refresh_seconds=0,
     ) -> list[str]:
         now = time.time()
         resource_class = str(resource_class or "default")
@@ -625,7 +632,7 @@ class SchedulerStore:
             _begin_heartbeat(connection)
             try:
                 now = time.time()
-                self._worker(connection, port, pid, worker_epoch)
+                worker = self._worker(connection, port, pid, worker_epoch)
                 connection.execute(
                     """
                     INSERT INTO scheduler_workers(
@@ -638,20 +645,16 @@ class SchedulerStore:
                     """,
                     (int(port), int(pid), now, resource_class),
                 )
-                connection.execute(
-                    """
-                    UPDATE scheduler_jobs
-                    SET heartbeat_at = ?
-                    WHERE status = ?
-                      AND prompt_id = (
-                          SELECT active_prompt_id
-                          FROM scheduler_workers
-                          WHERE port = ? AND worker_epoch IS scheduler_jobs.worker_epoch
-                            AND claim_id IS scheduler_jobs.claim_id AND port=scheduler_jobs.worker_port
-                      )
-                    """,
-                    (now, RUNNING, int(port)),
-                )
+                # Worker liveness is always fresh. Avoid rewriting a potentially
+                # multi-MB payload on every tick; the orphan grace is 600s.
+                if worker and worker['active_prompt_id'] is not None:
+                    connection.execute("""
+                        UPDATE scheduler_jobs SET heartbeat_at=?
+                        WHERE prompt_id=? AND status=? AND worker_port=? AND worker_epoch IS ?
+                          AND (heartbeat_at IS NULL OR heartbeat_at<=? OR heartbeat_at>?)
+                          AND claim_id IS (SELECT claim_id FROM scheduler_workers WHERE port=?)
+                    """, (now, worker['active_prompt_id'], RUNNING, int(port), worker_epoch,
+                          now - min(15, max(0, job_refresh_seconds)), now, int(port)))
                 for worker in stale:
                     # A heartbeat, replacement or another claim may have won the write race.
                     if not connection.execute("""
@@ -1517,7 +1520,8 @@ class WorkerHeartbeat:
                     self._persisted = self.store.quarantine(
                         self.port, self.pid, self.registration_epoch, self.quarantine_reason)
             self.store.heartbeat(self.port, self.pid, self.stale_seconds, self.resource_class,
-                                 worker_epoch=self.registration_epoch)
+                                 worker_epoch=self.registration_epoch,
+                                 job_refresh_seconds=min(15, self.stale_seconds / 2))
         except Exception as error:
             code = getattr(error, "sqlite_errorname", None) or type(error).__name__
             with self._lock:
@@ -1534,5 +1538,5 @@ class WorkerHeartbeat:
                 self._last_error = self._busy_at = None
 
     def _run(self) -> None:
-        while not self._stop.wait(self.interval_seconds):
+        while not self._stop.wait(_beat_delay(self.port, self.interval_seconds, time.monotonic())):
             self._beat()

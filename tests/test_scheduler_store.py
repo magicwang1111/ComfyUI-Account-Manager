@@ -301,6 +301,20 @@ class SchedulerStoreTests(unittest.TestCase):
                 scheduler_store._begin_heartbeat(db)
             self.assertEqual(sleep.call_count, 4)
 
+    def test_heartbeat_slots_and_periodic_job_coalescing(self):
+        slots = [scheduler_store._beat_delay(port, 5, 100) for port in range(8180, 8188)]
+        self.assertEqual(sorted(slots), [i*5/8 for i in range(1,9)])
+        self.store.register_worker(8180, 100)
+        self.store.enqueue(queue_item(0, 'running'), 'a', 8180)
+        self.store.claim(8180, 100)
+        start = self.store.get_job('running')['heartbeat_at']
+        for elapsed in (5, 10, 15):
+            with patch.object(scheduler_store.time, 'time', return_value=start+elapsed):
+                self.store.heartbeat(8180, 100, 60, job_refresh_seconds=15)
+            with closing(self.store._connect()) as db:
+                self.assertEqual(db.execute('SELECT last_heartbeat FROM scheduler_workers').fetchone()[0], start+elapsed)
+            self.assertEqual(self.store.get_job('running')['heartbeat_at'], start if elapsed < 15 else start+15)
+
     def test_heartbeat_refreshes_the_running_job(self):
         self.store.register_worker(8180, 100, resource_class="api")
         self.store.enqueue(queue_item(0, "beating"), "user-a", 8180)
