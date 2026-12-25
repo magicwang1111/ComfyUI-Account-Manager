@@ -123,6 +123,18 @@ class LeaseTests(unittest.TestCase):
         self.store=leases.PortLeases(Path(self.temp.name)/'lease.db',{'port_limit_mode':'enforce'},clock=lambda:self.now)
         self.store.initialize()
 
+    def test_live_checks_do_not_compete_for_writer_or_hide_release(self):
+        self.store.check('a', 8182)
+        with self.store.connect(True):
+            for _ in range(30):
+                self.assertTrue(self.store.check('a', 8182)['allowed'])
+        self.assertEqual(self.store.lock_stats['writes'], 2)
+        self.now += 16
+        self.assertTrue(self.store.check('a', 8182)['allowed'])
+        self.assertEqual(self.store.lock_stats['writes'], 3)
+        self.store.release('a', 8182, 'root')
+        self.assertFalse(self.store.check('a', 8182)['allowed'])
+
     def test_same_port_tabs_workflows_devices_users_and_no_ip_key(self):
         for _ in range(30): self.assertTrue(self.store.check('a',8180)['allowed'])
         self.assertFalse(self.store.check('a',8181)['allowed'])

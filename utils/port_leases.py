@@ -216,8 +216,22 @@ class PortLeases:
         with self.connect() as db: return self._status(db, user, port, admin)[1]
 
     def check(self, user, port, admin=False, renew=True, explicit=False, release=()):
-        now = self.clock()
+        # Use a consistent read snapshot for repeated browser requests. Never cache
+        # authorization across requests or upgrade a stale read transaction.
+        if not explicit and not release:
+            with self.connect() as db:
+                db.execute('BEGIN')
+                config, result = self._status(db, user, port, admin)
+                if not result['managed'] or not result['enabled']:
+                    return {**result, 'allowed': True}
+                live = next((r for r in result['leases'] if r['port'] == port), None)
+                now = self.clock()
+                if live and live['expires_at'] > now and (not renew or
+                        now-live['last_seen_at'] < min(15, config['port_heartbeat_interval_seconds']/2)):
+                    return {**result, 'allowed': True, 'would_deny': None}
+        # Recheck quota, revocation and expiry after acquiring the writer lock.
         with self.connect(True) as db:
+            now = self.clock()
             config, result = self._status(db, user, port, admin)
             if port not in config['frontend_ports'] or not config['port_limit_enabled']:
                 return {**result, 'allowed': True}
