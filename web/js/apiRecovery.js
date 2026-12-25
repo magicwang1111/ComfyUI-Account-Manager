@@ -1,3 +1,4 @@
+import { registerRequestHook } from './requestHooks.mjs';
 import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
 
@@ -68,6 +69,10 @@ app.registerExtension({
             frame = undefined;
             for (const card of document.querySelectorAll("[data-job-id]")) {
                 const promptId = card.dataset.jobId;
+                if (card.dataset.amBoundJob && card.dataset.amBoundJob !== promptId) {
+                    card.querySelectorAll('.am-recovered-video-button,.am-disk-wait').forEach(el => el.remove());
+                }
+                card.dataset.amBoundJob = promptId;
                 let diskLabel = card.querySelector('.am-disk-wait');
                 const reason = diskWaiting.get(promptId);
                 if (reason && !diskLabel) {
@@ -76,6 +81,8 @@ app.registerExtension({
                     diskLabel.style.cssText = 'display:block;color:#e9ae51;font-size:12px;padding:4px';
                     diskLabel.textContent = reason;
                     card.append(diskLabel);
+                } else if (reason && diskLabel.textContent !== reason) {
+                    diskLabel.textContent = reason;
                 } else if (!reason) {
                     diskLabel?.remove();
                 }
@@ -133,10 +140,10 @@ app.registerExtension({
             }
         };
         const scheduleUpdate = () => { frame ??= requestAnimationFrame(updateCards); };
-        const fetchApi = api.fetchApi;
-        api.fetchApi = async function (route, ...args) {
-            const response = await fetchApi.call(this, route, ...args);
-            if (response.ok && /^\/(?:api\/)?jobs(?:\?|$)/.test(route)) {
+        const installed = registerRequestHook(api, 'recovery', 20, route => /^\/(?:api\/)?jobs(?:\?|$)/.test(route),
+            async (fetchApi, route, ...args) => {
+            const response = await fetchApi(route, ...args);
+            if (response.ok) {
                 response.clone().json().then(({ jobs }) => {
                     for (const job of jobs) {
                         if (job.disk_wait) diskWaiting.set(job.id, job.disk_wait);
@@ -153,9 +160,19 @@ app.registerExtension({
                 }).catch(() => {});
             }
             return response;
-        };
-        new MutationObserver(scheduleUpdate).observe(document.body, { childList: true, subtree: true });
-        // The queue may have loaded before extension setup completed.
-        api.getHistory().catch(() => {});
+        });
+        if (!installed) return;
+        // Ignore unrelated canvas/log edits. Virtual lists may reuse an existing card.
+        const selector = '[data-job-id]';
+        new MutationObserver(records => {
+            for (const record of records) {
+                if (record.type === 'attributes' || record.target.closest?.(selector) ||
+                    [...record.addedNodes].some(node => node.matches?.(selector) || node.querySelector?.(selector))) {
+                    scheduleUpdate();
+                    return;
+                }
+            }
+        }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-job-id'] });
+        if (document.querySelector?.(selector)) api.getHistory().catch(() => {});
     },
 });

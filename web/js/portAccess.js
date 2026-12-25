@@ -1,3 +1,4 @@
+import { registerRequestHook } from './requestHooks.mjs';
 import { app } from '/scripts/app.js';
 import { api } from '/scripts/api.js';
 
@@ -24,11 +25,10 @@ window.addEventListener('am-port-released', () => {
 });
 
 app.registerExtension({name:'AccountManager.PortAccess', setup() {
-    const original = api.fetchApi.bind(api);
-    api.fetchApi = async function(route, options) {
+    registerRequestHook(api, 'ports', 0, () => true, async (original, route, ...args) => {
         if (blocked && !/^\/(?:api\/)?(?:am\/access|view|history|jobs|queue)(?:\/|\?|$)/.test(route))
             return new Response(JSON.stringify({error:'PORT_LEASE_RELEASED'}),{status:409,headers:{'Content-Type':'application/json'}});
-        const response = await original(route, options);
+        const response = await original(route, ...args);
         if (response.status === 409) {
             try {
                 const value = await response.clone().json();
@@ -37,5 +37,5 @@ app.registerExtension({name:'AccountManager.PortAccess', setup() {
             } catch { /* Non-policy conflicts retain their original behavior. */ }
         }
         return response;
-    };
+    });
 }});

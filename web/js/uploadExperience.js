@@ -1,3 +1,4 @@
+import { registerRequestHook } from './requestHooks.mjs';
 import { app } from '/scripts/app.js';
 import { api } from '/scripts/api.js';
 
@@ -33,6 +34,29 @@ function report(upload_id, data) {
         body:JSON.stringify({upload_id,page_id:window.__amDiagnosticPageId,...data}),keepalive:true}).catch(()=>{});
 }
 app.registerExtension({name:'AccountManager.UploadExperience',setup() {
+    const preparedPrompts = new Map();
+    const installed = registerRequestHook(api, 'uploads', 10,
+        (route, options) => ['POST','PUT'].includes(options?.method?.toUpperCase()) && (route === '/prompt' || ingress(route)),
+        async (original, route, options, ...extra) => {
+        if (route === '/prompt' && options?.method?.toUpperCase() === 'POST' && typeof options.body === 'string') {
+            options = await preparePrompt(api, options);
+            const body = options.body;
+            preparedPrompts.set(body, (preparedPrompts.get(body) || 0) + 1);
+            try { return await original(route,options,...extra); }
+            finally {
+                const remaining = preparedPrompts.get(body) - 1;
+                if (remaining) preparedPrompts.set(body,remaining);
+                else preparedPrompts.delete(body);
+            }
+        }
+        if (mediaRoute(route) && needsMedia(options.body)) options = {...options, body: await prepareMedia(options.body, options.signal)};
+        const started = performance.now();
+        const response = await original(route,options,...extra);
+        report(response.headers.get('X-AM-Upload-ID'),{total_ms:performance.now()-started,
+            before_request_ms:beforeRequest(options?.body,started),file_bytes:fileBytes(options?.body),transport:'fetch'});
+        return response;
+    });
+    if (!installed) return;
     const nativeFetch = window.fetch;
     function action(method, input) {
         method = String(method).toUpperCase();
@@ -54,7 +78,6 @@ app.registerExtension({name:'AccountManager.UploadExperience',setup() {
         return ticket;
     }
     // Some extensions submit plain JSON directly instead of using api.fetchApi.
-    const preparedPrompts = new Map();
     window.fetch = async function(input, init) {
         const target = action(init?.method ?? input?.method, input);
         if (target && input instanceof Request && input.body && init?.body == null) {
@@ -83,27 +106,6 @@ app.registerExtension({name:'AccountManager.UploadExperience',setup() {
             }
         }
         return nativeFetch.call(this, input, init);
-    };
-    const original = api.fetchApi.bind(api);
-    api.fetchApi = async function(route, options) {
-        if (route === '/prompt' && options?.method?.toUpperCase() === 'POST' && typeof options.body === 'string') {
-            options = await preparePrompt(api, options);
-            const body = options.body;
-            preparedPrompts.set(body, (preparedPrompts.get(body) || 0) + 1);
-            try { return await original(route,options); }
-            finally {
-                const remaining = preparedPrompts.get(body) - 1;
-                if (remaining) preparedPrompts.set(body,remaining);
-                else preparedPrompts.delete(body);
-            }
-        }
-        if (!ingress(route) || !['POST','PUT'].includes((options?.method||'GET').toUpperCase())) return original(route,options);
-        if (mediaRoute(route) && needsMedia(options.body)) options = {...options, body: await prepareMedia(options.body, options.signal)};
-        const started = performance.now();
-        const response = await original(route,options);
-        report(response.headers.get('X-AM-Upload-ID'),{total_ms:performance.now()-started,
-            before_request_ms:beforeRequest(options?.body,started),file_bytes:fileBytes(options?.body),transport:'fetch'});
-        return response;
     };
     // VHS uses XHR directly and resolves its promise only on load.
     const metadata = new WeakMap(), open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;

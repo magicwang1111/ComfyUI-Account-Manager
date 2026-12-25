@@ -45,6 +45,9 @@ const payload = JSON.parse(fixture.stdout);
         await page.route('**/extensions/ComfyUI-Account-Manager/js/apiRecovery.js', route => route.fulfill({
             contentType: 'application/javascript', body: fs.readFileSync(path.join(__dirname, '../web/js/apiRecovery.js'), 'utf8'),
         }));
+        await page.route('**/extensions/ComfyUI-Account-Manager/js/requestHooks.mjs', route => route.fulfill({
+            contentType: 'application/javascript', body: fs.readFileSync(path.join(__dirname, '../web/js/requestHooks.mjs'), 'utf8'),
+        }));
         let broken = true;
         await page.route('**/api/jobs?*', route => {
             const body = structuredClone(payload.page);

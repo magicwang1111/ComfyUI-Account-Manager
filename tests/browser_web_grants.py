@@ -61,14 +61,20 @@ async def main():
         url = str(loopback.make_url('/'))
         await context.add_cookies([dict(url=url, name='jwt_token', value='test', httpOnly=True)])
         pages = [await context.new_page() for _ in range(2)]
-        for page in pages:
+        for index, page in enumerate(pages):
             await page.goto(url)
-            await page.evaluate('''async()=>{
+            await page.evaluate('''async reverse=>{
                 window.direct = window.fetch;
-                await import('/js/uploadExperience.js');
+                const hooks = ['uploadExperience','apiRecovery','portAccess'];
+                if (reverse) hooks.reverse();
+                for (const hook of hooks) {
+                    await import('/js/' + hook + '.js');
+                    if (window.original && window.original !== api.fetchApi) throw Error('wrapper replaced');
+                    window.original = api.fetchApi;
+                }
                 window.ws = new WebSocket('ws://'+location.host+'/ws');
                 api.clientId = await new Promise(resolve=>ws.onmessage=e=>resolve(e.data));
-            }''')
+            }''', bool(index))
         for page in pages:
             statuses = await page.evaluate('''async()=>{
                 const opt={method:'POST',body:'{}'};
@@ -78,6 +84,11 @@ async def main():
                         x.onload=()=>resolve(x.status); x.open('POST','/upload/mask'); x.send(new FormData())})];
             }''')
             assert statuses == [403, 200, 200], statuses
+            blocked = await page.evaluate('''async()=>{
+                window.dispatchEvent(new CustomEvent('am-port-released'));
+                return (await api.fetchApi('/api/prompt', {method:'POST',body:'{}'})).status;
+            }''')
+            assert blocked == 409
         assert writes == ['/api/prompt', '/upload/mask'] * 2
         await browser.close()
 

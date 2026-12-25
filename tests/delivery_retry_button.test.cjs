@@ -66,7 +66,8 @@ function harness(jobs, retryResponse) {
     };
     const source = fs.readFileSync(require.resolve('../web/js/apiRecovery.js'), 'utf8').replace(/^import .*;\r?\n/gm, '');
     let frame = null;
-    vm.runInNewContext(source, {
+    const hooks = fs.readFileSync(require.resolve('../web/js/requestHooks.mjs'), 'utf8').replace('export function', 'function');
+    vm.runInNewContext(hooks + '\n' + source, {
         app, api, document, console, URLSearchParams,
         requestAnimationFrame: fn => { frame = fn; return 1; },
         MutationObserver: class { observe() {} },
