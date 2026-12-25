@@ -235,7 +235,14 @@ class PortPolicy:
                 action = data.get('action')
                 if action in ('create_user', 'reset_password', 'delete_user', 'concurrency'):
                     await asyncio.to_thread(self.manage_account, actor, data)
+                elif action == 'direct' and hasattr(self, 'resource_gate'):
+                    owner = data.get('user_id', '')
+                    if not isinstance(owner, str) or (owner and (not self.users.get_user(user_id=owner)[0] or self.is_admin(owner))):
+                        raise ValueError('user_id')
+                    await asyncio.to_thread(self.resource_gate.configure, actor, owner, data['config'], data.get('clear') is True)
                 elif action == 'configure':
+                    if hasattr(self, 'resource_gate') and data['config'].get('api_upload_interval_seconds',60) < 60:
+                        raise ValueError('api_upload_interval_seconds')
                     await asyncio.to_thread(self.store.configure, data['config'], actor)
                 elif action in ('quota', 'release'):
                     user = data.get('user_id')
@@ -250,6 +257,11 @@ class PortPolicy:
             except (sqlite3.Error, OSError): raise web.HTTPServiceUnavailable(reason='PORT_POLICY_UNAVAILABLE')
         try:
             result = await asyncio.to_thread(self.store.overview)
+            if hasattr(self, 'resource_gate'):
+                try:
+                    result['direct'] = await asyncio.to_thread(self.resource_gate.overview)
+                except (sqlite3.Error, OSError, ValueError):
+                    result['direct'] = None
             limits = await asyncio.to_thread(self.scheduler.user_limits) if self.scheduler else {}
             result['scheduler_defaults'] = {
                 'default': self.scheduler.max_concurrent_jobs_per_user,

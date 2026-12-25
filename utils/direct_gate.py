@@ -348,3 +348,35 @@ class ResourceGate:
                        'ON CONFLICT(owner,kind) DO UPDATE SET hits=hits+1, bytes=bytes+excluded.bytes', (size,key,'web'))
             db.execute('DELETE FROM direct_calls WHERE id=? AND kind IN (?, ?)', (key,'web','download'))
             db.execute('UPDATE direct_calls SET expires=0,bytes=? WHERE id=?', (size,key))
+
+    def overview(self):
+        now = self.clock()
+        with self.store.connect() as db:
+            config = self.settings(db)
+            accounts = {u: json.loads(v) for u,v in db.execute("SELECT * FROM direct_settings WHERE owner<>''")}
+            active = [dict(row) for row in db.execute('SELECT kind,owner,started FROM direct_calls WHERE expires>?', (now,))]
+            cooling = dict(db.execute('SELECT * FROM direct_cooling WHERE until_at>?', (now,)))
+            stats = [dict(row) for row in db.execute('SELECT * FROM direct_stats')]
+            denials = [dict(r) for r in db.execute('SELECT * FROM direct_denials ORDER BY at DESC LIMIT 60')]
+        for row in denials:
+            row['message'] = ERRORS.get(row['code'], (None, row['code']))[1]
+            row['metrics'] = json.loads(row['metrics'])
+        m = self.metrics
+        reason = self.blocked
+        if not m or now-m['at'] >= 8:
+            reason = UNAVAILABLE
+        elif not config['enabled']:
+            reason = 'api_globally_disabled'
+        elif m['queued']:
+            reason = 'api_web_queue_active'
+        elif m['running'] >= config['running'] or any(r['kind']=='web' for r in active):
+            reason = 'api_web_priority'
+        elif m['idle'] is not None and m['idle'] <= config['workers']:
+            reason = 'api_web_capacity_reserved'
+        if self.scheduler:
+            with closing(sqlite3.connect(self.scheduler.database, timeout=.2)) as db:
+                active.extend(dict(kind=status, owner=uid) for uid,status in db.execute(
+                    "SELECT owner_id,status FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
+                    "WHERE status IN ('running','queued')"))
+        return dict(config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
+                    warning=ERRORS[reason][1] if reason else '', cooling=cooling, stats=stats, denials=denials)

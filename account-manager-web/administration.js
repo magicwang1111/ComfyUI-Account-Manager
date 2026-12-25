@@ -98,6 +98,7 @@ async function loadPorts(first=false){const data=await api('/am/admin/config');c
  for(const user of users){const o=el('option',user.username);o.value=user.id;$('user').append(o);}
  if(users.some(u=>u.id===selected))$('user').value=selected;
  renderMembers(data);
+ renderDirect(data);
  table('accounts',['用户','身份','生效额度','当前占用','活跃端口 / 最近活动','操作'],users.map(u=>{
  const own=data.leases.filter(l=>l.user_id===u.id&&config.frontend_ports.includes(l.port)),maximum=u.admin?0:(data.quotas[u.id]??config.default_max_active_ports),select=el('select');
  for(const [value,label]of [['','跟随全局'],...config.frontend_ports.map((_,i)=>[String(i+1),`${i+1} 个`]),['0','不限制']]){const o=el('option',label);o.value=value;select.append(o);}select.value=data.quotas[u.id]==null?'':String(data.quotas[u.id]);select.disabled=u.admin;
@@ -122,7 +123,7 @@ async function loadUploads(){const data=await api('/am/uploads?'+query()),o=data
  $('trend-note').textContent=data.note;chart(data.trend,$('trend'),$('trend-metric').value);$('alerts').replaceChildren();for(const r of [...data.active,...data.history].filter(r=>r.alert||r.error)){const p=el('p',`${r.authenticated_username} · ${r.instance_port} · ${time(r.started_at)}：${r.diagnostics.map(d=>d.evidence).join(' ')}`);$('alerts').append(p);}
  $('message').textContent=`更新 ${new Date().toLocaleTimeString()}${data.partial?' · 结果截断或部分实例不可读，请缩小范围':''} · 监控错误 ${data.failures??'—'} / 丢弃 ${data.dropped??'—'}`;
 }
-async function refresh(){clearTimeout(timer);try{if(tab==='uploads')await loadUploads();else await loadPorts();}catch(e){showError(e);}timer=setTimeout(refresh,document.hidden?15000:tab==='uploads'?2000:10000);}
+async function refresh(){clearTimeout(timer);try{if(tab==='uploads'){await loadUploads();if($('direct-panel').open&&Date.now()-directUpdated>9000)await refreshDirect();}else await loadPorts();}catch(e){showError(e);}timer=setTimeout(refresh,document.hidden?15000:tab==='uploads'?2000:10000);}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;$('message').textContent='';$('members').hidden=tab!=='members';$('ports').hidden=tab!=='ports';$('uploads').hidden=tab!=='uploads';refresh();});
 $('refresh').onclick=()=>{offset=0;refresh();};$('previous').onclick=()=>{offset=Math.max(0,offset-100);refresh();};$('next').onclick=()=>{offset+=100;refresh();};$('close-detail').onclick=()=>$('detail').close();
 loadPorts(true).then(refresh).catch(e=>{showError(e);if(tab==='uploads')refresh();});
@@ -148,3 +149,58 @@ function stageTable(data) {
     return box;
 }
 $('trend-metric').onchange=refresh;
+
+let directUpdated=0, directBusy=false;
+async function refreshDirect(){renderDirect(await api('/am/admin/config'));}
+$('direct-refresh').onclick=()=>refreshDirect().catch(showError);
+async function saveDirect(changes,user_id='',clear=false){
+ if(directBusy)return;
+ directBusy=true;
+ try{
+  const data=await api('/am/admin/config',{action:'direct',user_id,config:changes,clear});
+  if(!data.direct)throw Error('未能确认配置，请刷新核对');
+  renderDirect(data,true);
+  $('direct-feedback').textContent='已保存';
+ }finally{directBusy=false;}
+}
+function renderDirect(data,reset=false){
+ directUpdated=Date.now();
+ const d=data.direct,state=$('direct-state'),toggle=$('direct-switch'),form=$('direct-form');
+ if(!d){state.textContent='服务端暂未提供直连保护状态，请确认各实例已更新并重启。';toggle.disabled=form.querySelector('button').disabled=true;return;}
+ const m=d.metrics,c=d.config, name=id=>data.users.find(u=>u.id===id)?.username||id;
+ state.className=d.warning?'warn':'';
+ state.textContent=(d.warning||'资源正常')+` · 采样 ${time(m.at)} · 直连 ${c.enabled?'开启':'暂停'}`;
+ const count=kind=>d.active.filter(r=>r.kind===kind).length;
+ const cards=$('direct-cards');cards.replaceChildren();
+ for(const [label,value] of [['CPU',number(m.cpu)+'%'],['系统负载',number(m.load)],['可用内存',number(m.memory)+' GiB'],
+  ['磁盘剩余 / 已预留',`${number(m.free)} / ${number(m.reserved)} GiB`],['磁盘忙碌 / IO PSI',`${number(m.busy)}% / ${number(m.psi)}%`],
+  ['网页优先队列 运行 / 等待',`${m.running??'—'} / ${m.queued??'—'}`],['直连上传 / 下载',`${count('upload')} / ${count('download')}`],
+  ['交付重试 运行 / 等待',`${count('running')} / ${count('queued')}`]]){
+  const card=el('div');card.className='card';card.append(el('span',label),el('strong',value));cards.append(card);
+ }
+ toggle.disabled=false;toggle.textContent=c.enabled?'暂停直连 API':'恢复直连 API';
+ toggle.onclick=()=>saveDirect({enabled:c.enabled?0:1}).catch(showError);
+ const fields=$('direct-fields');
+ if(!fields.childElementCount||reset){
+  fields.replaceChildren();
+  for(const [key,[,min,max,label]] of Object.entries(d.fields)){
+   if(key==='enabled')continue;
+   const wrap=el('label',label),input=el('input');
+   Object.assign(input,{type:'number',required:true,name:key,min,max,value:c[key]});wrap.append(input);fields.append(wrap);
+  }
+ }
+ form.querySelector('button').disabled=false;
+ form.oninput=()=>{$('direct-feedback').textContent='尚未保存';};
+ form.onsubmit=e=>{e.preventDefault();saveDirect(Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]))).catch(showError);};
+ if(reset||!$('direct-accounts').contains(document.activeElement)){
+  table('direct-accounts',['用户','直连状态','上传 / 下载','当前请求','冷却至','个人间隔（秒）','操作'],data.users.filter(u=>!u.admin).map(u=>{
+   const a=d.accounts[u.id]||{},enabled=a.enabled!==0,stats=d.stats.filter(r=>r.owner===u.id);
+   const traffic=k=>size(stats.find(r=>r.kind===k)?.bytes||0);
+   const interval=el('input');Object.assign(interval,{type:'number',min:60,max:86400,value:a.interval||60});
+   const ops=el('div');ops.append(button('保存间隔',()=>{if(interval.reportValidity())return saveDirect({interval:Number(interval.value)},u.id);}),
+    button(enabled?'暂停':'恢复',()=>saveDirect({enabled:enabled?0:1},u.id)),button('解除冷却',()=>saveDirect({},u.id,true)));
+   return [u.username,enabled?'开启':'暂停',`${traffic('upload')} / ${traffic('download')}`,d.active.filter(r=>r.owner===u.id).map(r=>r.kind).join('、'),time(d.cooling[u.id]),interval,ops];
+  }));
+ }
+ table('direct-denials',['最近时间','账号','错误码','原因','分钟内次数','CPU / IO 忙碌','可用内存'],d.denials.map(r=>[time(r.at),name(r.owner),r.code,r.message,r.count,`${number(r.metrics.cpu)}% / ${number(r.metrics.busy)}%`,number(r.metrics.memory)+' GiB']));
+}
