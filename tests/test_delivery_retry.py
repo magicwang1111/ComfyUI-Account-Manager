@@ -70,7 +70,7 @@ class DeliveryRetryTests(unittest.TestCase):
         store.initialize()
         guard = gate.ResourceGate(store, self.scheduler, self.temp.name)
         guard.initialize()
-        guard.config['workers'] = 0
+        guard.configure('admin', '', {'workers': 0})
         guard.metrics = dict(at=time.time(), cpu=1, memory=20, busy=1, psi=0, free=300)
         self.scheduler.resource_gate = guard
         for prompt in ('p1','p2'):
@@ -80,6 +80,10 @@ class DeliveryRetryTests(unittest.TestCase):
         with self.assertRaisesRegex(delivery.DirectRefused, 'api_user_queue_full'):
             self.retry.retry('p2', 'alice', direct=guard.config)
         self.scheduler.enqueue((99,'web',{}, {}, [], {}),'bob',8180)
+        with closing(self.scheduler._connect()) as db:
+            self.assertFalse(guard.can_claim(db, 'alice'))
+            guard.configure('admin', '', {'queued': 2})
+            self.assertTrue(guard.can_claim(db, 'alice'))
         self.assertEqual(self.scheduler.claim(8180, 1)[1], 'web')
         self.scheduler.complete('web',8180,True)
         guard.blocked = 'api_cpu_busy'

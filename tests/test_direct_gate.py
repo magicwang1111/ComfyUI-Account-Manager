@@ -123,3 +123,19 @@ class SharedGate(unittest.TestCase):
             self.assertEqual(self.gates[1].observe_io(19,c,self.now+second),gate.RECOVERING)
         self.assertIsNone(self.g.observe_io(19,c,self.now+160))
         self.assertIn('key',self.gates[2].admit('bob','upload'))
+
+    def test_shared_queue_and_sample_thresholds(self):
+        other = self.gates[1]
+        other.queue = lambda: dict(queued=1, idle=8, running=0, reserved=0)
+        other.metrics['queued'] = 1
+        self.assertEqual(other.recheck('a'), 'api_web_queue_active')
+        self.g.configure('admin', '', {'queued': 2, 'sample_ttl': 6})
+        self.now += 5
+        self.assertIsNone(other.recheck('a'))
+        self.assertFalse(other.overview()['warning'])
+        self.now += 1
+        self.assertEqual(other.admit('a','download')['error'], gate.UNAVAILABLE)
+        self.assertEqual(other.overview()['warning'],gate.ERRORS[gate.UNAVAILABLE][1])
+        for k,v in [('queued',0),('queued',129),('sample_ttl',1),('sample_ttl',31),('sample_ttl',True)]:
+            with self.assertRaises(ValueError):
+                self.g.configure('admin','',{k:v})

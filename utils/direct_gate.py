@@ -20,7 +20,6 @@ GIB = 1024**3
 MAX_BUSY = 30
 IO_BUSY = 'api_disk_io_busy'
 RECOVERING = 'api_recovery_pending'
-SAMPLE_TTL = 4
 # Default, minimum, maximum and admin label. All values are integers.
 FIELDS = {
     'enabled': (1, 0, 1, '开放直连 API（1 开 / 0 关）'),
@@ -37,14 +36,16 @@ FIELDS = {
     'poll': (5, 1, 300, '状态查询间隔（秒）'),
     'history': (15, 1, 600, '列表查询间隔（秒）'),
     'queries': (5, 1, 50, '全机每秒查询次数'),
-    'cpu': (50, 5, 80, 'CPU 暂停阈值 %'),
-    'memory': (12, 1, 512, '保留可用内存 GiB'),
-    'disk': (100, 1, 10000, '扣除预留后保留磁盘 GiB'),
-    'busy': (MAX_BUSY, 5, MAX_BUSY, '磁盘忙碌阈值 %（最高 30）'),
-    'psi': (8, 1, 20, 'IO PSI some avg10 %'),
-    'load': (8, 1, 256, '一分钟负载上限'),
-    'workers': (3, 0, 128, '为网页保留 Worker'),
-    'running': (3, 1, 128, '网页运行数暂停阈值'),
+    'cpu': (50, 5, 80, 'CPU 使用率 ≥（%）'),
+    'memory': (12, 1, 512, '可用内存 ≤（GiB）'),
+    'disk': (100, 1, 10000, '扣除预留后剩余磁盘 ≤（GiB）'),
+    'busy': (MAX_BUSY, 5, MAX_BUSY, '磁盘 IO 忙碌率 ≥（%）'),
+    'psi': (8, 1, 20, 'IO PSI some avg10 ≥（%）'),
+    'load': (8, 1, 256, '系统 1 分钟负载 ≥'),
+    'workers': (3, 0, 128, '空闲 Worker ≤（个）'),
+    'running': (3, 1, 128, '网页运行数 ≥（个）'),
+    'queued': (1, 1, 128, '网页等待数 ≥（个）'),
+    'sample_ttl': (4, 2, 30, '监控数据失效 ≥（秒）'),
     'recover': (60, 1, 600, '连续恢复观察（秒）'),
     'pixels': (16, 1, 34, '图片百万像素上限'),
     'isolate': (int(sys.platform == 'linux' and Path('/run/systemd/system').exists()), 0, 1, 'systemd 隔离检查（1 开 / 0 关）'),
@@ -169,7 +170,7 @@ class ResourceGate:
             else:
                 reason = RECOVERING
                 since = row['healthy_since']
-                if since is None or not 0 <= now-row['seen'] < SAMPLE_TTL:
+                if since is None or not 0 <= now-row['seen'] < c['sample_ttl']:
                     since = now
                 if now-since >= max(60, c['recover']):
                     db.execute('DELETE FROM direct_io_stop WHERE id=1')
@@ -178,11 +179,12 @@ class ResourceGate:
                 db.execute('INSERT OR REPLACE INTO direct_io_stop VALUES(1,?,?,?)', (reason, since, now))
             return reason
 
-    def transfer_stop(self):
+    def transfer_stop(self, config=None):
+        c = config or self.config
         m = self.metrics
-        if not m or not 0 <= self.clock()-m['at'] < SAMPLE_TTL:
+        if not m or not 0 <= self.clock()-m['at'] < c['sample_ttl']:
             return UNAVAILABLE
-        if m['busy'] >= min(MAX_BUSY, self.config['busy']):
+        if m['busy'] >= min(MAX_BUSY, c['busy']):
             return IO_BUSY
         return self.io_blocked
 
@@ -216,6 +218,8 @@ class ResourceGate:
 
     def sample(self):
         now = self.clock()
+        with self.store.connect() as db:
+            c = self.settings(db)
         busy = psi = 0
         if sys.platform == 'linux':
             disk = psutil.disk_io_counters(perdisk=True)[device(self.root)]
@@ -224,10 +228,8 @@ class ResourceGate:
             if self.previous:
                 elapsed = tick-self.previous[0]
                 delta = disk.busy_time-self.previous[1]
-                busy = 100 if delta < 0 or not 0 < elapsed < SAMPLE_TTL else min(100, delta/(elapsed*10))
+                busy = 100 if delta < 0 or not 0 < elapsed < c['sample_ttl'] else min(100, delta/(elapsed*10))
             self.previous = (tick, disk.busy_time)
-        with self.store.connect() as db:
-            c = self.settings(db)
         # Publish before scheduler queries so a busy scheduler cannot hide a disk trip.
         if self.warmed or busy >= c['busy']:
             self.io_blocked = self.observe_io(busy, c, now)
@@ -286,14 +288,14 @@ class ResourceGate:
 
     def check(self, c, kind, active):
         m = self.metrics
-        if stop := self.transfer_stop():
+        if stop := self.transfer_stop(c):
             return stop
         if self.blocked:
             return self.blocked
         live = {**m, **self.queue(), 'free': shutil.disk_usage(self.root).free/GIB}
         if reason := pressure(live, c):
             return reason
-        if live['queued']:
+        if live['queued'] >= c['queued']:
             return 'api_web_queue_active'
         if live['running'] >= c['running'] or any(r['kind'] == 'web' for r in active):
             return 'api_web_priority'
@@ -347,7 +349,7 @@ class ResourceGate:
             cool = db.execute('SELECT until_at FROM direct_cooling WHERE owner=?', (owner,)).fetchone()
             if cool and cool[0] > now:
                 return deny('api_user_cooldown', cool[0]-now)
-            if kind != 'poll' and (stop := self.shared_io(db) or self.transfer_stop()):
+            if kind != 'poll' and (stop := self.shared_io(db) or self.transfer_stop(c)):
                 return deny(stop, 120)
             db.execute('DELETE FROM direct_calls WHERE started<=? AND expires<=?', (now-600, now))
             active = db.execute('SELECT * FROM direct_calls WHERE expires>?', (now,)).fetchall()
@@ -399,15 +401,22 @@ class ResourceGate:
 
     def can_claim(self, db, owner):
         # Called in the scheduler write transaction. Do not open a second writer.
-        c, m = self.config, self.metrics
-        if not c['enabled'] or self.transfer_stop() or self.blocked:
+        try:
+            with self.store.connect() as state:
+                c = self.settings(state)
+                if (not c['enabled'] or self.transfer_stop(c) or self.blocked or self.shared_io(state)
+                        or not self.settings(state, owner).get('enabled', 1)):
+                    return False
+                uploads = state.execute("SELECT kind FROM direct_calls WHERE kind IN ('upload','web') AND expires>?",
+                                        (self.clock(),)).fetchall()
+        except (OSError, sqlite3.Error, ValueError):
             return False
         if self.scheduler and self.scheduler.disk_budget:
             reserved = db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
             if shutil.disk_usage(self.root).free-reserved <= c['disk']*GIB:
                 return False
         if db.execute("SELECT 1 FROM scheduler_jobs j LEFT JOIN scheduler_direct d USING(prompt_id) "
-                      "WHERE status='queued' AND d.prompt_id IS NULL LIMIT 1").fetchone():
+                      "WHERE status='queued' AND d.prompt_id IS NULL LIMIT 1 OFFSET ?", (c['queued']-1,)).fetchone():
             return False
         idle = db.execute('SELECT count(*) FROM scheduler_workers WHERE active_prompt_id IS NULL '
                           'AND last_heartbeat>? AND quarantine_reason IS NULL', (self.clock()-60,)).fetchone()[0]
@@ -417,16 +426,7 @@ class ResourceGate:
         web = len(active) - len(direct)
         if idle <= c['workers'] or web >= c['running'] or owner in direct or len(direct) >= (1 if web else c['tasks']):
             return False
-        try:
-            with self.store.connect() as state:
-                if self.shared_io(state) or m['busy'] >= self.settings(state)['busy']:
-                    return False
-                uploads = state.execute("SELECT kind FROM direct_calls WHERE kind IN ('upload','web') AND expires>?",
-                                        (self.clock(),)).fetchall()
-                return (self.settings(state)['enabled'] and self.settings(state, owner).get('enabled',1)
-                        and not any(row[0]=='web' for row in uploads) and len(uploads)+len(direct) < c['heavy'])
-        except (OSError, sqlite3.Error, ValueError):
-            return False
+        return not any(row[0]=='web' for row in uploads) and len(uploads)+len(direct) < c['heavy']
 
     def web(self, owner):
         key = uuid.uuid4().hex
@@ -460,10 +460,10 @@ class ResourceGate:
             row['message'] = ERRORS.get(row['code'], (None, row['code']))[1]
             row['metrics'] = json.loads(row['metrics'])
         m = self.metrics
-        reason = shared or self.transfer_stop() or self.blocked
+        reason = shared or self.transfer_stop(config) or self.blocked
         if not config['enabled']:
             reason = 'api_globally_disabled'
-        elif not reason and m['queued']:
+        elif not reason and m['queued'] >= config['queued']:
             reason = 'api_web_queue_active'
         elif not reason and (m['running'] >= config['running'] or any(r['kind']=='web' for r in active)):
             reason = 'api_web_priority'

@@ -122,7 +122,7 @@ class PacedWriter:
                     raise ConnectionResetError('download reservation expired')
                 self.renew_at = time.monotonic()+45
             m = self.gate.metrics
-            priority = not m or m.get('queued') or self.gate.clock()-m['at'] >= 8
+            priority = not m or m.get('queued', 0) >= self.gate.config['queued']
             factor = 8 if priority or self.gate.blocked or self.gate.emergency() else 1
             await asyncio.sleep(factor*len(chunk)/self.rate)
             # Headers may already be on the wire. Pause at the chunk boundary instead
