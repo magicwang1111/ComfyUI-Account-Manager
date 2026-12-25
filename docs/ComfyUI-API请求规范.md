@@ -1,12 +1,63 @@
 # 普通账号调用 ComfyUI API · Kling 4.5 多图参考生视频
 
-普通账号用 **`POST /am/api/prompt`** 提交工作流。下面用两张图生成一段 5 秒、480p 的 Kling 视频，依次完成登录、上传、提交、轮询和下载。提交生成可能计费。`/prompt` 和 `/api/prompt` 保留给网页流程，直连请使用专用接口。
+普通账号用 **`POST /am/api/prompt`** 提交工作流，收到 `prompt_id` 后就可以查询进度，不需要打开网页。用普通账号的 JWT 直连 `/prompt` 或 `/api/prompt` 会返回 `403 web_authorization_required`。
 
-示例基于 `20261225_Kling4.5_多图参考生视频.json`。它是包含 `nodes`、`links` 的画布文件。代码会读取模板中的参数并构造 API 节点表，不需要手动转换或点击网页。如果已经有导出的 API 格式 `workflow.json`，可以直接看第 3 节的简写。
+先安装 `python -m pip install requests`。下面两种用法**任选一种**，提交生成可能计费。将 `https://comfy.example.com` 替换为服务提供的 HTTPS 入口，所有请求使用同一入口。不要把密码或登录响应写入日志。
+
+## 快速调用 · 已有 API 格式的 workflow.json
+
+适用于 ComfyUI「导出 API 格式」保存的节点表，所有引用的素材已在服务器上。把 `workflow.json` 放在当前目录，运行以下代码即可登录、提交一次并查询状态。
+
+```python
+import json
+import time
+from getpass import getpass
+from pathlib import Path
+import requests
+
+base = 'https://comfy.example.com'
+graph = json.loads(Path('workflow.json').read_text(encoding='utf-8-sig'))
+if not isinstance(graph, dict) or not graph or not all(
+    isinstance(node, dict) and 'class_type' in node and 'inputs' in node
+    for node in graph.values()
+):
+    raise ValueError('请导出 API 格式，或使用下方 Kling 画布示例')
+
+login = requests.post(base + '/login', data={
+    'username': input('账号：'), 'password': getpass('密码：')
+}, timeout=15, allow_redirects=False)
+if login.status_code != 200:
+    raise RuntimeError('登录失败', login.status_code)
+headers = {'Authorization': 'Bearer ' + login.json()['jwt_token']}
+
+# 按工作流中的实际节点编号修改参数，例如 graph['2']['inputs']['duration'] = '5'
+response = requests.post(base + '/am/api/prompt', headers=headers,
+                         json={'prompt': graph}, timeout=(10, 130), allow_redirects=False)
+if response.status_code != 200:
+    raise RuntimeError('提交失败', response.status_code, response.headers.get('Retry-After'),
+                       response.json().get('error') if 'application/json' in response.headers.get('Content-Type', '') else None)
+job_id = response.json()['prompt_id']
+print('已入队，请保存任务 ID', job_id, flush=True)
+for _ in range(100):
+    time.sleep(6)
+    result = requests.get(f'{base}/api/jobs/{job_id}', headers=headers, timeout=15, allow_redirects=False)
+    if result.status_code != 200:
+        raise RuntimeError('查询失败，请保留原任务 ID', result.status_code, result.headers.get('Retry-After'))
+    state = result.json()['status']
+    print(state, flush=True)
+    if state not in ('pending', 'in_progress'):
+        break
+else:
+    print('已停止轮询，任务可能仍在执行。请用原 ID 继续查询。')
+```
+
+## 完整示例 · Kling 4.5 双图或四图生成视频
+
+以下示例读取 `20261225_Kling4.5_多图参考生视频.json`。它是包含 `nodes`、`links` 的网页画布文件。代码从这份模板构造 API 节点表，上传参考图，生成 5 秒、480p 的样片并下载 MP4。按顺序在同一个 Python 会话运行以下四步。
 
 ## 1. 准备图片并登录
 
-安装 `python -m pip install requests`。在同一个 Python 会话中按顺序运行下面的代码。替换服务入口、工作流目录和图片路径。使用与网页相同的账号和入口。
+替换服务入口、工作流目录和图片路径。
 
 | 参考图 | 示例文件 | 工作流节点 | 提示词中的名称 |
 |---|---|---|---|
@@ -52,7 +103,7 @@ headers['Authorization'] = 'Bearer ' + auth['jwt_token']
 
 ## 2. 上传图片，填入工作流
 
-原模板的第 2～4 路引用同一张图，提示词却只提到了前两路。Kling 要求每一路都在提示词中出现。这里仅连接传入的两张图片，保留原模板不变。请一次执行第 1～4 节的主代码块，避免重复提交。
+原模板的第 2～4 路引用同一张图，提示词却只提到了前两路。Kling 要求每一路都在提示词中出现。这里仅连接传入的两张图片，保留原模板不变。
 
 ```python
 canvas = json.loads(workflow.read_text(encoding='utf-8-sig'))
@@ -104,8 +155,6 @@ print('已入队，请保存任务 ID', job_id, flush=True)
 {"prompt_id":"12345678-1234-4321-8123-123456789abc","number":12,"node_errors":{}}
 ```
 
-**已有 API 格式的工作流**时，在第 1 步登录后用 `graph = json.loads(Path('workflow.json').read_text(encoding='utf-8-sig'))` 替代第 2 步，确认文件引用已在服务器上，再执行第 3 步。外层只传 `prompt`，节点参数写在 `graph[节点编号]['inputs']` 中。其他工作流的输出节点编号和文件格式可能不同。
-
 超时或断线时，先调用 `call('GET', '/api/jobs', params={'limit': 20, 'offset': 0})` 查找已有任务。取对应的 `id` 赋给 `job_id`，继续第 4 步。不要用 Kling 的 `task_id` 或 `draft_id`，也不要盲目重新提交。
 
 ## 4. 等待完成，下载 MP4
@@ -142,6 +191,17 @@ with requests.get(BASE + '/view', params=params, headers=headers, stream=True,
 print('已保存', target)
 ```
 
+## 调用间隔和重试
+
+| 操作 | 接口 | 默认单账号间隔 |
+|---|---|---|
+| 上传一张图片 | `POST /upload/image` | 60 秒 |
+| 提交工作流 | `POST /am/api/prompt` | 60 秒，和上传分别计时 |
+| 查询进度、历史详情、上传上限 | `GET /api/jobs/{id}`、`GET /history/{id}`、`GET /am/uploads/limits` | 共用 5 秒 |
+| 查询列表 | `GET /api/jobs?limit=20&offset=0` | 15 秒 |
+
+查询进度优先用任务 ID。默认每个账号最多运行 1 个直连任务、排队 1 个。收到明确拒绝且 `retryable` 为 `true` 时，可按 `Retry-After` 和 `retry_after` 的较大值等待后有限次重试。断线或超时不能证明提交失败，请先核实任务记录。
+
 ## 常见问题
 
 | 遇到的情况 | 处理方式 |
@@ -152,6 +212,6 @@ print('已保存', target)
 | 400 `invalid_workflow` | 检查是否把画布 JSON 直接提交，或多包了一层 `prompt`。 |
 | `提示词缺少引用` | 检查每条已连接图片是否有对应的 `@image_数字`，删除未连接图片的引用。 |
 | 上传返回 413 或 422 | 检查图片体积、格式、尺寸和宽高比。 |
-| 429 或 503 | 默认工作流提交与上传各自间隔 60 秒，状态和详情共用 5 秒，列表间隔 15 秒。按 `Retry-After` 和 `retry_after` 较大值等待。 |
+| 429 或 503 | 请求过于频繁、队列已满或服务器繁忙。按上方规则等待，不要并发重试。 |
 | 上传超时或生成后断线 | 先核对已上传的文件或任务列表。已有 ID 时继续第 4 步，避免重复计费。 |
 | 输出文件已存在 | 示例不覆盖本地文件。再次运行前换一个保存名称，下载中断时检查并移走未完成的文件。 |
