@@ -2,8 +2,8 @@ import { registerRequestHook } from './requestHooks.mjs';
 import { app } from '/scripts/app.js';
 import { api } from '/scripts/api.js';
 
-import { needsMedia, prepareMedia } from '../video/prepare.mjs?v=5';
-import { preparePrompt } from '../video/preflight.mjs?v=11';
+import { needsMedia, prepareMedia } from '../video/prepare.mjs?v=6';
+import { preparePrompt } from '../video/preflight.mjs?v=12';
 
 const routes = new Set(['/upload/video','/upload/image','/upload/mask','/easyuse/upload/csv','/assets']);
 const selectedAt = new WeakMap();

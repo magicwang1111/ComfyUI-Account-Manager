@@ -19,13 +19,14 @@ async function convert(file, signal, budget) {
     signal?.throwIfAborted();
     let worker, abort;
     try {
-        worker = new Worker(new URL('./encode.mjs?v=4', import.meta.url), {type:'module'});
+        worker = new Worker(new URL('./encode.mjs?v=5', import.meta.url), {type:'module'});
         const bytes = await new Promise((resolve, reject) => {
             abort = () => reject(signal.reason);
             signal?.addEventListener('abort', abort, {once:true});
             worker.onerror = () => reject(new Error('worker'));
             worker.onmessage = ({data}) => {
                 if (data.bytes) resolve(data.bytes);
+                else if (data.durationError) reject(new Error(`压缩后视频时长须在 ${budget.range.min} 至 ${budget.range.max} 秒之间，请调整素材`));
                 else if (data.failed) reject(new Error('视频压缩失败，请缩短时长后重试'));
             };
             worker.postMessage({file, budget});
@@ -46,7 +47,7 @@ export function prepareMedia(body, signal, budget) {
             signal?.throwIfAborted();
             if (video(value)) {
                 const bytes = Math.min(limits.video, budget?.bytes ?? Infinity);
-                const ready = await convert(value, signal, {bytes, seconds:budget?.seconds});
+                const ready = await convert(value, signal, {bytes, seconds:budget?.seconds, range:budget?.range});
                 if (ready.size > bytes) throw new Error('视频超过体积上限，请缩短时长后重试');
                 result.append(key, ready);
             } else if (image(value)) result.append(key, await fitImage(value, Math.min(limits.image, budget?.bytes ?? Infinity)));
