@@ -113,7 +113,7 @@ class SharedGate(unittest.TestCase):
         self.g.metrics = {}
         self.assertEqual(self.g.admit('a','download')['error'], gate.UNAVAILABLE)
         self.assertIn('key', self.g.admit('a','poll'))
-        for field, value, code in [('cpu',50,'cpu_busy'),('memory',12,'memory_low'),('busy',50,'disk_io_busy'),('psi',8,'disk_io_busy'),('load',8,'system_overloaded')]:
+        for field, value, code in [('cpu',50,'cpu_busy'),('memory',12,'memory_low'),('busy',50,'disk_io_busy'),('psi',12,'disk_io_busy'),('load',8,'system_overloaded')]:
             self.assertEqual(gate.pressure({**self.gates[1].metrics,field:value},gate.DEFAULT), 'api_'+code)
 
     def test_admin_and_cooldown(self):
@@ -229,7 +229,7 @@ class SharedGate(unittest.TestCase):
         m = dict(m,at=self.now+4,cpu=44)
         self.g.cpu_window(m,c)
         self.assertEqual(m['cpu_elapsed'],0)
-        self.assertEqual(gate.pressure(dict(m,psi=8),c),gate.IO_BUSY)
+        self.assertEqual(gate.pressure(dict(m,psi=12),c),gate.IO_BUSY)
         self.assertEqual(gate.pressure(dict(m,memory=12),c),'api_memory_low')
         self.assertEqual(gate.pressure(dict(m,free=110),c),'api_disk_space_low')
         self.assertEqual(gate.pressure(dict(m,load=8),c),'api_system_overloaded')
@@ -376,7 +376,7 @@ class SharedGate(unittest.TestCase):
         row=self.g.overview()['denials'][0]
         info=row['metrics']['diagnosis']
         self.assertEqual((row['count'],row['metrics']['busy'],info['first']['metrics']['busy'],info['peak']['busy']),(3,31,80,90))
-        self.assertEqual(info['hits'],[['busy',31,30],['psi',13,8]])
+        self.assertEqual(info['hits'],[['busy',31,30],['psi',13,12]])
         self.assertEqual(info['port'],8180)
         self.assertNotIn('diagnosis',info['first']['metrics'])
         self.g.metrics={}
@@ -397,6 +397,24 @@ class SharedGate(unittest.TestCase):
         self.assertEqual(two['disk']['required'],20)
         self.assertEqual(two['resources']['psi']['hits'][0][0],'psi')
 
+    def test_psi_pause_and_strict_resume(self):
+        g = self.g
+        c = dict(gate.DEFAULT, recover=5)
+        def sample(t, psi):
+            m = dict(g.metrics, at=self.now+t, psi=psi)
+            result = g.resource_recovery(m, c)
+            g.metrics = m
+            return result
+        self.assertIsNone(sample(0, 11.99))
+        self.assertEqual(sample(1, 12), gate.IO_BUSY)
+        self.assertEqual(g.recovery['psi']['target'], 9)
+        self.assertEqual(sample(2, 8.99), gate.RECOVERING)
+        self.assertEqual(sample(3, 9), gate.RECOVERING)
+        self.assertIsNone(g.recovery['psi']['since'])
+        for t in range(4, 9):
+            self.assertEqual(sample(t, 8.99), gate.RECOVERING)
+        self.assertIsNone(sample(9, 8.99))
+
     def test_resource_timers_are_independent(self):
         g = self.g
         c = dict(gate.DEFAULT, cpu=50, recover=10)
@@ -408,7 +426,7 @@ class SharedGate(unittest.TestCase):
             return result
         self.assertEqual(sample(0, cpu=52), 'api_cpu_busy')
         for t in range(1, 12):
-            sample(t, cpu=35, busy=88, psi=9 if t==5 else 6)
+            sample(t, cpu=35, busy=88, psi=12 if t==5 else 9)
         self.assertEqual(set(g.recovery), {'psi'})
         for t in range(12, 22):
             self.assertEqual(sample(t, cpu=45, psi=2, busy=25), gate.RECOVERING)

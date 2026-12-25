@@ -53,7 +53,7 @@ FIELDS = {
     'io_critical': (60, 30, 95, '磁盘 IO 严重压力 ≥（%）'),
     'io_resume': (20, 1, 20, '磁盘 IO 恢复线上限（%）'),
     'short_recover': (5, 1, 60, '短时 IO 波动恢复观察（秒）'),
-    'psi': (8, 1, 20, 'IO PSI some avg10 ≥（%）'),
+    'psi': (12, 1, 20, 'IO PSI some avg10 ≥（%）'),
     'load': (8, 1, 256, '系统 1 分钟负载 ≥'),
     'workers': (3, 0, 128, '空闲 Worker ≤（个）'),
     'running': (4, 1, 128, '网页运行数 ≥（个）'),
@@ -440,7 +440,7 @@ class ResourceGate:
             if key not in hits and key not in self.recovery:
                 continue
             state = self.recovery.setdefault(key, dict(first=now, since=None))
-            target = c[key] * {'cpu': .8, 'psi': .65}.get(key, 1)
+            target = c[key] * {'cpu': .8, 'psi': .75}.get(key, 1)
             state.update(target=round(target, 3), required=c['recover'])
             if key in hits:
                 state.update(last=now, hits=[hits[key]])
