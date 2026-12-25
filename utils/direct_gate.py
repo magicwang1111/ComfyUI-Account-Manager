@@ -163,7 +163,7 @@ class SharedSampler:
         tmp = path.with_suffix(f'.{os.getpid()}.new')
         with g.store.stats_lock:
             stats = g.store.lock_stats.copy()
-        stats.update(g.health, at=g.health_at, port=int(g.port),pid=os.getpid(),leader=self.leader)
+        stats.update(g.health, activity=g.web_activity.snapshot(g.health_at), at=g.health_at, port=int(g.port),pid=os.getpid(),leader=self.leader)
         tmp.write_text(json.dumps(stats),encoding='ascii')
         os.replace(tmp,path)
 
@@ -217,6 +217,7 @@ class ResourceGate:
         self.recovering = None
         self.config = DEFAULT.copy()
         self.trips = diag.Trips()
+        self.web_activity = diag.WebActivity()
         self.telemetry = diag.Telemetry()
         self.report = {}
         self.folder = None
@@ -675,7 +676,12 @@ class ResourceGate:
                 active.extend(dict(kind=status, owner=uid) for uid,status in db.execute(
                     "SELECT owner_id,status FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
                     "WHERE status IN ('running','queued')"))
-        return dict(web_usage=web_usage,report=self.report,health=diag.health_files(self.folder,now),server_at=now,
+        health=diag.health_files(self.folder,now)
+        if not any(h['port']==self.port for h in health):
+            activity=diag.web_activity(health+[dict(activity=self.web_activity.snapshot(now))])
+        else:
+            activity=diag.web_activity(health)
+        return dict(web_activity=activity,web_usage=web_usage,report=self.report,health=health,server_at=now,
                     hits=diag.conditions(m,config,now), missing=self.missing if not m else '',
                     sampler_pid=self.sampler_pid, config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
                     warning=ERRORS[reason][1] if reason else '', cooling=cooling, stats=stats, denials=denials)

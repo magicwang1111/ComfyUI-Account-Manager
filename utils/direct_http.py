@@ -189,6 +189,8 @@ class DirectHTTP:
             kind = 'poll'
         else:
             return await handler(request)
+        if editor and kind in ('poll','history'):
+            self.gate.web_activity.add(self.gate.clock(),request['user_id'])
         if editor or await asyncio.to_thread(is_admin, request['user_id']):
             return await handler(request)
         if path == '/llm/agent-tasks' and request.query.get('summary') != '1':

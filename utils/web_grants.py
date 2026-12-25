@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import hmac
+import json
 import secrets
 import sqlite3
 import time
@@ -163,7 +164,15 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
                     request['am_media_limits'] = await asyncio.to_thread(upload_store.media_limits)
                 if direct and path in UPLOADS:
                     return await direct.web_upload(request, handler)
-                return await handler(request)
+                response = await handler(request)
+                if direct and path=='/prompt' and response.status==200 and isinstance(response,web.Response):
+                    try:
+                        pid=json.loads(response.body).get('prompt_id')
+                        if isinstance(pid,str) and pid:
+                            direct.gate.web_activity.add(direct.gate.clock(),request['user_id'],pid)
+                    except (ValueError,TypeError,AttributeError):
+                        pass  # Metrics must never change the outcome of an accepted job.
+                return response
         user = request.get('user_id')
         if user and await asyncio.to_thread(is_admin, user):
             return await handler(request)

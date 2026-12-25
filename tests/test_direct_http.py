@@ -35,6 +35,8 @@ class ClientTests(IsolatedAsyncioTestCase):
             return web.FileResponse(self.file)
 
         async def echo(request):
+            if request.path=='/prompt':
+                return web.json_response({'prompt_id':'accepted-id'})
             return web.json_response({'direct':bool(request.get('am_direct'))})
 
         app = web.Application(middlewares=[auth], client_max_size=32*1024**2)
@@ -141,6 +143,11 @@ class ClientTests(IsolatedAsyncioTestCase):
         origin=str(self.client.make_url('/')).rstrip('/')
         async with self.client.ws_connect('/ws',origin=origin) as ws:
             await ws.receive_str()
+            grant=await self.client.post('/am/uploads/authorize',headers={'Origin':origin,
+                'X-AM-Method':'POST','X-AM-Client':'editor','X-AM-Path':'/prompt'})
+            job=await self.client.post('/prompt',headers={'Origin':origin,
+                'X-AM-Web-Grant':(await grant.json())['ticket']})
+            self.assertEqual(job.status,200)
             ticket=await self.client.post('/am/uploads/authorize',headers={'Origin':origin,
                 'X-AM-Method':'POST','X-AM-Client':'editor','X-AM-Path':'/upload/image'})
             image=io.BytesIO()
@@ -150,6 +157,8 @@ class ClientTests(IsolatedAsyncioTestCase):
                 'X-AM-Web-Grant':(await ticket.json())['ticket']})
             self.assertEqual(await r.json(),{'direct':False})
         self.assertEqual(self.g.overview()['denials'],[])
+        self.assertEqual(self.g.overview()['web_activity']['owner'],{'reads':3,'tasks':1})
+        self.assertEqual(self.g.overview()['web_usage'][0]['recent'],1)
 
     async def test_pause_download_until_recovery(self):
         import asyncio

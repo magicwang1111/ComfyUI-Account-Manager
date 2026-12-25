@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import time
+import threading
 from collections import deque
 from pathlib import Path
 
@@ -236,3 +237,46 @@ def health_files(folder,now):
             except (OSError,ValueError,KeyError):
                 continue
     return sorted(rows,key=lambda row:row['port'])
+
+
+class WebActivity:
+    """Bounded telemetry for verified editor reads and successful prompt responses."""
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.buckets=deque(maxlen=60)
+
+    def add(self,at,owner,prompt_id=None):
+        second=int(at)
+        with self.lock:
+            if not self.buckets or self.buckets[-1][0]!=second:
+                self.buckets.append((second,{}))
+            users=self.buckets[-1][1]
+            if len(users)>=256 and owner not in users:
+                return
+            row=users.setdefault(owner,[0,set()])
+            if prompt_id is None:
+                row[0]+=1
+            elif len(row[1])<256:
+                row[1].add(prompt_id)
+
+    def snapshot(self,now):
+        result={}
+        with self.lock:
+            for second,users in self.buckets:
+                if not 0<=int(now)-second<60:
+                    continue
+                for owner,(reads,tasks) in users.items():
+                    entry=result.setdefault(owner,[0,set()])
+                    entry[0]+=reads
+                    entry[1].update(tasks)
+        return {owner:[reads,len(tasks)] for owner,(reads,tasks) in result.items()}
+
+
+def web_activity(health):
+    totals={}
+    for h in health:
+        for owner,(reads,tasks) in h.pop('activity',{}).items():
+            row=totals.setdefault(owner,dict(reads=0,tasks=0))
+            row['reads']+=reads
+            row['tasks']+=tasks
+    return totals
