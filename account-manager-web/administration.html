@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>账号访问与素材上传管理</title><link rel="stylesheet" href="/am/access/administration.css"></head><body><main>
 <header><a href="/">返回 ComfyUI</a> · <a href="/am/monitor">资源与连接监控</a><h1>账号访问与素材上传管理</h1><p id="message" role="status"></p></header>
-<nav><button data-tab="members">账户管理</button><button data-tab="ports">端口访问限制</button><button data-tab="uploads">素材上传监控</button></nav>
+<nav><button data-tab="members">账户管理</button><button data-tab="ports">端口访问限制</button><button data-tab="uploads">素材上传监控</button><button data-tab="direct">API 管理</button></nav>
 <section id="members" hidden>
 <div class="member-tools"><h2>账户管理 <small id="member-count"></small></h2>
 <input id="member-search" type="search" placeholder="搜索用户名" aria-label="搜索用户名"><button id="add-member" class="primary">＋ 创建用户</button></div>
@@ -18,19 +18,22 @@
 <section id="ports"><h2>端口访问限制</h2><p>管理员永久豁免。默认先观察，正式启用前通知用户保存工作流。降低额度保留当前端口，阻止新增；释放端口不取消后台任务。</p>
 <form id="port-config"><div id="port-fields" class="fields"></div><button>保存全局配置</button><button type="button" id="cleanup">清理失效租约</button></form>
 <h2>用户端口管理</h2><div id="accounts" class="scroll"></div><h2>最近操作记录</h2><div id="events" class="scroll"></div></section>
-<section id="uploads" hidden><h2>素材上传监控</h2><p>服务端应用读取速度包含缓冲影响，不等于网卡速率或浏览器发送速率。请求进度包括 multipart 边界；文件字节单独统计。1 MB/s = 8 Mbps。未知值显示 —。</p>
-<details id="direct-panel" open><summary>直连 API 资源保护</summary>
+<section id="direct" hidden><h2>直连 API 资源保护</h2>
 <p id="direct-state" role="status">等待服务端数据</p><div id="direct-cards" class="cards"></div>
 <p>优先保障网页。直连额度跨端口共享，每日用量和累计存储不设配额。运行和排队上限用于调度器中的直连交付重试。普通账号不能直接提交工作流。</p>
 <button id="direct-switch" disabled>暂停直连 API</button> <button id="direct-refresh">刷新状态</button>
-<details><summary>资源阈值和共享通道</summary>
-<form id="direct-form"><div class="fields" id="direct-fields"></div>
+<form id="direct-form"><div id="direct-fields">
+<h3>资源保护阈值</h3><p>任一暂停条件触发时，拒绝新的高消耗直连请求。磁盘 IO 忙碌率最高可设 30%，触发后至少连续稳定 60 秒才恢复。提高网页等待数或延长监控有效期会放宽保护。</p>
+<p class="warn" id="direct-version" hidden>当前实例尚未提供全部阈值，待服务更新重启后刷新此页。</p>
+<div class="fields" id="direct-thresholds"></div>
+<details><summary>并发、带宽与查询频率</summary><div class="fields" id="direct-channels"></div></details>
+<details><summary>素材检查与进程隔离</summary><div class="fields" id="direct-isolation"></div></details>
+</div>
 <p>单个隔离进程的限额仅用于直连素材检查。下载带宽按并发上限均分。输入值保存后用于新请求。</p>
-<button disabled>保存资源配置</button> <output id="direct-feedback" aria-live="polite"></output></form></details>
+<button disabled>保存资源配置</button> <output id="direct-feedback" aria-live="polite"></output></form>
 <details><summary>账号开关、冷却与流量统计</summary><p>流量为已处理请求的统计值，缓存快速拒绝不重复记账。个人上传间隔不能低于全局间隔。</p>
 <div class="scroll" id="direct-accounts"></div></details>
 <details><summary>最近拒绝原因与资源快照</summary><div class="scroll" id="direct-denials"></div></details>
-</details>
 <details open><summary>素材上传限制</summary>
 <p>图片和视频大小限制适用于网页和 API。间隔与并发仅限制普通用户直接调用 API，同一账号跨端口共享。</p>
 <form id="api-limits">
@@ -44,6 +47,8 @@
 <p>图片宽高均为 256–5760 像素，视频长边最多 1024 像素、帧率最高 24 fps。图片最多 5 MB，视频最多 15 MB，Gemini 内联视频建议不超过 10 MB。按原文件计算（1 MB = 1024² 字节），同时受服务器上传上限约束。</p>
 <button disabled>保存 素材上传限制</button> <output aria-live="polite"></output>
 </form></details>
+</section>
+<section id="uploads" hidden><h2>素材上传监控</h2><p>服务端应用读取速度包含缓冲影响，不等于网卡速率或浏览器发送速率。请求进度包括 multipart 边界；文件字节单独统计。1 MB/s = 8 Mbps。未知值显示 —。</p>
 <details><summary>监控与告警设置</summary><form id="upload-config"><div id="upload-fields" class="fields"></div><button>保存上传配置</button></form></details>
 <div class="filters"><label>用户 <select id="user"><option value="">全部账号</option></select></label><label>端口 <input id="port" type="number" placeholder="全部"></label>
 <select id="range"><option value="1">最近1小时</option><option value="today" selected>今日</option><option value="24">最近24小时</option><option value="168">最近7天</option><option value="custom">自定义</option></select>

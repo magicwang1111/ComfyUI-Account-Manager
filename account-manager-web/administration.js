@@ -1,8 +1,15 @@
 const $=id=>document.getElementById(id), el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 const workbench=['/accounts','/administration','/uploads'].includes(location.pathname);
-let config, users=[], tab=location.pathname==='/accounts'?'members':location.pathname==='/uploads'?'uploads':'ports', timer, offset=0;
+let config, users=[], tab=new URLSearchParams(location.search).get('tab')==='direct'?'direct':location.pathname==='/accounts'?'members':location.pathname==='/uploads'?'uploads':'ports', timer, offset=0;
 if(workbench){const links=document.querySelectorAll('header a');links[0].href='/';links[0].textContent='返回管理工作台';links[1].href='/resources';document.title='端口与上传管理 · ComfyUI 管理工作台';}
-$('members').hidden=tab!=='members';$('ports').hidden=tab!=='ports';$('uploads').hidden=tab!=='uploads';
+function selectTab(){
+ for(const button of document.querySelectorAll('[data-tab]')){
+  const active=button.dataset.tab===tab;
+  $(button.dataset.tab).hidden=!active;
+  button.setAttribute('aria-pressed',String(active));
+ }
+}
+selectTab();
 const fields={port_limit_enabled:['启用普通用户端口限制','checkbox'],port_limit_mode:['上线模式','mode'],default_max_active_ports:['默认允许端口数（0不限）','number'],frontend_ports:['受管理前端端口','text'],port_lease_ttl_seconds:['租约超时（秒）','number'],port_heartbeat_interval_seconds:['页面心跳（秒）','number'],upload_monitor_enabled:['启用上传监控','checkbox'],upload_min_bytes:['慢速最小文件（字节）','number'],upload_slow_bytes_per_second:['慢速阈值（字节/秒）','number'],upload_slow_seconds:['持续低速（秒）','number'],upload_stall_seconds:['停滞时间（秒）','number'],upload_retention_days:['历史保留天数','number'],upload_keep_curves:['保留速度曲线','checkbox'],upload_alerts_enabled:['启用慢速告警','checkbox']};
 const number=(v,d=1)=>v==null?'—':Number(v).toFixed(d), time=v=>v?new Date(v*1000).toLocaleString():'—';
 const speed=v=>v==null?'—':number(v/1e6*($('unit').value==='Mbps'?8:1),2)+' '+$('unit').value;
@@ -93,12 +100,11 @@ apiLimits.onsubmit=async event=>{
  }catch(e){limitStatus.textContent=e.message;}
  finally{limitSave.disabled=false;for(const input of apiLimits.querySelectorAll('input'))input.readOnly=false;}
 };
-async function loadPorts(first=false){const data=await api('/am/admin/config');config=data.config;users=data.users;if(first){buildFields();showLimits(config);}
+async function loadPorts(first=false){const data=await api('/am/admin/config');config=data.config;users=data.users;if(first)buildFields();
  const selected=$('user').value;$('user').replaceChildren(new Option('全部账号',''));
  for(const user of users){const o=el('option',user.username);o.value=user.id;$('user').append(o);}
  if(users.some(u=>u.id===selected))$('user').value=selected;
  renderMembers(data);
- renderDirect(data);
  table('accounts',['用户','身份','生效额度','当前占用','活跃端口 / 最近活动','操作'],users.map(u=>{
  const own=data.leases.filter(l=>l.user_id===u.id&&config.frontend_ports.includes(l.port)),maximum=u.admin?0:(data.quotas[u.id]??config.default_max_active_ports),select=el('select');
  for(const [value,label]of [['','跟随全局'],...config.frontend_ports.map((_,i)=>[String(i+1),`${i+1} 个`]),['0','不限制']]){const o=el('option',label);o.value=value;select.append(o);}select.value=data.quotas[u.id]==null?'':String(data.quotas[u.id]);select.disabled=u.admin;
@@ -106,7 +112,7 @@ async function loadPorts(first=false){const data=await api('/am/admin/config');c
  const ops=el('div');ops.append(select);for(const lease of own)ops.append(button(`释放 ${lease.port}`,async()=>{if(confirm(`释放 ${u.username} 的 ${lease.port}？不会取消后台任务。`)){await api('/am/admin/config',{action:'release',user_id:u.id,port:lease.port});await loadPorts();}}));
  return [u.username,u.admin?'管理员':'普通用户',maximum||'不限制',`${own.length}/${maximum||'∞'}${maximum&&own.length>maximum?' 当前超额':''}`,own.map(l=>`${l.port} (${time(l.last_seen_at)})`).join('、'),ops];}));
  table('events',['时间','操作者','用户','端口','事件','详情'],data.events.map(e=>[time(e.at),users.find(u=>u.id===e.actor)?.username||e.actor,users.find(u=>u.id===e.user_id)?.username||e.user_id,e.port,e.action,e.detail]));
- if(tab==='members')return;
+ if(tab!=='ports')return;
  $('message').textContent=data.emergency_disabled?'应急环境开关已关闭限制':`当前模式：${config.port_limit_enabled?(config.port_limit_mode==='observe'?'观察，不阻止用户':'正式限制'):'已关闭'}；管理员始终豁免`;
 }
 for(const form of ['port','upload'])$(form+'-config').onsubmit=async event=>{event.preventDefault();const changes={};for(const [key,[,type]]of Object.entries(fields)){if(key.startsWith('upload_')!==(form==='upload'))continue;const input=$('cfg-'+key);changes[key]=type==='checkbox'?input.checked:type==='number'?Number(input.value):key==='frontend_ports'?input.value.split(/[,，\s]+/).filter(Boolean).map(Number):input.value;}try{await api('/am/admin/config',{action:'configure',config:changes});await loadPorts();}catch(e){showError(e);}};
@@ -123,10 +129,27 @@ async function loadUploads(){const data=await api('/am/uploads?'+query()),o=data
  $('trend-note').textContent=data.note;chart(data.trend,$('trend'),$('trend-metric').value);$('alerts').replaceChildren();for(const r of [...data.active,...data.history].filter(r=>r.alert||r.error)){const p=el('p',`${r.authenticated_username} · ${r.instance_port} · ${time(r.started_at)}：${r.diagnostics.map(d=>d.evidence).join(' ')}`);$('alerts').append(p);}
  $('message').textContent=`更新 ${new Date().toLocaleTimeString()}${data.partial?' · 结果截断或部分实例不可读，请缩小范围':''} · 监控错误 ${data.failures??'—'} / 丢弃 ${data.dropped??'—'}`;
 }
-async function refresh(){clearTimeout(timer);try{if(tab==='uploads'){await loadUploads();if($('direct-panel').open&&Date.now()-directUpdated>9000)await refreshDirect();}else await loadPorts();}catch(e){showError(e);}timer=setTimeout(refresh,document.hidden?15000:tab==='uploads'?2000:10000);}
-document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;$('message').textContent='';$('members').hidden=tab!=='members';$('ports').hidden=tab!=='ports';$('uploads').hidden=tab!=='uploads';refresh();});
+let refreshId=0;
+async function refresh(){
+ clearTimeout(timer);
+ const id=++refreshId;
+ try{
+  if(tab==='direct')await refreshDirect();
+  else if(tab==='uploads'){
+   if(!config)await loadPorts(true);
+   if(id===refreshId)await loadUploads();
+  }else await loadPorts(!config);
+ }catch(e){if(id===refreshId)showError(e);}
+ if(id===refreshId)timer=setTimeout(refresh,document.hidden?15000:tab==='uploads'?2000:10000);
+}
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
+ tab=b.dataset.tab;$('message').textContent='';selectTab();
+ const url=new URL(location.href);
+ if(tab==='direct')url.searchParams.set('tab',tab);else url.searchParams.delete('tab');
+ history.replaceState(null,'',url);refresh();
+});
 $('refresh').onclick=()=>{offset=0;refresh();};$('previous').onclick=()=>{offset=Math.max(0,offset-100);refresh();};$('next').onclick=()=>{offset+=100;refresh();};$('close-detail').onclick=()=>$('detail').close();
-loadPorts(true).then(refresh).catch(e=>{showError(e);if(tab==='uploads')refresh();});
+
 
 function stageTable(data) {
     const box=el('div'), table=el('table');
@@ -150,8 +173,13 @@ function stageTable(data) {
 }
 $('trend-metric').onchange=refresh;
 
-let directUpdated=0, directBusy=false;
-async function refreshDirect(){renderDirect(await api('/am/admin/config'));}
+let directBusy=false, limitsLoaded=false, directDirty=false;
+async function refreshDirect(){
+ const data=await api('/am/admin/config');
+ if(tab!=='direct'||directBusy)return;
+ if(!limitsLoaded){showLimits(data.config);limitsLoaded=!limitSave.disabled;}
+ renderDirect(data);
+}
 $('direct-refresh').onclick=()=>refreshDirect().catch(showError);
 async function saveDirect(changes,user_id='',clear=false){
  if(directBusy)return;
@@ -159,12 +187,13 @@ async function saveDirect(changes,user_id='',clear=false){
  try{
   const data=await api('/am/admin/config',{action:'direct',user_id,config:changes,clear});
   if(!data.direct)throw Error('未能确认配置，请刷新核对');
+  if(!user_id && !('enabled' in changes))directDirty=false;
   renderDirect(data,true);
-  $('direct-feedback').textContent='已保存';
+  if(!directDirty)$('direct-feedback').textContent='已保存';
  }finally{directBusy=false;}
 }
 function renderDirect(data,reset=false){
- directUpdated=Date.now();
+
  const d=data.direct,state=$('direct-state'),toggle=$('direct-switch'),form=$('direct-form');
  if(!d){state.textContent='服务端暂未提供直连保护状态，请确认各实例已更新并重启。';toggle.disabled=form.querySelector('button').disabled=true;return;}
  const m=d.metrics,c=d.config, name=id=>data.users.find(u=>u.id===id)?.username||id;
@@ -173,24 +202,30 @@ function renderDirect(data,reset=false){
  const count=kind=>d.active.filter(r=>r.kind===kind).length;
  const cards=$('direct-cards');cards.replaceChildren();
  for(const [label,value] of [['CPU',number(m.cpu)+'%'],['系统负载',number(m.load)],['可用内存',number(m.memory)+' GiB'],
-  ['磁盘剩余 / 已预留',`${number(m.free)} / ${number(m.reserved)} GiB`],['磁盘忙碌 / IO PSI',`${number(m.busy)}% / ${number(m.psi)}%`],
+  ['磁盘扣除预留后',number(m.free==null||m.reserved==null?null:m.free-m.reserved)+' GiB'],['空闲 Worker',m.idle??'—'],['磁盘忙碌 / IO PSI',`${number(m.busy)}% / ${number(m.psi)}%`],
   ['网页优先队列 运行 / 等待',`${m.running??'—'} / ${m.queued??'—'}`],['直连上传 / 下载',`${count('upload')} / ${count('download')}`],
   ['交付重试 运行 / 等待',`${count('running')} / ${count('queued')}`]]){
   const card=el('div');card.className='card';card.append(el('span',label),el('strong',value));cards.append(card);
  }
  toggle.disabled=false;toggle.textContent=c.enabled?'暂停直连 API':'恢复直连 API';
  toggle.onclick=()=>saveDirect({enabled:c.enabled?0:1}).catch(showError);
- const fields=$('direct-fields');
- if(!fields.childElementCount||reset){
-  fields.replaceChildren();
-  for(const [key,[,min,max,label]] of Object.entries(d.fields)){
-   if(key==='enabled')continue;
-   const wrap=el('label',label),input=el('input');
-   Object.assign(input,{type:'number',required:true,name:key,min,max,value:c[key]});wrap.append(input);fields.append(wrap);
-  }
+ const thresholds=['cpu','memory','disk','busy','psi','load','running','queued','workers','sample_ttl','recover'];
+ const isolation=['pixels','isolate','cores','ram','read','write'];
+ $('direct-version').hidden=thresholds.every(key=>key in d.fields);
+ for(const [key,[initial,min,max,label]] of Object.entries(d.fields)){
+  if(key==='enabled')continue;
+  let input=form.elements.namedItem(key);
+  if(!input){
+   const group=thresholds.includes(key)?'thresholds':isolation.includes(key)?'isolation':'channels';
+   const wrap=el('label'),caption=el('span',label);
+   caption.append(el('small',`默认 ${initial} · 范围 ${min}–${max}`));
+   input=el('input');
+   Object.assign(input,{type:'number',required:true,name:key,min,max,value:c[key]});
+   wrap.append(caption,input);$('direct-'+group).append(wrap);
+  }else if(!directDirty && document.activeElement!==input)input.value=c[key];
  }
  form.querySelector('button').disabled=false;
- form.oninput=()=>{$('direct-feedback').textContent='尚未保存';};
+ form.oninput=()=>{directDirty=true;$('direct-feedback').textContent='尚未保存';};
  form.onsubmit=e=>{e.preventDefault();saveDirect(Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]))).catch(showError);};
  if(reset||!$('direct-accounts').contains(document.activeElement)){
   table('direct-accounts',['用户','直连状态','上传 / 下载','当前请求','冷却至','个人间隔（秒）','操作'],data.users.filter(u=>!u.admin).map(u=>{
@@ -204,3 +239,5 @@ function renderDirect(data,reset=false){
  }
  table('direct-denials',['最近时间','账号','错误码','原因','分钟内次数','CPU / IO 忙碌','可用内存'],d.denials.map(r=>[time(r.at),name(r.owner),r.code,r.message,r.count,`${number(r.metrics.cpu)}% / ${number(r.metrics.busy)}%`,number(r.metrics.memory)+' GiB']));
 }
+
+refresh();

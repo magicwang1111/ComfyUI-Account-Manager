@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const $ = id => document.getElementById(id);
-  const workbenchViews = {resources: ['资源与连接监控', '连接、页面与服务器资源状态。'], accounts: ['账户管理', '创建账户、重置密码与调整个人任务并发。'], administration: ['端口访问管理', '管理全局策略、用户额度与端口租约。'], uploads: ['素材上传监控', '查看上传速度、历史记录与异常诊断。']};
+  const workbenchViews = {resources: ['资源与连接监控', '连接、页面与服务器资源状态。'], accounts: ['账户管理', '创建账户、重置密码与调整个人任务并发。'], administration: ['端口访问管理', '管理全局策略、用户额度与端口租约。'], uploads: ['素材上传监控', '查看上传速度、历史记录与异常诊断。'], 'api-management': ['API 管理', '管理普通用户直连请求、资源保护和素材上传限制。']};
   const views = {overview: ["监控总览", "实例运行、服务器负载与每一次任务结果，一览无余。"], jobs: ["运行记录", "从结果追溯任务，按用户、端口与异常类别查询。"], users: ["用户统计", "以稳定用户 ID 归属，了解每位用户的任务使用情况。"], trends: ["使用趋势", "区分提交批次与结束吞吐，按时间观察变化。"], instances: ["实例详情", "进程、心跳与任务共同确认的实时状态。"]};
   const labels = {alive: "线程存活", dead: "线程退出", blocked: "领取已阻断", starting: "尚未观测", startup_timeout: "启动待核对", completed: "成功", failed: "失败", cancelled: "已取消", worker_lost: "实例失联", queued: "排队中", running: "执行中", waiting: "等待恢复", online: "在线", idle: "空闲", busy: "执行中", offline: "离线", heartbeat_timeout: "心跳超时", stale: "心跳超时", process_exited: "进程退出", exited: "进程退出", unknown: "未知", unregistered: "未注册", identity_conflict: "身份待核对", conflict: "待核对", draining: "排空中", maintenance: "维护中", polling: "云端处理中", receiving: "接收结果", succeeded: "调用成功", submitting: "正在提交", submission_unknown: "提交结果待核实", staged: "已记录意图", ready: "待提交", cancel_requested: "请求取消", terminal: "已结束"};
   const reasons = {
@@ -348,7 +348,7 @@
       $("refresh-label").textContent = "当前功能自动刷新";
       if (!workspace.firstChild) {
         const frame = el("iframe", "workbench-frame");
-        frame.title = views[view][0]; frame.src = `/${view}?embed=1`;
+        frame.title = views[view][0]; frame.src = view === 'api-management' ? '/administration?embed=1&tab=direct' : `/${view}?embed=1`;
         workspace.append(frame);
       }
       return;
