@@ -573,7 +573,7 @@ if scheduler:
 port_policy = PortPolicy(PortLeases(PORT_LEASES_FILE, {k: config[k] for k in ACCESS_DEFAULTS if k in config}),
                          INSTANCE_PORT, users_db, access_control.is_admin_user, scheduler)
 port_policy.install(app)
-install_web_grants(app, instance, INSTANCE_PORT, access_control.is_admin_user)
+install_web_grants(app, instance, INSTANCE_PORT, access_control.is_admin_user, upload_store=port_policy.store)
 
 if SEPERATE_USERS and getattr(instance, 'input_archive', None) is not None:
     from .utils.reference_archive import input_middleware

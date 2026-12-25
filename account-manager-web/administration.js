@@ -70,7 +70,30 @@ function editMember(action,u){
  memberDialog.showModal();
 }
 memberDialog.oncancel=e=>{if($('member-save').disabled)e.preventDefault();};
-async function loadPorts(first=false){const data=await api('/am/admin/config');config=data.config;users=data.users;if(first)buildFields();
+const apiLimits=$('api-limits'), limitSave=apiLimits.querySelector('button'), limitStatus=apiLimits.querySelector('output');
+function showLimits(settings){
+ for(const input of apiLimits.querySelectorAll('input')){
+  if(!Number.isInteger(settings[input.name])){limitStatus.textContent='当前服务不支持 API 上传限制';return;}
+  input.value=settings[input.name];
+ }
+ limitSave.disabled=false;
+}
+apiLimits.oninput=()=>{limitStatus.textContent='尚未保存';};
+apiLimits.onsubmit=async event=>{
+ event.preventDefault();
+ if(limitSave.disabled)return;
+ const changes=Object.fromEntries([...new FormData(apiLimits)].map(([key,value])=>[key,Number(value)]));
+ limitSave.disabled=true;
+ for(const input of apiLimits.querySelectorAll('input'))input.readOnly=true;
+ limitStatus.textContent='保存中…';
+ try{
+  const data=await api('/am/admin/config',{action:'configure',config:changes});
+  const matches=Object.entries(changes).every(([key,value])=>data.config[key]===value);
+  limitStatus.textContent=matches?'已保存，下次请求生效':'配置已变化，请刷新后确认';
+ }catch(e){limitStatus.textContent=e.message;}
+ finally{limitSave.disabled=false;for(const input of apiLimits.querySelectorAll('input'))input.readOnly=false;}
+};
+async function loadPorts(first=false){const data=await api('/am/admin/config');config=data.config;users=data.users;if(first){buildFields();showLimits(config);}
  const selected=$('user').value;$('user').replaceChildren(new Option('全部账号',''));
  for(const user of users){const o=el('option',user.username);o.value=user.id;$('user').append(o);}
  if(users.some(u=>u.id===selected))$('user').value=selected;

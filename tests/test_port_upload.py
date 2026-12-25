@@ -219,6 +219,28 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         root['Origin']='https://evil.example'
         r=await self.clients[0].post('/am/admin/config',headers=root,json={'action':'cleanup'});self.assertEqual(r.status,403)
 
+    async def test_api_upload_admin_settings(self):
+        url = '/am/admin/config'
+        changes = {'api_upload_interval_seconds': 10, 'api_upload_max_concurrent': 2,
+                   'api_upload_image_mb': 8, 'api_upload_video_mb': 12}
+        body = {'action': 'configure', 'config': changes}
+        root = {'Authorization': 'Bearer ' + token('root'), 'X-AM-Action': '1'}
+        user = {**self.headers, 'X-AM-Action': '1'}
+        self.assertEqual((await self.clients[0].post(url, headers=user, json=body)).status, 403)
+        response = await self.clients[0].post(url, headers=root, json=body)
+        self.assertEqual(response.status, 200)
+        for key, value in changes.items():
+            self.assertEqual((await response.json())['config'][key], value)
+            self.assertEqual(self.access[1].store.config()[key], value)
+        for interval, cap in [(0,1), (86401,1), (True,1), (1,0), (1,17), (1,1.5)]:
+            body['config'] = {'api_upload_interval_seconds': interval, 'api_upload_max_concurrent': cap}
+            self.assertEqual((await self.clients[0].post(url, headers=root, json=body)).status, 400)
+        for setting in ({'api_upload_video_mb': 16}, {'api_upload_video_mb': 0}, {'api_upload_image_mb': -1}):
+            body['config'] = setting
+            self.assertEqual((await self.clients[0].post(url, headers=root, json=body)).status, 400)
+        self.assertEqual(self.access[1].store.config()['api_upload_video_mb'], 12)
+        self.assertEqual(self.access[1].store.config()['api_upload_max_concurrent'], 2)
+
     async def test_fake_internal_header_cannot_bypass_but_signed_task_can(self):
         await self.clients[0].get('/',headers=self.headers)
         r=await self.clients[1].post('/prompt',headers={**self.headers,'X-Internal':'true'},json={});self.assertEqual(r.status,409)

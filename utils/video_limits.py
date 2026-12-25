@@ -5,16 +5,39 @@ from pathlib import Path
 
 import av
 from aiohttp import web
+from PIL import Image, UnidentifiedImageError
 
 FIELDS = {'LoadVideo': 'file', 'VHS_LoadVideo': 'video', 'VHS_LoadVideoFFmpeg': 'video'}
 SUFFIXES = {'.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi', '.mts', '.m2ts', '.flv', '.mpg',
             '.mpeg', '.ts', '.3gp', '.wmv', '.ogv', '.mxf', '.vob', '.m2v', '.h264', '.hevc'}
 MAX_SIDE, MAX_FPS = 1024, 24
+# Match web/video/image.mjs. Direct clients must resize before sending the file.
+IMAGE_MIN, IMAGE_MAX = 256, 5760
+IMAGE_FORMATS = ('PNG', 'JPEG', 'WEBP', 'BMP', 'AVIF', 'GIF')
+IMAGE_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.avif', '.gif'}
 OPTIONS = {'protocol_whitelist': 'pipe', 'probesize': '1048576', 'analyzeduration': '500000',
            'format_whitelist': 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,mxf,mpegvideo,h264,hevc'}
 
 
-def inspect_file(file, required=True):
+class OversizedMedia(Exception):
+    def __init__(self, kind, size, limit):
+        self.kind, self.size, self.limit = kind, size, limit
+        super().__init__(f'{kind.capitalize()} is {size} bytes. Maximum is {limit} bytes ({limit / 1024**2:g} MB).')
+
+
+def check_bytes(file, kind, limits):
+    if not limits:
+        return
+    position = file.tell()
+    try:
+        size = file.seek(0, 2)
+    finally:
+        file.seek(position)
+    if size > limits[kind]:
+        raise OversizedMedia(kind, size, limits[kind])
+
+
+def inspect_file(file, required=True, limits=None):
     position = file.tell()
     try:
         file.seek(0)
@@ -30,6 +53,8 @@ def inspect_file(file, required=True):
             for stream in container.streams.video:
                 if stream.disposition & av.stream.Disposition.attached_pic:
                     continue
+                if not found:
+                    check_bytes(file, 'video', limits)
                 found = True
                 fps = stream.average_rate or stream.guessed_rate
                 if not fps or fps <= 0 or min(stream.width, stream.height) <= 0:
@@ -48,10 +73,42 @@ def video_name(name):
     return Path(name or '').suffix.lower() in SUFFIXES
 
 
-def check_form(form):
+def inspect_upload(file, names, mime, api_upload):
+    mime = (mime or '').lower().split(';', 1)[0].strip()
+    video = mime.startswith('video/') or any(video_name(name) for name in names)
+    if video:
+        check_bytes(file, 'video', api_upload)
+    error = inspect_file(file, video, None if video else api_upload)
+    if error or video or not api_upload:
+        return error
+
+    # Probe the actual header even for generic file names. Audio and other assets
+    # share this endpoint, so an unrecognized non-image is not by itself an error.
+    image = (mime.startswith('image/') and mime[6:].upper() in IMAGE_FORMATS
+             or any(Path(name or '').suffix.lower() in IMAGE_SUFFIXES for name in names))
+    position = file.tell()
+    try:
+        file.seek(0)
+        formats = [fmt for fmt in IMAGE_FORMATS if fmt in Image.registered_extensions().values()]
+        with Image.open(file, formats=formats) as source:
+            check_bytes(file, 'image', api_upload)
+            if min(source.size) < IMAGE_MIN or max(source.size) > IMAGE_MAX:
+                return 'image_limit_exceeded'
+    except UnidentifiedImageError:
+        if image:
+            return 'invalid_image_metadata'
+    except Image.DecompressionBombError:
+        return 'image_limit_exceeded'
+    except (OSError, ValueError, SyntaxError, OverflowError):
+        return 'invalid_image_metadata'
+    finally:
+        file.seek(position)
+
+
+def check_form(form, api_upload=False):
     for field in form.values():
         if isinstance(field, web.FileField):
-            error = inspect_file(field.file, video_name(field.filename) or (field.content_type or '').lower().startswith('video/'))
+            error = inspect_upload(field.file, (field.filename,), field.content_type, api_upload)
             if error:
                 return error
 
@@ -91,9 +148,16 @@ def check_graph(graph, get_directory):
             return node_id, 'invalid_video_metadata'
 
 
+def requirements(reason):
+    if reason in ('image_limit_exceeded', 'invalid_image_metadata'):
+        return f'Expected a readable image with both dimensions between {IMAGE_MIN} and {IMAGE_MAX} pixels.'
+    return f'Expected a readable video up to {MAX_SIDE} pixels and {MAX_FPS} fps.'
+
+
 def denied(reason, node_id=None):
-    return web.json_response({'error': {'type': reason, 'message': 'Video input validation failed.',
-                            'details': 'Expected a readable video up to 1024 pixels and 24 fps.',
+    kind = 'Image' if 'image' in reason else 'Video'
+    return web.json_response({'error': {'type': reason, 'message': f'{kind} input validation failed.',
+                            'details': requirements(reason),
                             'extra_info': {'queued': False, 'node_id': node_id}}, 'node_errors': {}}, status=422)
 
 
@@ -108,12 +172,19 @@ def guard_assets(routes, run):
 
         def inspect():
             with open(parsed.tmp_path, 'rb') as file:
-                return inspect_file(file, video_name(parsed.file_client_name) or video_name(parsed.provided_name)
-                                    or (parsed.provided_mime_type or '').startswith('video/'))
+                return inspect_upload(file, (parsed.file_client_name, parsed.provided_name),
+                                      parsed.provided_mime_type, request.get('am_api_upload'))
         try:
-            error = await run(inspect)
+            # The asset parser streams to its own temporary file instead of request.post().
+            limit = getattr(request, 'client_max_size', 0)
+            if request.get('am_api_upload') and limit and parsed.file_written > limit:
+                raise routes.UploadError(413, 'upload_too_large', f'File exceeds {limit} bytes.')
+            try:
+                error = await run(inspect)
+            except OversizedMedia as exc:
+                raise routes.UploadError(413, f'{exc.kind}_too_large', str(exc)) from exc
             if error:
-                raise routes.UploadError(422, error, 'Video input validation failed.')
+                raise routes.UploadError(422, error, requirements(error))
         except BaseException:
             routes.delete_temp_file_if_exists(parsed.tmp_path)
             raise
@@ -135,7 +206,9 @@ def install_video_limits(app, get_directory, is_admin, asset_routes=None):
     @web.middleware
     async def limit(request, handler):
         path = request.path.removeprefix('/api')
-        if (request.method not in ('POST', 'PUT') or path not in ('/prompt', '/upload/image', '/upload/video', '/assets')
+        api_upload = request.get('am_api_upload', False)
+        if (request.method not in ('POST', 'PUT')
+                or (not api_upload and path not in ('/prompt', '/upload/image', '/upload/video', '/assets'))
                 or not request.get('user_id') or request.get('am_trusted_service')):
             return await handler(request)
         if await asyncio.to_thread(is_admin, request['user_id']):
@@ -154,7 +227,11 @@ def install_video_limits(app, get_directory, is_admin, asset_routes=None):
             request['am_check_video'] = True
         elif request.content_type == 'multipart/form-data':
             # aiohttp caches post() and the native handler reuses the same FileField.
-            error = await run(check_form, await request.post())
+            try:
+                error = await run(check_form, await request.post(), api_upload)
+            except OversizedMedia as exc:
+                return web.json_response({'error': {'type': f'{exc.kind}_too_large', 'message': str(exc),
+                                          'extra_info': {'input_bytes': exc.size, 'max_bytes': exc.limit}}}, status=413)
             if error:
                 return denied(error)
         return await handler(request)
