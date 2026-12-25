@@ -1,8 +1,179 @@
-# ComfyUI 普通账号直连 API 请求规范
+# ComfyUI 普通账号 API 调用教程
 
-适用范围为已加载本版 Account Manager 的实例。更新文件后需要重启各实例才能完整生效。混合版本期间旧端口可能仍使用旧错误码和限制。示例以 220 默认配置为准，容量单位 MiB = 1,048,576 字节。
+**上传素材**和**查询生成结果**可以分别使用。上传成功会得到素材文件名。生成任务需要在网页编辑器点击「运行」，之后才能用任务 ID 查询进度、下载结果或取消任务。普通账号仅凭 JWT 调用 `POST /prompt` 或 `POST /api/prompt` 会收到 `403 web_authorization_required`。
 
-## 1. 登录和鉴权
+| 我想做什么 | 使用的命令 | 需要准备 |
+|---|---|---|
+| 上传图片或视频 | `upload` | 本地文件路径 |
+| 查找任务 ID | `jobs` | 在网页提交过任务的账号 |
+| 查看一次进度或持续等待 | `status` / `wait` | 任务 ID |
+| 选取并下载一个结果 | `outputs` / `download` | 任务 ID、文件序号和本地保存路径 |
+| 取消自己的任务 | `cancel` | 任务 ID 和 `--confirm` |
+
+## 1. 配置示例客户端
+
+下载 [comfy_api.py](../examples/comfy_api.py)，或在仓库的 `examples` 目录打开终端。使用 Python 3.9+。下面以 Windows PowerShell 为例，替换 HTTPS 入口和用户名。服务有多个入口时，始终使用与网页相同的入口。
+
+```powershell
+python -m pip install requests
+$env:COMFY_BASE = 'https://comfy.example.com'
+$env:COMFY_USER = '你的账号'
+python comfy_api.py jobs
+```
+
+运行时按提示输入密码，输入内容不回显。自动化环境可由凭据管理工具注入 `COMFY_PASSWORD`。每次启动命令会重新登录。集成到程序时，建议按第 3 节复用同一个 `Client`。不要记录登录响应、密码、Cookie 或 JWT。
+
+## 2. 直接运行命令
+
+### 上传一张图或一段视频
+
+以下两条命令任选一条。连续上传第二个文件前至少等 60 秒。
+
+```powershell
+python comfy_api.py upload 'D:\素材\封面.png'
+```
+
+```powershell
+python comfy_api.py upload 'D:\素材\参考视频.mp4'
+```
+
+脚本先查询单文件上限，再上传一个文件。服务器可能重命名文件。假设返回以下内容，在网页工作流中应选择 `封面 (1).png`。上传本身不会触发生成或计费。
+
+```text
+{'name': '封面 (1).png', 'subfolder': '', 'type': 'input'}
+```
+
+### 找到任务并等待完成
+
+在网页运行工作流后执行 `python comfy_api.py jobs`。输出的第一列是任务 ID，第二列是当前状态。示例中的 ID 需要换成自己的。
+
+```text
+12345678-1234-4321-8123-123456789abc in_progress
+{'offset': 0, 'limit': 20, 'total': 1, 'has_more': False}
+```
+
+```powershell
+$id = '12345678-1234-4321-8123-123456789abc'
+python comfy_api.py wait $id
+```
+
+`wait` 每次收到响应后约等 6 秒，最多查询 100 次。只看一次可改用 `python comfy_api.py status $id`。停止等待不会取消任务。`pending` 表示排队中，`in_progress` 表示运行中。`completed` 后可查看输出，`failed` 或 `cancelled` 时请先检查网页任务详情。
+
+### 选择文件并下载
+
+`wait`、`status`、`outputs` 和 `download` 的历史查询共用状态额度。**分开运行命令时，上一次状态查询后等 6 秒再查询**，包括刚上传时查询过上限的情况。
+
+```powershell
+Start-Sleep -Seconds 6
+python comfy_api.py outputs $id
+```
+
+假设输出为 `0 render result.png`，表示序号为 `0`，子目录为 `render`，文件名为 `result.png`。下载时按实际文件类型指定扩展名，保存目录应已存在。脚本拒绝覆盖同名文件。
+
+```powershell
+Start-Sleep -Seconds 6
+python comfy_api.py download $id 0 './result.png'
+```
+
+`outputs` 仅列出历史中标记为 `output` 的文件。空列表可能表示任务还没完成、只有临时预览、没有保存文件的节点或历史已不可用。
+
+### 可选操作：取消任务
+
+仅在确认要停止该任务时使用。`cancelled` 为 `false` 可能表示任务已经结束或不存在。
+
+```powershell
+python comfy_api.py cancel $id --confirm
+```
+
+## 3. 集成到自己的 Python 程序
+
+将以下示例与 `comfy_api.py` 放在同一目录。每段可以单独运行。客户端会在同一个实例内按默认额度错开查询，其他进程仍会共用账号额度。
+
+### 示例 A · 上传并取得服务器素材路径
+
+```python
+from comfy_api import Client
+
+api = Client()
+item = api.upload('cover.png')  # 视频改为 'clip.mp4'
+print('/'.join(filter(None, [item.get('subfolder'), item['name']])))
+```
+
+### 示例 B · 只查看正在排队和运行的任务
+
+```python
+from comfy_api import Client
+
+api = Client()
+page = api.call('GET', '/api/jobs', 'list', params={
+    'status': 'pending,in_progress', 'limit': 20, 'offset': 0,
+})
+for job in page['jobs']:
+    print(job['id'], job['status'])
+```
+
+只关心进行中的任务时，指定这两个状态可以跳过历史读取。已知 ID 时直接查单个任务，避免循环拉取列表。若需翻页，查看 `page['pagination']['has_more']`，下一页将 `offset` 增加 20。
+
+### 示例 C · 等待指定任务并下载第一个输出
+
+```python
+from pathlib import Path
+from comfy_api import Client
+
+api = Client()
+job_id = input('输入网页任务 ID：').strip()
+if api.wait(job_id) == 'completed':
+    files = api.outputs(job_id)
+    if files:
+        target = Path('result' + Path(files[0]['filename']).suffix)
+        api.download(files[0], target)
+        print('已保存', target)
+    else:
+        print('没有可下载的输出文件')
+```
+
+### 示例 D · 仅用 requests 登录和上传
+
+这段代码可独立使用，无需下载示例客户端。先设置第 1 节的环境变量，并把 `cover.png` 换成本地文件。示例仅展示一次请求流程，遇到错误即停止。
+
+```python
+from getpass import getpass
+import mimetypes
+import os
+from pathlib import Path
+import requests
+
+base = os.environ['COMFY_BASE'].rstrip('/')
+if not base.startswith('https://'):
+    raise ValueError('请使用 HTTPS 入口')
+file = Path('cover.png')
+
+def read_json(response):
+    if response.status_code != 200:
+        raise RuntimeError(f"HTTP {response.status_code}, Retry-After={response.headers.get('Retry-After')}")
+    return response.json()
+
+auth = read_json(requests.post(base + '/login', data={
+    'username': os.environ['COMFY_USER'],
+    'password': os.getenv('COMFY_PASSWORD') or getpass('密码：'),
+}, timeout=15, allow_redirects=False))
+headers = {'Authorization': 'Bearer ' + auth['jwt_token']}
+limits = read_json(requests.get(base + '/am/uploads/limits', headers=headers,
+                                timeout=10, allow_redirects=False))
+mime = mimetypes.guess_type(file.name)[0] or ''
+kind = mime.partition('/')[0]
+if kind not in ('image', 'video') or not 0 < file.stat().st_size <= limits[kind]:
+    raise ValueError('请检查文件类型、大小或先压缩素材')
+with file.open('rb') as stream:
+    result = read_json(requests.post(base + '/upload/image', headers=headers,
+        files={'image': (file.name, stream, mime)}, data={'type': 'input'},
+        timeout=(10, 130), allow_redirects=False))
+print(result['name'], result.get('subfolder', ''), result['type'])
+```
+
+## 4. HTTP 接口速查
+
+### 登录和鉴权
 
 使用服务提供的 HTTPS 地址作为 `BASE`，选择一个入口并保持不变。不要在日志、URL 或工单中记录密码、Cookie 和 JWT。普通用户使用登录返回的 JWT，无需另外申请 API Key。
 
@@ -14,9 +185,7 @@
 
 后续请求使用 `Authorization: Bearer <jwt_token>`。上传仅带 Cookie 不足以获得直连权限。不要发送编辑器专用的 `X-AM-Web-Grant`。账号端口冲突可能返回 409，先检查当前使用的端口，避免自动切换或跨端口重试。
 
-普通账号的 Bearer 凭证不能直接提交 `POST /prompt` 或 `/api/prompt`，会返回 403 `web_authorization_required`。请在编辑器中提交工作流。上传本身不会发起生成或计费。内部任务、Agent 授权会话与签名转发接口不属于本规范。
-
-## 2. 上传一张图片或一段视频
+### 上传图片或视频
 
 `POST /upload/image` 或 `POST /api/upload/image`。图片和视频使用相同接口，字段名都为 `image`。使用 `multipart/form-data`，由客户端生成边界和 `Content-Length`，不要使用未知长度或压缩请求体。
 
@@ -31,40 +200,7 @@
 
 保存成功后请保留服务器返回的 `name`、`subfolder` 和 `type`，可能发生重命名。
 
-### Python 示例
-
-从环境读取 `COMFY_BASE`、`COMFY_USER`、`COMFY_PASSWORD` 和 `COMFY_FILE`。使用 `requests`，仅执行一次上传。请不要打印完整登录响应。
-
-```python
-import mimetypes
-import os
-from pathlib import Path
-import requests
-
-base = os.environ['COMFY_BASE'].rstrip('/')
-file = Path(os.environ['COMFY_FILE'])
-auth = requests.post(base + '/login', data={
-    'username': os.environ['COMFY_USER'], 'password': os.environ['COMFY_PASSWORD']
-}, timeout=15, allow_redirects=False)
-auth.raise_for_status()
-headers = {'Authorization': 'Bearer ' + auth.json()['jwt_token']}
-limits = requests.get(base + '/am/uploads/limits', headers=headers, timeout=10)
-limits.raise_for_status()
-mime = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
-kind = mime.split('/')[0]
-if kind not in ('image', 'video') or file.stat().st_size > limits.json()[kind]:
-    raise ValueError('检查素材类型或先压缩素材')
-with file.open('rb') as stream:
-    response = requests.post(base + '/upload/image', headers=headers,
-        files={'image': (file.name, stream, mime)}, data={'type': 'input'},
-        timeout=(10, 130), allow_redirects=False)
-if response.status_code == 200:
-    print(response.json())
-else:
-    print(response.status_code, response.headers.get('Retry-After'), response.text[:500])
-```
-
-## 3. 查询、下载和取消
+### 查询、下载和取消
 
 | 请求 | 参数和返回 |
 |---|---|
@@ -79,14 +215,14 @@ else:
 
 列表 `limit` 或 `max_items` 取 1 至 20，`offset` 取 0 至 1000。直连不提供在线转码和通道预览。请下载原文件后本地处理。查看已有结果、取消任务仍受原有归属校验。
 
-## 4. 共享限流和网页优先
+## 5. 共享限流和网页优先
 
 同一账号跨端口、令牌和客户端共享额度。所有直连账号共用全机通道。没有每日次数、每日流量或累计存储配额。
 
 | 操作 | 单账号默认值 | 全机默认值 |
 |---|---|---|
 | 上传 | 每 60 秒一次，同时 1 个 | 滚动 60 秒 3 次，同时 1 个 |
-| 状态和上限查询 | 共用 5 秒一次 | 与列表共用每秒 5 次 |
+| 状态、单条历史、端口和上限查询 | 共用 5 秒一次 | 与列表共用每秒 5 次 |
 | 列表查询 | 共用 15 秒一次 | 与状态共用每秒 5 次 |
 | 下载 | 1 个，最多 5 MiB/s | 2 个，共 10 MiB/s，按配置槽位均分 |
 | 已授权的交付重试 | 每 60 秒一次，最多运行 1 个、等待 1 个 | 最多运行 2 个、等待 2 个，重型处理默认只放行 1 个 |
@@ -101,11 +237,13 @@ else:
 
 磁盘忙碌率上限为 30%，后台可调低，旧配置高于 30% 时自动按 30% 执行。采样触发后，所有端口暂停新增直连上传、下载、列表查询和交付重试。正在接收的直连素材按块停止并返回 503，已开始发送的文件在分块边界暂停，长时间等待可能使客户端超时。短时波动在忙碌率连续低于 20% 满 5 秒后解除磁盘保护。连续超标 3 秒、单次达到 60% 或暂停期间采样失去连续性，改用 20 秒长观察期，本轮不再降级。恢复线取后台配置上限与暂停线的 70% 中较低者，回升至恢复线就从头计时。磁盘与其他资源分别计时，仍有其他保护时继续拒绝。轮询和取消仍按原规则处理。网页不受这条直连阈值限制。
 
-## 5. Gemini 图文视频复合请求
+## 6. Gemini 图文视频复合请求
+
+例如，10 MiB 视频和 2 MiB 图片合计 12 MiB，Base64 编码后约 16 MiB，已经超出预检预算。即使两次上传都成功，仍需进一步压缩。
 
 每个内联素材的 Base64 大小按 `4 * ((原始字节数 + 2) // 3)` 估算。按同一次模型调用中实际引用次数累加，再计入提示词和 JSON 开销。工作流预检的默认内联预算为 16 MiB 减 256 KiB 再扣提示词。建议编码素材合计控制在 15 MiB 以内，混合图片时视频先压到 10 MiB 以下，继续按总预算缩小。模型节点可能重新编码，最终以发送前实际请求体和供应商校验为准。工作流超限可能返回 413，原生错误对象的 `error.type` 为 `inline_media_too_large` 或 `inline_video_too_large`。
 
-## 6. 错误和重试
+## 7. 错误和重试
 
 以下是直连保护层的典型拒绝。`request_id` 用于反馈问题，`retry_after` 单位为秒。等待时间是最早重试建议，不能保证通道届时一定空闲。
 
@@ -137,7 +275,7 @@ else:
 
 只在明确拒绝且 `retryable` 为真时自动重试。遵守 `Retry-After` 和 `retry_after` 的较大值，加入随机等待并设置重试上限。超时、断线和不明确的 5xx 不说明写操作失败，先核实上传或任务记录，尤其不要重复提交付费生成。旧版、鉴权、素材库、代理和插件可能返回自己的错误对象或非 JSON 内容，客户端需兼容 `error.type`、文本和 HTTP 状态码。
 
-## 7. 管理员操作
+## 附录 A · 管理员操作
 
 进入 8191 管理工作台左侧「API 管理」（`/#api-management`）。资源保护区显示 17 项配置的默认值和范围。网页等待数达到阈值即暂停（默认 1 个，可设 1–128 个），监控数据失效时间默认 4 秒（可设 2–30 秒）。磁盘 IO 忙碌率最高 30%，短时 IO 恢复观察可设 1–60 秒，实际不超过持续压力的观察时间（1–600 秒）。CPU 连续超标和 IO 持续判定可各设 1–5 秒。CPU 紧急线独立生效，即使设得低于持续超标线也立即生效。
 
@@ -159,7 +297,7 @@ else:
 
 220 默认用 systemd 临时服务隔离直连文件元数据检查，每个检查进程默认 CPU 2 核、内存 4 GiB、读 20 MiB/s、写 10 MiB/s。该配额只作用于检查子进程。共享 Worker、上传接收、文件保存和第三方插件不在该 cgroup 内。交付写入节流适用于接入检查点存储钩子的路径。上线后应逐端口确认采样、网页授权、直连拒绝和下载，检查无误后再放量。
 
-## 监控器的来源统计
+## 附录 B · 监控器的来源统计
 
 8191「运行记录」按首次提交来源筛选。每个任务 ID 统计一次，CSV 的 `request_source` 为首次提交来源，`retry_source` 为最近一次交付重试来源，空白表示没有记录。一次普通单批 Run 成功入队通常产生一个任务 ID。上传、预览、查询和授权不会增加运行次数。素材上传监控单独保存上传来源，沿用已有保留期限。
 
