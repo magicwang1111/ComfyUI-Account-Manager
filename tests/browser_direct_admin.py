@@ -24,7 +24,8 @@ async def serve():
                                              retried_ok=2,exhausted=0,wait_ms=dict(p95=3.25))})))
         g.metrics=dict(at=now,cpu=11,memory=18,busy=98.5,io_tier="critical",psi=13.5,load=3,queued=0,running=1,
                        idle=7,free=230,reserved=5,sampler_port=8184,device='sda')
-        g.metrics['protection']=g.trips.capture(g.metrics,g.config,gate.IO_BUSY,None,gate.IO_BUSY,None)
+        g.resource_recovery(g.metrics,g.config)
+        g.metrics['protection']=g.trips.capture(g.metrics,g.config,gate.IO_BUSY,None,g.recovery)
         g.report={'trend':[[int(now),98.5,13.5,11]]}
         g.admit('a','download',{'route':'GET /view','port':8180,'source':'直连判定 · Bearer'})
         g.admit('a','download',{'route':'GET /view','port':8180,'source':'直连判定 · Bearer'})

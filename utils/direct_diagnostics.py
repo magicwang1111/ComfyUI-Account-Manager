@@ -74,9 +74,8 @@ def record(db, owner, code, now, m, c, request, missing, delay):
 class Trips:
     def __init__(self):
         self.disk = {}
-        self.other = {}
 
-    def capture(self, m, c, io, since, blocked, recovering):
+    def capture(self, m, c, io, since, resources):
         now = m['at']
         line = io_line(c)
         if not io:
@@ -94,20 +93,7 @@ class Trips:
                 d.update(reset=now,why='磁盘忙碌率未低于恢复线')
             elif since == now and now!=d['observed'] and d.get('reset',0)<now-c['sample_ttl']:
                 d.update(reset=now,why='采样中断或保护标志更新')
-        if not blocked:
-            self.other = {}
-        else:
-            o = self.other
-            o.setdefault('first',now)
-            o.update(required=c['recover'],since=recovering)
-            hits = [v for v in conditions(m,c,now) if v[0] in ('cpu','memory','disk','psi','load')]
-            if hits:
-                o.update(last=now,hits=hits)
-            if recovering is None:
-                reset = [[key,round(m[key],2),round(c[key]*factor,2)] for key,factor in
-                         [('cpu',.8),('busy',.7),('psi',.65)] if m[key]>=c[key]*factor]
-                o.update(reset=now,criteria=hits or reset)
-        return dict(disk=self.disk.copy(),other=self.other.copy())
+        return dict(disk=self.disk.copy(), resources={key: value.copy() for key, value in resources.items()})
 
 
 def disk_rates(old, disk, seconds):

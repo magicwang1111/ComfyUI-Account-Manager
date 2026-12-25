@@ -353,15 +353,38 @@ class SharedGate(unittest.TestCase):
 
     def test_recovery_explains_reset_without_mutating_old_sample(self):
         m={**self.g.metrics,'busy':97,'psi':12}
-        one=self.g.trips.capture(m,gate.DEFAULT,gate.IO_BUSY,None,gate.IO_BUSY,None)
+        self.g.resource_recovery(m,gate.DEFAULT)
+        one=self.g.trips.capture(m,gate.DEFAULT,gate.IO_BUSY,None,self.g.recovery)
         m.update(at=self.now+1,busy=23,psi=1)
-        two=self.g.trips.capture(m,gate.DEFAULT,gate.IO_BUSY,None,gate.RECOVERING,None)
+        self.g.resource_recovery(m,gate.DEFAULT)
+        two=self.g.trips.capture(m,gate.DEFAULT,gate.IO_BUSY,None,self.g.recovery)
         self.assertEqual(one['disk']['reset'],self.now)
         self.assertEqual(two['disk']['reset'],self.now+1)
         self.assertEqual(two['disk']['trigger'],97)
         self.assertEqual(two['disk']['target'],20)
         self.assertEqual(two['disk']['required'],20)
-        self.assertEqual(two['other']['hits'][0][0],'psi')
+        self.assertEqual(two['resources']['psi']['hits'][0][0],'psi')
+
+    def test_resource_timers_are_independent(self):
+        g = self.g
+        c = dict(gate.DEFAULT, cpu=50, recover=10)
+        def sample(t, **values):
+            m = dict(g.metrics, **values)
+            m['at'] = self.now+t
+            result = g.resource_recovery(m, c)
+            g.metrics = m
+            return result
+        self.assertEqual(sample(0, cpu=52), 'api_cpu_busy')
+        for t in range(1, 12):
+            sample(t, cpu=35, busy=88, psi=9 if t==5 else 6)
+        self.assertEqual(set(g.recovery), {'psi'})
+        for t in range(12, 22):
+            self.assertEqual(sample(t, cpu=45, psi=2, busy=25), gate.RECOVERING)
+        self.assertIsNone(sample(22))
+        self.assertEqual(sample(23, load=10), 'api_system_overloaded')
+        sample(24, load=1)
+        self.assertEqual(sample(35), gate.RECOVERING)
+        self.assertEqual(g.recovery['load']['since'], self.now+35)
 
     def test_disk_statistics_reset_and_rollover(self):
         def disk(count):

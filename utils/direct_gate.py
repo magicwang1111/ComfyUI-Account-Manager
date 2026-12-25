@@ -144,10 +144,11 @@ class SharedSampler:
         self.leader = True
         self.gate.health['elections'] += 1
         self.snapshot.unlink(missing_ok=True)
+        self.gate.recovery = {k: dict(v, since=None) for k, v in
+                              self.gate.metrics.get('protection', {}).get('resources', {}).items()}
         self.gate.metrics = {}
         self.gate.previous = None
         self.gate.warmed = False
-        self.gate.recovering = None
         self.gate.io_since = self.gate.io_seen = None
         self.gate.io_blocked = None
         self.gate.sampler_pid = os.getpid()
@@ -221,7 +222,7 @@ class ResourceGate:
         self.warmed = False
         self.io_blocked = None
         self.blocked = None
-        self.recovering = None
+        self.recovery = {}
         self.config = DEFAULT.copy()
         self.trips = diag.Trips()
         self.sources = diag.RequestSources()
@@ -407,6 +408,29 @@ class ResourceGate:
             reserved = db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
         return dict(queued=counts.get('queued', 0), running=counts.get('running', 0), idle=idle, processing=processing, reserved=reserved/GIB)
 
+    def resource_recovery(self, m, c):
+        # Only a resource which actually tripped must pass its own recovery line.
+        # Disk busy has its own shared latch, separate from free space and IO PSI.
+        now = m['at']
+        continuous = 0 <= now - self.metrics.get('at', now) < c['sample_ttl']
+        values = dict(m, disk=m['free'] - m['reserved'])
+        hits = {hit[0]: hit for hit in diag.conditions(m, c, now)}
+        for key in ('cpu', 'memory', 'disk', 'psi', 'load'):
+            if key not in hits and key not in self.recovery:
+                continue
+            state = self.recovery.setdefault(key, dict(first=now, since=None))
+            target = c[key] * {'cpu': .8, 'psi': .65}.get(key, 1)
+            state.update(target=round(target, 3), required=c['recover'])
+            if key in hits:
+                state.update(last=now, hits=[hits[key]])
+            if key in hits or (key in ('cpu', 'psi') and values[key] >= target):
+                state.update(since=None, reset=now)
+            elif not continuous or state['since'] is None:
+                state['since'] = now
+            elif now - state['since'] >= c['recover']:
+                del self.recovery[key]
+        return pressure({**m, 'busy': 0}, c) or (RECOVERING if self.recovery else None)
+
     def cpu_window(self, m, c):
         previous = self.metrics
         elapsed = m['at']-previous.get('at',m['at'])
@@ -445,19 +469,7 @@ class ResourceGate:
         self.cpu_window(m,c)
         if self.io_blocked:
             m.update(io_tier=self.io_tier,io_elapsed=now-self.io_hot_since if self.io_hot_since is not None else 0)
-        # Disk recovery has a shared timer. Keep CPU, memory and PSI recovery independent.
-        reason = pressure({**m, 'busy': 0}, c)
-        if reason:
-            self.recovering = None
-        elif self.blocked:
-            if not 0 <= now-self.metrics.get('at',0) < c['sample_ttl']:
-                self.recovering = None
-            if m['cpu'] >= .8*c['cpu'] or m['busy'] >= .7*c['busy'] or psi >= .65*c['psi']:
-                self.recovering = None
-            else:
-                self.recovering = self.recovering or now
-            if not self.recovering or now-self.recovering < c['recover']:
-                reason = 'api_recovery_pending'
+        reason = self.resource_recovery(m, c)
         if self.warmed and sys.platform == 'linux':
             try:
                 m['device'] = name
@@ -473,7 +485,7 @@ class ResourceGate:
                 # Optional diagnostics must never make admission fail or authorize traffic.
                 self.health['diagnostic_errors']+=1
         m['sample_ms'] = round((time.monotonic()-started)*1000,2)
-        m['protection'] = self.trips.capture(m,c,self.io_blocked,self.io_since,reason,self.recovering)
+        m['protection'] = self.trips.capture(m,c,self.io_blocked,self.io_since,self.recovery)
         m['sampler'] = self.sampler_pid or os.getpid()
         m['sampler_port'] = self.port
         state = self.io_blocked or reason

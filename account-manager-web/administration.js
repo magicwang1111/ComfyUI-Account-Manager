@@ -297,6 +297,12 @@ function explain(box,m,hits,missing){
   line(disk.last?`首次触发 ${time(disk.first)} · 最近 ${time(disk.last)} · ${pct(disk.trigger)} ≥ ${disk.limit}%`:'沿用已有暂停标志，本轮采样未观察到最初触发值。');
   if(disk.reset)line(`最近重置 ${time(disk.reset)} · ${disk.why}`);
  }
+ for(const [key,t] of Object.entries(m.protection?.resources||{})){
+  const name={cpu:'CPU',memory:'可用内存',disk:'磁盘余量',psi:'IO PSI',load:'一分钟负载'}[key];
+  const op=['memory','disk'].includes(key)?'>':'<';
+  const unit=['cpu','psi'].includes(key)?'%':['memory','disk'].includes(key)?' GiB':'';
+  line(`${t.since==null?'❌ 未达恢复条件':'⏳ 恢复中'} · ${name} ${op} ${t.target}${unit} · 已稳定 ${stable(t)} · 最近触发 ${time(t.last)} ${showHits(t.hits)}`);
+ }
  if(other?.required){
   line(`${other.since==null?"❌ 未达恢复条件":"⏳ 恢复中"} · 其他资源已稳定 ${stable(other)} · 首次触发 ${time(other.first)} · 最近 ${time(other.last)} ${showHits(other.hits)}`);
   if(other.reset)line(`最近重置 ${time(other.reset)} · ${showHits(other.criteria)}`);
