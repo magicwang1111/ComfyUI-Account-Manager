@@ -13,6 +13,7 @@ from .source import SourceError, safe_job_times, safe_timestamp
 LOG = logging.getLogger(__name__)
 
 JOB_COLUMNS = (
+    "request_source", "retry_source",
     "prompt_id", "sequence", "owner_id", "status", "ingress_port", "worker_port",
     "submitted_at", "started_at", "finished_at", "wait_round", "disk_wait",
     "reason_code", "summary", "response_model", "node_id", "node_type", "provider", "error_code",
@@ -67,7 +68,7 @@ class Store:
             for column in ("invalid_queue_time", "invalid_duration_time"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
-            for column, kind in (("response_model", "TEXT"), ("error_message", "TEXT"), ("message_state", "TEXT"),
+            for column, kind in (("request_source", "TEXT"), ("retry_source", "TEXT"), ("response_model", "TEXT"), ("error_message", "TEXT"), ("message_state", "TEXT"),
                                  ("exception_type", "TEXT"), ("diagnostic_attempts", "INTEGER NOT NULL DEFAULT 0"),
                                  ("diagnostic_checked_at", "REAL")):
                 if column not in columns:

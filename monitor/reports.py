@@ -69,6 +69,7 @@ def _duration(row, end):
 
 def present(row, accounts, detail=False):
     row = safe_job_times(dict(row))
+    row["request_source"] = row.get("request_source") or "unknown"
     uid = row["owner_id"]
     account = accounts.get(uid)
     row.update(username=account.get("username", uid) if account else f"已删除 · {uid}",
@@ -145,6 +146,11 @@ def job_filter(params):
                 raise ValueError(f"invalid_{key}")
             terms.append(f"{key}=?")
             args.append(value)
+    if params.get("request_source"):
+        if params["request_source"] not in ("web", "api", "internal", "unknown"):
+            raise ValueError("invalid_request_source")
+        terms.append("COALESCE(request_source,'unknown')=?")
+        args.append(params["request_source"])
     for key in ("ingress_port", "worker_port"):
         if params.get(key) not in (None, ""):
             terms.append(f"{key}=?")

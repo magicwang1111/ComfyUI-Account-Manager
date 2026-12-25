@@ -12,7 +12,7 @@ from pathlib import Path
 from .diagnostics import MAX_ERROR, MAX_ERROR_RECORD, STATES, TERMINAL, cloud_evidence, diagnose
 
 REQUIRED = ("sequence", "prompt_id", "owner_id", "status", "submitted_at")
-OPTIONAL = ("ingress_port", "worker_port", "started_at", "finished_at", "wait_round", "heartbeat_at")
+OPTIONAL = ("request_source", "retry_source", "ingress_port", "worker_port", "started_at", "finished_at", "wait_round", "heartbeat_at")
 MAX_TIMESTAMP = 253402128000  # Keeps local-time day arithmetic below datetime's year limit.
 
 

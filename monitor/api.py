@@ -398,7 +398,7 @@ async def export_csv(request):
         columns = (['prompt_id', 'username', 'owner_id', 'status', 'submitted_at', 'started_at',
                     'finished_at', 'ingress_port', 'worker_port', 'queue_seconds', 'total_seconds',
                     'wait_round', 'reason_code', 'summary', 'node_id', 'node_type', 'provider',
-                    'error_code', 'suggestion', 'diagnostic_source'] if kind == 'jobs' else
+                    'error_code', 'suggestion', 'diagnostic_source', 'request_source', 'retry_source'] if kind == 'jobs' else
                    ['username', 'owner_id', 'deleted_user', 'submitted', 'completed', 'failed', 'cancelled',
                     'worker_lost', 'queued', 'running', 'waiting', 'success_rate', 'queue_avg',
                     'queue_p95', 'duration_avg', 'duration_p95', 'occupancy_seconds', 'last_job', 'last_abnormal'])

@@ -32,6 +32,36 @@ class MonitorReportTests(unittest.TestCase):
         self.end = shanghai("2026-12-08T00:00:00")
         self.params = {"from": str(self.start), "to": str(self.end)}
 
+    def test_request_source_survives_sync_filter_and_reopen(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            for key in ('request_source','retry_source'):
+                db.execute(f'ALTER TABLE scheduler_jobs ADD COLUMN {key} TEXT')
+        for channel in ('web','api','internal',None):
+            insert_job(self.source,str(channel),request_source=channel,retry_source='api' if channel=='web' else None)
+        self.engine.tick()
+        reports=Reports(Store(self.store.path))
+        for channel in ('web','api','internal','unknown'):
+            result=reports.jobs({'request_source':channel},self.accounts)
+            self.assertEqual(result['total'],1)
+            self.assertEqual(result['items'][0]['request_source'],channel)
+        self.assertEqual(reports.job('web', self.accounts)['retry_source'],'api')
+        with self.assertRaises(ValueError):
+            reports.jobs({'request_source':'unrecognised'},self.accounts)
+
+    @unittest.skipUnless(hasattr(__import__('os'),'geteuid'),'Linux shared sampler')
+    def test_port_source_rejects_old_process_or_sample(self):
+        import os, hashlib
+        from monitor.collector import ingress_snapshot
+        key=hashlib.sha256(os.fsencode((self.root/'port_leases.sqlite3').resolve())).hexdigest()[:24]
+        folder=self.root/f'am-pressure-{os.geteuid()}-{key}'
+        folder.mkdir()
+        instance=dict(port=8180,pid=12,connection='online')
+        sample=dict(instance,at=100,sources=dict(counts=dict(api=2),recent=[[99,'u','api','poll']]))
+        (folder/'health-8180.json').write_text(json.dumps(sample))
+        self.assertEqual(ingress_snapshot(self.source,instance,101,self.root)['counts']['api'],2)
+        self.assertIsNone(ingress_snapshot(self.source,instance,112,self.root))
+        self.assertIsNone(ingress_snapshot(self.source,dict(instance,pid=13),101,self.root))
+
     def fixed(self):
         for pid, uid, submit, begin, finish, status in [
             ("J1", "A", "2026-12-06T23:59:50", "2026-12-07T00:00:00", "2026-12-07T00:00:20", "completed"),

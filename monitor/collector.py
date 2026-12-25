@@ -1,6 +1,7 @@
 """Read-only process and host observation, independent of ComfyUI imports."""
 
 import copy
+import hashlib
 import json
 import re
 import os
@@ -11,6 +12,27 @@ import psutil
 
 from .storage_rates import StorageRates, pressure
 from .connection_storage import live_pulse, worker_evidence
+
+
+def ingress_snapshot(scheduler, instance, now, directory=Path('/dev/shm')):
+    """Read the existing bounded per-process sample without touching the lease DB."""
+    if not scheduler or not hasattr(os,'geteuid') or instance.get('connection')!='online':
+        return None
+    try:
+        path = Path(scheduler).parent / 'port_leases.sqlite3'
+        key = hashlib.sha256(os.fsencode(path.resolve())).hexdigest()[:24]
+        folder = directory / f'am-pressure-{os.geteuid()}-{key}'
+        sample = folder / f"health-{int(instance['port'])}.json"
+        if folder.is_symlink() or folder.stat().st_uid != os.geteuid() or sample.is_symlink() or sample.stat().st_size > 262144:
+            return None
+        row = json.loads(sample.read_bytes())
+        if (row['pid'] != instance['pid'] or row['port'] != instance['port'] or not 0 <= now-row['at'] < 12):
+            return None
+        sources = row['sources']
+        return dict(at=row['at'], counts={k:int(sources['counts'].get(k,0)) for k in ('web','api','unknown')},
+                    recent=[[int(t),str(uid),str(channel),str(kind)] for t,uid,channel,kind in sources['recent'][:12]])
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        return None
 
 
 def recovery_status(root, port, now):
@@ -231,7 +253,7 @@ class Collector:
         for job in jobs.values():
             # The source is already sanitised. Project explicitly to avoid
             # accidental disclosure if its implementation gains extra fields.
-            item = {key: job.get(key) for key in ('prompt_id', 'owner_id', 'status', 'ingress_port',
+            item = {key: job.get(key) for key in ('prompt_id', 'owner_id', 'status', 'ingress_port', 'request_source', 'retry_source',
                     'worker_port', 'submitted_at', 'started_at', 'wait_round', 'summary', 'reason_code')}
             item['disk_wait'] = bool(job.get('disk_wait'))
             if job.get('disk_wait'):
@@ -285,6 +307,8 @@ class Collector:
         self._last_at = now
         counts = dict(online=0, idle=0, busy=0, offline=0, unknown=0, draining=0)
         for row in instances:
+            if not self.config.demo:
+                row['ingress'] = ingress_snapshot(getattr(self.config,'scheduler',None), row, now)
             if row['connection'] == 'online':
                 counts['online'] += 1
             elif row['connection'] == 'unknown':
