@@ -1,6 +1,8 @@
 // Local VIDEO inputs only. All durations are seconds. Omit total for per-clip limits.
 // Rows with the same class_type are evaluated in order. Unknown modes keep the original clip.
 export const videoRules = [
+    // The preprocessing plugin validates the source before caption detection and masking.
+    {node:'Video Preprocess Validate', field:/^video$/, min:2, max:15},
     {node:'Wan 3.0 API Reference To Video', field:/^reference_video_[1-5]$/, min:2, max:15, total:15},
     {node:'HappyWan Preview Reference To Video', field:/^video_\d+$/, min:2, max:45, total:45},
 

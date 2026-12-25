@@ -1,4 +1,4 @@
-import { videoRules } from './video-rules.mjs?v=1';
+import { videoRules } from './video-rules.mjs?v=2';
 import { app } from '/scripts/app.js';
 import { encodedSeconds, mediaLimits, prepareMedia } from './prepare.mjs?v=7';
 

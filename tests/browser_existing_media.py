@@ -368,7 +368,7 @@ def main():
             assert page.evaluate(call, {"2": dict(class_type="LoadVideo", inputs=dict(file=name))}) == 200
             assert fallback_reads.count(name) == 1 and len(jobs) == before + 1, fallback_reads
         # A 15 s picture can have an AAC tail beyond the model limit.
-        for name, length, audio in [('tail',15,15.018), ('long',46,46), ('short',1,1), ('eight',8,8)]:
+        for name, length, audio in [('tail',15,15.018), ('clip_raw',15.67,15.67), ('long',46,46), ('short',1,1), ('eight',8,8)]:
             target = Path(tmp) / f'{name}.mp4'
             subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i',f'color=s=160x96:r=24:d={length}',
                             '-f','lavfi','-i',f'sine=duration={audio}', '-c:v','libx264','-c:a','aac',str(target)],check=True)
@@ -403,6 +403,22 @@ def main():
                 assert len(times)==3 and all(limit-.2 < t <= limit for t in times)
             count = len(uploads)
             assert page.evaluate(call,shared)==200 and len(uploads)==count
+        # Validate runs before the downstream Wan node can inspect the masked clip.
+        for name in ('clip_raw.mp4', 'tail.mp4'):
+            chain = {
+                '10': dict(class_type='LoadVideo',inputs=dict(file=name)),
+                '11': dict(class_type='Video Preprocess Validate',inputs=dict(video=['10',0])),
+                '13': dict(class_type='Video Preprocess Detect Captions',inputs=dict(video=['11',0])),
+                '15': dict(class_type='Video Preprocess Process Captions',inputs=dict(video=['11',0],caption_boxes=['13',0])),
+                '17': dict(class_type='Video Preprocess Mask Faces',inputs=dict(video=['15',0])),
+                '30': dict(class_type='Wan 3.0 API Reference To Video',inputs=dict(reference_video_1=['17',0])),
+            }
+            assert page.evaluate(call,chain)==200
+            out=jobs[-1]['prompt']
+            assert all(out[k]==v for k,v in chain.items() if k!='10')
+            times=durations(out['10']['inputs']['file'])
+            assert durations(name)[0]>15 and len(times)==3 and all(14.8<t<=15 for t in times)
+            print('Preprocess Validate', name, durations(name)[0], times)
         # The same source must be isolated across models, dynamic ports and orientation modes.
         graph = {'1':dict(class_type='LoadVideo',inputs=dict(file='long.mp4'))}
         cases = [
