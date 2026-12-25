@@ -82,17 +82,62 @@ def oversized_input(graph, get_directory):
     return None
 
 
+def missing_image(graph, targets, registry=None):
+    """Only validate literal inputs reachable from requested output nodes."""
+    empty = set()
+    for uid, node in graph.items():
+        if not isinstance(node, dict) or node.get('class_type') != 'LoadImage':
+            continue
+        inputs = node.get('inputs')
+        value = inputs.get('image') if isinstance(inputs, dict) else None
+        if value is None or isinstance(value, str) and value.removesuffix(' [input]').strip() in ('', '.'):
+            empty.add(uid)
+    if not empty:
+        return None
+    if registry is None:
+        from nodes import NODE_CLASS_MAPPINGS as registry
+    candidates = targets if isinstance(targets, list) else graph
+    stack = [uid for uid in candidates if isinstance(uid, str) and isinstance(graph.get(uid), dict)
+             and getattr(registry.get(str(graph[uid].get('class_type'))), 'OUTPUT_NODE', False)]
+    seen = set()
+    while stack:
+        uid = stack.pop()
+        if uid in empty:
+            return uid
+        if uid in seen:
+            continue
+        seen.add(uid)
+        node = graph.get(uid)
+        inputs = node.get('inputs') if isinstance(node, dict) else None
+        if isinstance(inputs, dict):
+            stack.extend(v[0] for v in inputs.values() if isinstance(v, list) and len(v) == 2
+                         and isinstance(v[0], str) and isinstance(v[1], int))
+    return None
+
+
 def inline_video_guard(get_directory, is_admin_user):
     @web.middleware
     async def guard(request, handler):
         if (request.method == 'POST' and request.path in ('/prompt', '/api/prompt')
-                and request.get('user_id') and b'ComfyUI-LLM ' in await request.read()):
+                and request.get('user_id')):
+            raw = await request.read()
+            inline = b'ComfyUI-LLM ' in raw
+            if not inline and b'LoadImage' not in raw:
+                return await handler(request)
             try:
                 payload = await request.json()
             except (UnicodeError, ValueError):
                 return await handler(request)
             graph = payload.get('prompt') if isinstance(payload, dict) else None
             if isinstance(graph, dict):
+                uid = missing_image(graph, payload.get('partial_execution_targets'))
+                if uid is not None:
+                    error = {'type': 'missing_image', 'message': f'{uid} 号节点「加载图像」尚未选择图片，请上传或选择图片后再运行。',
+                             'details': '', 'extra_info': {'node_id': uid, 'input_name': 'image', 'queued': False}}
+                    return web.json_response({'error': error, 'node_errors': {uid: {
+                        'class_type': 'LoadImage', 'errors': [error], 'dependent_outputs': []}}}, status=400)
+                if not inline:
+                    return await handler(request)
                 hit = await asyncio.to_thread(oversized_input, graph, get_directory)
                 if hit and not await asyncio.to_thread(is_admin_user, request['user_id']):
                     used, allowed = hit['base64_bytes'] / 1024**2, hit['max_base64_bytes'] / 1024**2

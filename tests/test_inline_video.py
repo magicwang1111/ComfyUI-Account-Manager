@@ -12,6 +12,45 @@ spec.loader.exec_module(mod)
 
 
 class GuardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_image_before_queue(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        registry = {'PreviewImage': SimpleNamespace(OUTPUT_NODE=True)}
+        graph = {'15': {'class_type': 'LoadImage', 'inputs': {'image': ''}},
+                 '43': {'class_type': 'BatchImagesNode', 'inputs': {'images.image0': ['15', 0]}},
+                 '44': {'class_type': 'PreviewImage', 'inputs': {'images': ['43', 0]}},
+                 '45': {'class_type': 'PreviewImage', 'inputs': {}}}
+        self.assertIsNone(mod.missing_image(graph, ['45'], registry))
+        self.assertIsNone(mod.missing_image({'15': graph['15']}, None, registry))
+        for value in (None, '  ', '.', ' [input]'):
+            graph['15']['inputs']['image'] = value
+            self.assertEqual(mod.missing_image(graph, ['44'], registry), '15')
+        for value in (['9', 0], 'photo.png'):
+            graph['15']['inputs']['image'] = value
+            self.assertIsNone(mod.missing_image(graph, None, registry))
+        graph['15']['inputs']['image'] = ''
+
+        @web.middleware
+        async def identity(request, handler):
+            request['user_id'] = 'demo'
+            return await handler(request)
+
+        async def queue(request):
+            self.fail('empty image reached queue')
+
+        app = web.Application(middlewares=[identity, mod.inline_video_guard(None, None)])
+        for route in ('/prompt', '/api/prompt'):
+            app.router.add_post(route, queue)
+        with patch.dict('sys.modules', nodes=SimpleNamespace(NODE_CLASS_MAPPINGS=registry)):
+            async with TestClient(TestServer(app)) as client:
+                for route in ('/prompt', '/api/prompt'):
+                    response = await client.post(route, json={'prompt': graph})
+                    self.assertEqual(response.status, 400)
+                    result = await response.json()
+                    self.assertIn('15', result['node_errors'])
+                    self.assertIn('15 号节点「加载图像」尚未选择图片', result['error']['message'])
+                    self.assertFalse(result['error']['extra_info']['queued'])
+
     async def test_direct_api_boundary_and_passthrough(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'input'
