@@ -64,7 +64,7 @@ class SharedGate(unittest.TestCase):
         scheduler = SchedulerStore(str(self.g.root/'jobs.db'))
         scheduler.resource_gate = self.g
         self.g.scheduler = scheduler
-        self.g.configure('admin','a',dict(upload=0,download=0,query=0))
+        self.g.configure('admin','a',dict(upload=0,download=0,query=0,prompt=0))
         for kind in ('upload','download','history','poll','prompt'):
             self.assertEqual(self.g.admit('a',kind)['error'],'api_permission_denied')
         for owner in 'abc':

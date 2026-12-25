@@ -248,7 +248,7 @@ function renderDirect(data,reset=false){
     button(enabled?'暂停':'恢复',()=>saveDirect({enabled:enabled?0:1},u.id)),button('解除冷却',()=>saveDirect({},u.id,true)));
    const permissions=el('div');permissions.className='api-permissions';
    for(const [key,label] of [['prompt','提交'],['upload','上传'],['query','查询'],['download','下载']]){
-    const on=(a[key]??(key==='prompt'?0:1))===1;
+    const on=(a[key]??1)===1;
     const toggle=button(`${label} ${on?'开':'关'}`,()=>saveDirect({[key]:on?0:1},u.id));
     toggle.setAttribute('aria-pressed',String(on));toggle.disabled=!('task_interval' in d.fields);
     toggle.setAttribute('aria-label',`${u.username} ${label} ${on?'已开':'已关'}`);permissions.append(toggle);

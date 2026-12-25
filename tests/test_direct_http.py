@@ -82,10 +82,9 @@ class ClientTests(IsolatedAsyncioTestCase):
         url = '/am/api/prompt'
         data = {'prompt': {'1': {'class_type':'Test','inputs':{}}}}
         self.assertEqual((await post(url, json=data)).status, 403)
+        self.g.configure('admin','owner',{'prompt':0})
         res = await post(url, json=data, headers=self.headers)
         self.assertEqual((await res.json())['error'], 'api_permission_denied')
-        for user in ('allowed','bad'):
-            self.g.configure('admin', user, {'prompt':1})
         hdr = dict(self.headers, User='allowed', **{'User-Agent':'curl/8 demo-private','X-Forwarded-For':'203.0.113.2'})
         self.assertEqual((await post('/prompt', json=data, headers=hdr)).status, 403)
         self.assertEqual((await post(url, json=dict(data,front=True), headers=dict(hdr,User='bad'))).status,400)

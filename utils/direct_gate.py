@@ -118,7 +118,7 @@ PERMISSIONS = {'upload': 'upload', 'download': 'download', 'history': 'query',
 
 def permitted(user, kind):
     key = PERMISSIONS.get(kind)
-    return key is None or bool(user.get(key, int(key != 'prompt')))
+    return key is None or bool(user.get(key, 1))
 
 
 def pressure(m, c):
@@ -399,7 +399,7 @@ class ResourceGate:
 
     def configure(self, actor, owner, changes, clear=False):
         allowed = {'enabled': (1, 0, 1), 'interval': (60, 60, 86400), 'web_max': (0, 0, 600),
-                   **{name: (int(name != 'prompt'), 0, 1) for name in PERMISSIONS.values()}} if owner else FIELDS
+                   **{name: (1, 0, 1) for name in PERMISSIONS.values()}} if owner else FIELDS
         if not isinstance(changes, dict):
             raise ValueError('config')
         for k, v in changes.items():
