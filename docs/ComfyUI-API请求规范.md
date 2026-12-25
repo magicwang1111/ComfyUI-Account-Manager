@@ -1,29 +1,127 @@
-# ComfyUI 普通账号 API 调用教程
+# ComfyUI API 调用教程 · 用 workflow.json 运行工作流
 
-**上传素材**和**查询生成结果**可以分别使用。上传成功会得到素材文件名。生成任务需要在网页编辑器点击「运行」，之后才能用任务 ID 查询进度、下载结果或取消任务。普通账号仅凭 JWT 调用 `POST /prompt` 或 `POST /api/prompt` 会收到 `403 web_authorization_required`。
+从 ComfyUI 导出 **API 格式**的 `workflow.json`，用 Python 替换节点参数，把节点表放进 `POST /prompt` 请求体的 `prompt` 字段。提交成功后，用返回的 `prompt_id` 查询进度和下载结果。
 
-| 我想做什么 | 使用的命令 | 需要准备 |
-|---|---|---|
-| 上传图片或视频 | `upload` | 本地文件路径 |
-| 查找任务 ID | `jobs` | 在网页提交过任务的账号 |
-| 查看一次进度或持续等待 | `status` / `wait` | 任务 ID |
-| 选取并下载一个结果 | `outputs` / `download` | 任务 ID、文件序号和本地保存路径 |
-| 取消自己的任务 | `cancel` | 任务 ID 和 `--confirm` |
+**先确认账号权限。** 当前 Account Manager 允许管理员用 Bearer 直接提交。普通账号可以上传素材、修改本地 JSON、查询和下载自己的结果，但仍需在网页编辑器中运行工作流。仅有上传权限的普通账号直接提交会收到 `403 web_authorization_required`，更换 JSON 或重试都无法解决。
 
-## 1. 配置示例客户端
+## 1. 用示例工作流跑通一次
 
-下载 [comfy_api.py](../examples/comfy_api.py)，或在仓库的 `examples` 目录打开终端。使用 Python 3.9+。下面以 Windows PowerShell 为例，替换 HTTPS 入口和用户名。服务有多个入口时，始终使用与网页相同的入口。
+将以下文件放进同一个独立目录，在该目录打开 PowerShell。需要 Python 3.9+。客户端通过 HTTP 访问服务，请在独立 Python 进程运行。示例 `comfy_api.py` 与 ComfyUI 服务端的 `comfy_api` 包同名，请勿将它导入服务端进程。
+
+| 文件 | 用途 |
+|---|---|
+| [workflow.json](../examples/workflow.json) | 可直接替换的 API 工作流模板 |
+| [cover.png](../examples/cover.png) | 640 × 400 的测试图 |
+| [run_workflow.py](../examples/run_workflow.py) | 读取工作流，替换参数，选择保存或提交 |
+| [comfy_api.py](../examples/comfy_api.py) | 登录、上传、轮询和下载 |
 
 ```powershell
 python -m pip install requests
 $env:COMFY_BASE = 'https://comfy.example.com'
 $env:COMFY_USER = '你的账号'
-python comfy_api.py jobs
 ```
 
-运行时按提示输入密码，输入内容不回显。自动化环境可由凭据管理工具注入 `COMFY_PASSWORD`。每次启动命令会重新登录。集成到程序时，建议按第 3 节复用同一个 `Client`。不要记录登录响应、密码、Cookie 或 JWT。
+换成实际 HTTPS 入口和用户名，始终使用与网页相同的入口。按提示输入密码，输入内容不回显。自动化环境可由凭据管理工具注入 `COMFY_PASSWORD`。不要记录登录响应、密码、Cookie 或 JWT。
 
-## 2. 直接运行命令
+### 管理员直接运行
+
+```powershell
+python run_workflow.py workflow.json --upload 1.image cover.png --submit
+```
+
+脚本上传测试图，将服务器返回的实际路径写入节点 `1` 的 `image`，提交一次工作流，打印 `prompt_id`，等待完成并下载第一个输出到当前目录。该模板只用内置节点，预期得到一张 **320 × 200** 的 `result-<prompt_id>.png`。替换为自己的模型工作流后，提交可能产生费用。
+
+如果已经拿到 `prompt_id`，后续断线或下载失败时，请按第 2 节用该 ID 继续查询，避免再次提交。若提交时断线且未收到 ID，请先核对任务列表。
+
+### 普通账号准备工作流
+
+```powershell
+python run_workflow.py workflow.json --upload 1.image cover.png --save ready.json
+```
+
+这条命令会上传图片并生成 `ready.json`，不会发起生成。把 `ready.json` 拖入支持导入 API 格式的 ComfyUI 编辑器，核对输入图后点击「运行」。若当前编辑器只支持界面格式，请打开原始界面工作流，按命令输出的文件名选择已上传的图片，并同步修改参数。生成后使用 `python comfy_api.py jobs` 查找任务 ID。
+
+### 不联网，只修改参数
+
+```powershell
+python run_workflow.py workflow.json --set 2.scale_by 0.75 --set 3.filename_prefix demo --save resized.json
+```
+
+不带 `--upload` 的 `--save` 完全在本地运行。原模板保持不变，输出 JSON 不覆盖现有文件。`--set` 可重复使用，数字和布尔值按原字段类型转换，节点连线不能用它覆盖。
+
+### 看懂 workflow.json
+
+```json
+{
+  "1": {"class_type": "LoadImage", "inputs": {"image": "cover.png"}},
+  "2": {"class_type": "ImageScaleBy", "inputs": {
+    "image": ["1", 0], "upscale_method": "area", "scale_by": 0.5
+  }},
+  "3": {"class_type": "SaveImage", "inputs": {
+    "images": ["2", 0], "filename_prefix": "api_demo"
+  }}
+}
+```
+
+`1.image` 指向 `graph["1"]["inputs"]["image"]`。节点 `2` 的 `image` 是 `["1", 0]`，表示从节点 `1` 读取第一个输出。节点 `3` 同理接收缩放后的图片。只修改源节点的文件名即可保留整条连线。
+
+### 换成自己的文生图、图生视频或 Gemini 工作流
+
+1. 在网页先调通工作流，保留一份界面版，再选择「导出 API 格式」（Export API / Save API Format，不同版本名称略有区别）。普通保存得到的 `nodes`、`links` 画布 JSON 不能直接用于此脚本。
+2. 打开导出的文件，按 `class_type` 和 `_meta.title` 找到目标节点。记下实际节点 ID、`inputs` 字段名和原始值类型。若提示词是连线，请找到提供文字的上游节点。
+3. 按实际 ID 传参。例如假设节点 `6` 的 `text` 是正向提示词，节点 `3` 的 `seed` 是整数，可先在本地生成修改版。
+
+```powershell
+python run_workflow.py my_workflow.json --set 6.text '雨后街道，电影感光线' --set 3.seed 12345 --save ready.json
+```
+
+管理员可将末尾的 `--save ready.json` 换成 `--submit`。若节点 `12` 的 `video` 接收输入目录中的文件名，可加 `--upload 12.video clip.mp4`。一次命令支持上传一个新文件。多素材可先分别上传，再用多个 `--set` 传入服务器返回的相对路径。不要将本地绝对路径或 Base64 填进文件名字段。模型、插件和保存节点需在目标服务器可用。
+
+### Python 核心调用示例
+
+以下代码与管理员运行示例二选一。程序只提交一次，复用 `Client` 的鉴权和限频逻辑。`workflow.json` 的根对象是节点表，构造 HTTP 请求时只包一层 `prompt`。
+
+```python
+from pathlib import Path
+from comfy_api import Client
+from run_workflow import load_workflow
+
+graph = load_workflow('workflow.json')
+api = Client()
+item = api.upload('cover.png')
+graph['1']['inputs']['image'] = '/'.join(filter(None, [item.get('subfolder'), item['name']]))
+graph['2']['inputs']['scale_by'] = 0.5
+
+reply = api.call('POST', '/prompt', json={'prompt': graph})
+job_id = reply['prompt_id']
+print('已提交', job_id, flush=True)
+if api.wait(job_id) == 'completed':
+    files = api.outputs(job_id)
+    if files:
+        target = Path('result-' + job_id + Path(files[0]['filename']).suffix)
+        api.download(files[0], target)
+        print('已保存', target)
+```
+
+提交成功的响应示例（仅表示入队）
+
+```json
+{"prompt_id":"12345678-1234-4321-8123-123456789abc","number":12,"node_errors":{}}
+```
+
+收到 HTTP 400 时，请查看服务返回的 `error.type` 和 `node_errors` 中的节点 ID，核对模型名称、输入文件和必填字段。脚本默认仅显示错误类型和请求编号，避免输出完整工作流。
+
+## 2. 单独调用上传、查询、下载和取消
+
+以下命令可独立使用。每次启动命令会重新登录。
+
+| 我想做什么 | 使用的命令 | 需要准备 |
+|---|---|---|
+| 上传图片或视频 | `upload` | 本地文件路径 |
+| 查找任务 ID | `jobs` | 提交任务的账号 |
+| 查看一次进度或持续等待 | `status` / `wait` | 任务 ID |
+| 选取并下载一个结果 | `outputs` / `download` | 任务 ID、文件序号和本地保存路径 |
+| 取消自己的任务 | `cancel` | 任务 ID 和 `--confirm` |
 
 ### 上传一张图或一段视频
 
@@ -45,7 +143,7 @@ python comfy_api.py upload 'D:\素材\参考视频.mp4'
 
 ### 找到任务并等待完成
 
-在网页运行工作流后执行 `python comfy_api.py jobs`。输出的第一列是任务 ID，第二列是当前状态。示例中的 ID 需要换成自己的。
+提交工作流后执行 `python comfy_api.py jobs`。输出的第一列是任务 ID，第二列是当前状态。示例中的 ID 需要换成自己的。
 
 ```text
 12345678-1234-4321-8123-123456789abc in_progress
@@ -184,6 +282,10 @@ print(result['name'], result.get('subfolder', ''), result['type'])
 | `GET /am/uploads/limits` | 查询单文件上限 | `{"image":3145728,"video":15728640}`，单位字节 |
 
 后续请求使用 `Authorization: Bearer <jwt_token>`。上传仅带 Cookie 不足以获得直连权限。不要发送编辑器专用的 `X-AM-Web-Grant`。账号端口冲突可能返回 409，先检查当前使用的端口，避免自动切换或跨端口重试。
+
+### 提交工作流（管理员）
+
+`POST /prompt` 或 `POST /api/prompt`，请求头为 `Authorization: Bearer <jwt_token>` 和 `Content-Type: application/json`。请求体为 `{"prompt": 节点表}`，节点表使用解析后的 JSON 对象。响应中的 `prompt_id` 即后续使用的任务 ID。
 
 ### 上传图片或视频
 
