@@ -139,7 +139,9 @@ class ApiRecoveryManager:
     def _run(self):
         while not self._stop.wait(5):
             try:
-                self.run_once()
+                from .shared_scan import scan_due
+                if scan_due(self.scheduler.database, 'api-recovery', 1):
+                    self.run_once()
             except Exception:
                 # Do not log exception text: HTTP errors can contain signed URLs.
                 logger.error("API result recovery iteration failed; retrying")
@@ -237,12 +239,15 @@ class ApiRecoveryManager:
         # the workflow was cancelled while waiting and will never resume.
         if not db.execute('SELECT 1 FROM scheduler_video_receipts LIMIT 1').fetchone():
             return
-        db.execute('BEGIN IMMEDIATE')
-        calls = db.execute("""SELECT c.call_id,c.prompt_id,c.node_id,c.provider,c.provider_task_id,
+        query = """SELECT c.call_id,c.prompt_id,c.node_id,c.provider,c.provider_task_id,
                     c.result_refs,c.updated_at,j.status FROM scheduler_video_receipts r
                 CROSS JOIN scheduler_cloud_calls c USING(call_id)
                 JOIN scheduler_jobs j ON j.prompt_id=c.prompt_id AND j.owner_id=c.owner_id
-                WHERE j.status IN ('completed','cancelled','failed','worker_lost') LIMIT 50""").fetchall()
+                WHERE j.status IN ('completed','cancelled','failed','worker_lost') LIMIT 50"""
+        if not db.execute('SELECT 1 FROM (' + query + ') LIMIT 1').fetchone():
+            return
+        db.execute('BEGIN IMMEDIATE')
+        calls = db.execute(query).fetchall()
         for call in calls:
             url = json.loads(call['result_refs']).get('video_url')
             task_id = call['provider_task_id']
@@ -265,14 +270,14 @@ class ApiRecoveryManager:
         now = time.time()
         with closing(self.scheduler._connect()) as db:
             self._collect_receipts(db)
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("""
-                UPDATE scheduler_api_recovery SET state='ignored', credentials=NULL, result_urls=NULL
-                WHERE state='pending' AND EXISTS (SELECT 1 FROM scheduler_jobs j
+            ignored = """state='pending' AND EXISTS (SELECT 1 FROM scheduler_jobs j
                     WHERE j.prompt_id=scheduler_api_recovery.prompt_id AND (j.status='completed'
-                    OR (j.status='failed' AND result_urls IS NULL)))
-            """)
-            db.execute("COMMIT")
+                    OR (j.status='failed' AND result_urls IS NULL)))"""
+            if db.execute('SELECT 1 FROM scheduler_api_recovery WHERE ' + ignored + ' LIMIT 1').fetchone():
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("UPDATE scheduler_api_recovery SET state='ignored', credentials=NULL, result_urls=NULL "
+                           "WHERE " + ignored)
+                db.execute("COMMIT")
             # A live ledger poller is already responsible for these lookups.
             skip_polling = ''
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduler_cloud_calls'").fetchone():

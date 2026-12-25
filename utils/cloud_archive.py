@@ -498,6 +498,19 @@ class CloudArchiveStore:
                 connection.execute("ROLLBACK")
                 raise
 
+    def uploads_due(self):
+        # A hint only. Expired final attempts must still reach the cleanup in
+        # claim_* even if their retry deadline is in the future.
+        now = time.time()
+        with closing(self._connect()) as db:
+            for table, prefix in (('artifacts', ''), ('tasks', 'manifest_')):
+                if db.execute(f"""SELECT 1 FROM scheduler_cloud_{table}
+                    WHERE ({prefix}upload_status=? AND COALESCE({prefix}next_attempt_at,0)<=?)
+                       OR ({prefix}upload_status=? AND COALESCE({prefix}lease_expires_at,0)<=?)
+                    LIMIT 1""", (PENDING, now, UPLOADING, now)).fetchone():
+                    return True
+        return False
+
     def claim_artifact(
         self, claimant: str, concurrency: int, lease_seconds: int = 1800, *, max_attempts: int = 3
     ):
@@ -1459,12 +1472,19 @@ class CloudArchiveManager:
                     self._stop.wait(10)
                     continue
                 self._credentials_warning_logged = False
-                self._upload_next()
+                # Elect an idle scanner, but let all instances deliver a backlog.
+                if __package__ and not getattr(self, '_backlog', False):
+                    from .shared_scan import scan_due
+                    if not scan_due(self.store.database, 'archive-uploads', .8):
+                        continue
+                self._backlog = self._upload_next()
             except Exception:
                 self._log_exception("Unexpected cloud archive worker error")
                 self._stop.wait(2)
 
     def _upload_next(self) -> None:
+        if not self.store.uploads_due():
+            return False
         # Prefer a ready manifest after four media claims. Keep unused capacity available.
         manifest_first = self._media_streak >= 4
         for manifest in (manifest_first, not manifest_first):
@@ -1475,7 +1495,7 @@ class CloudArchiveManager:
                 if task:
                     self._media_streak = 0
                     self._upload_manifest(task)
-                    return
+                    return True
             else:
                 artifact = self.store.claim_artifact(
                     self.claimant, self.config.upload_concurrency, max_attempts=self.config.max_attempts
@@ -1483,7 +1503,8 @@ class CloudArchiveManager:
                 if artifact:
                     self._media_streak += 1
                     self._upload_artifact(artifact)
-                    return
+                    return True
+        return False
 
     def _reconcile_shared(self):
         # Each instance can still deliver uploads. Only one scans the shared ledger per tick.

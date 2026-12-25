@@ -21,13 +21,19 @@ class CloudPoller:
         self.interval = max(1.0, float(interval))
         self.batch = max(1, int(batch))
 
-    def run_once(self, now=None):
+    def run_once(self, now=None, *, background=False):
         """Poll everything that is due and report what happened."""
         counts = {"due": 0, "finished": 0, "waiting": 0, "errors": 0, "interrupted": 0}
         reconcile = getattr(self.adapter, "reconcile_interrupted", None)
         if reconcile is not None:
             try:
-                counts["interrupted"] = len(reconcile())
+                due = True
+                if background and __package__ and getattr(self.ledger, 'database', None):
+                    from .shared_scan import scan_due
+                    scope = 'reconcile:' + repr(sorted(self.providers) if self.providers is not None else None)
+                    due = scan_due(self.ledger.database, scope, min(4, self.interval * .8))
+                if due:
+                    counts["interrupted"] = len(reconcile())
             except Exception:
                 counts["errors"] += 1
         scope = {} if self.providers is None else {"providers": self.providers}
@@ -55,7 +61,7 @@ class CloudPoller:
         """Loop until the event is set, yielding after every round."""
         stop = stop_event or threading.Event()
         while not stop.is_set():
-            counts = self.run_once()
+            counts = self.run_once(background=True)
             if on_round is not None:
                 on_round(counts)
             stop.wait(self.interval)

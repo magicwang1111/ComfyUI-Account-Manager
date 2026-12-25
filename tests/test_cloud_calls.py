@@ -23,6 +23,12 @@ class CloudCallStoreTests(unittest.TestCase):
         self.store = CloudCallStore(self.database)
         self._open = []
 
+    def test_idle_reconciliation_does_not_attempt_writer(self):
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.store.busy_timeout_ms = 20
+            self.assertEqual(self.store.reconcile_interrupted(), [])
+
     def tearDown(self):
         # Close handles before the temporary directory, otherwise Windows
         # refuses to unlink a database file that is still open.

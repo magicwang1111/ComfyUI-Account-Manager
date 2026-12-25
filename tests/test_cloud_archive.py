@@ -132,6 +132,13 @@ class CloudArchiveTests(unittest.TestCase):
             start_worker=False,
         )
 
+    def test_idle_scan_does_not_attempt_writer(self):
+        manager = self.manager()
+        with closing(sqlite3.connect(self.scheduler_db)) as db:
+            db.execute('BEGIN IMMEDIATE')
+            manager.store.busy_timeout_ms = 20
+            self.assertFalse(manager._upload_next())
+
     def test_migration_is_idempotent_and_duplicate_enqueue_is_idempotent(self):
         self.add_job()
         store = cloud.CloudArchiveStore(os.fspath(self.scheduler_db))

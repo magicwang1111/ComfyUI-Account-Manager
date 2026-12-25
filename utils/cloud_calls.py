@@ -355,6 +355,12 @@ class CloudCallStore:
         settled = []
         where, extra = _provider_clause(providers)
         with closing(self._connect()) as connection:
+            # Idle ledgers never enter the writer queue. Re-read under lock below.
+            if not connection.execute(
+                "SELECT 1 FROM scheduler_cloud_calls WHERE state=? AND lease_expires_at<=?" + where + " LIMIT 1",
+                (SUBMITTING, now) + extra,
+            ).fetchone():
+                return []
             connection.execute("BEGIN IMMEDIATE")
             try:
                 rows = connection.execute(
