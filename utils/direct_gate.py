@@ -223,6 +223,8 @@ class ResourceGate:
         self.telemetry = diag.Telemetry()
         self.report = {}
         self.folder = None
+        self.monitor_dir = Path(os.getenv('AM_MONITOR_DIR', str(Path(__file__).parents[1]/'resource-monitor')))
+        self.database_paths = {'leases': store.path}
         self.health_at = 0
         self.health = dict(elections=0,failures=0,missing=0,diagnostic_errors=0,last_ok=None)
         self.workers = []
@@ -690,7 +692,8 @@ class ResourceGate:
             activity=diag.web_activity(health+[dict(activity=self.web_activity.snapshot(now))])
         else:
             activity=diag.web_activity(health)
-        return dict(web_activity=activity,web_usage=web_usage,report=self.report,health=health,server_at=now,
+        writers = diag.writer_report(self.monitor_dir, now, self.database_paths)
+        return dict(writers=writers,web_activity=activity,web_usage=web_usage,report=self.report,health=health,server_at=now,
                     hits=diag.conditions(m,config,now), missing=self.missing if not m else '',
                     sampler_pid=self.sampler_pid, config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
                     warning=ERRORS[reason][1] if reason else '', cooling=cooling, stats=stats, denials=denials)

@@ -353,9 +353,24 @@ function renderDiagnostics(d,name,users,reset){
  table('process-list',['进程','PID','端口','CPU','读取 MiB/s','写入 MiB/s'],(r.top||[]).map(p=>[p.name,p.pid,p.port,pct(p.cpu),p.read,p.write]));
  table('worker-list',['端口','PID','账号','任务','写入阶段','预留写入','可写媒体'],(r.workers||[]).map(w=>[w.port,w.pid,w.owner?name(w.owner):'—',w.task||'空闲',w.stage,size(w.inflight),w.media?.join('、')||'—']));
  table('transfer-list',['账号','通道','开始时间'],d.active.filter(a=>['web','upload','download'].includes(a.kind)).map(a=>[name(a.owner),{web:'网页上传',upload:'直连上传',download:'直连下载'}[a.kind],time(a.started)]));
- $('health-note').textContent=`采样端口 ${m.sampler_port??'—'} · PID ${d.sampler_pid??'—'} · 耗时 ${metric(m.sample_ms,' ms',2)} · 快照年龄 ${metric(m.at&&d.server_at?d.server_at-m.at:null,' 秒',2)}。按实例启动后累计，写锁统计仅覆盖账号租约和直连共享库。`;
+ $('health-note').textContent=`采样端口 ${m.sampler_port??'—'} · PID ${d.sampler_pid??'—'} · 耗时 ${metric(m.sample_ms,' ms',2)} · 快照年龄 ${metric(m.at&&d.server_at?d.server_at-m.at:null,' 秒',2)}。按实例启动后累计，首表写锁统计仅覆盖账号租约和直连共享库。`;
  table('health-list',['端口','角色','最近成功','当选次数','采样或读取失败','缺快照轮次','诊断异常','写锁申请','等待 ≥10ms','锁错误','平均 / 最长等待 ms'],health.map(h=>[h.port,h.leader?'采样':'读取',time(h.last_ok),h.elections,h.failures,h.missing,h.diagnostic_errors,h.writes,h.slow,h.locked,`${h.writes?number(h.wait_ms/h.writes,2):'—'} / ${number(h.max_ms,2)}`]));
+ renderWriters(d.writers);
  renderWebUsage(d,users,reset);
+}
+function renderWriters(data){
+ const filter=$('writer-db');
+ if(!filter)return;
+ const dbNames={scheduler:'调度',agent:'Agent',history:'历史',leases:'租约与直连'};
+ const ops=data?.operations||[], ports=data?.ports||[];
+ $('writer-note').textContent=ports.length?`已收到 ${ports.join('、')} 的显式写事务快照。未上报的进程不计入。WAL 帧数为只读估算。`:'等待实例上报写事务快照';
+ table('db-files',['数据库','主文件','WAL 文件','待回写帧 / 总帧'],(data?.files||[]).map(f=>[dbNames[f.name],size(f.size),size(f.wal),f.frames==null?'—':`${f.pending} / ${f.frames}`]));
+ const active=data?.active||[], phases={waiting:'等待',holding:'持锁',committing:'提交',rolling_back:'回滚',statement:'执行语句'};
+ $('writer-active').textContent=active.length?active.map(r=>`${r.port} ${r.op} ${phases[r.phase]||r.phase} ${r.ms} ms`).join(' · '):'快照中未发现持续 1 秒以上的写操作';
+ const render=()=>table('writer-list',['端口','数据库','操作','近 1 / 5 分钟','次/秒（近 1 分钟）','忙锁 1 / 5 分钟','等待 P50 / P95 / P99 / 最长','持锁 P95 / 最长','心跳重试成功 / 耗尽','累计申请'],
+  ops.filter(r=>!filter.value||r.db===filter.value).map(r=>[r.port,dbNames[r.db],r.op,`${r.minute} / ${r.five}`,number(r.minute/60,2),`${r.busy} / ${r.busy5}`,r.wait.map(v=>number(v,2)).join(' / '),r.held.map(v=>number(v,2)).join(' / '),r.op==='scheduler_store.heartbeat'?`${r.retries} / ${r.exhausted}`:'—',r.count]));
+ filter.onchange=render;
+ render();
 }
 function renderWebUsage(d,users,reset){
  const box=$('web-usage');

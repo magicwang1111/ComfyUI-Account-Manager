@@ -20,6 +20,28 @@ gate, leases = load('direct_gate'), load('port_leases')
 
 
 class SharedGate(unittest.TestCase):
+    def test_recent_writer_and_wal(self):
+        import json, struct
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = root/'lease.db'
+            db.touch()
+            (root/'lease.db-wal').write_bytes(b'x')
+            head = bytearray(48)
+            struct.pack_into('=I', head, 0, 3007000)
+            head[12] = 1
+            struct.pack_into('=I', head, 16, 12)
+            (root/'lease.db-shm').write_bytes(head*2 + struct.pack('=I', 8))
+            for port, at in [(8182, 80), (8195, 99)]:
+                name = 'agent-sqlite' if port == 8195 else 'worker-8182'
+                (root/(name+'.json')).write_text(json.dumps(dict(port=port, at=at, sqlite={},
+                    sqlite_active=[dict(operation='agent_tasks.claim', phase='waiting', elapsed_ms=1111)])))
+            report = gate.diag.writer_report(root, 100, dict(leases=db, agent=root/'missing'))
+            self.assertEqual(report['ports'], [8195])
+            self.assertEqual(report['active'][0]['ms'], 1111)
+            self.assertEqual(report['files'][0]['pending'], 4)
+            self.assertIsNone(report['files'][1]['size'])
+
     def setUp(self):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)

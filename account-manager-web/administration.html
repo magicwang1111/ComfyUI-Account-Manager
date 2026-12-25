@@ -33,7 +33,11 @@
 <details><summary>进程读写、任务与传输</summary><p id="process-note"></p><div class="scroll" id="process-list"></div>
 <h4>Worker 任务</h4><p>任务与进程按采样时点关联。可写文件类型和预留写入量是线索，无法据此认定该账号造成磁盘压力。</p><div class="scroll" id="worker-list"></div>
 <h4>当前传输</h4><div class="scroll" id="transfer-list"></div></details>
-<details><summary>采样健康与数据库锁等待</summary><p id="health-note"></p><div class="scroll" id="health-list"></div></details>
+<details><summary>采样健康与数据库锁等待</summary><p id="health-note"></p><div class="scroll" id="health-list"></div>
+<h3>数据库写入</h3><p id="writer-note"></p><div class="scroll" id="db-files"></div>
+<p id="writer-active"></p><label>筛选数据库 <select id="writer-db"><option value="">全部</option><option value="scheduler">调度</option><option value="leases">租约与直连</option><option value="agent">Agent</option><option value="history">历史</option></select></label>
+<p>按近 1 分钟写锁申请次数排序。等待和持锁时间取各操作最近 256 次样本，单位为毫秒。忙锁按申请尝试计，心跳重试成功和耗尽按启动后累计轮次计。</p>
+<div class="scroll" id="writer-list"></div></details>
 <details><summary>网页上传观察与账号保护</summary>
 <p>网页授权只证明请求经过编辑器流程。近 60 秒达到 10 次上传或同时达到 3 个上传时标记为「建议复核」，不会自动封号。批量选图也可能触发提示。</p>
 <p>网页上限默认 0（不限制），支持 1–600 次 / 60 秒，按账号跨端口共享。仅影响单独设置的账号，独立于直连资源保护。任务按成功返回的 prompt_id 统计，查询包含状态和列表，约每 5 秒更新。网页上限只计算获准开始的上传请求。</p>

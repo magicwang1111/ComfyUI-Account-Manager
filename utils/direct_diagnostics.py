@@ -338,3 +338,66 @@ def instance_sources(folder,report,now):
         elif prompt in origins:
             tasks[prompt]=dict(channel='web',port=origins[prompt])
     return dict(ports=ports,tasks=tasks,at=now)
+
+
+def database_files(paths):
+    """Read metadata only. Never request a checkpoint from the admin page."""
+    import struct
+    result = []
+    for name, path in paths.items():
+        path = Path(path)
+        row = dict(name=name, size=None, wal=None, frames=None, pending=None)
+        result.append(row)
+        try:
+            row['size'] = path.stat().st_size
+            try:
+                row['wal'] = Path(str(path)+'-wal').stat().st_size
+            except FileNotFoundError:
+                row['wal'] = 0
+            if not row['wal']:
+                continue
+            # SQLite WAL-index v3007000, native endian. The duplicated header
+            # must be stable. This is advisory and not used for admission.
+            with open(str(path)+'-shm','rb', buffering=0) as handle:
+                buf = handle.read(100)
+            if (len(buf) == 100 and buf[:48] == buf[48:96] and buf[12] == 1
+                    and struct.unpack_from('=I',buf)[0] == 3007000):
+                frames = struct.unpack_from('=I',buf,16)[0]
+                copied = struct.unpack_from('=I',buf,96)[0]
+                if copied <= frames:
+                    row.update(frames=frames, pending=frames-copied)
+        except OSError:
+            pass
+    return result
+
+
+def writer_report(root, now, paths):
+    rows, active, ports = [], [], []
+    for name in [*(f'worker-{p}' for p in range(8180,8188)), 'agent-sqlite']:
+        try:
+            with (Path(root)/(name+'.json')).open('rb') as handle:
+                data = json.loads(handle.read(512*1024))
+            if not 0 <= now-data['at'] < 20 or 'sqlite' not in data:
+                continue
+            if data['sqlite'] and not any('count60' in v for v in data['sqlite'].values()):
+                continue
+            port = int(data['port'])
+            for op, stats in data['sqlite'].items():
+                if 'count60' not in stats:
+                    continue
+                family = op.split('.')[0]
+                db = {'port_leases':'leases','history_store':'history','agent_tasks':'agent'}.get(family,'scheduler')
+                w, h = stats.get('wait_ms', {}), stats.get('writer_ms', {})
+                rows.append(dict(port=port, db=db, op=op, count=stats['attempts'], minute=stats['count60'],
+                                 five=stats['count300'], busy=stats['busy60'], busy5=stats['busy300'],
+                                 retries=stats['retried_ok'], exhausted=stats['exhausted'],
+                                 wait=[w.get(k) for k in ('p50','p95','p99','maximum')],
+                                 held=[h.get(k) for k in ('p95','maximum')]))
+            for item in data.get('sqlite_active', []):
+                active.append(dict(port=port, op=item['operation'], phase=item['phase'], ms=item['elapsed_ms']))
+            ports.append(port)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    rows.sort(key=lambda r: (-r['minute'], -r['five'], r['port'], r['op']))
+    active.sort(key=lambda r:-r['ms'])
+    return dict(ports=ports, operations=rows, active=active[:8], files=database_files(paths))

@@ -18,6 +18,10 @@ async def serve():
         access.resource_gate.initialize()
         g=access.resource_gate
         now=g.clock()
+        g.monitor_dir=Path(root)
+        (Path(root)/'worker-8182.json').write_text(json.dumps(dict(at=now,port=8182,sqlite={
+            'scheduler_store.heartbeat':dict(attempts=77,count60=12,count300=60,busy60=2,busy300=4,
+                                             retried_ok=2,exhausted=0,wait_ms=dict(p95=3.25))})))
         g.metrics=dict(at=now,cpu=11,memory=18,busy=98.5,psi=13.5,load=3,queued=0,running=1,
                        idle=7,free=230,reserved=5,sampler_port=8184,device='sda')
         g.metrics['protection']=g.trips.capture(g.metrics,g.config,gate.IO_BUSY,None,gate.IO_BUSY,None)
@@ -45,6 +49,12 @@ def check(args):
                 page.goto(url)
                 page.locator('[data-tab="direct"]').click()
                 assert page.locator('#uploads').is_hidden()
+                page.get_by_text('采样健康与数据库锁等待',exact=True).click()
+                page.locator('#writer-list').get_by_text('scheduler_store.heartbeat').wait_for()
+                assert '3.25' in page.locator('#writer-list').inner_text()
+                page.locator('#writer-db').select_option('agent')
+                assert 'scheduler_store' not in page.locator('#writer-list').inner_text()
+                page.get_by_text('采样健康与数据库锁等待',exact=True).click()
                 page.locator('#direct-denials button').first.click()
                 assert '98.5%' in page.locator('#diagnosis').inner_text()
                 assert '分钟聚合' in page.locator('#diagnosis').inner_text()

@@ -578,6 +578,9 @@ port_policy = PortPolicy(PortLeases(PORT_LEASES_FILE, {k: config[k] for k in ACC
 port_policy.install(app)
 resource_gate = ResourceGate(port_policy.store, scheduler, folder_paths.get_input_directory())
 resource_gate.port = INSTANCE_PORT
+resource_gate.database_paths.update(history=HISTORY_FILE)
+if scheduler:
+    resource_gate.database_paths.update(scheduler=scheduler.database, agent=agent_store.path)
 port_policy.resource_gate = resource_gate
 app.cleanup_ctx.append(resource_gate.lifecycle)
 if scheduler:
