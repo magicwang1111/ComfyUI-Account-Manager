@@ -18,10 +18,12 @@
 <section id="ports"><h2>端口访问限制</h2><p>管理员永久豁免。默认先观察，正式启用前通知用户保存工作流。降低额度保留当前端口，阻止新增；释放端口不取消后台任务。</p>
 <form id="port-config"><div id="port-fields" class="fields"></div><button>保存全局配置</button><button type="button" id="cleanup">清理失效租约</button></form>
 <h2>用户端口管理</h2><div id="accounts" class="scroll"></div><h2>最近操作记录</h2><div id="events" class="scroll"></div></section>
-<section id="direct" hidden><h2>直连 API 资源保护</h2>
-<p id="direct-state" role="status">等待服务端数据</p><div id="direct-cards" class="cards"></div>
-<p>优先保障网页。直连额度跨端口共享，每日用量和累计存储不设配额。运行和排队上限用于调度器中的直连交付重试。普通账号不能直接提交工作流。</p>
-<button id="direct-switch" disabled>暂停直连 API</button> <button id="direct-refresh">刷新状态</button>
+<section id="direct" hidden><div class="api-heading"><h2>直连 API 资源保护</h2>
+<button id="direct-refresh">刷新状态</button><button id="direct-switch" disabled>暂停直连 API</button></div>
+<p id="direct-state" role="status">等待服务端数据</p><div id="direct-capacity" class="cards"></div>
+<h3>服务器实时状态</h3><div id="direct-cards" class="cards"></div>
+<p>全机上限由所有端口共享。网页优先，资源紧张时可暂停新增直连请求。运行与排队上限仅适用于交付重试，普通账号不能直接提交工作流。</p>
+
 <form id="direct-form"><div id="direct-fields">
 <h3>资源保护阈值</h3><p>任一暂停条件触发时，拒绝新的高消耗直连请求。磁盘 IO 忙碌率最高可设 30%，触发后至少连续稳定 60 秒才恢复。提高网页等待数或延长监控有效期会放宽保护。</p>
 <p class="warn" id="direct-version" hidden>当前实例尚未提供全部阈值，待服务更新重启后刷新此页。</p>
@@ -45,7 +47,7 @@
 </div>
 <p>间隔从上次放行时算起，范围为 60–86400 秒。并发上限为 1–16 个请求。保存后不会中断正在上传的文件。</p>
 <p>图片宽高均为 256–5760 像素，视频长边最多 1024 像素、帧率最高 24 fps。图片最多 5 MB，视频最多 15 MB，Gemini 内联视频建议不超过 10 MB。按原文件计算（1 MB = 1024² 字节），同时受服务器上传上限约束。</p>
-<button disabled>保存 素材上传限制</button> <output aria-live="polite"></output>
+<button disabled>保存素材上传限制</button> <output aria-live="polite"></output>
 </form></details>
 </section>
 <section id="uploads" hidden><h2>素材上传监控</h2><p>服务端应用读取速度包含缓冲影响，不等于网卡速率或浏览器发送速率。请求进度包括 multipart 边界；文件字节单独统计。1 MB/s = 8 Mbps。未知值显示 —。</p>

@@ -65,14 +65,27 @@ def check(args):
                 page.route('**/api/users?*',lambda r:r.fulfill(json={'items':[]}))
                 page.route('**/api/administration',lambda r:r.continue_(url=url+'/config'))
                 html=(root/'account-manager-web/administration.html').read_text('utf8')
-                html=html.replace('</head>','<script src="/static/embedded.js" defer></script></head>')
+                html=html.replace('</head>','<link rel="stylesheet" href="/static/workbench.css"><link rel="stylesheet" href="/static/embedded.css"><script src="/static/embedded.js" defer></script></head>')
                 page.route('**/administration?embed=1&tab=direct',lambda r:r.fulfill(body=html,content_type='text/html'))
                 page.route('**/uploads?embed=1',lambda r:r.fulfill(body=html,content_type='text/html'))
                 page.route('**/api/uploads?*',lambda r:r.continue_(url=origin+'/am/uploads?'+r.request.url.split('?')[1]))
                 page.goto(origin+'/#api-management')
                 frame=page.frame_locator('#view-workbench iframe')
                 frame.locator('#direct-thresholds [name=cpu]').wait_for()
+                frame.locator('#direct-channels').locator('..').locator('summary').click()
+                frame.locator('#direct-isolation').locator('..').locator('summary').click()
                 assert frame.locator('#uploads').is_hidden()
+                assert frame.locator('#direct-capacity .card').count()==5
+                assert 'undefined' not in frame.locator('#direct-capacity').inner_text()
+                for width in (390,1280):
+                    page.set_viewport_size({'width':width,'height':900})
+                    assert frame.locator('#direct').evaluate('e=>e.scrollWidth<=e.clientWidth')
+                    assert frame.locator('#direct-form').evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(255, 255, 255)'
+                    if os.getenv('API_PREVIEW'):
+                        frame.locator('#direct').evaluate('e=>window.scrollTo(0,0)')
+                        page.screenshot(path=f"{os.environ['API_PREVIEW']}-{width}.png")
+                        frame.locator('#direct-form').evaluate('e=>e.scrollIntoView()')
+                        page.screenshot(path=f"{os.environ['API_PREVIEW']}-form-{width}.png")
                 old=page.locator('#view-workbench iframe').element_handle().content_frame()
                 page.locator('[data-view="uploads"]').first.click()
                 frame.locator('#uploads').wait_for()

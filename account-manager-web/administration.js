@@ -97,6 +97,7 @@ apiLimits.onsubmit=async event=>{
   const data=await api('/am/admin/config',{action:'configure',config:changes});
   const matches=Object.entries(changes).every(([key,value])=>data.config[key]===value);
   limitStatus.textContent=matches?'已保存，下次请求生效':'配置已变化，请刷新后确认';
+  if(matches)refreshDirect().catch(showError);
  }catch(e){limitStatus.textContent=e.message;}
  finally{limitSave.disabled=false;for(const input of apiLimits.querySelectorAll('input'))input.readOnly=false;}
 };
@@ -200,6 +201,16 @@ function renderDirect(data,reset=false){
  state.className=d.warning?'warn':'';
  state.textContent=(d.warning||'资源正常')+` · 采样 ${time(m.at)} · 直连 ${c.enabled?'开启':'暂停'}`;
  const count=kind=>d.active.filter(r=>r.kind===kind).length;
+ toggle.classList.toggle('pause',Boolean(c.enabled));
+ const capacity=$('direct-capacity');capacity.replaceChildren();
+ for(const [label,value] of [
+  ['同时上传上限',`${Math.min(c.uploads,c.heavy)} 个请求`],
+  ['全机上传频率',`${c.per_minute} 次 / 60 秒`],
+  ['每账号上传间隔',`至少 ${data.config.api_upload_interval_seconds} 秒`],
+  ['同时下载上限',`${c.downloads} 个请求`],
+  ['状态与列表查询',`${c.queries} 次 / 秒`]]){
+  const card=el('div');card.className='card';card.append(el('span',label),el('strong',value));capacity.append(card);
+ }
  const cards=$('direct-cards');cards.replaceChildren();
  for(const [label,value] of [['CPU',number(m.cpu)+'%'],['系统负载',number(m.load)],['可用内存',number(m.memory)+' GiB'],
   ['磁盘扣除预留后',number(m.free==null||m.reserved==null?null:m.free-m.reserved)+' GiB'],['空闲 Worker',m.idle??'—'],['磁盘忙碌 / IO PSI',`${number(m.busy)}% / ${number(m.psi)}%`],
