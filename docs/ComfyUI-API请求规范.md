@@ -1,4 +1,4 @@
-# ComfyUI 普通账号 API
+# ComfyUI 普通账号工作流 API
 
 固定同一 HTTPS 入口。登录后发送 `Authorization: Bearer <jwt_token>`。提交可能计费。
 
@@ -7,18 +7,27 @@
 | `POST /login` | form `username,password` → `jwt_token` | — |
 | `GET /am/uploads/limits` | → `image,video` 字节上限，默认 3/15 MiB | 详情共用 5 s |
 | `POST /upload/image` | multipart `image=<单文件>,type=input` → `subfolder,name` | 60 s |
-| `POST /am/api/prompt` | JSON 仅 `{"prompt":节点表}` → `prompt_id` | 独立 60 s，运行 1、等待 1 |
+| `POST /am/api/prompt` | JSON 仅 `{"prompt":{"节点ID":{"class_type":"…","inputs":{}}}}` → `prompt_id` | 独立 60 s，运行 1、等待 1 |
 | `GET /api/jobs/{prompt_id}` | → `status`，仅 `pending,in_progress` 继续轮询 | 详情共用 5 s |
 | `GET /history/{prompt_id}` | `completed` 后取 `[prompt_id].outputs` | 详情共用 5 s |
 | `GET /api/jobs?limit=20&offset=0` | → `jobs[].id` | 列表 15 s |
 | `GET /view` | query `filename,subfolder,type=output` → 文件 | — |
 
-## Python · `python -m pip install requests`
+## 图片与视频通用上传规则
 
-- 环境变量 `COMFY_BASE`、`COMFY_USER`、`COMFY_PASSWORD`、`COMFY_WORKFLOW`（默认 `workflow.json`）。
-- API 格式直接读取 `{"节点ID":{"class_type":"…","inputs":{}}}`，完成后输出 `outputs`。
-- 画布仅支持 `20261225_Kling4.5_多图参考生视频.json`。同目录 `验证样片/ball.png`、`hills.png`，自动上传并下载 MP4。四图时改 `images` 和 `text`，逐张引用 `@image_1` 至 `@image_4`。
-- Kling 静态 PNG/JPEG，每边 300～5760 px，≤1600 万像素，宽高比 2:5～5:2。
+| 素材 | 默认单文件上限 | 尺寸和帧率 | 格式 |
+|---|---:|---|---|
+| 图片 | 3 MiB（3145728 字节） | 宽、高各 256～5760 px，宽 × 高默认 ≤16,000,000 | PNG、JPEG、WebP、BMP、GIF，AVIF 取决于服务端解码支持 |
+| 视频 | 15 MiB（15728640 字节） | 每条视频流长边 ≤1024 px，帧率 ≤24 fps | 推荐 MP4（H.264/AAC），也可用可解码的 MOV、WebM、MKV 等 |
+
+- 先查 `/am/uploads/limits`，按返回字节数在本地压缩。模型节点可有额外限制。
+- 图片、视频均用 `POST /upload/image`，字段 `image`，保留真实文件名、扩展名和 MIME。`type=input`，可选 `subfolder`。每次一个文件，整个表单 ≤16 MiB、≤16 部分。由客户端生成边界和 Content-Length，不压缩请求体。
+- 节点填写响应中的 `subfolder/name`，空目录只填 `name`。`LoadImage.inputs.image`、`LoadVideo.inputs.file`、`VHS_LoadVideo.inputs.video`、`VHS_LoadVideoFFmpeg.inputs.video`。
+- Gemini 等内联请求按每次引用累加 `4 * ((文件字节数 + 2) // 3)`。默认预检预算 16 MiB 减 256 KiB 再扣提示词。15 MiB 视频单独编码约 20 MiB，混合图文时先压缩再提交。
+
+## Python 公共代码
+
+`python -m pip install requests`。设置 `COMFY_BASE`、`COMFY_USER`、`COMFY_PASSWORD`。执行公共代码后任选 A 或 B，提交可能计费。
 
 ```python
 import re
@@ -51,83 +60,123 @@ def call(method, path, **kwargs):
 auth = call('POST', '/login', data={'username': os.environ['COMFY_USER'], 'password': os.environ['COMFY_PASSWORD']})
 headers['Authorization'] = 'Bearer ' + auth['jwt_token']
 
-data = json.loads(workflow.read_text(encoding='utf-8-sig'))
-if 'nodes' not in data:
-    graph = data  # API 格式，引用素材已上传
-else:
-    images = [folder / '验证样片' / name for name in ('ball.png', 'hills.png')]
-    text = ('将 @image_1 中的球放在 @image_2 的山坡上，保留球的颜色和纹理。'
-            '镜头从侧前方缓慢推近，最后停在球的特写。')
-
-    nodes = {n['id']: n for n in data['nodes']}
-    if nodes[2]['type'] != 'Comfyui-Kling-Wrapper Kling 4.5 Reference2Video':
-        raise ValueError('请核对工作流版本和节点 2')
-    if len(images) not in (2, 4):
-        raise ValueError('本示例支持两张或四张图')
-
-    refs = {f'@image_{i}' for i in range(1, len(images)+1)}
-    if set(re.findall(r'@image_[0-9]+', text)) != refs:
-        raise ValueError('提示词引用必须与图片一一对应')
-    limit = call('GET', '/am/uploads/limits')['image']
-    for path in images:
-        if path.suffix.lower() not in ('.png', '.jpg', '.jpeg') or not 0 < path.stat().st_size <= limit:
-            raise ValueError(f'请检查格式或压缩图片：{path.name}')
-
+def upload_files(paths):
+    if not paths:
+        return {}
+    limits = call('GET', '/am/uploads/limits')
+    files = {}
+    for path in map(Path, paths):
+        mime = mimetypes.guess_type(path.name)[0] or ''
+        kind = mime.partition('/')[0]
+        if kind not in ('image', 'video') or not 0 < path.stat().st_size <= limits[kind]:
+            raise ValueError(f'检查格式和文件大小：{path.name}')
+        files[path] = mime
     uploaded = {}
-    graph = {}
-    inputs = dict(zip(('prompt', 'resolution', 'duration', 'prompt_mode', 'aspect_ratio', 'watermark'),
-                      nodes[2]['widgets_values'][:6]))
-    inputs.update(prompt=text, resolution='480p', duration='5')
-    for index, (node_id, path) in enumerate(zip((3, 4, 9, 10), images), 1):
-        if path not in uploaded:
-            if uploaded:
-                time.sleep(61)  # 同一账号默认每 60 秒可上传一次
-            with path.open('rb') as f:
-                item = call('POST', '/upload/image', data={'type': 'input'},
-                            files={'image': (path.name, f, mimetypes.guess_type(path.name)[0])})
-            uploaded[path] = '/'.join(filter(None, [item.get('subfolder'), item['name']]))
-            print('上传成功', uploaded[path], flush=True)
-        graph[str(node_id)] = {'class_type': 'LoadImage', 'inputs': {'image': uploaded[path]}}
-        inputs[f'image_{index}'] = [str(node_id), 0]
+    for path, mime in files.items():
+        if uploaded:
+            time.sleep(61)
+        with path.open('rb') as f:
+            item = call('POST', '/upload/image', data={'type': 'input'},
+                        files={'image': (path.name, f, mime)})
+        uploaded[path] = '/'.join(filter(None, [item.get('subfolder'), item['name']]))
+        print('uploaded', uploaded[path], flush=True)
+    return uploaded
 
-    graph['2'] = {'class_type': nodes[2]['type'], 'inputs': inputs}
-    graph['5'] = {'class_type': nodes[5]['type'], 'inputs': {'video_url': ['2', 0]}}
+def run(graph):
+    reply = call('POST', '/am/api/prompt', json={'prompt': graph})
+    job_id = reply['prompt_id']
+    print('已入队，请保存任务 ID', job_id, flush=True)
 
-reply = call('POST', '/am/api/prompt', json={'prompt': graph})
-job_id = reply['prompt_id']
-print('已入队，请保存任务 ID', job_id, flush=True)
+    for _ in range(100):
+        time.sleep(6)  # 单任务查询和历史详情共用默认 5 秒间隔
+        state = call('GET', f'/api/jobs/{job_id}')['status']
+        print(state, flush=True)
+        if state == 'completed':
+            break
+        if state not in ('pending', 'in_progress'):
+            raise RuntimeError(f'任务状态为 {state}，停止轮询')
+    else:
+        raise TimeoutError('已停止查询，任务可能仍在运行，可稍后用原 ID 继续查询')
 
-for _ in range(100):
-    time.sleep(6)  # 单任务查询和历史详情共用默认 5 秒间隔
-    state = call('GET', f'/api/jobs/{job_id}')['status']
-    print(state, flush=True)
-    if state == 'completed':
-        break
-    if state not in ('pending', 'in_progress'):
-        raise RuntimeError(f'任务状态为 {state}，停止轮询')
-else:
-    raise TimeoutError('已停止查询，任务可能仍在运行，可稍后用原 ID 继续查询')
+    time.sleep(6)
+    history = call('GET', f'/history/{job_id}')
+    return job_id, history[job_id]['outputs']
 
-time.sleep(6)
-history = call('GET', f'/history/{job_id}')
-if 'nodes' not in data:
-    print(history[job_id]['outputs'])
-    raise SystemExit(0)
-files = history.get(job_id, {}).get('outputs', {}).get('5', {}).get('images', [])
-video = next((f for f in files if f.get('type') == 'output'
-              and f['filename'].lower().endswith('.mp4')), None)
-if video is None:
-    raise RuntimeError('未找到节点 5 的 MP4，请检查任务 ID 和预览节点输出')
-params = {'filename': video['filename'], 'subfolder': video.get('subfolder', ''), 'type': 'output'}
-target = folder / f'Kling_{job_id}.mp4'
-with requests.get(BASE + '/view', params=params, headers=headers, stream=True,
-                  allow_redirects=False, timeout=(10, 130)) as r:
-    if r.status_code != 200 or 'text/html' in r.headers.get('Content-Type', ''):
-        raise RuntimeError('下载失败', r.status_code, r.headers.get('Retry-After'))
-    with target.open('xb') as f:
-        for chunk in r.iter_content(256 * 1024):
-            f.write(chunk)
-print('已保存', target)
+def download(item, target):
+    params = {k: item.get(k, '') for k in ('filename', 'subfolder', 'type')}
+    with requests.get(BASE + '/view', params=params, headers=headers, stream=True,
+                      allow_redirects=False, timeout=(10, 130)) as r:
+        if r.status_code != 200 or 'text/html' in r.headers.get('Content-Type', ''):
+            raise RuntimeError('下载失败', r.status_code, r.headers.get('Retry-After'))
+        with Path(target).open('xb') as f:
+            for chunk in r.iter_content(256 * 1024):
+                f.write(chunk)
+```
+
+## A · 通用 workflow.json
+
+`COMFY_WORKFLOW` 指向 ComfyUI 导出的 API 格式节点表，默认 `workflow.json`。素材已在服务器时保留 `bindings = {}`。本地素材按实际节点 ID、输入字段及路径填写，可混用图片和视频。
+
+```python
+graph = json.loads(workflow.read_text(encoding='utf-8-sig'))
+if not isinstance(graph, dict) or not graph or not all(
+    isinstance(n, dict) and isinstance(n.get('class_type'), str)
+    and isinstance(n.get('inputs'), dict) for n in graph.values()
+):
+    raise ValueError('使用 API 格式节点表，不带外层 prompt，不直接提交画布 nodes/links')
+bindings = {
+    # ('3', 'image'): folder / 'reference.png',  # LoadImage
+    # ('8', 'file'): folder / 'clip.mp4',        # LoadVideo
+    # ('9', 'video'): folder / 'clip.mp4',       # VHS_LoadVideo
+}
+for node_id, field in bindings:
+    if field not in graph[node_id]['inputs']:
+        raise ValueError((node_id, field))
+uploaded = upload_files(bindings.values())
+for (node_id, field), path in bindings.items():
+    graph[node_id]['inputs'][field] = uploaded[Path(path)]
+# graph['6']['inputs']['text'] = '新的提示词'  # 按实际节点修改
+job_id, outputs = run(graph)
+print(outputs)
+# item = outputs['输出节点ID']['images'][0]  # 按实际输出字段选择文件
+# download(item, folder / Path(item['filename']).name)
+```
+
+## B · 画布范例 `20261225_Kling4.5_多图参考生视频.json`
+
+仅本范例使用以下节点编号和参数。`COMFY_WORKFLOW` 指向该画布 JSON。示例用静态 PNG/JPEG，每边 ≥300 px，宽高比 2:5～5:2，同时满足通用上限。四图时扩展 `images`，提示词逐张引用 `@image_1` 至 `@image_4`。
+
+```python
+data = json.loads(workflow.read_text(encoding='utf-8-sig'))
+images = [folder / '验证样片' / name for name in ('ball.png', 'hills.png')]
+text = ('将 @image_1 中的球放在 @image_2 的山坡上，保留球的颜色和纹理。'
+        '镜头从侧前方缓慢推近，最后停在球的特写。')
+
+nodes = {n['id']: n for n in data['nodes']}
+if nodes[2]['type'] != 'Comfyui-Kling-Wrapper Kling 4.5 Reference2Video':
+    raise ValueError('请核对工作流版本和节点 2')
+if len(images) not in (2, 4):
+    raise ValueError('本示例支持两张或四张图')
+
+refs = {f'@image_{i}' for i in range(1, len(images)+1)}
+if set(re.findall(r'@image_[0-9]+', text)) != refs:
+    raise ValueError('提示词引用必须与图片一一对应')
+uploaded = upload_files(images)
+graph = {}
+inputs = dict(zip(('prompt', 'resolution', 'duration', 'prompt_mode', 'aspect_ratio', 'watermark'),
+                  nodes[2]['widgets_values'][:6]))
+inputs.update(prompt=text, resolution='480p', duration='5')
+for index, (node_id, path) in enumerate(zip((3, 4, 9, 10), images), 1):
+    graph[str(node_id)] = {'class_type': 'LoadImage', 'inputs': {'image': uploaded[path]}}
+    inputs[f'image_{index}'] = [str(node_id), 0]
+
+graph['2'] = {'class_type': nodes[2]['type'], 'inputs': inputs}
+graph['5'] = {'class_type': nodes[5]['type'], 'inputs': {'video_url': ['2', 0]}}
+
+job_id, outputs = run(graph)
+files = outputs.get('5', {}).get('images', [])
+video = next(f for f in files if f.get('type') == 'output' and f['filename'].lower().endswith('.mp4'))
+download(video, folder / f'Kling_{job_id}.mp4')
 ```
 
 ## 错误码
@@ -145,6 +194,8 @@ print('已保存', target)
 | 413 | `request_body_too_large` | 明确 Content-Length，工作流或上传表单 ≤16 MiB |
 | 413 | `image_too_large`、`video_too_large` | 压缩至单文件上限内 |
 | 413 | `inline_media_too_large`、`inline_video_too_large` | 减少重复引用，压缩 Base64 编码后的素材总量 |
+| 415 / 422 | `invalid_upload_form` | 使用未压缩 multipart，单文件，最多 16 部分 |
+| 422 | `invalid_image_metadata`、`invalid_video_metadata` | 检查真实格式、文件完整性、视频流和帧率，必要时重新编码 |
 | 415 | `invalid_workflow` | 用 application/json，不传 Content-Encoding |
 | 422 | `image_pixels_exceeded`、`image_limit_exceeded`、`video_limit_exceeded` | 减小像素、尺寸或帧率，视频长边 ≤1024 px、≤24 fps |
 | 429 | `api_task_rate_limited`、`api_user_rate_limited`、`api_user_poll_limited`、`api_user_cooldown` | 提交、上传、查询超频或冷却 |
