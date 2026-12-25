@@ -40,7 +40,7 @@ def _begin_heartbeat(connection):
         connection.execute(f"PRAGMA busy_timeout={timeout if attempt == 3 else min(200, timeout)}")
         try:
             connection.execute("BEGIN IMMEDIATE")
-            return
+            return attempt
         except sqlite3.OperationalError as error:
             remaining = deadline - time.monotonic()
             if attempt == 3 or remaining <= 0 or not is_sqlite_busy(error):
@@ -629,7 +629,13 @@ class SchedulerStore:
             """, (cutoff, int(port))).fetchall()
             stale = [w for w in candidates if not (self.live_pulse and self.live_pulse(dict(w), time.time()))]
             # A blocked writer will retry on the next beat with fresh observations.
-            _begin_heartbeat(connection)
+            try:
+                retries = _begin_heartbeat(connection)
+            except sqlite3.OperationalError as exc:
+                if is_sqlite_busy(exc) and __package__ and hasattr(connection, '_transaction'):
+                    from .sqlite_metrics import heartbeat_outcome
+                    heartbeat_outcome(False, True)
+                raise
             try:
                 now = time.time()
                 worker = self._worker(connection, port, pid, worker_epoch)
@@ -698,6 +704,9 @@ class SchedulerStore:
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
+            if retries and __package__ and hasattr(connection, '_transaction'):
+                from .sqlite_metrics import heartbeat_outcome
+                heartbeat_outcome(True, False)
         return lost
 
     def _reap_orphaned_jobs(self, connection, now: float, positions, grace_seconds: float = 600) -> list[str]:

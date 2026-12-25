@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import os
 import sqlite3
 import time
 from contextlib import closing
@@ -45,7 +46,11 @@ class AgentTaskStore:
             """)
 
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=30)
+        factory = sqlite3.Connection
+        if __package__ and os.getenv('AM_SQLITE_METRICS', '1') == '1':
+            from .sqlite_metrics import TimedConnection
+            factory = TimedConnection
+        db = sqlite3.connect(self.path, timeout=30, factory=factory)
         db.row_factory = sqlite3.Row
         return db
 

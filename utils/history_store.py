@@ -1,6 +1,7 @@
 import json
 import os
 import sqlite3
+import sys
 import time
 from contextlib import closing, contextmanager
 
@@ -31,7 +32,11 @@ class HistoryStore:
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database, timeout=15)
+        factory = sqlite3.Connection
+        if __package__ and os.getenv('AM_SQLITE_METRICS', '1') == '1':
+            from .sqlite_metrics import TimedConnection
+            factory = TimedConnection
+        connection = sqlite3.connect(self.database, timeout=15, factory=factory)
         connection.execute("PRAGMA busy_timeout=15000")
         return connection
 
@@ -72,6 +77,8 @@ class HistoryStore:
         # callback, SQL mutations or an uncertain COMMIT. Keep other waits at 15s.
         with closing(self._connect()) as db, db:
             db.execute(f"PRAGMA busy_timeout={self._result_wait_ms}")
+            if hasattr(db, '_transaction'):
+                db.metric_name = 'history_store.' + sys._getframe(2).f_code.co_name
             db.execute("BEGIN IMMEDIATE")
             db.execute("PRAGMA busy_timeout=15000")
             yield db

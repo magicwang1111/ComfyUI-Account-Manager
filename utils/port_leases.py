@@ -2,7 +2,9 @@
 import hashlib
 import json
 import math
+import os
 import sqlite3
+import sys
 import time
 import uuid
 import threading
@@ -59,11 +61,20 @@ class PortLeases:
 
     @contextmanager
     def connect(self, write=False):
-        db = sqlite3.connect(self.path, timeout=.5)
+        factory = sqlite3.Connection
+        if __package__ and os.getenv('AM_SQLITE_METRICS', '1') == '1':
+            from .sqlite_metrics import TimedConnection
+            factory = TimedConnection
+        db = sqlite3.connect(self.path, timeout=.5, factory=factory)
         db.row_factory = sqlite3.Row
         try:
             db.execute('PRAGMA busy_timeout=500')
             if write:
+                if factory is not sqlite3.Connection:
+                    # Skip contextlib.__enter__. Only static code names, never request data.
+                    caller = sys._getframe(2)
+                    db.metric_name = 'port_leases.' + caller.f_code.co_name
+                    del caller
                 started=time.monotonic()
                 try:
                     db.execute('BEGIN IMMEDIATE')
