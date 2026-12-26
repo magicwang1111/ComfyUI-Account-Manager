@@ -32,6 +32,7 @@ def same_failure(old, row):
 
 class Store:
     def __init__(self, path):
+        self._keeper = None
         self.path = Path(path).resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self.connect()) as db:
@@ -98,6 +99,23 @@ class Store:
                         updates.append((reason, *REASONS[reason], status, prompt_id))
                 db.executemany("UPDATE jobs SET reason_code=?,summary=?,suggestion=?,error_code=? WHERE prompt_id=?", updates)
             db.commit()
+
+    def keep_open(self):
+        # Owned by the single sync executor. No transaction or read snapshot
+        # survives the call, so other connections can checkpoint normally.
+        if self._keeper is None:
+            db = self.connect()
+            try:
+                db.execute('SELECT 1 FROM monitor_meta LIMIT 1').fetchall()
+            except sqlite3.Error:
+                db.close()
+                raise
+            self._keeper = db
+
+    def close(self):
+        if self._keeper is not None:
+            self._keeper.close()
+            self._keeper = None
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=2)

@@ -46,6 +46,23 @@ def test_idle_readonly_keeper_retains_wal_without_blocking_checkpoint(tmp_path):
         writer.close()
 
 
+def test_monitor_keeper_keeps_wal_without_pinning_pages(tmp_path):
+    store = Store(tmp_path / 'monitor.db')
+    wal = Path(str(store.path) + '-wal')
+    store.keep_open()
+    try:
+        assert not store._keeper.in_transaction
+        with closing(store.connect()) as db, db:
+            store.put_state(db, {'last_success_at': 20})
+        assert wal.stat().st_size > 0
+        with closing(store.connect()) as db:
+            assert tuple(db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()) == (0, 0, 0)
+            assert store.read_state(db)['last_success_at'] == 20
+    finally:
+        store.close()
+    assert not wal.exists()
+
+
 def make_source(path, wal=True):
     with closing(sqlite3.connect(path)) as db:
         if wal:

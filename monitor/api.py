@@ -131,8 +131,7 @@ class Runtime:
                 else:
                     result = await asyncio.get_running_loop().run_in_executor(self.sync_pool, self.sync_once)
                     self.sync_error = None if result.get('ok') else result.get('error_code', 'source_sync_unavailable')
-                    status = await self.work(self.store.sync_status)
-                    if not self.sync_error and not status.get('backfill_complete', True):
+                    if not self.sync_error and not result.get('backfill_complete', True):
                         delay = 0.1
             except Exception as exc:
                 # Never include source error text/paths/logs in HTTP or logs.
@@ -160,16 +159,21 @@ class Runtime:
 
     async def start(self, app):
         if self.background:
+            await asyncio.get_running_loop().run_in_executor(self.sync_pool, self.store.keep_open)
             self.tasks = [asyncio.create_task(self.loop(True)), asyncio.create_task(self.loop(False))]
 
     async def close(self, app):
         self.stopping.set()
         if self.tasks:
             await asyncio.gather(*self.tasks)
-        await asyncio.get_running_loop().run_in_executor(self.sync_pool, self.source.close)
-        await asyncio.get_running_loop().run_in_executor(self.sample_pool, self.history.flush)
-        for pool in (self.sample_pool, self.sync_pool, self.pool):
-            await asyncio.to_thread(pool.shutdown, wait=True, cancel_futures=True)
+        loop = asyncio.get_running_loop()
+        try:
+            await loop.run_in_executor(self.sync_pool, self.source.close)
+            await loop.run_in_executor(self.sample_pool, self.history.flush)
+        finally:
+            await loop.run_in_executor(self.sync_pool, self.store.close)
+            for pool in (self.sample_pool, self.sync_pool, self.pool):
+                await asyncio.to_thread(pool.shutdown, wait=True, cancel_futures=True)
 
     async def metadata(self):
         sync = await self.work(self.store.sync_status)
