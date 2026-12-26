@@ -11,7 +11,7 @@ import tarfile
 import time
 import urllib.error
 import urllib.request
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 import psutil
@@ -27,6 +27,14 @@ def read_database(path):
     db = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)
     db.execute('PRAGMA query_only=ON')
     return db
+
+
+def retain_sources(stack, scheduler):
+    # Short-lived source writers can otherwise delete the WAL sidecars during
+    # restart. The read-only systemd service cannot recreate either pair.
+    for path in (scheduler, scheduler.with_name('history.sqlite3')):
+        db = stack.enter_context(closing(read_database(path)))
+        db.execute('SELECT rootpage FROM sqlite_master LIMIT 1').fetchall()
 
 
 def workers():
@@ -82,16 +90,19 @@ def main():
     candidate = backup / 'comfy-monitor.service'
     candidate.write_bytes(original.replace(previous, f'WorkingDirectory={destination}'.encode()))
     run('systemd-analyze', 'verify', str(candidate))
-    activated_at = time.time()
     if UNIT.read_bytes() != original:
         raise RuntimeError('Unit changed during deployment')
-    # Bridge the last-close WAL sidecar gap while the protected service restarts.
-    history_keeper = read_database(SCHEDULER.with_name('history.sqlite3'))
-    history_keeper.execute('SELECT rootpage FROM sqlite_master LIMIT 1').fetchall()
+    keepers = ExitStack()
+    try:
+        retain_sources(keepers, SCHEDULER)
+    except Exception:
+        keepers.close()
+        raise
     try:
         shutil.copy2(candidate, UNIT)
         run('systemctl', 'daemon-reload')
         run('systemctl', 'restart', 'comfy-monitor')
+        activated_at = time.time()
         for attempt in range(25):
             try:
                 with urllib.request.urlopen('http://172.16.4.220:8191/login', timeout=2) as response:
@@ -122,7 +133,7 @@ def main():
         run('systemctl', 'restart', 'comfy-monitor')
         raise
     finally:
-        history_keeper.close()
+        keepers.close()
     result = {'revision': args.revision, 'previous': args.previous, 'backup': str(backup),
               'backup_seconds': round(backup_seconds, 3), 'workers_unchanged': len(after),
               'sync_error': state.get('error_code'), 'last_success_at': state.get('last_success_at'),
