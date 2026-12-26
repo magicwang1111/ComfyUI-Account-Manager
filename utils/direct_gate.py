@@ -168,7 +168,7 @@ def pressure(m, c):
         return 'api_cpu_busy'
     if m['memory'] <= c['memory']:
         return 'api_memory_low'
-    if m['busy'] >= min(MAX_BUSY, c['busy']) or m['psi'] >= c['psi']:
+    if io_triggered(m, c) or m['psi'] >= c['psi']:
         return 'api_disk_io_busy'
     if m['load'] >= c['load']:
         return 'api_system_overloaded'
@@ -342,7 +342,7 @@ class ResourceGate:
     def io_row(db):
         return db.execute('SELECT seen FROM direct_io_stop WHERE id=1').fetchone()
 
-    def io_duration(self, busy, c, now, marker):
+    def io_duration(self, busy, c, now, marker, window=None):
         # The first elevated sample covers the preceding measurement interval.
         # Lost continuity cannot prove a spike was short. Never downgrade a trip.
         continuous = self.io_seen is not None and 0 <= now-self.io_seen < c['sample_ttl']
@@ -354,25 +354,25 @@ class ResourceGate:
             self.io_since = self.io_hot_since = None
         if busy >= c['busy']:
             if self.io_hot_since is None:
-                self.io_hot_since = self.io_seen if continuous else now
+                self.io_hot_since = now - window['elevated'] if window else (self.io_seen if continuous else now)
             if busy >= c['io_critical']:
                 self.io_tier = 'critical'
-            elif self.io_tier == 'short' and now-self.io_hot_since >= c['io_seconds']:
+            elif self.io_tier == 'short' and (window['elevated'] if window else now-self.io_hot_since) >= c['io_seconds']:
                 self.io_tier = 'sustained'
         else:
             self.io_hot_since = None
         self.io_seen = now
         return min(c['short_recover'],c['recover']) if self.io_tier=='short' else c['recover']
 
-    def sampled_io(self, busy, c, now, row):
+    def sampled_io(self, busy, c, now, row, window=None):
         # The durable row is the stop latch, including during a rolling upgrade.
         # Keep the countdown in the elected process. A takeover restarts it.
-        hot = busy >= min(MAX_BUSY, c['busy'])
+        hot = io_triggered(dict(busy=busy, io_window=window), c)
         if not hot and not row and not self.io_pending:
             self.io_seen = now
             self.io_marker = self.io_since = self.io_tier = self.io_hot_since = None
             return None
-        required = self.io_duration(busy, c, now, row[0] if row else None)
+        required = self.io_duration(busy, c, now, row[0] if row else None, window)
         if hot:
             self.io_pending = True
             self.io_since = None
@@ -396,9 +396,9 @@ class ResourceGate:
         self.io_since = None
         return None
 
-    def observe_io(self, busy, c, now):
+    def observe_io(self, busy, c, now, window=None):
         # Serialize changes only during a trip. Healthy sampling does no writes.
-        hot = busy >= min(MAX_BUSY, c['busy'])
+        hot = io_triggered(dict(busy=busy, io_window=window), c)
         with self.store.connect() as db:
             row = db.execute('SELECT * FROM direct_io_stop WHERE id=1').fetchone()
             if not hot and not row:
@@ -413,7 +413,7 @@ class ResourceGate:
                 return None
             if row and now < row['seen'] and not hot:
                 return row['reason']
-            required = self.io_duration(busy, c, now, row['seen'] if row else None)
+            required = self.io_duration(busy, c, now, row['seen'] if row else None, window)
             if hot or busy >= diag.io_line(c, self.io_tier):
                 reason, since = IO_BUSY, None
             else:
@@ -435,7 +435,7 @@ class ResourceGate:
         m = self.metrics
         if not m or not 0 <= self.clock()-m['at'] < c['sample_ttl']:
             return UNAVAILABLE
-        if m['busy'] >= min(MAX_BUSY, c['busy']):
+        if io_triggered(m, c) or m['psi'] >= c['psi']:
             return IO_BUSY
         return self.io_blocked
 
@@ -511,6 +511,7 @@ class ResourceGate:
             c = self.settings(db)
             row = self.io_row(db) if self.sampler_pid else None
         busy = psi = 0
+        window = None
         if sys.platform == 'linux':
             name = device(self.root)
             disk = psutil.disk_io_counters(perdisk=True)[name]
@@ -521,12 +522,13 @@ class ResourceGate:
                 elapsed = tick-self.previous[0]
                 delta = disk.busy_time-self.previous[1]
                 busy = 100 if delta < 0 or not 0 < elapsed < c['sample_ttl'] else min(100, delta/(elapsed*10))
+                window = io_window(self.metrics.get('io_window'), busy, elapsed, c)
             self.previous = (tick, disk.busy_time)
         # Publish before scheduler queries so a busy scheduler cannot hide a disk trip.
         if self.warmed or busy >= c['busy']:
-            self.io_blocked = (self.sampled_io(busy, c, now, row) if self.sampler_pid
-                               else self.observe_io(busy, c, now))
-        m = dict(at=now, cpu=psutil.cpu_percent(), memory=psutil.virtual_memory().available/GIB,
+            self.io_blocked = (self.sampled_io(busy, c, now, row, window) if self.sampler_pid
+                               else self.observe_io(busy, c, now, window))
+        m = dict(at=now, io_window=window, cpu=psutil.cpu_percent(), memory=psutil.virtual_memory().available/GIB,
                  load=os.getloadavg()[0] if hasattr(os, 'getloadavg') else 0, busy=busy, psi=psi,
                  free=shutil.disk_usage(self.root).free/GIB, **self.queue(sample=True))
         self.cpu_window(m,c)

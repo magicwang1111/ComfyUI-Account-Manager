@@ -271,6 +271,41 @@ class SharedGate(unittest.TestCase):
         m['io_window'] = gate.io_window(window, 40, .11, c)
         self.assertTrue(gate.io_triggered(m, c))
 
+    def test_filtered_samples_reach_admission_and_shared_stop(self):
+        c = dict(gate.DEFAULT, recover=2)
+        g = self.g
+        window = None
+        for busy, expected in [(35, None), (5, None), (30, None), (30, None), (30, gate.IO_BUSY),
+                               (24, gate.IO_BUSY), (10, gate.RECOVERING), (10, gate.RECOVERING), (10, None),
+                               (60, None), (60, gate.IO_BUSY)]:
+            self.now += 1
+            window = gate.io_window(window, busy, 1, c)
+            g.metrics.update(at=self.now, busy=busy, io_window=window)
+            with g.store.connect() as db:
+                row = g.io_row(db)
+            g.io_blocked = g.sampled_io(busy, c, self.now, row, window)
+            self.assertEqual(g.io_blocked, expected)
+            self.assertEqual(g.transfer_stop(c), expected)
+            self.assertEqual(g.check(c, 'prompt', []), expected)
+            with g.store.connect() as db:
+                self.assertEqual(bool(self.gates[1].shared_io(db)), bool(expected))
+            if busy == 30 and expected:
+                self.assertEqual(g.io_tier, 'sustained')
+        self.assertEqual(g.io_tier, 'critical')
+
+    def test_psi_immediate_during_io_window_and_poll_available(self):
+        c = gate.DEFAULT
+        g = self.g
+        w = gate.io_window(None, 65, 1, c)
+        g.metrics.update(busy=65, io_window=w)
+        self.assertIsNone(g.transfer_stop())
+        self.assertIsNone(gate.pressure(g.metrics, c))
+        self.assertIn('key', g.admit('a', 'upload'))
+        g.metrics['psi'] = c['psi']
+        self.assertEqual(g.transfer_stop(), gate.IO_BUSY)
+        self.assertEqual(g.admit('b', 'upload')['error'], gate.IO_BUSY)
+        self.assertIn('key', g.admit('b', 'poll'))
+
     def test_io_short_sustained_critical_and_gap(self):
         c=gate.DEFAULT
         for hot,tier,duration in [([30],'short',2),([30,31],'short',2),([30]*3,'sustained',20),([60],'critical',20)]:
