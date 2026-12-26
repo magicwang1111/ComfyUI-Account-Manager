@@ -135,6 +135,34 @@ def web_pressure(m, c):
     return None, ''
 
 
+def io_limits(c):
+    return [min(MAX_BUSY, c['busy']), c['io_critical'], c['io_seconds']]
+
+
+def io_window(previous, busy, elapsed, c):
+    """Count consecutive measured seconds independently for both thresholds."""
+    limits = io_limits(c)
+    if not 0 < elapsed < c['sample_ttl']:
+        return None
+    if not previous or previous.get('limits') != limits:
+        previous = {}
+    return dict(limits=limits,
+                elevated=previous.get('elevated', 0) + elapsed if busy >= limits[0] else 0,
+                severe=previous.get('severe', 0) + elapsed if busy >= limits[1] else 0)
+
+
+def io_triggered(m, c):
+    busy = m['busy']
+    if busy < min(MAX_BUSY, c['busy']):
+        return False
+    window = m.get('io_window')
+    # Old snapshots and concurrent settings changes cannot prove a short spike.
+    if busy >= 85 or not window or window.get('limits') != io_limits(c):
+        return True
+    return (window['elevated'] >= c['io_seconds'] or
+            (busy >= c['io_critical'] and window['severe'] >= 2))
+
+
 def pressure(m, c):
     if diag.cpu_triggered(m,c):
         return 'api_cpu_busy'

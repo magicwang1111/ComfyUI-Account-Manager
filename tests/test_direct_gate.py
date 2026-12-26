@@ -21,7 +21,8 @@ gate, leases = load('direct_gate'), load('port_leases')
 
 class SharedGate(unittest.TestCase):
     def test_recent_writer_and_wal(self):
-        import json, struct
+        import json
+        import struct
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             db = root/'lease.db'
@@ -243,6 +244,32 @@ class SharedGate(unittest.TestCase):
         self.assertEqual(gate.pressure(dict(m,memory=12),c),'api_memory_low')
         self.assertEqual(gate.pressure(dict(m,free=110),c),'api_disk_space_low')
         self.assertEqual(gate.pressure(dict(m,load=8),c),'api_system_overloaded')
+
+    def test_io_trigger_windows(self):
+        c = gate.DEFAULT
+        for samples, expected in [([30, 30, 30], [False, False, True]),
+                                  ([60, 84.99], [False, True]),
+                                  ([85], [True]),
+                                  ([60, 5, 60], [False, False, False]),
+                                  ([60, 35, 60], [False, False, True]),
+                                  ([29, 31, 29, 31], [False] * 4)]:
+            window = None
+            for busy, trip in zip(samples, expected):
+                window = gate.io_window(window, busy, 1, c)
+                self.assertEqual(gate.io_triggered(dict(busy=busy, io_window=window), c), trip)
+
+    def test_io_trigger_uses_measured_time_and_fails_closed(self):
+        c = gate.DEFAULT
+        window = gate.io_window(None, 40, 2.9, c)
+        m = dict(busy=40, io_window=window)
+        self.assertFalse(gate.io_triggered(m, c))
+        self.assertTrue(gate.io_triggered(m, dict(c, busy=25)))
+        self.assertTrue(gate.io_triggered(m, dict(c, io_seconds=2)))
+        self.assertTrue(gate.io_triggered(dict(busy=40), c))
+        for gap in (0, -1, c['sample_ttl']):
+            self.assertIsNone(gate.io_window(window, 40, gap, c))
+        m['io_window'] = gate.io_window(window, 40, .11, c)
+        self.assertTrue(gate.io_triggered(m, c))
 
     def test_io_short_sustained_critical_and_gap(self):
         c=gate.DEFAULT
