@@ -219,6 +219,28 @@ class MonitorSyncTests(unittest.TestCase):
         with closing(self.store.connect()) as db:
             self.assertEqual(db.execute('SELECT last_checked_at FROM jobs').fetchone()[0], 1005)
 
+    def test_spread_reconciliation_preserves_budget_and_cursor(self):
+        engine = SyncEngine(self.source, self.store, batch_size=50, tick_seconds=5)
+        state = {}
+        for size in (50, 2):
+            engine.batch_size = size
+            limits = []
+            for i in range(12):
+                now = 1700000000 + size * 60 + i * 5
+                limits.append(engine.reconcile_limit(state, now))
+                self.assertEqual(engine.reconcile_limit(state, now + .1), 0)
+            self.assertEqual(sum(limits), size)
+            self.assertLessEqual(max(limits) - min(limits), 1)
+        for i in range(8):
+            insert_job(self.source_path, str(i))
+        engine = SyncEngine(self.source, self.store, batch_size=8, tick_seconds=15)
+        engine.tick(now=1000)
+        for i in range(1, 5):
+            engine = SyncEngine(self.source, self.store, batch_size=8, tick_seconds=15)
+            self.assertTrue(engine.tick(now=1000 + 15*i)['ok'])
+            with closing(self.store.connect()) as db:
+                self.assertEqual(self.store.read_state(db)['reconcile_after'], i*2)
+
     def test_lost_retry_age_and_restart(self):
         now = 1700000000
         delays = [(60, 5), (600, 30), (3600, 300), (86400, 1800), (604800, 7200), (2592000, 86400)]

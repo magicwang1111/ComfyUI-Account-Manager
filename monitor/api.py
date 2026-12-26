@@ -60,7 +60,7 @@ class Runtime:
         self.collector = Collector(self.source, config)
         self.history = ResourceHistory(config.database, interval=config.interval,
                                        minute_days=config.minute_days, hour_days=config.hour_days)
-        self.syncer = SyncEngine(self.source, self.store, batch_size=config.batch_size)
+        self.syncer = SyncEngine(self.source, self.store, batch_size=config.batch_size, tick_seconds=config.interval)
         with closing(self.store.connect()) as database:
             self.source_identity = self.store.read_state(database).get('identity')
         self.source_changed = False

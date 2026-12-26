@@ -208,10 +208,24 @@ class SyncEngine:
     Runtime may retain a separate idle source handle to preserve WAL sidecars.
     """
 
-    def __init__(self, source, store, batch_size=200, reconcile_seconds=60):
+    def __init__(self, source, store, batch_size=200, reconcile_seconds=60, *, tick_seconds=None):
         self.source, self.store = source, store
         self.batch_size = max(1, min(2000, int(batch_size)))
         self.reconcile_seconds = max(0, float(reconcile_seconds))
+        self.tick_seconds = tick_seconds
+
+    def reconcile_limit(self, state, now):
+        # Distribute one historical batch over normal ticks. Never catch up in
+        # a burst after downtime or accelerate during rapid initial backfill.
+        period = self.reconcile_seconds
+        slices = max(1, int(period / self.tick_seconds)) if self.tick_seconds else 1
+        elapsed = now - state.get('last_reconcile_at', 0)
+        if 0 <= elapsed < period / slices:
+            return 0
+        phase = state.get('reconcile_phase', 0) % slices
+        state['reconcile_phase'] = (phase + 1) % slices
+        state['last_reconcile_at'] = now
+        return (phase + 1) * self.batch_size // slices - phase * self.batch_size // slices
         if source.path == store.path or (source.path.exists() and store.path.exists() and source.path.samefile(store.path)):
             raise ValueError("Source and monitor database must differ")
 
@@ -257,7 +271,7 @@ class SyncEngine:
                     ELSE 86400 END)
                 ORDER BY last_checked_at,sequence LIMIT :batch
             """, {'now': now, 'batch': self.batch_size})]
-            reconcile = now - state.get("last_reconcile_at", 0) >= self.reconcile_seconds
+            reconcile = self.reconcile_limit(state, now)
             old = []
             error_backfill = [dict(row) for row in local.execute(
                 "SELECT * FROM jobs WHERE status='failed' AND error_message IS NULL AND diagnostic_attempts<3 "
@@ -266,7 +280,7 @@ class SyncEngine:
             if reconcile:
                 old = [dict(row) for row in local.execute(
                     "SELECT prompt_id,sequence FROM jobs WHERE sequence>? ORDER BY sequence LIMIT ?",
-                    (state.get("reconcile_after", 0), self.batch_size))]
+                    (state.get("reconcile_after", 0), reconcile))]
 
         with closing(self.source.connect()) as source:
             source.execute("BEGIN")
@@ -305,9 +319,8 @@ class SyncEngine:
             state.update(max_seen=maximum, anchor_id=anchor[0] if anchor else None,
                          last_success_at=now, error_code=None)
             if reconcile:
-                state["last_reconcile_at"] = now
-                state["reconcile_after"] = old[-1]["sequence"] if len(old) == self.batch_size else 0
-                if len(old) < self.batch_size:
+                state["reconcile_after"] = old[-1]["sequence"] if len(old) == reconcile else 0
+                if len(old) < reconcile:
                     state["last_full_reconcile_at"] = now
             source.execute("COMMIT")
         if self.source.identity() != identity:
