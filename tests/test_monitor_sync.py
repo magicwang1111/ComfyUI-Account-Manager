@@ -219,6 +219,10 @@ class MonitorSyncTests(unittest.TestCase):
         with closing(self.store.connect()) as db:
             self.assertEqual(db.execute('SELECT last_checked_at FROM jobs').fetchone()[0], 1005)
 
+    def test_reject_same_monitor_and_source_before_sync(self):
+        with self.assertRaisesRegex(ValueError, 'must differ'):
+            SyncEngine(Source(self.store.path), self.store, tick_seconds=5)
+
     def test_spread_reconciliation_preserves_budget_and_cursor(self):
         engine = SyncEngine(self.source, self.store, batch_size=50, tick_seconds=5)
         state = {}

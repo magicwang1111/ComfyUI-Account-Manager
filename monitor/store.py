@@ -213,6 +213,8 @@ class SyncEngine:
         self.batch_size = max(1, min(2000, int(batch_size)))
         self.reconcile_seconds = max(0, float(reconcile_seconds))
         self.tick_seconds = tick_seconds
+        if source.path == store.path or (source.path.exists() and store.path.exists() and source.path.samefile(store.path)):
+            raise ValueError("Source and monitor database must differ")
 
     def reconcile_limit(self, state, now):
         # Distribute one historical batch over normal ticks. Never catch up in
@@ -226,8 +228,6 @@ class SyncEngine:
         state['reconcile_phase'] = (phase + 1) % slices
         state['last_reconcile_at'] = now
         return (phase + 1) * self.batch_size // slices - phase * self.batch_size // slices
-        if source.path == store.path or (source.path.exists() and store.path.exists() and source.path.samefile(store.path)):
-            raise ValueError("Source and monitor database must differ")
 
     def tick(self, now=None):
         now = time.time() if now is None else float(now)
