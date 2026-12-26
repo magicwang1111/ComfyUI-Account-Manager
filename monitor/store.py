@@ -30,6 +30,24 @@ def same_failure(old, row):
         row.get(key) == old.get(key) for key in ("owner_id", "finished_at", "wait_round"))
 
 
+def monitor_connection(path):
+    """Only the standalone monitor owns this database. Never use on source DBs."""
+    db = sqlite3.connect(path, timeout=2)
+    try:
+        db.row_factory = sqlite3.Row
+        if db.execute('PRAGMA journal_mode').fetchone()[0] == 'wal':
+            # Group syncs at checkpoints. Power loss can lose recent monitor
+            # samples and cursors together, but the source is never modified.
+            db.execute('PRAGMA synchronous=NORMAL')
+            db.execute('PRAGMA wal_autocheckpoint=64')
+        deadline = time.monotonic() + 8
+        db.set_progress_handler(lambda: int(time.monotonic() > deadline), 10000)
+        return db
+    except sqlite3.Error:
+        db.close()
+        raise
+
+
 class Store:
     def __init__(self, path):
         self._keeper = None
@@ -118,11 +136,7 @@ class Store:
             self._keeper = None
 
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=2)
-        db.row_factory = sqlite3.Row
-        deadline = time.monotonic() + 8
-        db.set_progress_handler(lambda: int(time.monotonic() > deadline), 10000)
-        return db
+        return monitor_connection(self.path)
 
     @staticmethod
     def read_state(db):

@@ -6,13 +6,14 @@ configured interval; a restart never extends a sample from the former process.
 
 import bisect
 import math
-import sqlite3
 import threading
 import time
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from .store import monitor_connection
 
 
 METRICS = ('cpu_percent', 'memory_percent', 'memory_available', 'memory_used',
@@ -87,11 +88,7 @@ class ResourceHistory:
             db.commit()
 
     def _connect(self):
-        db = sqlite3.connect(str(self.path), timeout=2)
-        db.row_factory = sqlite3.Row
-        deadline = time.monotonic() + 8
-        db.set_progress_handler(lambda: int(time.monotonic() > deadline), 10000)
-        return db
+        return monitor_connection(self.path)
 
     @staticmethod
     def _blank(first, last, fields):

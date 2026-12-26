@@ -46,6 +46,24 @@ def test_idle_readonly_keeper_retains_wal_without_blocking_checkpoint(tmp_path):
         writer.close()
 
 
+def test_monitor_wal_settings_are_connection_local(tmp_path):
+    from monitor.sampling import ResourceHistory
+    store = Store(tmp_path / 'monitor.db')
+    history = ResourceHistory(store.path)
+    source = Source(tmp_path / 'scheduler.db')
+    make_source(source.path)
+    with closing(sqlite3.connect(source.path)) as raw:
+        original = raw.execute('PRAGMA synchronous').fetchone()[0]
+    for connect in (store.connect, history._connect):
+        with closing(connect()) as db:
+            assert db.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
+            assert db.execute('PRAGMA synchronous').fetchone()[0] == 1
+            assert db.execute('PRAGMA wal_autocheckpoint').fetchone()[0] == 64
+    with closing(source.connect()) as db:
+        assert db.execute('PRAGMA query_only').fetchone()[0] == 1
+        assert db.execute('PRAGMA synchronous').fetchone()[0] == original
+
+
 def test_monitor_keeper_keeps_wal_without_pinning_pages(tmp_path):
     store = Store(tmp_path / 'monitor.db')
     wal = Path(str(store.path) + '-wal')
