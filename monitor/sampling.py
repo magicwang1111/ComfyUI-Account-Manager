@@ -234,8 +234,9 @@ class ResourceHistory:
                     expressions += [('max' if f.endswith('_peak') else 'sum') + '(' + f + ')' for f in fields]
                     columns = ['bucket'] + dimensions + ['first', 'last'] + list(fields)
                     group = ','.join(['CAST(bucket / 3600 AS INTEGER)'] + dimensions)
-                    # Only hours that still have minute data are replaced.
-                    db.execute(f'INSERT OR REPLACE INTO {kind}_hour ({",".join(columns)}) '
+                    # flush invalidates the affected hour atomically. Preserve
+                    # existing aggregates instead of rewriting every retained hour.
+                    db.execute(f'INSERT OR IGNORE INTO {kind}_hour ({",".join(columns)}) '
                                f'SELECT {",".join(expressions)} FROM {kind}_minute '
                                f'WHERE bucket < ? GROUP BY {group}', (hour_end,))
                     db.execute(f'DELETE FROM {kind}_minute WHERE bucket < ?', (minute_cutoff,))

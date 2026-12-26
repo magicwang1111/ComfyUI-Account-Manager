@@ -301,3 +301,28 @@ async def test_source_replacement_pauses_live_attribution(tmp_path):
         assert state.source_changed and snapshot['error_code'] == 'source_changed'
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_sample_loop_buffers_until_minute_and_flushes_on_close(tmp_path, monkeypatch):
+    client, state, _, _ = await client_for(tmp_path)
+    snapshot = state.snapshot
+    minute = int(snapshot['at'] // 60) * 60 + 60
+    def sample(at):
+        monkeypatch.setattr(state.collector, 'sample', lambda: dict(snapshot, at=at))
+        state.sample_once()
+    try:
+        sample(minute)
+        for second in range(5, 60, 5):
+            sample(minute + second)
+        with sqlite3.connect(state.config.database) as db:
+            assert not db.execute('SELECT 1 FROM host_minute WHERE bucket=?', (minute,)).fetchone()
+            sample(minute + 60)
+            assert db.execute('SELECT samples FROM host_minute WHERE bucket=?', (minute,)).fetchone() == (12,)
+            sample(minute + 65)
+        db.close()
+    finally:
+        await client.close()
+    with sqlite3.connect(state.config.database) as db:
+        assert db.execute('SELECT samples FROM host_minute WHERE bucket=?', (minute + 60,)).fetchone() == (1,)
+    db.close()

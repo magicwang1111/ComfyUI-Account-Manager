@@ -113,8 +113,8 @@ class Runtime:
                                                unknown=len(snapshot['instances']), draining=0)
             snapshot['alerts'] = [{'code': 'source_changed', 'severity': 'error',
                                   'message': '调度来源已变化，请确认来源并使用新监控库重新建立索引'}]
+        # observe flushes at minute boundaries. Reports and shutdown flush on demand.
         self.history.observe(snapshot)
-        self.history.flush()
         if time.time() - self.last_cleanup >= 3600:
             self.history.cleanup(time.time())
             self.last_cleanup = time.time()
