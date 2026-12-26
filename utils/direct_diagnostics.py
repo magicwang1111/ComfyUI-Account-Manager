@@ -40,6 +40,10 @@ def conditions(m, c, now):
             if cpu_triggered(m,c):
                 hits.append([k,round(value,3),c['cpu_critical'] if value>=c['cpu_critical'] else c['cpu']])
             continue
+        if k == 'busy' and m.get('io_window'):
+            window = m['io_window']
+            if window.get('observing') and window['limits'] == [c['busy'], c['io_critical'], c['io_seconds']]:
+                continue
         low = k in ('memory','disk','workers')
         if value is not None and (value <= c[k] if low else value >= c[k]):
             hits.append([k,round(value,3),c[k]])

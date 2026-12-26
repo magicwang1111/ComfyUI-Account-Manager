@@ -531,6 +531,8 @@ class ResourceGate:
         m = dict(at=now, io_window=window, cpu=psutil.cpu_percent(), memory=psutil.virtual_memory().available/GIB,
                  load=os.getloadavg()[0] if hasattr(os, 'getloadavg') else 0, busy=busy, psi=psi,
                  free=shutil.disk_usage(self.root).free/GIB, **self.queue(sample=True))
+        if window:
+            window['observing'] = busy >= c['busy'] and not self.io_blocked and not io_triggered(m, c)
         self.cpu_window(m,c)
         if self.io_blocked:
             m.update(io_tier=self.io_tier,io_elapsed=now-self.io_hot_since if self.io_hot_since is not None else 0)

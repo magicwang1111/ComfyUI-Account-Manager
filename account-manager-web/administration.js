@@ -281,7 +281,7 @@ function checks(m,limits,hits,age){
   const v=values[k],t=limits?.[k];
   const unknown=v==null||t==null||!hits||(stale&&k!=='sample_ttl')||age<0;
   const fail=hits?.some(([key])=>key===k);
-  const pending=k==='cpu'&&cpuPending(m,limits,hits);
+  const pending=k==='cpu'&&cpuPending(m,limits,hits)||k==='busy'&&!fail&&m.io_window?.observing;
   const row=el('div');row.className=unknown?'unknown':fail?'fail':pending?'pending':'pass';
   const status=unknown?'⚪ 数据不足':fail?'❌ 触发':pending?'🟡 观察中':'✅ 正常';
   const op=['memory','disk','workers'].includes(k)?'≤':'≥';
@@ -290,7 +290,10 @@ function checks(m,limits,hits,age){
    text=`${reading(k,v)} · ≥ ${t}% 持续 ${limits.cpu_seconds} 秒或 ≥ ${limits.cpu_critical}% 立即暂停`;
    if(!unknown&&pending)text+=` · 已连续 ${Math.floor(m.cpu_elapsed*10)/10} / ${limits.cpu_seconds} 秒`;
   }
-  if(k==='busy'&&limits?.io_critical)text+=` · ≥ ${limits.io_critical}% 严重`;
+  if(k==='busy'&&limits?.io_critical&&m.io_window){
+   text=`${reading(k,v)} · ≥ ${t}% 持续 ${limits.io_seconds} 秒或 ≥ ${limits.io_critical}% 持续 2 秒，≥ 85% 立即暂停`;
+   if(!unknown&&pending)text+=` · 已连续 ${number(m.io_window.elevated)} 秒，严重 ${number(m.io_window.severe)} 秒`;
+  }
   row.append(el('b',`${status} · ${label}`),el('span',text));
   grid.append(row);
  }

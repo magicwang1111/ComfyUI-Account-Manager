@@ -306,6 +306,29 @@ class SharedGate(unittest.TestCase):
         self.assertEqual(g.admit('b', 'upload')['error'], gate.IO_BUSY)
         self.assertIn('key', g.admit('b', 'poll'))
 
+    def test_io_observation_in_live_snapshot(self):
+        from unittest.mock import patch, Mock
+        g = self.g
+        g.warmed = True
+        g.sampler_pid = 123
+        g.queue = lambda sample: dict(queued=0, idle=8, running=0, reserved=0)
+        g.previous = (10, 0)
+        g.telemetry = Mock()
+        g.telemetry.report.return_value = dict(process_at=self.now, top=[])
+        with (patch.object(gate.sys, 'platform', 'linux'), patch.object(gate, 'device', return_value='sda'),
+              patch.object(gate.Path, 'read_text', return_value='some avg10=1.00'),
+              patch.object(gate.psutil, 'disk_io_counters') as counters,
+              patch.object(gate.time, 'monotonic') as clock):
+            for i in (1, 2, 3):
+                self.now += 1
+                clock.return_value = 10 + i
+                counters.return_value = {'sda': Mock(busy_time=i * 400)}
+                g.sample()
+                hits = gate.diag.conditions(g.metrics, g.config, self.now)
+                self.assertEqual(g.metrics['io_window']['observing'], i < 3)
+                self.assertEqual(any(k == 'busy' for k, *_ in hits), i == 3)
+                self.assertEqual(g.transfer_stop(), gate.IO_BUSY if i == 3 else None)
+
     def test_io_short_sustained_critical_and_gap(self):
         c=gate.DEFAULT
         for hot,tier,duration in [([30],'short',2),([30,31],'short',2),([30]*3,'sustained',20),([60],'critical',20)]:

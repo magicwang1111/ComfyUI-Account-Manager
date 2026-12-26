@@ -66,6 +66,9 @@ def check(args):
                 assert '严重压力' in page.locator('#diagnosis').inner_text()
                 preview=page.evaluate('''checks({cpu:48,cpu_elapsed:2,running:4},{cpu:40,cpu_seconds:3,cpu_critical:65,running:4,sample_ttl:4},[['running',4,4]],1).textContent''')
                 assert '🟡 观察中' in preview and '2 / 3 秒' in preview and '4 个 · 暂停 ≥ 4 个' in preview
+                preview = page.evaluate('checks({busy:65,io_window:{observing:true,elevated:1,severe:1}},'
+                                        '{busy:30,io_seconds:3,io_critical:60,sample_ttl:4},[],1).textContent')
+                assert '🟡 观察中 · 磁盘忙碌' in preview and '85% 立即暂停' in preview
                 assert page.evaluate('checks({},null,null,null).querySelectorAll(".unknown").length')==11
                 assert page.locator('[name=recover]').input_value()=='20'
                 page.locator('#direct-detail button').click()
