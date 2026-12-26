@@ -202,9 +202,19 @@ class SyncEngine:
             unresolved = [row[0] for row in local.execute(
                 "SELECT prompt_id FROM jobs WHERE status IN ('queued','running','waiting') "
                 "ORDER BY last_checked_at,sequence LIMIT ?", (self.batch_size,))]
-            lost = [row[0] for row in local.execute(
-                "SELECT prompt_id FROM jobs WHERE status='worker_lost' ORDER BY last_checked_at,sequence LIMIT ?",
-                (self.batch_size,))]
+            # Late results are most likely just after a worker disappears. Keep
+            # periodic full reconciliation independent of this targeted retry.
+            lost = [row[0] for row in local.execute("""
+                SELECT prompt_id FROM jobs WHERE status='worker_lost'
+                AND (last_checked_at > :now OR :now - last_checked_at >= CASE
+                    WHEN coalesce(finished_at, submitted_at, :now) > :now - 600 THEN 5
+                    WHEN coalesce(finished_at, submitted_at, :now) > :now - 3600 THEN 30
+                    WHEN coalesce(finished_at, submitted_at, :now) > :now - 86400 THEN 300
+                    WHEN coalesce(finished_at, submitted_at, :now) > :now - 604800 THEN 1800
+                    WHEN coalesce(finished_at, submitted_at, :now) > :now - 2592000 THEN 7200
+                    ELSE 86400 END)
+                ORDER BY last_checked_at,sequence LIMIT :batch
+            """, {'now': now, 'batch': self.batch_size})]
             reconcile = now - state.get("last_reconcile_at", 0) >= self.reconcile_seconds
             old = []
             error_backfill = [dict(row) for row in local.execute(

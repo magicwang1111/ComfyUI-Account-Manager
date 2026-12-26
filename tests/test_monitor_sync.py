@@ -153,6 +153,21 @@ class MonitorSyncTests(unittest.TestCase):
         self.assertIsNone(user["last_abnormal"])
         self.assertEqual("completed", user["last_job"]["status"])
 
+    def test_lost_retry_age_and_restart(self):
+        now = 1700000000
+        delays = [(60, 5), (600, 30), (3600, 300), (86400, 1800), (604800, 7200), (2592000, 86400)]
+        for age, delay in delays:
+            insert_job(self.source_path, str(delay), status='worker_lost', finished_at=now-age)
+        engine = SyncEngine(self.source, self.store, reconcile_seconds=999999)
+        self.assertTrue(engine.tick(now)['ok'])
+        self.execute("UPDATE scheduler_jobs SET status='completed'")
+        engine = SyncEngine(self.source, self.store, reconcile_seconds=999999)
+        for _, delay in delays:
+            self.assertTrue(engine.tick(now + delay - 1)['ok'])
+            self.assertEqual(self.reports.job(str(delay), {})['status'], 'worker_lost')
+            self.assertTrue(engine.tick(now + delay)['ok'])
+            self.assertEqual(self.reports.job(str(delay), {})['status'], 'completed')
+
     def test_periodic_reconcile_catches_old_correction_and_source_cleanup(self):
         for i in range(6):
             insert_job(self.source_path, f"old-{i}")
