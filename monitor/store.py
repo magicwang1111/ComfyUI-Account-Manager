@@ -136,7 +136,7 @@ class Store:
 
     @staticmethod
     def upsert(db, rows, now):
-        values = []
+        values, checks = [], []
         for raw in rows:
             raw = safe_job_times(raw)
             row = {key: raw.get(key) for key in JOB_COLUMNS}
@@ -153,7 +153,17 @@ class Store:
             if row["status"] == "failed" and row["message_state"] == "missing" and row["diagnostic_attempts"] < 3:
                 row["message_state"] = "pending"
             row.update(last_checked_at=now, source_missing=0)
+            # Compare the final normalized diagnostics too. Only the active and
+            # lost queues use last_checked_at to rotate their bounded batches.
+            if old and all(row.get(k) == old[k] for k in JOB_COLUMNS if k != 'last_checked_at'):
+                if row['status'] in ACTIVE or raw.get('lost_retry'):
+                    checks.append((now, row['prompt_id']))
+                continue
             values.append(tuple(row.get(key) for key in JOB_COLUMNS))
+        if checks:
+            db.executemany('UPDATE jobs SET last_checked_at=? WHERE prompt_id=?', checks)
+        if not values:
+            return
         names = ",".join(JOB_COLUMNS)
         setters = ",".join(f"{key}=excluded.{key}" for key in JOB_COLUMNS if key != "prompt_id")
         db.executemany(f"INSERT INTO jobs({names}) VALUES({','.join('?' for _ in JOB_COLUMNS)}) "
@@ -279,7 +289,9 @@ class SyncEngine:
                 batch = ids[offset:offset + self.batch_size]
                 cached.update((r["prompt_id"], dict(r)) for r in local.execute(
                     "SELECT * FROM jobs WHERE prompt_id IN (" + ','.join('?' for _ in batch) + ')', batch))
+            retries = set(lost)
             for row in rows.values():
+                row['lost_retry'] = row['prompt_id'] in retries
                 previous = cached.get(row["prompt_id"])
                 row["cached"] = previous
                 same = same_failure(previous, row)
@@ -291,6 +303,7 @@ class SyncEngine:
                 self.source.diagnose_rows(values[offset:offset + self.batch_size])
             with local:
                 self.store.upsert(local, values, now)
-                local.executemany("UPDATE jobs SET source_missing=1,last_checked_at=? WHERE prompt_id=?",
-                                  [(now, prompt_id) for prompt_id in missing])
+                local.executemany("UPDATE jobs SET source_missing=1,last_checked_at=? WHERE prompt_id=? "
+                                  "AND (source_missing=0 OR ? OR status IN ('queued','running','waiting'))",
+                                  [(now, prompt_id, prompt_id in retries) for prompt_id in missing])
                 self.store.put_state(local, state)

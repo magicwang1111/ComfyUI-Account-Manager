@@ -153,6 +153,37 @@ class MonitorSyncTests(unittest.TestCase):
         self.assertIsNone(user["last_abnormal"])
         self.assertEqual("completed", user["last_job"]["status"])
 
+    def test_reconcile_skips_unchanged_rows_but_detects_corrections(self):
+        insert_job(self.source_path, 'done')
+        insert_job(self.source_path, 'old', status='worker_lost')
+        self.engine.tick(now=1700000000)
+        with closing(self.store.connect()) as db:
+            db.executescript("""
+                CREATE TABLE changes(id TEXT);
+                CREATE TRIGGER changed AFTER UPDATE ON jobs BEGIN
+                    INSERT INTO changes VALUES(new.prompt_id);
+                END;
+            """)
+        self.assertTrue(self.engine.tick(now=1700000005)['ok'])
+        with closing(self.store.connect()) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM changes').fetchone()[0], 0)
+        self.execute("UPDATE scheduler_jobs SET worker_port=8187 WHERE prompt_id='done'")
+        for i in range(2):
+            self.assertTrue(self.engine.tick(now=1700000010+i)['ok'])
+        self.assertEqual(self.reports.job('done', {})['worker_port'], 8187)
+        with closing(self.store.connect()) as db:
+            self.assertEqual([r[0] for r in db.execute('SELECT id FROM changes')], ['done'])
+
+    def test_due_lost_retry_only_updates_rotation_time(self):
+        insert_job(self.source_path, 'lost', status='worker_lost', finished_at=999)
+        self.engine.tick(now=1000)
+        with closing(self.store.connect()) as db:
+            db.executescript("""CREATE TRIGGER no_rewrite BEFORE UPDATE OF status ON jobs BEGIN
+                SELECT RAISE(ABORT,'unnecessary full update'); END;""")
+        self.assertTrue(self.engine.tick(now=1005)['ok'])
+        with closing(self.store.connect()) as db:
+            self.assertEqual(db.execute('SELECT last_checked_at FROM jobs').fetchone()[0], 1005)
+
     def test_lost_retry_age_and_restart(self):
         now = 1700000000
         delays = [(60, 5), (600, 30), (3600, 300), (86400, 1800), (604800, 7200), (2592000, 86400)]
