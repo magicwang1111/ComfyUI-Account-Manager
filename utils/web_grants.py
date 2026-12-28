@@ -147,6 +147,9 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
         identity = session(request)
         bound = identity and hmac.compare_digest(request.cookies.get(cookie, '').encode(), page_value(identity).encode())
         if not bound:
+            path=request.path.removeprefix('/api')
+            if request.get('am_web_only') and (path in ('/view','/history','/jobs','/am/uploads/limits','/queue') or path.startswith(('/history/','/jobs/'))):
+                return denial()
             request['am_stale_editor'] = cookie in request.cookies
             request['am_binding'] = '网页标识失效或不匹配' if cookie in request.cookies else '缺少网页标识'
         return await direct.read(request, handler, bound, is_admin)

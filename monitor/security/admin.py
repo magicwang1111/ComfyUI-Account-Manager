@@ -167,6 +167,7 @@ def report(store, accounts, ip=""):
             invitations=rows(
                 "SELECT uid,expires FROM invites WHERE expires>? AND failures<5", now
             ),
+            routes=rows("SELECT * FROM routes ORDER BY category,route,port"),
             defaults=DEFAULTS,
             policies=policies,
             accounts=accounts,

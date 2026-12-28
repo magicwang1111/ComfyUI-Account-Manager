@@ -14,7 +14,7 @@ from comfy_execution.utils import get_executing_context
 
 from .utils import *
 from .monitor.security import Store as SecurityStore
-from .monitor.security.http import PUBLIC, ingress, authenticate, authenticated
+from .monitor.security.http import PUBLIC, ingress, authenticate, authenticated, services
 from .utils.api_audit import attribute_to as attribute_api_calls_to, install_api_audit
 from .utils.api_log_dedupe import DedupingRecorder
 from .utils.frontend import create_jobs_middleware, create_queue_reads, install_origin_middleware
@@ -424,7 +424,8 @@ if FORCE_HTTPS:
     app.middlewares.append(create_https_middleware(MATCH_HEADERS))
 
 jwt_auth.guard = authenticated(security_store, users_db)
-app.middlewares.append(ingress(security_store))
+services(app,security_store,INSTANCE_PORT)
+app.middlewares.append(ingress(security_store,internal_signer))
 app.middlewares.append(ip_filter.create_ip_filter_middleware())
 app.middlewares.append(sanitizer.create_sanitizer_middleware())
 app.middlewares.append(jwt_auth.create_jwt_middleware(public=PUBLIC))
@@ -501,6 +502,8 @@ except Exception:
     logging.warning('Resource diagnostics disabled because initialization failed; check AM_MONITOR configuration')
 
 port_policy.connection_monitor = globals().get('connection_monitor')
+if port_policy.connection_monitor:
+    port_policy.connection_monitor.security = security_store
 upload_monitor = UploadMonitor(Path(os.getenv('AM_UPLOAD_MONITOR_DIR', str(Path(__file__).parent / 'upload-monitor'))),
                                INSTANCE_PORT, port_policy, port_policy.connection_monitor)
 upload_monitor.install(app)

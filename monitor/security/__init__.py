@@ -5,9 +5,18 @@ import sqlite3
 import time
 
 from .source import matches, source
+from .traffic import SCHEMA as TRAFFIC_SCHEMA, Traffic
 
 DEFAULTS = dict(
     mode="observe",
+    ws=12,
+    uploads=3,
+    streams=6,
+    idle_seconds=60,
+    idle_hard=64,
+    rpm=1200,
+    admin_rpm=1800,
+    static_rpm=6000,
     mfa="all",
     require_mfa=False,
     mfa_attempts=5,
@@ -60,6 +69,7 @@ class Store(Identity, MFA):
         self.root = Path(users).resolve().parent / "security-data"
         self.file = self.root / "security.sqlite3"
         self.ready = False
+        self.traffic = Traffic()
 
     def initialize(self):
         self.root.mkdir(mode=0o700, exist_ok=True)
@@ -73,6 +83,7 @@ class Store(Identity, MFA):
             db.executescript(
                 SCHEMA
                 + MFA_SCHEMA
+                + TRAFFIC_SCHEMA
                 + """
             CREATE TABLE IF NOT EXISTS policy(uid TEXT PRIMARY KEY, body TEXT, version INTEGER);
             CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, kind TEXT, name TEXT,
@@ -122,10 +133,16 @@ class Store(Identity, MFA):
             ),
         ).lastrowid
 
+    def current(self):
+        with self.db() as db:
+            return self.policy(db)
+
     def context(self, request):
         with self.db() as db:
             p = self.policy(db)
             peer, ip, trusted = source(request, p["proxies"])
+            if request.get("am_verified_peer"):
+                ip = request["am_verified_peer"]
             local = request.transport.get_extra_info("sockname")
             ctx = dict(
                 ip=ip,
@@ -135,6 +152,7 @@ class Store(Identity, MFA):
                 secure=request.secure
                 or (trusted and request.headers.get("X-Forwarded-Proto") == "https"),
             )
+            request["security"] = ctx
             self.check_ip(db, ctx, p)
             return ctx
 

@@ -1,4 +1,4 @@
-"""Bounded, read-only HTTP transport diagnostics. Never owns a transport or closes it."""
+"""Bounded transport diagnostics with explicit idle-only reclamation."""
 import collections
 import copy
 import os
@@ -291,6 +291,29 @@ class HTTPConnectionMonitor:
             row['idle_duration'] = (now - row['last_response_completed_at']
                 if row['connection_state'] == 'idle_http' and row['last_response_completed_at'] is not None else None)
         self.recent.append((now, self.totals['opened'], self.totals['closed']))
+
+    def reclaim(self, seconds, hard):
+        if not self.completion_adapter:
+            return 0
+        self.sweep()
+        counts=collections.Counter()
+        closed=0
+        for key,row in sorted(self.rows.items(),key=lambda pair:pair[1]['idle_duration'] or 0):
+            if (row['connection_state']!='idle_http' or row['protocol']!='http' or row['active_request_count']
+                    or row['idle_duration'] is None or not row['request_body_consumed']):
+                continue
+            owners=row['authenticated_user_ids']
+            if len(owners)==1:counts[owners[0]]+=1
+            if row['idle_duration']<seconds and (len(owners)!=1 or counts[owners[0]]<=hard or row['idle_duration']<5):
+                continue
+            transport=self.refs[key]()
+            if not transport or transport.is_closing() or transport.get_write_buffer_size():continue
+            protocol=transport.get_protocol()
+            if (getattr(protocol,'_request_in_progress',True) or getattr(protocol,'_messages',True)
+                    or not getattr(protocol,'_waiter',None) or protocol._waiter.done()):continue
+            transport.close()
+            closed+=1
+        return closed
 
     def snapshot(self):
         now = time.time()

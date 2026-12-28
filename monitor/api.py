@@ -165,10 +165,15 @@ class Runtime:
 
     async def start(self, app):
         if self.background:
+            from .security.traffic import audit_loop
+            self.audit_task=asyncio.create_task(audit_loop(self.security))
             await asyncio.get_running_loop().run_in_executor(self.sync_pool, self.store.keep_open)
             self.tasks = [asyncio.create_task(self.loop(True)), asyncio.create_task(self.loop(False))]
 
     async def close(self, app):
+        if hasattr(self,'audit_task'):
+            self.audit_task.cancel()
+            await asyncio.gather(self.audit_task,return_exceptions=True)
         self.stopping.set()
         if self.tasks:
             await asyncio.gather(*self.tasks)

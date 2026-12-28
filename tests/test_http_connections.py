@@ -100,11 +100,17 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state['user_routes']['alice']['routes']['javascript']['requests'], 1)
         self.assertEqual(state['user_routes']['bob']['routes']['css']['requests'], 1)
 
+    async def test_idle_reclaim(self):
+        await self.get(user='alice')
+        self.assertEqual(self.http.reclaim(60,64),0)
+        self.assertEqual(self.http.reclaim(0,64),1)
+
     async def test_stream_is_never_idle_before_write_eof(self):
         response = await self.client.get(self.server.make_url('/stream'))
         await self.stream_ready.wait()
         state = self.http.snapshot()
         self.assertEqual(state['summary']['idle_http'], 0)
+        self.assertEqual(self.http.reclaim(0,0),0)
         self.assertEqual(state['connections'][0]['connection_state'], 'sending_stream')
         self.assertIsNone(state['connections'][0]['last_response_completed_at'])
         self.stream_finish.set()

@@ -51,21 +51,78 @@ def intermediate(result, name):
     )
 
 
-def ingress(store):
+def services(app, store, port):
+    from .traffic import inventory, category
+
+    async def startup(app):
+        rows = [
+            (r.method + " " + r.resource.canonical, category(r.resource.canonical))
+            for r in app.router.routes()
+        ]
+        await asyncio.to_thread(inventory, store, port, rows)
+
+    app.on_startup.append(startup)
+
+
+def ingress(store, signer=None):
     @web.middleware
     async def middleware(request, handler):
         try:
             try:
+                from .source import address
+
+                peer = request.transport.get_extra_info("peername")
+                if peer and address(peer[0]).is_loopback:
+                    if request.path in (
+                        "/account-manager/internal/event",
+                        "/account-manager/agent-internal",
+                        "/am/admin/bridge",
+                    ):
+                        return await handler(request)
+                    if (
+                        signer
+                        and request.headers.get("X-AM-Peer")
+                        and signer.verify(
+                            "SOURCE",
+                            request.headers["X-AM-Peer"],
+                            b"",
+                            request.headers.get("X-AM-Peer-Time", ""),
+                            request.headers.get("X-AM-Peer-Proof", ""),
+                        )
+                        and await signer.verify_request(request, await request.read())
+                    ):
+                        request["am_verified_peer"] = str(
+                            address(request.headers["X-AM-Peer"])
+                        )
                 request["security"] = await asyncio.to_thread(store.context, request)
             except ValueError:
                 raise Denied("invalid_source")
-            return await handler(request)
+            response = await handler(request)
+            if response.status not in (401, 403, 429):
+                return response
+            reason = "http_" + str(response.status)
         except Denied as exc:
-            return failure(exc)
+            response = failure(exc)
+            reason = exc.reason
         except (sqlite3.Error, OSError) as exc:
             if isinstance(exc, ConnectionError):
                 raise
             return failure(Denied("security_or_storage_unavailable", 503))
+
+        if request.get("security") and request.path not in ("/login", "/logout"):
+            try:
+                resource = request.match_info.route.resource
+                await asyncio.to_thread(
+                    store.traffic.record,
+                    store,
+                    request["security"],
+                    request.get("user", ""),
+                    reason,
+                    resource.canonical if resource else "unknown",
+                )
+            except (sqlite3.Error, OSError):
+                pass
+        return response
 
     return middleware
 
@@ -178,17 +235,11 @@ def authenticated(store, users):
         if path.split("/")[0] in ("view", "assets") and not p["web_view"]:
             raise Denied("preview_disabled")
         request["am_web_only"] = not (p["programmatic_api_enabled"] and p["program"])
-        if path.split("/")[0] in (
-            "register",
-            "manager",
-            "customnode",
-            "snapshot",
-            "comfyui_manager",
-            "externalmodel",
-            "free",
-        ) or path.startswith("am/admin"):
-            if not admin:
-                raise Denied("administrator_required")
+        from .traffic import category
+
+        if category(request.path) == "administrator" and not admin:
+            raise Denied("administrator_required")
+        store.traffic.acquire(request, p, admin, path)
         if (
             request.method not in ("GET", "HEAD", "OPTIONS")
             or request.headers.get("Upgrade", "").lower() == "websocket"

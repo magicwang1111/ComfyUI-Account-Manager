@@ -340,6 +340,10 @@ class ConnectionMonitor:
         while True:
             try:
                 self.http.sweep()
+                if getattr(self,'security',None):
+                    policy=await asyncio.to_thread(self.security.current)
+                    if policy['mode']!='observe':
+                        self.http.reclaim(policy['idle_seconds'],policy['idle_hard'])
                 fd = await asyncio.to_thread(light_fd_count)
                 signals = self.peaks.observe(fd, self.http, self.last_resource.get('fd_soft'))
                 await asyncio.to_thread(self.storage.light, self.http.lifecycle, self.peaks.snapshot())

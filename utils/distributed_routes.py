@@ -45,9 +45,13 @@ class DistributedRoutes:
             request.method, request.path, body, timestamp, signature
         )
 
-    @staticmethod
-    def _forward_headers(request: web.Request) -> dict:
+    def _forward_headers(self, request: web.Request) -> dict:
         headers = {}
+        if request.get('security'):
+            ip=request['security']['ip']
+            proof=self.signer.headers('SOURCE',ip,b'')
+            headers.update({'X-AM-Peer':ip,'X-AM-Peer-Time':proof[self.signer.HEADER_TIMESTAMP],
+                            'X-AM-Peer-Proof':proof[self.signer.HEADER_SIGNATURE]})
         for name in (
             "Authorization",
             "Cookie",
