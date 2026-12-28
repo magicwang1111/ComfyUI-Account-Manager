@@ -41,7 +41,7 @@ async function api(body) {
       : {},
   );
   if (r.status === 401) {
-    location.href = "/login";
+    window.top.location.href = "/login";
     throw Error("请重新登录");
   }
   const j = await r.json();
@@ -435,5 +435,4 @@ async function load() {
   btn(c, "仅管理员访问", () => save("", { mode: "emergency" }), true);
   render();
 }
-$("#reload").onclick = () => load().catch(error);
 load().catch(error);

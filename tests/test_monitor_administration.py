@@ -39,7 +39,7 @@ async def test_unified_workbench_signed_writes_uploads_and_readonly_sources(tmp_
     state.administration=AdminBridge(business_root/'admin_bridge.key',[business.server.port])
     state.config.upload_dir=business_root/'uploads'
     try:
-        for path in ('/accounts','/administration','/uploads','/api/administration','/api/uploads','/am/access/administration.js'):
+        for path in ('/security?embed=1','/accounts','/administration','/uploads','/api/administration','/api/uploads','/am/access/administration.js'):
             assert (await client.get(path)).status==401
         assert (await signin(client,state,password,'normal')).status==403
         assert (await signin(client,state,password)).status==200
@@ -51,6 +51,15 @@ async def test_unified_workbench_signed_writes_uploads_and_readonly_sources(tmp_
             assert embedded.status==200 and '/static/embedded.js' in await embedded.text()
             assert embedded.headers['X-Frame-Options']=='SAMEORIGIN'
             assert "frame-ancestors 'self'" in embedded.headers['Content-Security-Policy']
+        legacy = await client.get('/static/security.html', allow_redirects=False)
+        assert legacy.status == 302 and legacy.headers['Location'] == '/#security'
+        shell = await client.get('/security')
+        assert 'data-view="security"' in await shell.text()
+        assert shell.headers['X-Frame-Options'] == 'DENY'
+        panel = await client.get('/security?embed=1')
+        assert '/static/security.js' in await panel.text()
+        assert panel.headers['X-Frame-Options'] == 'SAMEORIGIN'
+        assert "frame-ancestors 'self'" in panel.headers['Content-Security-Policy']
         assert (await client.get('/login?embed=1')).headers['X-Frame-Options']=='DENY'
         for path in ('/accounts','/administration','/uploads','/am/access/administration.js','/static/workbench.css'):
             assert (await client.get(path)).status==200

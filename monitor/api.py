@@ -236,7 +236,7 @@ async def security(request, handler):
     except Exception as exc:
         LOG.error('request_failed (%s)', type(exc).__name__)
         response = web.json_response({'error': 'internal_error'}, status=500)
-    embedded = request.path in ('/resources', '/accounts', '/administration', '/uploads') and request.query.get('embed') == '1'
+    embedded = request.path in ('/security', '/resources', '/accounts', '/administration', '/uploads') and request.query.get('embed') == '1'
     response.headers.update({
         'Cache-Control': 'no-store', 'Pragma': 'no-cache',
         'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
@@ -474,9 +474,16 @@ async def page(request):
 
 async def static(request):
     name = request.match_info['name']
-    if name not in ('security.css','security.js','security.html','login.css', 'login.js', 'app.css', 'app.js', 'workbench.css', 'embedded.css', 'embedded.js'):
+    if name == 'security.html':
+        raise web.HTTPFound('/#security')
+    if name not in ('security.css','security.js','login.css', 'login.js', 'app.css', 'app.js', 'workbench.css', 'embedded.css', 'embedded.js'):
         raise web.HTTPNotFound()
     return web.FileResponse(STATIC / name)
+
+
+async def security_page(request):
+    filename = 'security.html' if request.query.get('embed') == '1' else 'index.html'
+    return web.FileResponse(STATIC / filename)
 
 
 async def connection_page(request):
@@ -574,6 +581,7 @@ def create_app(config, background=True):
                     web.get('/api/administration', administration), web.post('/api/administration', administration),
                     web.get('/api/uploads', uploads),
                     web.post('/api/login', login), web.post('/api/logout', logout),
+                    web.get('/security', security_page),
                     web.get('/api/security',center),web.post('/api/security',center),
                     web.get('/api/session', session), web.get('/api/overview', overview),
                     web.get('/api/jobs', jobs), web.get('/api/jobs/{prompt_id}', detail),

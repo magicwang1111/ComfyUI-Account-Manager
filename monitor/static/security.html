@@ -8,15 +8,11 @@
     <script defer src="/static/security.js"></script>
   </head>
   <body>
-    <header>
-      <a href="/">← 返回管理工作台</a><b>ComfyUI　/　安全中心</b
-      ><span id="mode"></span><button id="reload">刷新</button>
-    </header>
     <main>
       <section id="metrics"></section>
-      <div id="controls"></div>
+      <div class="row actions"><strong id="mode"></strong><div id="controls"></div></div>
       <p id="notice" role="status"></p>
-      <nav></nav>
+      <nav aria-label="安全管理"></nav>
       <article></article>
     </main>
   </body>
