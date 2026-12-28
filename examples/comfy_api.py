@@ -11,6 +11,14 @@ from urllib.parse import urlsplit
 import requests
 
 
+class RequestRejected(RuntimeError):
+    def __init__(self, message, status, code, retry_after):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.retry_after = retry_after
+
+
 def check(response):
     if 200 <= response.status_code < 300:
         return
@@ -26,8 +34,9 @@ def check(response):
     delay = max((int(str(v)) for v in (response.headers.get('Retry-After'), data.get('retry_after'))
                  if re.fullmatch(r'[0-9]{1,9}', str(v))), default=0)
     hint = f'，至少等待 {delay} 秒' if delay and data.get('retryable') is True else ''
-    raise RuntimeError(f"HTTP {response.status_code} {code or '请求失败'}，"
-                       f"request_id={data.get('request_id', '-')}{hint}")
+    raise RequestRejected(f"HTTP {response.status_code} {code or '请求失败'}，"
+                       f"request_id={data.get('request_id', '-')}{hint}",
+                       response.status_code, code, delay if data.get('retryable') is True else 0)
 
 
 class Client:
