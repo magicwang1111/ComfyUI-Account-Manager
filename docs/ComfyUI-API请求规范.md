@@ -2,6 +2,24 @@
 
 固定同一 HTTPS 入口，使用已登记的 mTLS 客户端证书并发送 `Authorization: Bearer <COMFY_API_KEY>`。程序无需登录。管理员首次签发和变更使用新的 Google 动态码，长期授权没有 15 分钟刷新要求。提交可能触发已有第三方服务费用。参见[安全中心配置](security-220.md)。
 
+## 从网页登录迁移到程序调用
+
+旧客户端请移除 `POST /login`、`COMFY_USER`、`COMFY_PASSWORD` 和获取 `jwt_token` 的代码。网页登录使用账号、验证码和浏览器会话，网页 JWT 无法授权 `/am/api/prompt`。程序的每个请求都带同一组凭据，包括查询、上传和下载。不要把网页登录 Cookie 或 `X-AM-Web-Grant` 混入程序请求。
+
+1. 向管理员确认固定 HTTPS 入口、许可来源 IP 和端口。管理员需启用全局程序化访问和账号 API 权限，登记设备证书的 SHA-256 指纹，签发绑定该设备的独立密钥。提交还需开放专用提交开关并解除暂停。部署新版代码不会自动开放这些权限。
+2. 在授权设备上配置下表参数。证书和私钥用于 TLS 握手，API Key 放在 HTTP 请求头。不要自行发送代理证明头，不要关闭服务端证书校验，也不要改用 HTTP 或直接访问后端端口。
+3. 先执行 `python examples/comfy_api.py jobs` 验证只读访问，再按需上传和提交。已获长期授权的客户端重启后可继续使用，密钥过期、撤销或轮换后应更新凭据。更换设备或超出许可地址范围需管理员重新授权。
+
+| 参数 | 用途 |
+|---|---|
+| `COMFY_BASE` | 管理员提供的固定 HTTPS 入口，如 `https://comfy.example.org`，不含接口路径 |
+| `COMFY_CLIENT_CERT` | 已登记的客户端证书链 PEM 文件路径 |
+| `COMFY_CLIENT_KEY` | 与证书匹配的私钥 PEM 文件路径，仅限授权设备上的运行账号读取 |
+| `COMFY_API_KEY` | 独立密钥，由安全存储注入。未设置时示例会隐藏输入 |
+| `REQUESTS_CA_BUNDLE` | 可选，使用私有 CA 时指定可信 CA 文件 |
+
+## 接口与频率
+
 | 方法与路径 | 请求 → 响应 | 单账号默认间隔 |
 |---|---|---|
 | `GET /am/uploads/limits` | → `image,video` 字节上限，默认 3/15 MiB | 详情共用 5 s |
@@ -28,7 +46,7 @@
 
 ## Python 公共代码
 
-`python -m pip install requests`。设置 `COMFY_BASE` 为可信 HTTPS 地址，`COMFY_CLIENT_CERT` 和 `COMFY_CLIENT_KEY` 分别指向受保护的客户端证书链和私钥 PEM 文件。私有 CA 用 `REQUESTS_CA_BUNDLE` 指定，保持服务器证书校验开启。`COMFY_API_KEY` 仅由安全存储注入当前程序，交互模式可使用隐藏输入。不要把完整密钥写入脚本、命令行、查询参数、工作流或日志。执行公共代码后任选 A 或 B，提交可能计费。
+先运行 `python -m pip install requests`。设置 `COMFY_BASE` 为可信 HTTPS 地址，`COMFY_CLIENT_CERT` 和 `COMFY_CLIENT_KEY` 分别指向受保护的客户端证书链和私钥 PEM 文件。私有 CA 用 `REQUESTS_CA_BUNDLE` 指定，保持服务器证书校验开启。`COMFY_API_KEY` 仅由安全存储注入当前程序，交互模式可使用隐藏输入。不要把完整密钥写入脚本、命令行、查询参数、工作流或日志。执行公共代码后任选 A 或 B，提交可能计费。
 
 ```python
 import re
@@ -45,10 +63,13 @@ folder = workflow.parent
 from getpass import getpass
 from urllib.parse import urlsplit
 url = urlsplit(BASE)
-if url.scheme != 'https' or not url.hostname or url.username is not None or url.query or url.fragment:
+if url.scheme != 'https' or not url.hostname or url.username is not None or url.path or url.query or url.fragment:
     raise ValueError('请指定受信任的 HTTPS 入口')
 cert = (os.environ['COMFY_CLIENT_CERT'], os.environ['COMFY_CLIENT_KEY'])
-headers = {'Authorization': 'Bearer ' + (os.getenv('COMFY_API_KEY') or getpass('API Key：'))}
+key = os.getenv('COMFY_API_KEY') or getpass('API Key：')
+if not re.fullmatch(r'am_live_[a-f0-9]{24}\.[A-Za-z0-9_-]{43}', key):
+    raise ValueError('请使用管理员签发的独立 API Key')
+headers = {'Authorization': 'Bearer ' + key}
 
 def call(method, path, **kwargs):
     r = requests.request(method, BASE + path, headers=headers, cert=cert, timeout=(10, 130),
@@ -108,7 +129,7 @@ def run(graph):
     return job_id, history[job_id]['outputs']
 
 def download(item, target):
-    params = {k: item.get(k, '') for k in ('filename', 'subfolder', 'type')}
+    params = {'filename': item['filename'], 'subfolder': item.get('subfolder', ''), 'type': 'output'}
     with requests.get(BASE + '/view', params=params, headers=headers, cert=cert, stream=True,
                       allow_redirects=False, timeout=(10, 130)) as r:
         if r.status_code != 200 or 'text/html' in r.headers.get('Content-Type', ''):
@@ -192,8 +213,14 @@ download(video, folder / f'Kling_{job_id}.mp4')
 |---|---|---|
 | 400 | `invalid_workflow` | 画布直传、重复包装 `prompt`、额外顶层字段或节点格式错误 |
 | 400 | `invalid_pagination` | `limit` 取 1～20，`offset` 取 0～1000 |
-| 401 / 409 | 以接口响应为准 | 凭证失效 / 账号端口冲突 |
-| 403 | `api_bearer_required`、`web_authorization_required` | 使用 Bearer 和 `/am/api/prompt`，禁用 `/prompt`、`/api/prompt`，不传 `X-AM-Web-Grant` |
+| TLS 握手失败 | 可能没有 HTTP 响应 | 核对入口域名、CA、证书有效期及证书与私钥是否匹配 |
+| 401 | `invalid_api_key`、`api_key_revoked` | 核对密钥是否完整、已轮换或已撤销。不要自动登录或重复提交 |
+| 403 | `https_required`、`api_device_denied` | 核对 HTTPS、设备证书登记及受信代理的证书验证配置 |
+| 403 | `api_ip_denied`、`api_port_denied`、`api_scope_denied` | 核对实际出口 IP、授权端口和本次操作的密钥权限 |
+| 403 | `api_inactive`、`api_expired` | 请管理员检查账号、设备、密钥状态与有效期 |
+| 403 | `PROGRAMMATIC_API_DISABLED`、`api_prompt_paused` | 联系管理员确认全局及账号开关、提交暂停状态，禁止自动重提 |
+| 409 | 以接口响应为准 | 核对账号端口冲突 |
+| 403 | `api_bearer_required`、`web_authorization_required` | 使用独立 API Key、设备证书和 `/am/api/prompt`，禁用 `/prompt`、`/api/prompt`，不传 `X-AM-Web-Grant` |
 | 403 | `api_permission_denied`、`api_user_disabled` | 缺少操作权限或账号 API 已暂停 |
 | 408 / 411 | `upload_timeout`、`content_length_required` | 上传超时先核实文件，上传必须有 Content-Length |
 | 413 | `request_body_too_large` | 明确 Content-Length，工作流或上传表单 ≤16 MiB |
@@ -209,6 +236,7 @@ download(video, folder / f'Kling_{job_id}.mp4')
 | 429 | `api_user_download_limited`、`api_global_download_busy` | 降低并行下载数 |
 | 503 | `api_web_priority`、`api_web_queue_active`、`api_web_capacity_reserved`、`api_processing_busy` | 网页优先或处理通道已满 |
 | 503 | `api_cpu_busy`、`api_system_overloaded`、`api_memory_low`、`api_disk_io_busy`、`api_recovery_pending` | 资源超限或恢复中 |
+| 503 | `api_isolation_unavailable`、`security_or_storage_unavailable` | 停止请求，联系管理员检查运行环境和安全存储 |
 | 503 | `api_globally_disabled`、`api_resource_monitor_unavailable` | API 暂停或监控不可用 |
 | 507 | `api_disk_space_low`、`api_disk_reservation_failed` | 磁盘余量或预留空间不足 |
 | 节点错误 | `提示词缺少引用` | 补齐已连接图片的 `@image_N` |
