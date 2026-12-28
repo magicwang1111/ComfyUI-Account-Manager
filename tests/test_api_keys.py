@@ -86,6 +86,19 @@ async def test_live_tls(tmp_path, monkeypatch):
     server = TestServer(app, scheme='https')
     await server.start_server(ssl=server_tls)
     try:
+        import asyncio
+        from test_security_http import ROOT
+        monkeypatch.syspath_prepend(str(ROOT / 'examples'))
+        from comfy_api import Client
+        ca = tmp_path / 'ca.pem'
+        ca.write_bytes(pem)
+        monkeypatch.setenv('NO_PROXY', '127.0.0.1')
+        monkeypatch.setenv('COMFY_BASE', str(server.make_url('/')))
+        monkeypatch.setenv('COMFY_CLIENT_CERT', str(ca))
+        monkeypatch.setenv('COMFY_CLIENT_KEY', str(tmp_path / 'pair.pem'))
+        monkeypatch.setenv('REQUESTS_CA_BUNDLE', str(ca))
+        monkeypatch.setenv('COMFY_API_KEY', issued['secret'])
+        assert await asyncio.to_thread(Client().jobs) == {'user': 'u'}
         async with ClientSession() as session:
             async def call(path='/api/jobs', tls=client_tls, method='GET'):
                 async with session.request(method, server.make_url(path), ssl=tls,

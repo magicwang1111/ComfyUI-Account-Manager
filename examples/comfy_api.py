@@ -37,15 +37,24 @@ class Client:
         if url.scheme != 'https' or not url.hostname or url.username is not None or url.query or url.fragment:
             raise ValueError('COMFY_BASE 请填写不含账号、参数和片段的 HTTPS 入口')
         self.next_call = {}
-        auth = self.call('POST', '/login', data={
-            'username': os.environ['COMFY_USER'],
-            'password': os.getenv('COMFY_PASSWORD') or getpass('登录密码：')})
-        self.headers = {'Authorization': 'Bearer ' + auth['jwt_token']}
+        self.cert = (os.environ['COMFY_CLIENT_CERT'], os.environ['COMFY_CLIENT_KEY'])
+        key = os.getenv('COMFY_API_KEY') or getpass('Account Manager API Key：')
+        if not re.fullmatch(r'am_live_[a-f0-9]{24}\.[A-Za-z0-9_-]{43}', key):
+            raise ValueError('请使用安全中心签发的独立 API Key')
+        self.headers = {'Authorization': 'Bearer ' + key}
+
+    def submit(self, filename):
+        import json
+        graph = json.loads(Path(filename).read_text(encoding='utf-8-sig'))
+        if not isinstance(graph, dict) or not graph:
+            raise ValueError('请提供 API 格式的节点表')
+        body = graph if set(graph) == {'prompt'} else {'prompt': graph}
+        return self.call('POST', '/am/api/prompt', json=body)['prompt_id']
 
     def call(self, method, path, group=None, **kwargs):
         if group:
             time.sleep(max(0, self.next_call.get(group, 0) - time.monotonic()))
-        with requests.request(method, self.base + path, headers=getattr(self, 'headers', {}),
+        with requests.request(method, self.base + path, headers=self.headers, cert=self.cert,
                               allow_redirects=False, timeout=(10, 130), **kwargs) as response:
             if group:
                 self.next_call[group] = time.monotonic() + {'poll': 6, 'list': 16, 'upload': 61}[group]
@@ -91,11 +100,11 @@ class Client:
 
     def download(self, item, destination):
         params = {'filename': item['filename'], 'subfolder': item.get('subfolder', ''), 'type': 'output'}
-        with requests.get(self.base + '/view', headers=self.headers, params=params, stream=True,
+        with requests.get(self.base + '/view', headers=self.headers, cert=self.cert, params=params, stream=True,
                           timeout=(10, 130), allow_redirects=False) as response:
             check(response)
             if response.status_code != 200 or 'text/html' in response.headers.get('Content-Type', ''):
-                raise RuntimeError('未收到完整文件，请核对入口和登录状态')
+                raise RuntimeError('未收到完整文件，请核对入口和授权状态')
             path = Path(destination)
             with path.open('xb') as output:
                 try:
@@ -111,6 +120,7 @@ class Client:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='action', required=True)
+    commands.add_parser('submit').add_argument('workflow')
     commands.add_parser('upload').add_argument('file')
     commands.add_parser('jobs').add_argument('--offset', type=int, default=0)
     for name in ('status', 'wait', 'outputs', 'download', 'cancel'):
@@ -124,6 +134,8 @@ def main():
     args = parser.parse_args()
     if hasattr(args, 'id') and not re.fullmatch(r'[a-zA-Z0-9_-]+', args.id):
         parser.error('请填写任务 ID')
+    if args.action == 'cancel':
+        parser.error('独立密钥不含取消权限，请在网页中取消本人任务')
     api = Client()
     if args.action == 'jobs':
         page = api.jobs(args.offset)
@@ -138,8 +150,8 @@ def main():
             parser.error(f'共有 {len(files)} 个输出文件，请检查任务和序号')
         api.download(files[args.index], args.destination)
         print('已保存', args.destination)
-    elif args.action == 'cancel':
-        print(api.call('POST', f'/api/jobs/{args.id}/cancel'))
+    elif args.action == 'submit':
+        print(api.submit(args.workflow))
     elif args.action == 'outputs':
         for index, item in enumerate(api.outputs(args.id)):
             print(index, item.get('subfolder', ''), item['filename'])

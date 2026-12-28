@@ -1,10 +1,9 @@
 # ComfyUI 普通账号工作流 API
 
-固定同一 HTTPS 入口。登录后发送 `Authorization: Bearer <jwt_token>`。提交可能计费。
+固定同一 HTTPS 入口，使用已登记的 mTLS 客户端证书并发送 `Authorization: Bearer <COMFY_API_KEY>`。程序无需登录。管理员首次签发和变更使用新的 Google 动态码，长期授权没有 15 分钟刷新要求。提交可能触发已有第三方服务费用。参见[安全中心配置](security-220.md)。
 
 | 方法与路径 | 请求 → 响应 | 单账号默认间隔 |
 |---|---|---|
-| `POST /login` | form `username,password` → `jwt_token` | — |
 | `GET /am/uploads/limits` | → `image,video` 字节上限，默认 3/15 MiB | 详情共用 5 s |
 | `POST /upload/image` | multipart `image=<单文件>,type=input` → `subfolder,name` | 60 s |
 | `POST /am/api/prompt` | JSON 仅 `{"prompt":{"节点ID":{"class_type":"…","inputs":{}}}}` → `prompt_id` | 独立 60 s，运行 1、等待 1 |
@@ -12,6 +11,8 @@
 | `GET /history/{prompt_id}` | `completed` 后取 `[prompt_id].outputs` | 详情共用 5 s |
 | `GET /api/jobs?limit=20&offset=0` | → `jobs[].id` | 列表 15 s |
 | `GET /view` | query `filename,subfolder,type=output` → 文件 | — |
+
+`examples/comfy_api.py` 使用同一组配置。`jobs` 列出任务，`upload 文件` 上传素材，`submit 工作流.json` 提交一次且仅输出任务 ID，`wait 任务ID` 等待，`outputs 任务ID` 列出结果，`download 任务ID 序号 文件名` 下载。当前五项密钥权限不包括取消任务，取消请在网页操作。Windows 证书存储示例见 `examples/ComfyApiJobs.ps1`。
 
 ## 图片与视频通用上传规则
 
@@ -27,7 +28,7 @@
 
 ## Python 公共代码
 
-`python -m pip install requests`。设置 `COMFY_BASE`、`COMFY_USER`、`COMFY_PASSWORD`。执行公共代码后任选 A 或 B，提交可能计费。
+`python -m pip install requests`。设置 `COMFY_BASE` 为可信 HTTPS 地址，`COMFY_CLIENT_CERT` 和 `COMFY_CLIENT_KEY` 分别指向受保护的客户端证书链和私钥 PEM 文件。私有 CA 用 `REQUESTS_CA_BUNDLE` 指定，保持服务器证书校验开启。`COMFY_API_KEY` 仅由安全存储注入当前程序，交互模式可使用隐藏输入。不要把完整密钥写入脚本、命令行、查询参数、工作流或日志。执行公共代码后任选 A 或 B，提交可能计费。
 
 ```python
 import re
@@ -41,10 +42,16 @@ import requests
 BASE = os.environ['COMFY_BASE'].rstrip('/')
 workflow = Path(os.getenv('COMFY_WORKFLOW', 'workflow.json'))
 folder = workflow.parent
-headers = {}
+from getpass import getpass
+from urllib.parse import urlsplit
+url = urlsplit(BASE)
+if url.scheme != 'https' or not url.hostname or url.username is not None or url.query or url.fragment:
+    raise ValueError('请指定受信任的 HTTPS 入口')
+cert = (os.environ['COMFY_CLIENT_CERT'], os.environ['COMFY_CLIENT_KEY'])
+headers = {'Authorization': 'Bearer ' + (os.getenv('COMFY_API_KEY') or getpass('API Key：'))}
 
 def call(method, path, **kwargs):
-    r = requests.request(method, BASE + path, headers=headers, timeout=(10, 130),
+    r = requests.request(method, BASE + path, headers=headers, cert=cert, timeout=(10, 130),
                          allow_redirects=False, **kwargs)
     if r.status_code != 200:
         try:
@@ -57,8 +64,6 @@ def call(method, path, **kwargs):
                            r.headers.get('Retry-After'), body.get('retry_after'))
     return r.json()
 
-auth = call('POST', '/login', data={'username': os.environ['COMFY_USER'], 'password': os.environ['COMFY_PASSWORD']})
-headers['Authorization'] = 'Bearer ' + auth['jwt_token']
 
 def upload_files(paths):
     if not paths:
@@ -104,7 +109,7 @@ def run(graph):
 
 def download(item, target):
     params = {k: item.get(k, '') for k in ('filename', 'subfolder', 'type')}
-    with requests.get(BASE + '/view', params=params, headers=headers, stream=True,
+    with requests.get(BASE + '/view', params=params, headers=headers, cert=cert, stream=True,
                       allow_redirects=False, timeout=(10, 130)) as r:
         if r.status_code != 200 or 'text/html' in r.headers.get('Content-Type', ''):
             raise RuntimeError('下载失败', r.status_code, r.headers.get('Retry-After'))
@@ -187,7 +192,7 @@ download(video, folder / f'Kling_{job_id}.mp4')
 |---|---|---|
 | 400 | `invalid_workflow` | 画布直传、重复包装 `prompt`、额外顶层字段或节点格式错误 |
 | 400 | `invalid_pagination` | `limit` 取 1～20，`offset` 取 0～1000 |
-| 401 / 409 | 以登录响应为准 | 凭证失效 / 账号端口冲突 |
+| 401 / 409 | 以接口响应为准 | 凭证失效 / 账号端口冲突 |
 | 403 | `api_bearer_required`、`web_authorization_required` | 使用 Bearer 和 `/am/api/prompt`，禁用 `/prompt`、`/api/prompt`，不传 `X-AM-Web-Grant` |
 | 403 | `api_permission_denied`、`api_user_disabled` | 缺少操作权限或账号 API 已暂停 |
 | 408 / 411 | `upload_timeout`、`content_length_required` | 上传超时先核实文件，上传必须有 Content-Length |
