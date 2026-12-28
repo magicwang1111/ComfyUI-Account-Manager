@@ -81,6 +81,12 @@ class ClientTests(IsolatedAsyncioTestCase):
         post = self.client.post
         url = '/am/api/prompt'
         data = {'prompt': {'1': {'class_type':'Test','inputs':{}}}}
+        for user in ('owner','admin'):
+            res = await post(url, json=data, headers=dict(self.headers, User=user))
+            self.assertEqual(res.status,403)
+            self.assertEqual((await res.json())['error'],'api_prompt_paused')
+        self.assertIsNone(scheduler.get_job('submitted'))
+        self.g.configure('admin','',{'prompt_enabled':1})
         self.assertEqual((await post(url, json=data)).status, 403)
         self.g.configure('admin','owner',{'prompt':0})
         res = await post(url, json=data, headers=self.headers)

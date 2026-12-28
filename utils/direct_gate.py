@@ -26,6 +26,7 @@ IO_BUSY = 'api_disk_io_busy'
 RECOVERING = 'api_recovery_pending'
 # Default, minimum, maximum and admin label. All values are integers.
 FIELDS = {
+    'prompt_enabled': (0, 0, 1, 'POST /am/api/prompt（含管理员，1 开 / 0 关）'),
     'enabled': (1, 0, 1, '开放直连 API（1 开 / 0 关）'),
     'uploads': (1, 1, 8, '全机同时上传'),
     'per_minute': (3, 1, 60, '全机每 60 秒上传次数'),
@@ -331,6 +332,10 @@ class ResourceGate:
             # Saved values from earlier releases must never relax the ceiling.
             config['busy'] = min(MAX_BUSY, config['busy'])
         return config
+
+    def prompt_enabled(self):
+        with self.store.connect() as db:
+            return self.settings(db)['prompt_enabled'] == 1
 
     def shared_io(self, db):
         row = db.execute('SELECT reason FROM direct_io_stop WHERE id=1').fetchone()

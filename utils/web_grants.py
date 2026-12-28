@@ -209,6 +209,12 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
         path = request.path.removeprefix('/api')
         if request.path == API_PROMPT and request.method == 'POST':
             from .direct_http import reject, BODY
+            try:
+                enabled = await asyncio.to_thread(direct.gate.prompt_enabled)
+            except (sqlite3.Error, OSError, ValueError, TypeError):
+                return reject('api_settings_unavailable', 0, 503, '无法读取直连提交策略。')
+            if not enabled:
+                return reject('api_prompt_paused', 0, 403, '管理员已暂停 POST /am/api/prompt。')
             user = request.get('user_id')
             if (not user or request.get('am_trusted_service') or 'X-AM-Web-Grant' in request.headers
                     or not request.headers.get('Authorization', '').startswith('Bearer ')):
