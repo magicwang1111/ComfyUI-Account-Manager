@@ -37,7 +37,7 @@ async def main():
     with store.db(True) as db:
         write_policy(db, '', dict(allow=['127.0.0.1'], proxies=['127.0.0.1'], mtls_proxies=['127.0.0.1'],
                                   programmatic_api_enabled=True))
-        write_policy(db, 'gray-user', dict(program=True, allow=['127.0.0.1']))
+        write_policy(db, 'gray-user', dict(program='--applications-only' not in sys.argv, allow=['127.0.0.1']))
     subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
                     '-addext','subjectAltName=IP:127.0.0.1','-keyout','tls.key','-out','tls.pem'], check=True, stderr=subprocess.DEVNULL)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -62,8 +62,11 @@ async def main():
         raise TimeoutError('worker startup')
     with sqlite3.connect(plugin/'port_leases.sqlite3') as db:
         # One private CPU worker; no nested systemd service or spare production workers.
-        db.execute("INSERT OR REPLACE INTO direct_settings VALUES('',?)",
-                   (json.dumps(dict(prompt_enabled=1,workers=0,isolate=0)),))
+        settings = dict(prompt_enabled=1,workers=0,isolate=0)
+        if '--applications-only' in sys.argv:
+            # Match 220's recovery windows for the read-only test. Preserve all pressure thresholds.
+            settings.update(recover=2, short_recover=1, prompt_enabled=0)
+        db.execute("INSERT OR REPLACE INTO direct_settings VALUES('',?)", (json.dumps(settings),))
     monitor = subprocess.Popen(['/mnt/Comfyui-admin/monitor/venv/bin/python','-m','monitor',
         '--scheduler','scheduler.sqlite3','--users','users_db.json','--database',str(base/'monitor.sqlite3'),
         '--ports','8187','--public-origin','https://127.0.0.1:28191'],cwd=plugin,

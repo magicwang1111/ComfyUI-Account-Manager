@@ -28,13 +28,15 @@ def checked(response, expected=200):
     return response.json()
 
 
-def main(root, passwords):
+def main(root, passwords, applications_only=False):
     os.environ.update(COMFY_BASE=WEB, COMFY_CLIENT_CERT=str(root/'client.pem'),
                       COMFY_CLIENT_KEY=str(root/'client.key'), REQUESTS_CA_BUNDLE=str(root/'tls.pem'),
                       NO_PROXY='127.0.0.1')
     admin, web = requests.Session(), requests.Session()
     admin.headers['Origin'] = ADMIN
     web.headers['Origin'] = WEB
+    if applications_only:
+        web.cert = (str(root/'client.pem'), str(root/'client.key'))
     def post(session,url,expected=200,**data):
         values = {'json':data} if session is admin else {'data':data}
         return checked(session.post(url, timeout=25,allow_redirects=False,**values), expected)
@@ -72,15 +74,40 @@ def main(root, passwords):
     assert web.post(WEB+'/am/api/prompt',json={},timeout=10).status_code==403
     print('approved browser OK; web JWT denied dedicated submit',flush=True)
     fingerprint=hashlib.sha256(ssl.PEM_cert_to_DER_cert((root/'client.pem').read_text())).hexdigest()
-    device=act('api_device',uid='gray-user',label='Windows canary',fingerprint=fingerprint)['id']
-    issued=act('api_create',uid='gray-user',label='Client integration',device=device,networks=['127.0.0.1'],ports=[8187],
-               scopes=['upload','submit','jobs','history','download'])
+    if applications_only:
+        url = WEB + '/am/api-request'
+        def staff(action, **data):
+            return checked(web.post(url, json=dict(action=action, **data), timeout=15, allow_redirects=False))
+        assert checked(web.get(url, timeout=10))['state'] == 'none'
+        time.sleep(31 - time.time() % 30)
+        request_id = staff('apply', label='Windows canary', scopes=['jobs','submit'], otp=user_otp.now())['id']
+        entry = report()['api_requests'][0]
+        assert entry['id'] == request_id and entry['fingerprint'] == fingerprint and entry['port'] == 8187
+        assert entry['state'] == 'pending' and not report()['api_keys']
+        act('api_approve_request', uid='gray-user', id=request_id, scopes=['jobs'])
+        assert checked(web.get(url, timeout=10))['state'] == 'approved'
+        time.sleep(31 - time.time() % 30)
+        issued = staff('claim',id=request_id,otp=user_otp.now())
+        assert issued['id'] == entry['key_id'] == report()['api_requests'][0]['key_id']
+        assert issued['secret'].startswith('am_live_' + entry['key_id'] + '.')
+        assert checked(web.get(url, timeout=10))['state'] == 'claimed'
+        print('request, approval, claim and matching public key ID OK',flush=True)
+    else:
+        device=act('api_device',uid='gray-user',label='Windows canary',fingerprint=fingerprint)['id']
+        issued=act('api_create',uid='gray-user',label='Client integration',device=device,networks=['127.0.0.1'],ports=[8187],
+                   scopes=['upload','submit','jobs','history','download'])
     os.environ['COMFY_API_KEY']=issued['secret']
     api=Client()
     assert requests.get(WEB+'/api/jobs',headers=api.headers,timeout=15).status_code==403
     assert issued['secret'] not in json.dumps(report())
     print('certificate required; one-time secret verified',flush=True)
-    workflow(root, admin, issued, act, api)
+    if applications_only:
+        assert admitted(api.jobs, before=wait_for_capacity)['jobs'] == []
+        act('api_revoke', uid='gray-user', id=issued['id'])
+        assert requests.get(WEB+'/api/jobs',headers=api.headers,cert=api.cert,timeout=15).status_code==401
+        print('read-only API access and revocation OK',flush=True)
+    else:
+        workflow(root, admin, issued, act, api)
 
 
 def wait_for_capacity():

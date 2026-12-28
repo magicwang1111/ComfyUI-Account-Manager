@@ -44,7 +44,7 @@ def prepare(root, revision, tag):
     return hashlib.sha256((root/'release.tar').read_bytes()).hexdigest()
 
 
-def run(root, tag, checksum):
+def run(root, tag, checksum, applications_only):
     folder = '/var/tmp/' + tag
     passwords = {uid: secrets.token_urlsafe(24) for uid in ('gray-admin', 'gray-user')}
     accounts = {uid: dict(username='grayadmin' if uid == 'gray-admin' else 'test01', admin=uid == 'gray-admin',
@@ -65,7 +65,7 @@ systemd-run --collect --unit={tag} -p DynamicUser=yes -p PrivateNetwork=yes -p P
 -p ProtectSystem=strict -p ProtectHome=yes -p NoNewPrivileges=yes -p RuntimeDirectory={tag} \
 -p RuntimeDirectoryMode=0700 -p WorkingDirectory=/run/{tag} -p RuntimeMaxSec=1800 \
 -p InaccessiblePaths=/mnt/ComfyUI -p CPUQuota=150% -p Nice=10 -p MemoryMax=3G \
--E HOME=/run/{tag} -E OMP_NUM_THREADS=1 /mnt/miniconda/envs/comfyui/bin/python /opt/{tag}/canary_server.py''')
+-E HOME=/run/{tag} -E OMP_NUM_THREADS=1 /mnt/miniconda/envs/comfyui/bin/python /opt/{tag}/canary_server.py {'--applications-only' if applications_only else ''}''')
     ssh(f'''for i in $(seq 1 180); do
 systemctl is-active --quiet {tag} || exit 1
 if test -S /run/{tag}/8191.sock; then cat /run/{tag}/tls.pem; exit 0; fi
@@ -86,7 +86,7 @@ done; exit 1''', stdout=(root/'tls.pem').open('wb'))
                 time.sleep(1)
             else:
                 raise TimeoutError('monitor startup')
-            canary_client.main(root, passwords)
+            canary_client.main(root, passwords, applications_only)
         finally:
             tunnel.terminate()
 
@@ -94,6 +94,7 @@ done; exit 1''', stdout=(root/'tls.pem').open('wb'))
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--revision', required=True)
+    parser.add_argument('--applications-only', action='store_true', help='Exercise staff approval without uploading or submitting a job')
     args = parser.parse_args()
     if not __debug__ or not re.fullmatch('[0-9a-f]{7,40}', args.revision):
         parser.error('enable assertions and specify a trusted commit hash')
@@ -103,7 +104,7 @@ if __name__ == '__main__':
         digest = prepare(root, args.revision, tag)
         ssh(f'mkdir -m 700 /var/tmp/{tag}')
         try:
-            run(root, tag, digest)
+            run(root, tag, digest, args.applications_only)
         finally:
             os.environ.pop('COMFY_API_KEY', None)
             ssh(f'''systemctl stop {tag} 2>/dev/null || ! systemctl is-active --quiet {tag} || exit 1

@@ -1,4 +1,4 @@
-﻿"""Offline, synthetic employee and approver UI test."""
+"""Offline, synthetic employee and approver UI test."""
 import argparse
 from pathlib import Path
 import time
@@ -10,7 +10,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--chromium')
+    parser.add_argument('--screenshots', type=Path)
     args = parser.parse_args()
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
     now = time.time()
     request = dict(state='none', name='alice', uid='u', port=8180, ip='192.0.2.10', enabled=True,
                    fingerprint='1'*64, certificate='1'*12, created=now, until=now+86400)
@@ -67,12 +70,16 @@ def main():
         click(user,'申请 API')
         user.get_by_placeholder('例如 商品图助手').fill('商品图助手')
         user.get_by_label('Google 动态码').fill('123456')
+        if args.screenshots:
+            user.locator('dialog').screenshot(path=args.screenshots/'request.png')
         click(user,'提交申请')
         identifier='am_live_'+'a'*24+'.••••'
         user.get_by_text(identifier,exact=True).wait_for()
         admin.goto('https://sample.invalid/security.html')
         click(admin,'API 申请')
         admin.get_by_text(identifier,exact=True).wait_for()
+        if args.screenshots:
+            admin.screenshot(path=args.screenshots/'review.png')
         click(admin,'审核')
         admin.get_by_label('提交任意工作流').uncheck()
         click(admin,'批准申请')

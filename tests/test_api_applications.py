@@ -100,3 +100,42 @@ async def test_request_to_first_call(tmp_path, monkeypatch):
             assert (await client.get(server.make_url('/api/jobs'), ssl=client_tls, headers=headers)).status == 401
     finally:
         await server.close()
+
+
+@pytest.mark.parametrize('outcome', ['reject','cancel','expire','revoke_all','browser_revoke','disable','retract'])
+def test_closed_requests_cannot_issue(tmp_path, outcome):
+    from monitor.security.applications import decide
+    _, _, store, _ = prepare(tmp_path)
+    now = time.time()
+    user = pyotp.TOTP(pyotp.random_base32())
+    ctx = dict(ip='127.0.0.1', peer='127.0.0.1', port=8180, secure=True)
+    with store.db(True) as db:
+        db.execute("INSERT INTO sessions VALUES('sid','u','alice',0,'browser','127.0.0.1','8180',0,0,?,0)", (now+600,))
+        db.execute("INSERT INTO devices VALUES('browser','u','alice','test','127.0.0.1',?,?,?,'active','proof','','')", (now,now+600,now))
+        db.execute("INSERT INTO authenticated VALUES('sid','stamp',1)")
+        db.execute("INSERT INTO factors VALUES('u',?,0,0,0)", (store.seal('u', user.secret),))
+    def staff(**payload):
+        return process(store, 'u', 'sid', ctx, 'a'*64, payload)
+    rid = staff(action='apply',label='demo',scopes=['jobs'],otp=user.now())['id']
+    reject = dict(action='api_reject_request', id=rid)
+    if outcome == 'cancel':
+        staff(action='cancel', id=rid)
+    elif outcome == 'reject':
+        with store.db(True) as db:
+            decide(store, db, 'u', reject)
+    else:
+        with store.db(True) as db:
+            decide(store, db, 'u', dict(action='api_approve_request',id=rid,scopes=['jobs']))
+            if outcome == 'expire':
+                db.execute('UPDATE api_requests SET until=0')
+            if outcome == 'revoke_all':
+                revoke_all(db, 'u')
+            if outcome == 'browser_revoke':
+                store.decide(db, 'admin', 'browser', 'revoke')
+            if outcome == 'disable':
+                write_policy(db, 'u', dict(program=False))
+            if outcome == 'retract':
+                decide(store, db, 'u', reject)
+    with pytest.raises(Denied):
+        staff(action='claim',id=rid,otp=user.at(time.time()+30))
+    assert not report(store, {})['api_keys']
