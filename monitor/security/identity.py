@@ -114,7 +114,7 @@ class Identity:
                     valid = False
             # A successful takeover must also retire remembered browsers when
             # the incoming browser opts out of remembering this device.
-            if p["max_devices"] == 1 and not known:
+            if not admin and p["max_devices"] == 1 and not known:
                 retired = db.execute(
                     "UPDATE devices SET state='revoked',proof=NULL WHERE uid=? AND state='active'",
                     (uid,),
@@ -165,10 +165,11 @@ class Identity:
                 self.log(db, ctx, "device_remembered", name, device)
             elif not known:
                 device = ""
-            db.execute(
-                "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE uid=? ORDER BY created DESC LIMIT -1 OFFSET ?)",
-                (uid, p["max_sessions"] - 1),
-            )
+            if not admin:
+                db.execute(
+                    "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE uid=? ORDER BY created DESC LIMIT -1 OFFSET ?)",
+                    (uid, p["max_sessions"] - 1),
+                )
             db.execute(
                 "INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,0)",
                 (

@@ -90,7 +90,7 @@ const names = {
   disabled: "禁止登录",
   devices: "允许记住设备",
   max_devices: "可信设备上限",
-  max_sessions: "会话上限",
+  max_sessions: "普通用户会话上限",
   mfa: "强制验证范围（已绑定账号始终验证）",
   self_enroll: "允许所有账号首次登录自助扫码（包括管理员）",
   require_mfa: "指定账号强制验证",

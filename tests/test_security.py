@@ -126,3 +126,22 @@ def test_single_browser_takeover(tmp_path, remember):
         assert db.execute(
             "SELECT count(*) FROM devices WHERE state='active'"
         ).fetchone()[0] == int(remember)
+
+
+def test_admin_parallel_sessions(tmp_path):
+    from test_mfa import enroll, record
+
+    store = Store(tmp_path / "users")
+    _, codes = enroll(store)
+    admin = dict(record, admin=True)
+    sessions = []
+    for sid, purpose, port in [("a", "monitor", 8191), ("b", "web", 8181), ("c", "web", 8182)]:
+        source = dict(ctx, port=port)
+        args = (source, "u", admin, {}, "Chrome", sid, 3600, purpose)
+        challenge = store.issue(*args)
+        assert challenge["stage"] == "verify"
+        result = store.issue(*args, challenge["challenge"], codes.pop(), True)
+        assert result["credential"] is None
+        sessions.append((source, sid))
+    for source, sid in sessions:
+        Store(tmp_path / "users").validate(source, "u", True, {}, sid, False, admin)
