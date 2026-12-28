@@ -1,22 +1,38 @@
 # ComfyUI API 请求规范
 
-本文供客户端开发者和编程助手使用。使用固定 HTTPS 入口、客户端证书（mTLS）和独立 API Key，完成素材上传、工作流提交、状态查询与结果下载。工作流提交可能产生费用。
+本文供员工和客户端开发者使用。通过统一 HTTPS 网关和独立 API Key 完成素材上传、工作流提交、状态查询和结果下载。提交工作流可能产生费用。
+
+## 员工首次获取 API Key
+
+1. 在实际运行程序的电脑上，用普通员工账号登录 `http://172.16.4.220:8180/` 至 `http://172.16.4.220:8187/` 任一可用网页。使用已登记的浏览器，点击「申请 API」。
+2. 核对新标签页的地址，例如 `https://172.16.4.220:8444/apply/8180`。页面自动显示账号、来源 IP 和入口端口。只填 Google 身份验证器中的 **6 位动态码**，点击「提交申请」。若刚用动态码登录，请等下一组。遇到证书警告请停止并联系管理员。
+3. 系统自动批准并签发。点击「复制密钥」，立即存入安全存储，确认已保存再关闭。员工页只显示一次完整密钥，刷新后只能看到标识。遗失、网络中断或换 IP 时联系管理员核对，请勿反复申请。
+
+每个普通账号首次申请默认开通上传、提交、查询本人任务、读取本人历史和下载本人结果。账号限制、全局开关和调度额度仍然生效。已签发过的账号不能通过换端口重复领新密钥。管理员账号不能申请员工密钥。
+
+| 场景 | 地址与用途 |
+|---|---|
+| 员工申请 | `https://172.16.4.220:8444/apply/原端口`，由网页按钮自动打开 |
+| 管理员查看和管理 | `https://172.16.4.220:8444/` → API 密钥。管理员可用新的动态码查看当前托管密钥，轮换后旧值失效，撤销后不可恢复 |
+| **所有程序调用** | **`https://172.16.4.220:8443`**，例如 `POST https://172.16.4.220:8443/am/api/prompt` |
+
+服务端记录申请连接的来源 IP、入口端口、系统、浏览器和登记编号。代理或 NAT 可能让多人显示同一 IP。浏览器信息不能证明物理机器身份。请勿向 8180～8187、8191 或 8444 发送 Bearer 密钥。
 
 ## 调用约定
 
-- 每次请求都发送 `Authorization: Bearer <COMFY_API_KEY>` 并使用同一客户端证书，包括轮询和下载。长期密钥无须每 15 分钟刷新。不要调用 `/login`，不要传网页 JWT、Cookie、`X-AM-Web-Grant` 或代理证明头。
-- 从运行环境读取下表参数。缺少必要配置时停止并报告缺失的参数名。不要要求用户把密钥、私钥或密码粘贴到对话里，不要在代码、日志、URL 或工作流中保存凭据。
-- 固定协议、主机和端口，校验服务端证书，禁用自动重定向。禁止回退到明文 HTTP 或关闭 TLS 校验。只使用已授权的设备和来源 IP。
-- 具备本人任务查询权限时，可先用 `GET /api/jobs?limit=1&offset=0` 验证连通性，成功返回 HTTP 200 和 `jobs` 数组。只测试连接时不要提交工作流。
-- 提交成功立即保存 `prompt_id`。提交超时、断线或收到未知 5xx 时先核实任务记录，不能自动重提。多进程使用同一账号时共享频率和并发限制。
+- 业务请求统一携带 `Authorization: Bearer <COMFY_API_KEY>`，包括轮询和下载。`GET /healthz` 是匿名健康检查。程序不调用网页登录接口，不使用网页 JWT、Cookie、`X-AM-Web-Grant` 或代理证明头。
+- 默认绑定申请时的来源 IP 和入口端口，网关负责内部转发。即使从 8187 申请，程序仍只配置 8443。更换办公网络时先请管理员核对来源 IP。
+- 禁用自动重定向并核验服务端证书。禁止回退到 HTTP 或关闭 TLS 校验。浏览器信任与 Python 证书配置相互独立。管理员分发的 CA 证书 SHA-256 指纹为 `36386B035A8BDDDD6443D0026229AD71D8EDD7F550E80DCCB0D47DF2DCF449F7`。
+- 不向编程助手发送完整密钥或密码，不在日志、URL、源码或工作流中保存凭据。提交工作流可能产生费用。成功后立即保存 `prompt_id`。超时、断线或收到未知 5xx 时先查任务记录，避免重复计费。
 
 | 参数 | 用途 |
 |---|---|
-| `COMFY_BASE` | 已配置的固定 HTTPS 入口，如 `https://comfy.example.org`，不含接口路径 |
-| `COMFY_CLIENT_CERT` | 已登记的客户端证书链 PEM 文件路径 |
-| `COMFY_CLIENT_KEY` | 与证书匹配的私钥 PEM 文件路径，仅限授权设备上的运行账号读取 |
-| `COMFY_API_KEY` | 独立密钥，由安全存储注入。示例从环境变量读取 |
-| `REQUESTS_CA_BUNDLE` | 可选，使用私有 CA 时指定可信 CA 文件 |
+| `COMFY_BASE` | 可省略，默认 `https://172.16.4.220:8443`，不带接口路径 |
+| `COMFY_CA` | CA 公钥证书文件路径。默认查找 `ComfyUI-220-CA.crt` |
+| `COMFY_API_KEY` | 申请成功后复制的完整密钥。自动化时由安全存储注入当前进程，交互运行时可在终端隐藏输入 |
+| `COMFY_WORKFLOW` | 下方示例的工作流文件，默认 `workflow.json` |
+
+只验证授权时使用 `GET /api/jobs?limit=1&offset=0`，成功应返回 HTTP 200 和 `jobs` 数组。同一账号的多个进程共享频率和并发限制。
 
 ## 接口与频率
 
@@ -30,7 +46,7 @@
 | `GET /api/jobs?limit=20&offset=0` | → `jobs[].id` | 列表 15 s |
 | `GET /view` | query `filename,subfolder,type=output` → 文件 | — |
 
-当前密钥权限不包含取消任务。
+取消任务请回到原 ComfyUI 网页。以上频率为默认值，以服务端返回的限制为准。
 
 ## 图片与视频通用上传规则
 
@@ -46,7 +62,7 @@
 
 ## Python 公共代码
 
-先运行 `python -m pip install requests`。设置 `COMFY_BASE` 为可信 HTTPS 地址，`COMFY_CLIENT_CERT` 和 `COMFY_CLIENT_KEY` 分别指向受保护的客户端证书链和私钥 PEM 文件。私有 CA 用 `REQUESTS_CA_BUNDLE` 指定，保持服务器证书校验开启。`COMFY_API_KEY` 仅由安全存储注入当前程序。不要把完整密钥写入脚本、命令行、查询参数、工作流或日志。执行公共代码后任选 A 或 B，提交可能计费。
+使用 Python 3.10 或更新版本，运行 `python -m pip install requests`。通过可信渠道取得 `ComfyUI-220-CA.crt` 公共证书，核对上述指纹后放到工作目录，或将 `COMFY_CA` 设置为文件绝对路径。无需客户端证书或私钥。将下方公共代码复制到一个 Python 文件中，再按需追加连接检查或 A、B 其中一个工作流示例。无需安装专用客户端。
 
 ```python
 import re
@@ -57,21 +73,25 @@ import os
 from pathlib import Path
 import requests
 
-BASE = os.environ['COMFY_BASE'].rstrip('/')
+BASE = os.getenv('COMFY_BASE', 'https://172.16.4.220:8443').rstrip('/')
+if BASE != 'https://172.16.4.220:8443':
+    raise ValueError('请使用公司统一的 8443 HTTPS 网关')
 workflow = Path(os.getenv('COMFY_WORKFLOW', 'workflow.json'))
 folder = workflow.parent
-from urllib.parse import urlsplit
-url = urlsplit(BASE)
-if url.scheme != 'https' or not url.hostname or url.username is not None or url.path or url.query or url.fragment:
-    raise ValueError('请指定受信任的 HTTPS 入口')
-cert = (os.environ['COMFY_CLIENT_CERT'], os.environ['COMFY_CLIENT_KEY'])
-key = os.environ['COMFY_API_KEY']
+ca = Path(os.getenv('COMFY_CA', 'ComfyUI-220-CA.crt')).expanduser()
+if not ca.is_file():
+    raise FileNotFoundError('请设置 COMFY_CA 或将 CA 证书放到工作目录')
+session = requests.Session()
+session.trust_env = False
+session.verify = str(ca.resolve())
+from getpass import getpass
+key = os.getenv('COMFY_API_KEY') or getpass('API Key（输入隐藏）: ')
 if not re.fullmatch(r'am_live_[a-f0-9]{24}\.[A-Za-z0-9_-]{43}', key):
     raise ValueError('请使用有效的独立 API Key')
 headers = {'Authorization': 'Bearer ' + key}
 
 def call(method, path, **kwargs):
-    r = requests.request(method, BASE + path, headers=headers, cert=cert, timeout=(10, 130),
+    r = session.request(method, BASE + path, headers={} if path == '/healthz' else headers, timeout=(10, 130),
                          allow_redirects=False, **kwargs)
     if r.status_code != 200:
         try:
@@ -129,13 +149,27 @@ def run(graph):
 
 def download(item, target):
     params = {'filename': item['filename'], 'subfolder': item.get('subfolder', ''), 'type': 'output'}
-    with requests.get(BASE + '/view', params=params, headers=headers, cert=cert, stream=True,
+    with session.get(BASE + '/view', params=params, headers=headers, stream=True,
                       allow_redirects=False, timeout=(10, 130)) as r:
         if r.status_code != 200 or 'text/html' in r.headers.get('Content-Type', ''):
             raise RuntimeError('下载失败', r.status_code, r.headers.get('Retry-After'))
         with Path(target).open('xb') as f:
             for chunk in r.iter_content(256 * 1024):
                 f.write(chunk)
+```
+
+## 只验证连接和密钥（不提交任务）
+
+把以下代码追加到公共代码末尾并运行。两项通过后即可接入。不要同时追加工作流示例。
+
+```python
+health = call('GET', '/healthz')
+if health.get('status') != 'ok':
+    raise RuntimeError('网关状态异常')
+reply = call('GET', '/api/jobs?limit=1&offset=0')
+if not isinstance(reply.get('jobs'), list):
+    raise RuntimeError('任务列表格式异常')
+print('HTTPS 网关与 API Key 验证通过')
 ```
 
 ## A · 通用 workflow.json
@@ -212,14 +246,14 @@ download(video, folder / f'Kling_{job_id}.mp4')
 |---|---|---|
 | 400 | `invalid_workflow` | 画布直传、重复包装 `prompt`、额外顶层字段或节点格式错误 |
 | 400 | `invalid_pagination` | `limit` 取 1～20，`offset` 取 0～1000 |
-| TLS 握手失败 | 可能没有 HTTP 响应 | 核对入口主机、CA、证书有效期及证书与私钥是否匹配 |
+| TLS 握手失败 | 可能没有 HTTP 响应 | 检查系统时间、8443 地址、CA 文件及证书有效期，保留证书校验 |
 | 401 | `invalid_api_key`、`api_key_revoked` | 核对密钥是否完整、已轮换或已撤销。不要自动登录或重复提交 |
-| 403 | `https_required`、`api_device_denied` | 核对 HTTPS 入口和本次使用的客户端证书 |
+| 403 | `https_required`、`api_device_denied` | 核对 8443 网关地址及自动签发的网关密钥 |
 | 403 | `api_ip_denied`、`api_port_denied`、`api_scope_denied` | 核对实际出口 IP、授权端口和本次操作的密钥权限 |
 | 403 | `api_inactive`、`api_expired` | 凭据停用或过期，停止调用并报告错误码 |
 | 403 | `PROGRAMMATIC_API_DISABLED`、`api_prompt_paused` | 程序访问或新提交已暂停，停止调用并报告错误码 |
 | 409 | 以接口响应为准 | 核对账号端口冲突 |
-| 403 | `api_bearer_required`、`web_authorization_required` | 使用独立 API Key、设备证书和 `/am/api/prompt`，禁用 `/prompt`、`/api/prompt`，不传 `X-AM-Web-Grant` |
+| 403 | `api_bearer_required`、`web_authorization_required` | 使用 8443 网关、独立 API Key 和 `/am/api/prompt`，禁用 `/prompt`、`/api/prompt`，不传 `X-AM-Web-Grant` |
 | 403 | `api_permission_denied`、`api_user_disabled` | 缺少操作权限或账号 API 已暂停 |
 | 408 / 411 | `upload_timeout`、`content_length_required` | 上传超时先核实文件，上传必须有 Content-Length |
 | 413 | `request_body_too_large` | 明确 Content-Length，工作流或上传表单 ≤16 MiB |
