@@ -30,3 +30,4 @@ reference_archive.json
 security-data/
 security.sqlite3*
 security-audit/
+security-keys/

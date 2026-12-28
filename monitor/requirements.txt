@@ -3,3 +3,7 @@ bcrypt>=4,<6
 psutil>=5.9,<8
 filelock>=3.13,<5
 tzdata>=2024.1
+
+pyotp==2.9.0
+qrcode>=8,<9
+cryptography>=41

@@ -8,6 +8,11 @@ from .source import matches, source
 
 DEFAULTS = dict(
     mode="observe",
+    mfa="all",
+    require_mfa=False,
+    mfa_attempts=5,
+    mfa_cooldown=15,
+    trust_days=7,
     reject_legacy=False,
     reject_user_legacy=False,
     allow=[],
@@ -42,7 +47,10 @@ class Denied(Exception):
 from .identity import Identity, SCHEMA
 
 
-class Store(Identity):
+from .mfa import MFA, SCHEMA as MFA_SCHEMA
+
+
+class Store(Identity, MFA):
     def __init__(self, users):
         self.root = Path(users).resolve().parent / "security-data"
         self.file = self.root / "security.sqlite3"
@@ -59,6 +67,7 @@ class Store(Identity):
                 db.execute("SELECT version FROM policy LIMIT 1")
             db.executescript(
                 SCHEMA
+                + MFA_SCHEMA
                 + """
             CREATE TABLE IF NOT EXISTS policy(uid TEXT PRIMARY KEY, body TEXT, version INTEGER);
             CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, kind TEXT, name TEXT,

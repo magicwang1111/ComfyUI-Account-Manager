@@ -1,0 +1,65 @@
+import concurrent.futures
+import time
+import pyotp
+import pytest
+from monitor.security import Store, Denied
+from monitor.security.mfa import qr
+
+ctx = dict(ip="127.0.0.1", peer="127.0.0.1", port=8180)
+record = {"username": "sample", "password": "dummy"}
+
+
+def challenge(store, token="", code=""):
+    with store.db(True) as db:
+        return store.challenge(
+            db, ctx, "u", record, "web", store.policy(db), token, code
+        )
+
+
+def enroll(store):
+    store.provision()
+    with store.db(True) as db:
+        invite = store.invite(db, "u")
+    first = challenge(store)
+    assert first["stage"] == "invite" and "secret" not in first
+    second = challenge(store, first["challenge"], invite)
+    assert len(qr(second["secret"], "sample")) > 20
+    with pytest.raises(Denied):
+        challenge(store, first["challenge"], invite)
+    otp = pyotp.TOTP(second["secret"])
+    result = challenge(store, second["challenge"], otp.now())
+    assert len(result["recovery"]) == 10
+    with store.db() as db:
+        assert (
+            second["secret"].encode()
+            not in db.execute("SELECT secret FROM factors").fetchone()[0]
+        )
+    return otp, result["recovery"]
+
+
+def test_atomic(tmp_path):
+    store = Store(tmp_path / "accounts")
+    otp, codes = enroll(store)
+    code = otp.at(time.time() + 30)
+    challenges = [challenge(store)["challenge"] for _ in range(8)]
+
+    def use(token):
+        try:
+            return challenge(Store(tmp_path / "accounts"), token, code) == {}
+        except Denied:
+            return False
+
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        assert sum(pool.map(use, challenges)) == 1
+
+
+def test_recover(tmp_path):
+    store = Store(tmp_path / "accounts")
+    otp, codes = enroll(store)
+    assert challenge(store, challenge(store)["challenge"], codes[0]) == {}
+    token = challenge(store)["challenge"]
+    for _ in range(5):
+        r = challenge(store, token, codes[0])
+    assert r["status"] == 429
+    with pytest.raises(Denied):
+        challenge(store)
