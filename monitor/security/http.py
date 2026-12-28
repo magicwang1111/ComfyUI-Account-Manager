@@ -42,6 +42,11 @@ def attach(response, result, secure):
     return response
 
 
+def pending_device(result, secure):
+    public = {k: result[k] for k in ("stage", "device", "recovery") if k in result}
+    return attach(web.json_response(public, status=202), result, secure)
+
+
 def intermediate(result, name):
     from .mfa import qr
 
@@ -101,6 +106,10 @@ def ingress(store, signer=None):
                         request["am_verified_peer"] = str(
                             address(request.headers["X-AM-Peer"])
                         )
+                if (peer and address(peer[0]).is_loopback and signer
+                        and request.headers.get(signer.HEADER_SIGNATURE)
+                        and await signer.verify_request(request, await request.read())):
+                    request["am_internal_transport"] = True
                 request["security"] = await asyncio.to_thread(store.context, request)
             except ValueError:
                 raise Denied("invalid_source")
@@ -199,6 +208,8 @@ async def authenticate(
         body.get("code", ""),
         body.get("remember") == "1",
     )
+    if result.get("stage") == "pending":
+        return pending_device(result, ctx["secure"])
     if "credential" not in result:
         return intermediate(result, username)
     token = auth.create_access_token(

@@ -280,14 +280,17 @@ async def login(request):
         token=secrets.token_urlsafe(48)
         result=await state.work(state.security.issue,ctx,uid,record,request.cookies,
                                 request.headers.get('User-Agent',''),digest(token),state.auth.ttl,'monitor',challenge,body.get('code',''))
+        if result.get('stage') == 'pending':
+            from .security.http import pending_device
+            return pending_device(result, ctx['secure'])
         if 'credential' not in result:return intermediate(result,username)
         user=state.auth.establish(uid,record,token)
     finally:
         state.login_slots.release()
     response = web.json_response({'user': user,'recovery':result.get('recovery')})
     response.set_cookie(COOKIE, token, max_age=int(state.auth.ttl), httponly=True,
-                        secure=state.config.secure_cookie, samesite='Strict', path='/')
-    return attach(response,result,state.config.secure_cookie)
+                        secure=ctx["secure"] or state.config.secure_cookie, samesite='Strict', path='/')
+    return attach(response,result,ctx["secure"] or state.config.secure_cookie)
 
 
 async def logout(request):

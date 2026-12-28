@@ -20,6 +20,8 @@ DEFAULTS = dict(
     admin_rpm=1800,
     static_rpm=6000,
     mfa="all",
+    strict_access=False,
+    pause_logins=False,
     self_enroll=True,
     require_mfa=False,
     mfa_attempts=5,
@@ -109,6 +111,8 @@ class Store(Identity, MFA):
             "SELECT body FROM policy WHERE uid IN (?,?) ORDER BY uid", ("", uid)
         ):
             result.update(json.loads(row[0]))
+        if result["strict_access"]:
+            result.update(mfa="all", self_enroll=False)
         return result
 
     @staticmethod
@@ -146,6 +150,8 @@ class Store(Identity, MFA):
                 or (trusted and request.headers.get("X-Forwarded-Proto") == "https"),
             )
             request["security"] = ctx
+            if p["strict_access"] and not ctx["secure"] and not request.get("am_verified_peer") and not request.get("am_internal_transport"):
+                raise Denied("https_required")
             self.check_ip(db, ctx, p)
             return ctx
 

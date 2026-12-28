@@ -87,6 +87,8 @@ class Identity:
                 "SELECT 1 FROM bans WHERE ip=? AND until>?", (ctx["ip"], now)
             ).fetchone():
                 raise Denied("login_cooldown", 429)
+            if p["pause_logins"] and purpose != "monitor":
+                raise Denied("logins_paused")
             old = db.execute(
                 "SELECT stamp FROM authenticated JOIN sessions ON sessions.id=authenticated.sid WHERE sessions.uid=? AND stamp!=? LIMIT 1",
                 (uid, stamp(record)),
@@ -126,7 +128,16 @@ class Identity:
             device = row["id"] if valid else secrets.token_hex(12)
             credential = cookies[key] if valid else secrets.token_urlsafe(48)
             age = max(90 * 86400, int(ttl))
-            if not admin:
+            if p["strict_access"] and not valid:
+                if row and row["state"] == "pending" and row["until"] > now and row["ip"] == ctx["ip"]:
+                    device, credential = row["id"], cookies[key]
+                else:
+                    db.execute("UPDATE devices SET state='expired',proof=NULL WHERE state='pending' AND until<=?", (now,))
+                    db.execute("INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,'pending',?,'','')",
+                               (device, uid, name, label(agent), ctx["ip"], now, now+86400, now, digest(credential)))
+                    self.log(db, ctx, "device_requested", name, device)
+                return dict(result, stage="pending", device=device, key=key, credential=credential, age=age)
+            if not admin and not p["strict_access"]:
                 others = db.execute(
                     "SELECT id FROM devices WHERE uid=? AND id!=? AND state='active' ORDER BY last DESC",
                     (uid, device),
@@ -248,6 +259,18 @@ class Identity:
         r = db.execute("SELECT * FROM devices WHERE id=?", (rid,)).fetchone()
         if not r:
             raise ValueError("device")
+        if action == "approve":
+            now = time.time()
+            if r["state"] != "pending" or r["until"] <= now:
+                raise Denied("device_request_expired")
+            p = self.policy(db, r["uid"])
+            count = db.execute("SELECT count(*) FROM devices WHERE uid=? AND state='active' AND until>? AND last>?",
+                               (r["uid"], now, now-p["idle_days"]*86400)).fetchone()[0]
+            if count >= p["max_devices"]:
+                raise Denied("请先撤销旧设备或提高设备上限", 409)
+            db.execute("UPDATE devices SET state='active',last=?,until=?,scope=?,note=? WHERE id=?",
+                       (now, now+90*86400, scope, note, rid))
+            return
         if action in ("reject", "revoke"):
             db.execute(
                 "UPDATE devices SET state=?,proof=NULL WHERE id=?", (action, rid)

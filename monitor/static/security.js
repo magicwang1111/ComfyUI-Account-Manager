@@ -51,10 +51,11 @@ async function api(body) {
 async function act(action, params = {}, message = "确认执行此操作？") {
   if (!confirm(message)) return;
   const sensitive =
-    ["invite", "reset", "cancel_invite", "regenerate"].includes(action) ||
+    ["approve", "invite", "reset", "cancel_invite", "regenerate"].includes(action) ||
     Object.keys(params.changes || {}).some((k) =>
       [
         "mfa",
+        "strict_access", "pause_logins", "allow", "deny", "max_devices",
         "require_mfa",
         "self_enroll",
         "program",
@@ -83,6 +84,8 @@ const policy = (id) => data.policies[id] || { body: {}, version: 0 };
 const save = (id, changes, msg) =>
   act("policy", { uid: id, version: policy(id).version, changes }, msg);
 const names = {
+  strict_access: "强制 HTTPS、绑定码、全员 MFA 和设备审批（首次开启清退其他会话、撤销其他设备）",
+  pause_logins: "暂停新登录（保留管理后台）",
   mode: "运行模式",
   allow: "允许 IP / CIDR",
   deny: "拒绝 IP / CIDR",
@@ -143,6 +146,7 @@ function settings() {
       !(k in p) ||
       (uid &&
         [
+          "strict_access", "pause_logins",
           "mode",
           "mfa",
           "self_enroll",
@@ -389,7 +393,7 @@ function render() {
       },
     );
   }
-  el(page, "p", "登录成功后自动登记浏览器。管理员每次登录仍需二次验证。在线表示近 5 分钟有活动，空闲表示会话仍有效。");
+  el(page, "p", "严格模式下须核对申请编号后批准浏览器。管理员每次登录仍需二次验证。在线表示近 5 分钟有活动，空闲表示会话仍有效。");
   const sessions = new Map();
   for (const session of data.sessions) {
     if (!session.device) continue;
@@ -397,11 +401,11 @@ function render() {
   }
   const devices = data.devices.map((d) => {
     const last = sessions.get(d.id);
-    const status = d.state === "expired" ? "已过期" : d.state !== "active" ? "已撤销"
+    const status = d.state === "pending" ? "待审批" : d.state === "expired" ? "已过期" : d.state !== "active" ? "已撤销"
       : !last ? "离线" : data.server_time - last <= 300 ? "在线" : "空闲";
     return {
       ...d, status, connected: !!last,
-      label: `${d.label} · ${d.id.slice(-6)}`,
+      label: `${d.label} · ${d.state === "pending" ? d.id : d.id.slice(-6)}`,
       exemption: d.trusted_until ? time(d.trusted_until) : "不免验",
     };
   });
@@ -418,6 +422,10 @@ function render() {
       exemption: "免验证至",
     },
     (td, r) => {
+      if (r.state === "pending") {
+        btn(td, "批准", () => act("approve", { id: r.id }, `确认允许 ${r.name} 使用设备 ${r.id}？`));
+        btn(td, "拒绝", () => act("reject", { id: r.id }), true);
+      }
       if (r.state !== "active") return;
       if (r.connected)
         btn(td, "下线", () => act("logout_device", { id: r.id }, `结束 ${r.name} 在此设备上的全部会话？保留设备登记和免验证授权。`));

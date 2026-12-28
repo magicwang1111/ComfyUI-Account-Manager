@@ -12,7 +12,7 @@ from monitor.auth import read_accounts
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "invite", "reset"))
+    parser.add_argument("action", choices=("init", "invite", "reset", "approve"))
     parser.add_argument("username", nargs="?")
     parser.add_argument("--users", type=Path, default=Path("users_db.json"))
     args = parser.parse_args()
@@ -36,6 +36,13 @@ def main():
     if input("Confirm verified administrator name: ") != args.username:
         raise SystemExit("Cancelled")
     with store.db(True) as db:
+        if args.action == "approve":
+            device = input("Verified pending browser ID: ").strip()
+            if not db.execute("SELECT 1 FROM devices WHERE uid=? AND id=?", (uid, device)).fetchone():
+                raise SystemExit("Unknown device")
+            store.decide(db, "console", device, "approve")
+            store.log(db, dict(ip="local", peer="console", port=0), "console_approve", uid, device)
+            return
         code = store.invite(db, uid, args.action == "reset")
         store.log(
             db, dict(ip="local", peer="console", port=0), "console_" + args.action, uid

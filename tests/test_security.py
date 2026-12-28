@@ -76,7 +76,9 @@ async def test_center(tmp_path):
         assert (await signin(client, state, password)).status == 200
         data = await (await client.get("/api/security")).json()
         assert "password" not in str(data) and data["sessions"]
+        import time
         payload = dict(
+            otp=state.test_otp.at(time.time()+30),
             action="policy", uid="b", version=0, changes={"allow": ["192.0.2.0/24"]}
         )
         assert (
@@ -186,3 +188,35 @@ def test_admin_registration_and_monitor_restart(tmp_path):
     with store.db(True) as db:
         store.decide(db, 'u', device['id'], 'revoke')
     assert not report(store, {})['sessions']
+
+
+def test_strict_browser_approval(tmp_path):
+    from test_mfa import enroll, record
+    from monitor.security.admin import write_policy
+    from monitor.security.http import pending_device
+
+    store = Store(tmp_path / 'users')
+    _, codes = enroll(store)
+    with store.db(True) as db:
+        write_policy(db, '', {'strict_access': True})
+        assert not store.policy(db)['self_enroll']
+
+    def login(cookies):
+        args = (ctx, 'u', record, cookies, 'Windows', 'sid', 3600, 'web')
+        token = store.issue(*args)['challenge']
+        return store.issue(*args, token, codes.pop())
+
+    pending = login({})
+    response = pending_device(pending, True)
+    assert response.status == 202 and pending['credential'] not in response.text
+    assert response.cookies[pending['key']]['httponly']
+    cookies = {pending['key']: pending['credential']}
+    with store.db(True) as db:
+        assert not db.execute('SELECT 1 FROM sessions').fetchone()
+        store.decide(db, 'admin', pending['device'], 'approve')
+    result = login(cookies)
+    assert 'stage' not in result
+    other = login({})
+    with pytest.raises(Denied), store.db(True) as db:
+        store.decide(db, 'admin', other['device'], 'approve')
+    store.validate(ctx, 'u', False, {result['key']: result['credential']}, 'sid', False, record)

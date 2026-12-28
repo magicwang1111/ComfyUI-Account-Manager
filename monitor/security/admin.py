@@ -7,6 +7,7 @@ from . import DEFAULTS, Denied
 from .identity import digest
 
 GLOBAL = {
+    "strict_access", "pause_logins",
     "mode",
     "self_enroll",
     "proxies",
@@ -79,10 +80,11 @@ def action(store, accounts, ctx, actor, sid, data):
             raise Denied("session_expired", 401)
         changes = data.get("changes", {})
         result = {"ok": True}
-        sensitive = op in ("invite", "reset", "cancel_invite", "regenerate") or (
+        sensitive = op in ("approve", "invite", "reset", "cancel_invite", "regenerate") or (
             op == "policy"
             and set(changes).intersection(
                 {
+                    "strict_access", "pause_logins", "allow", "deny", "max_devices",
                     "mfa",
                     "require_mfa",
                     "self_enroll",
@@ -95,6 +97,10 @@ def action(store, accounts, ctx, actor, sid, data):
                 }
             )
         )
+        if op == "policy":
+            version = db.execute("SELECT version FROM policy WHERE uid=?", (uid,)).fetchone()
+            if int(data["version"]) != (version[0] if version else 0):
+                raise Denied("policy_changed", 409)
         if sensitive:
             if not store.verify(db, actor, data.get("otp", ""), ctx):
                 return store.wrong(db, actor, ctx, store.policy(db, actor))
@@ -113,11 +119,18 @@ def action(store, accounts, ctx, actor, sid, data):
         elif op == "policy":
             if uid == actor and changes.get("disabled"):
                 raise Denied("cannot_disable_self")
+            if changes.get("strict_access") and not store.policy(db)["strict_access"]:
+                if not ctx.get("secure") or not session["device"]:
+                    raise Denied("https_required")
+                db.execute("DELETE FROM sessions WHERE id!=?", (sid,))
+                db.execute("DELETE FROM challenges")
+                db.execute("DELETE FROM trusted")
+                db.execute("UPDATE devices SET state='revoke',proof=NULL WHERE id!=?", (session["device"],))
             write_policy(db, uid, changes, int(data["version"]))
             store.check_user(db, ctx, actor, True)
             if changes.get("disabled"):
                 db.execute("DELETE FROM sessions WHERE uid=?", (uid,))
-        elif op == "revoke":
+        elif op in ("revoke", "approve", "reject"):
             scope = data.get("scope", "").strip()
             for rule in scope.split():
                 ip_network(rule)

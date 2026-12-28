@@ -38,7 +38,7 @@
   function finish() {
     location.replace("/");
   }
-  function recover(values) {
+  function recover(values, next = finish) {
     form.replaceChildren();
     title.textContent = "保存一次性恢复码";
     el("p", "每个恢复码仅可使用一次。关闭后无法再次查看。");
@@ -61,7 +61,7 @@
         getSelection().addRange(range);
       }
     });
-    button("我已保存，继续", finish);
+    button("我已保存，继续", next);
   }
   function promptFactor(data) {
     stage = data.stage;
@@ -177,6 +177,17 @@
       if (!r.ok) throw Error(data.error || "验证失败");
       if (r.status === 202) {
         if (form.password) form.password.value = "";
+        if (data.stage === "pending") {
+          const pending = () => {
+            form.replaceChildren();
+            title.textContent = "等待设备审批";
+            el("p", `请与管理员核对申请编号 ${data.device}。获批后请在此浏览器重新登录。`);
+            button("重新登录", () => location.reload());
+          };
+          if (data.recovery) recover(data.recovery, pending);
+          else pending();
+          return;
+        }
         promptFactor(data);
         return;
       }
