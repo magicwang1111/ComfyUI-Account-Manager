@@ -1,0 +1,117 @@
+﻿from contextlib import closing, contextmanager
+from pathlib import Path
+import json
+import sqlite3
+import time
+
+from .source import matches, source
+
+DEFAULTS = dict(mode='observe', allow=[], deny=[], proxies=[], disabled=False, devices=True,
+                max_devices=2, max_sessions=2, requests=3, pending_minutes=15, temp_hours=8,
+                days=90, idle_days=30, bind_ip=False, program=False, cooldown=5, failures=15,
+                account_failures=5, accounts=4, ban_minutes=30, retention=90)
+
+
+class Denied(Exception):
+    def __init__(self, reason, status=403):
+        self.reason, self.status = reason, status
+        super().__init__(reason)
+
+
+class Store:
+    def __init__(self, users):
+        self.root = Path(users).resolve().parent / 'security-data'
+        self.file = self.root / 'security.sqlite3'
+        self.ready = False
+
+    def initialize(self):
+        self.root.mkdir(mode=0o700, exist_ok=True)
+        marker = self.root / 'initialized'
+        if marker.exists() and not self.file.stat().st_size:
+            raise OSError('security database unavailable')
+        with closing(sqlite3.connect(self.file, timeout=5)) as db:
+            db.execute('PRAGMA journal_mode=WAL')
+            if marker.exists():
+                db.execute('SELECT version FROM policy LIMIT 1')
+            db.executescript('''
+            CREATE TABLE IF NOT EXISTS policy(uid TEXT PRIMARY KEY, body TEXT, version INTEGER);
+            CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, kind TEXT, name TEXT,
+                ip TEXT, peer TEXT, port INTEGER, detail TEXT);
+            CREATE INDEX IF NOT EXISTS by_ip ON events(ip,at);
+            CREATE INDEX IF NOT EXISTS by_name ON events(name,at);
+            CREATE INDEX IF NOT EXISTS by_time ON events(at);
+            CREATE TABLE IF NOT EXISTS bans(ip TEXT PRIMARY KEY, until REAL);
+            ''')
+            marker.touch(mode=0o600)
+        self.ready = True
+
+    @contextmanager
+    def db(self, write=False):
+        if not self.ready:
+            self.initialize()
+        with closing(sqlite3.connect(self.file.as_uri()+'?mode=rw', uri=True, timeout=2)) as db:
+            db.row_factory = sqlite3.Row
+            with db:
+                db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
+                yield db
+
+    @staticmethod
+    def policy(db, uid=''):
+        result = DEFAULTS.copy()
+        for row in db.execute('SELECT body FROM policy WHERE uid IN (?,?) ORDER BY uid', ('', uid)):
+            result.update(json.loads(row[0]))
+        return result
+
+    @staticmethod
+    def log(db, ctx, kind, name='', detail=''):
+        return db.execute('INSERT INTO events(at,kind,name,ip,peer,port,detail) VALUES(?,?,?,?,?,?,?)',
+                          (time.time(),kind,name[:128],ctx['ip'],ctx['peer'],ctx['port'],detail[:256])).lastrowid
+
+    def context(self, request):
+        with self.db() as db:
+            p = self.policy(db)
+            peer, ip, trusted = source(request, p['proxies'])
+            local = request.transport.get_extra_info('sockname')
+            ctx = dict(ip=ip, peer=peer, port=local[1], trusted=trusted,
+                       secure=request.secure or (trusted and request.headers.get('X-Forwarded-Proto')=='https'))
+            self.check_ip(db, ctx, p)
+            return ctx
+
+    @staticmethod
+    def check_ip(db, ctx, p):
+        ip = ctx['ip']
+        if matches(ip,p['deny']) or (p['allow'] and not matches(ip,p['allow'])):
+            raise Denied('source_denied')
+
+    def check_user(self, db, ctx, uid, admin):
+        self.check_ip(db, ctx, self.policy(db))
+        p = self.policy(db, uid)
+        self.check_ip(db, ctx, p)
+        if p['disabled'] or (p['mode']=='emergency' and not admin):
+            raise Denied('account_restricted')
+        return p
+
+    def attempt(self, ctx, name):
+        if not isinstance(name,str) or not 0 < len(name) <= 128:
+            raise Denied('invalid_login',400)
+        now, ip = time.time(), ctx['ip']
+        with self.db(True) as db:
+            p = self.policy(db)
+            if db.execute('SELECT 1 FROM bans WHERE ip=? AND until>?',(ip,now)).fetchone():
+                raise Denied('login_cooldown',429)
+            failures, recent, names = db.execute('''SELECT count(*),sum(at>?),count(DISTINCT CASE WHEN at>? THEN name END)
+                FROM events WHERE ip=? AND at>? AND kind IN ('attempt','failure')''',(now-60,now-300,ip,now-600)).fetchone()
+            account = db.execute("SELECT count(*) FROM events WHERE name=? AND at>? AND kind IN ('attempt','failure')",(name,now-600)).fetchone()[0]
+            reason = ('multi_account' if names>=p['accounts'] else 'login_ban' if failures>=p['failures']
+                      else 'cooldown' if (recent or 0)>=p['cooldown'] else 'account_cooldown' if account>=p['account_failures'] else '')
+            if reason:
+                self.log(db,ctx,reason,name)
+                if reason!='account_cooldown':
+                    db.execute('INSERT OR REPLACE INTO bans VALUES(?,?)',(ip,now+(60 if reason=='cooldown' else 60*p['ban_minutes'])))
+            else:
+                return self.log(db,ctx,'attempt',name)
+        raise Denied(reason,429)
+
+    def outcome(self, attempt, kind):
+        with self.db(True) as db:
+            db.execute("UPDATE events SET kind=? WHERE id=? AND kind='attempt'",(kind,attempt))

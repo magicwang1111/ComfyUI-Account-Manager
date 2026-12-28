@@ -6,22 +6,15 @@ from aiohttp import web
 from pathlib import Path
 
 
-def get_ip(request: web.Request) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        ip = forwarded.split(",")[0].strip()
-    else:
-        ip = request.headers.get("X-Real-IP")
-
-    if not ip:
-        ip = request.remote
-
+def get_ip(request: web.Request) -> str:
+    if request.get('security'):
+        return request['security']['ip']
     try:
-        ip = str(ipaddress.ip_address(ip))
+        peer = request.transport.get_extra_info('peername') if request.transport else None
+        ip = ipaddress.ip_address(peer[0] if peer else request.remote)
+        return str(getattr(ip, 'ipv4_mapped', None) or ip)
     except ValueError:
-        ip = ""
-
-    return ip
+        return ''
 
 
 class IPFilter:
@@ -61,13 +54,13 @@ class IPFilter:
                             ip = line.strip()
                             if ip:
                                 try:
-                                    ip_list.append(ipaddress.ip_address(ip))
+                                    ip_list.append(ipaddress.ip_network(ip))
                                 except ValueError:
                                     continue
                     setattr(self, hash_attribute, new_hash)
 
             else:
-                return getattr(self, hash_attribute.split("_")[0])
+                return getattr(self, hash_attribute.strip("_").split("_")[0])
 
             return ip_list
 
@@ -94,16 +87,8 @@ class IPFilter:
         except:
             return False
 
-        if self.whitelist:
-            if ip in self.whitelist:
-                return True
-
-            return False
-
-        if ip in self.blacklist:
-            return False
-
-        return True
+        return (not any(ip in rule for rule in self.blacklist)
+                and (not self.whitelist or any(ip in rule for rule in self.whitelist)))
 
     def add_to_blacklist(self, ip: str) -> None:
         """Add a given IP to the blacklist"""
@@ -111,16 +96,10 @@ class IPFilter:
             ip = ipaddress.ip_address(ip)
         except ValueError:
             return
-        if ip not in self.blacklist:
-            self.blacklist.append(ip)
-
-            with open(self.blacklist_file, "a") as file:
-                if file.tell() > 0:
-                    file.seek(file.tell() - 1)
-                    if file.read(1) != "\n":
-                        file.write("\n")
-
-                file.write(str(ip) + "\n")
+        if not any(ip in rule for rule in self.blacklist):
+            with open(self.blacklist_file, 'a') as file:
+                file.write(f"\n{ip}\n")
+            self.load_filter_list()
 
     def create_ip_filter_middleware(self) -> web.middleware:
         """Create the middleware for managing blacklisted and whitelisted ip."""
