@@ -1,0 +1,28 @@
+﻿# 账号安全上线与恢复
+
+## 220 离线发布
+
+停机维护期间使用 `tools/stage_security_220.py --previous 旧版短提交号 --revision 新版短提交号`。脚本校验发布内容和停机状态，备份 systemd 单元，切换监控目录并允许写入 `security-data`。脚本不启动服务。数据库修复完成且可以恢复业务后，先在隔离环境验证，再用一个空闲实例灰度，核对登录、编辑器、素材、任务事件与结果回收后逐个启动其余实例。避免同时运行新旧认证版本。
+
+安全库位于账号文件旁的 `security-data/security.sqlite3`，审计导出在 `security-data/security-audit`。TOTP 主密钥位于 `security-keys/totp.key`。两者应分开加密备份，限制读取权限。不要复制到 Git、普通配置包或日志中，丢失主密钥后不能从数据库还原验证器。八个进程和独立后台必须指向同一份用户文件。新主机先执行 `python tools/mfa_console.py init`。不需要接入 Google 服务。
+
+## 首次启用
+
+1. 检查服务器 `timedatectl show -p NTPSynchronized`。浏览器连接必须使用可信 HTTPS 或经过验证的加密隧道，尤其是显示绑定二维码和恢复码时。HTTP 无法保护传输中的密码、动态码、绑定密钥和 Cookie。代理必须清洗来源头，只有实际管理的代理地址才加入可信代理列表。
+2. 在 220 服务器交互式管理终端执行以下命令。把 `管理员账号` 换成已核实的用户名。不要通过自动化日志采集绑定码。
+
+```sh
+cd /mnt/ComfyUI/custom_nodes/ComfyUI-Account-Manager
+/mnt/miniconda/envs/comfyui/bin/python tools/mfa_console.py invite 管理员账号
+```
+
+3. 在 15 分钟内登录管理后台，输入一次性绑定码，本地扫码后输入新的 6 位动态码。妥善保存 10 个一次性恢复码。管理员每次新登录均要验证。管理员遗失手机和恢复码时，具备服务器权限的人员核实身份后使用同一命令，把 `invite` 换为 `reset`。重置会清退会话和设备，并强制重新绑定。
+4. 安全中心的身份验证器页面可发放员工绑定码。发放、重置和调整关键认证策略需要管理员新的动态码。通过已确认的渠道单独转交。一次性绑定码不得同账号密码一起发送。员工可以在登录时选择记住设备。更换来源、修改密码、设备过期或清退后可能需要重新登录。登录页可选择使用新动态码更新恢复码。
+5. 默认全部账号强制 MFA。旧 JWT 没有新会话记录，不能继续访问。调度任务和 Agent 委托保留原有签名及范围限制。观察模式仍强制登录、MFA、手动禁用、登录冷却和 IP 规则。正式模式额外执行每实例请求、并发和空闲回收限制。紧急模式拒绝普通用户访问。WebSocket 每 3 秒复验，已开始的数据传输不强行中断。
+6. 程序化访问默认关闭。专用提交另有 `prompt_enabled=0`，`python tools/direct_mode.py status` 可离线核查。个人 Token 签发固定关闭。启用单一开关不会恢复整条程序化调用链。网页上传和运行通过现有页面及 WebSocket 票据校验，结果预览沿用归属检查。设备 Cookie 可复制，不能证明硬件身份。
+
+## 验证与回退
+
+- 使用临时账号执行 `python -m pytest --confcutdir=tests tests/test_security.py tests/test_security_http.py tests/test_mfa.py tests/test_monitor_http.py`。连接测试单独执行 `python -m unittest tests.test_http_connections`。Linux 后台进程重启测试使用 `tests/test_monitor_linux.py`。不向第三方提交任务。
+- 在单实例灰度中检查安全中心的路由清单与事件、浏览器同源、端口租约、历史和 Range 预览。未分类插件已纳入登录检查，插件自己的资源语义仍需逐项确认。空闲回收依赖启用连接监控和已验证的 aiohttp 3.13.5 请求完成语义。其他版本保留连接。
+- 出现异常时保留独立安全库、密钥与审计日志，在停机状态核对版本。旧单元保存在 `/mnt/Comfyui-admin/monitor/deployments/unit-before-security-新版短提交号`。插件和后台应配套回退。旧版本不强制 MFA，不应将其直接暴露给员工网络。不得用空库或删除密钥恢复登录。
