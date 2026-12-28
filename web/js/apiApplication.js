@@ -109,12 +109,20 @@ function openRequest() {
   dialog.showModal();run(refresh);
 }
 function mount() {
-  if(document.getElementById('am-api-apply'))return;
-  const bar=document.querySelector('.side-tool-bar-end') || document.querySelector('.comfy-menu');
-  if(!bar)return;
-  const button=add(bar,'button','申请 API');button.id='am-api-apply';button.type='button';
+  const bar=document.querySelector('.side-tool-bar-end');
+  const host=bar || document.body;
+  const current=document.getElementById('am-api-apply');
+  if(current?.parentElement===host)return;
+  current?.remove();
+  const button=add(host,'button','申请 API');button.id='am-api-apply';button.type='button';
   button.title='申请 API / 查看审批进度 / 领取密钥';button.setAttribute('aria-label','申请 API');
   button.style.cssText='border:1px solid #398876;color:#93f0d7;background:#173c37;border-radius:8px;font:600 12px/1.4 system-ui;padding:6px 2px;white-space:normal;cursor:pointer;max-width:100%;min-height:38px';
+  // Recent ComfyUI builds no longer expose a stable sidebar footer.
+  if(!bar)Object.assign(button.style,{
+    position:'fixed',right:'12px',top:'50%',transform:'translateY(-50%)',
+    zIndex:'1000',padding:'8px 12px',whiteSpace:'nowrap',pointerEvents:'auto',
+    boxShadow:'0 2px 10px #0004',fontSize:'14px'
+  });
   button.onclick=openRequest;
 }
 mount();

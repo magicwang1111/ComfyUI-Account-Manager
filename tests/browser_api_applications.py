@@ -24,7 +24,7 @@ def main():
     def route(r):
         url = r.request.url
         if url.endswith('/editor'):
-            return r.fulfill(content_type='text/html', body='<div class="side-tool-bar-end"></div><script type="module" src="/apiApplication.js"></script>')
+            return r.fulfill(content_type='text/html', body='<nav data-testid="side-toolbar" class="side-tool-bar-container"></nav><div class="comfy-menu" hidden></div><script type="module" src="/apiApplication.js"></script>')
         if url.endswith('apiApplication.js'):
             return r.fulfill(path=ROOT/'web/js/apiApplication.js')
         if url.endswith('/am/api-request'):
@@ -67,6 +67,15 @@ def main():
         def click(page,name):
             page.get_by_role('button',name=name,exact=True).click()
         user.goto('https://sample.invalid/editor')
+        apply=user.locator('#am-api-apply')
+        apply.wait_for(state='visible')
+        box=apply.bounding_box()
+        assert box['x'] > user.viewport_size['width'] * .8
+        user.evaluate("document.querySelector('nav').outerHTML='<nav class=side-tool-bar-end></nav>'")
+        user.locator('.side-tool-bar-end #am-api-apply').wait_for(state='visible')
+        user.evaluate("document.querySelector('nav').remove()")
+        apply.wait_for(state='visible')
+        assert apply.count()==1
         click(user,'申请 API')
         user.get_by_placeholder('例如 商品图助手').fill('商品图助手')
         user.get_by_label('Google 动态码').fill('123456')
