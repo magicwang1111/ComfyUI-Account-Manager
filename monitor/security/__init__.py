@@ -4,6 +4,8 @@ import json
 import sqlite3
 import time
 
+from .identity import Identity, SCHEMA
+from .mfa import MFA, SCHEMA as MFA_SCHEMA
 from .source import matches, source
 from .traffic import SCHEMA as TRAFFIC_SCHEMA, Traffic
 
@@ -31,10 +33,6 @@ DEFAULTS = dict(
     devices=True,
     max_devices=2,
     max_sessions=2,
-    requests=3,
-    pending_minutes=15,
-    temp_hours=8,
-    days=90,
     idle_days=30,
     bind_ip=False,
     program=False,
@@ -56,12 +54,6 @@ class Denied(Exception):
     def __init__(self, reason, status=403):
         self.reason, self.status = reason, status
         super().__init__(reason)
-
-
-from .identity import Identity, SCHEMA
-
-
-from .mfa import MFA, SCHEMA as MFA_SCHEMA
 
 
 class Store(Identity, MFA):

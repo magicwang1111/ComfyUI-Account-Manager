@@ -94,7 +94,8 @@ class Identity:
                 valid
                 and not admin
                 and p["devices"]
-                and row["trusted_until"] > now
+                and min(row["trusted_until"], row["created"] + p["trust_days"] * 86400)
+                > now
                 and row["ip"] == ctx["ip"]
             )
             factor = db.execute(
@@ -102,11 +103,14 @@ class Identity:
             ).fetchone()
             needs = required(p, admin) or bool(factor)
             result = {}
+            if purpose == "renew":
+                known = False
+                needs = True
             if token or (needs and not known):
                 result = self.challenge(db, ctx, uid, record, purpose, p, token, code)
                 if "stage" in result or "error" in result:
                     return result
-                if result.get("recovery"):
+                if result.get("recovery") and purpose != "renew":
                     valid = False
             credential = None
             device = row["id"] if valid else ""
@@ -192,9 +196,11 @@ class Identity:
                 raise Denied("session_expired", 401)
             if bearer and not (p["programmatic_api_enabled"] and p["program"]):
                 raise Denied("PROGRAMMATIC_API_DISABLED")
-            if p["bind_ip"] and s["ip"] != ctx["ip"]:
+            if (p["bind_ip"] or admin or s["mfa"]) and s["ip"] != ctx["ip"]:
                 raise Denied("ip_changed", 401)
             if s["device"]:
+                if not p["devices"]:
+                    raise Denied("device_invalid", 401)
                 row = db.execute(
                     "SELECT * FROM devices WHERE uid=? AND id=?", (uid, s["device"])
                 ).fetchone()

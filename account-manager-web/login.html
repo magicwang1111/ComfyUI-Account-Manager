@@ -15,7 +15,7 @@
     <div class="container">
         <img class="logo" src="/account-manager/assets/1.png?v=20260427" alt="Account Manager Logo">
         <h1 class="title login">Login</h1>
-        <form id="login-form">
+        <form id="login-form" method="post" action="/login">
             <div class="form-field">
                 <label for="username">Username:</label>
                 <input type="text" id="username" name="username" required>
@@ -24,6 +24,7 @@
                 <label for="password">Password:</label>
                 <input type="password" id="password" name="password" required>
             </div>
+            <label><input type="checkbox" name="renew"> 使用动态码更新恢复码</label>
             <button class="btn" type="submit">Login</button>
         </form>
     </div>

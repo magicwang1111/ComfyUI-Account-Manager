@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 (() => {
   const form = document.querySelector("#login-form"),
     monitor =
@@ -28,6 +28,7 @@
   let stage = "",
     challenge = "",
     username = "",
+    renew = false,
     busy = false,
     code,
     remember,
@@ -105,7 +106,7 @@
     code.type = "text";
     code.inputMode = invite ? "text" : "numeric";
     code.maxLength = 64;
-    if (stage === "verify")
+    if (stage === "verify" && !renew)
       button("使用恢复码", () => {
         code.inputMode = "text";
         code.placeholder = "一次性恢复码";
@@ -135,6 +136,8 @@
     button("返回登录", () => location.reload());
     code.focus();
     code.oninput = () => {
+      if (code.inputMode === "numeric")
+        code.value = code.value.replace(/\s/g, "");
       if (
         !invite &&
         code.inputMode === "numeric" &&
@@ -150,7 +153,10 @@
     submit.disabled = true;
     notice.hidden = true;
     try {
-      if (!challenge) username = form.username.value.trim();
+      if (!challenge) {
+        username = form.username.value.trim();
+        renew = !!form.renew?.checked;
+      }
       const body = challenge
         ? {
             username,
@@ -159,6 +165,7 @@
             remember: remember?.checked ? "1" : "0",
           }
         : { username, password: form.password.value };
+      if (renew) body.renew = "1";
       const r = await fetch(monitor ? "/api/login" : "/login", {
         method: "POST",
         credentials: "same-origin",

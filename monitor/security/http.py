@@ -97,6 +97,16 @@ def ingress(store, signer=None):
                 request["security"] = await asyncio.to_thread(store.context, request)
             except ValueError:
                 raise Denied("invalid_source")
+            if (
+                request.path == "/login"
+                and request.method == "POST"
+                and request.headers.get("Origin")
+            ):
+                expected = (
+                    "https://" if request["security"]["secure"] else "http://"
+                ) + request.host
+                if request.headers["Origin"] != expected:
+                    raise Denied("invalid_origin")
             response = await handler(request)
             if response.status not in (401, 403, 429):
                 return response
@@ -133,6 +143,13 @@ async def authenticate(
     ctx = request["security"]
     body = await request.post()
     challenge = body.get("challenge", "")
+    if (
+        not isinstance(username, str)
+        or not username
+        or not isinstance(challenge, str)
+        or not isinstance(body.get("code", ""), str)
+    ):
+        raise Denied("invalid_login", 400)
     if not challenge:
         attempt = await asyncio.to_thread(store.attempt, ctx, username)
         uid, record = users.get_user(username)
@@ -160,7 +177,7 @@ async def authenticate(
         request.headers.get("User-Agent", ""),
         sid,
         minutes * 60,
-        "web",
+        "renew" if body.get("renew") == "1" else "web",
         challenge,
         body.get("code", ""),
         body.get("remember") == "1",

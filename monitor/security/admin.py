@@ -23,6 +23,13 @@ def validate(uid, changes):
     for key, value in changes.items():
         if key not in DEFAULTS or type(value) is not type(DEFAULTS[key]):
             raise ValueError("field")
+        if not uid and key in ("disabled", "program"):
+            raise ValueError("user-only policy")
+        if key in ("mfa_attempts", "mfa_cooldown", "trust_days") and (
+            value < 1
+            or value > {"mfa_attempts": 10, "mfa_cooldown": 120, "trust_days": 90}[key]
+        ):
+            raise ValueError("range")
         if key == "mfa" and value not in ("all", "selected", "admins"):
             raise ValueError("mfa")
         if key == "mode" and value not in ("observe", "enforce", "emergency"):

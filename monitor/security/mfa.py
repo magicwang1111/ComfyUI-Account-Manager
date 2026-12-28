@@ -184,6 +184,14 @@ class MFA:
         factor = db.execute("SELECT secret FROM factors WHERE uid=?", (uid,)).fetchone()
         bound = bool(factor and factor[0])
         if not token:
+            if (
+                db.execute(
+                    "SELECT count(*) FROM challenges WHERE uid=? AND expires>?",
+                    (uid, now),
+                ).fetchone()[0]
+                >= 12
+            ):
+                raise Denied("登录验证请求过多，请在 3 分钟后重试", 429)
             token = secrets.token_urlsafe(32)
             db.execute("DELETE FROM challenges WHERE expires<?", (now,))
             db.execute(
@@ -198,10 +206,13 @@ class MFA:
         if not row:
             raise Denied("验证已过期，请重新登录", 401)
         if bound:
-            if not self.verify(db, uid, code, ctx, True):
+            if not self.verify(db, uid, code, ctx, purpose != "renew"):
                 return self.wrong(db, uid, ctx, p)
             db.execute("DELETE FROM challenges WHERE proof=?", (digest(token),))
             self.log(db, ctx, "mfa_verified", uid)
+            if purpose == "renew":
+                self.log(db, ctx, "recovery_rotated", uid)
+                return dict(recovery=self.recovery_codes(db, uid))
             return {}
         if not row["secret"]:
             valid = db.execute(
