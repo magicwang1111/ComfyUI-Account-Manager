@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from .security import Store as SecurityStore, Denied
+from .security.admin import center
 from .security.identity import digest
 from .security.http import attach, pending, failure
 from .auth import Auth, AuthError, COOKIE, read_accounts
@@ -455,7 +456,7 @@ async def page(request):
 
 async def static(request):
     name = request.match_info['name']
-    if name not in ('login.css', 'login.js', 'app.css', 'app.js', 'workbench.css', 'embedded.css', 'embedded.js'):
+    if name not in ('security.css','security.js','security.html','login.css', 'login.js', 'app.css', 'app.js', 'workbench.css', 'embedded.css', 'embedded.js'):
         raise web.HTTPNotFound()
     return web.FileResponse(STATIC / name)
 
@@ -555,6 +556,7 @@ def create_app(config, background=True):
                     web.get('/api/administration', administration), web.post('/api/administration', administration),
                     web.get('/api/uploads', uploads),
                     web.post('/api/login', login), web.post('/api/logout', logout),
+                    web.get('/api/security',center),web.post('/api/security',center),
                     web.get('/api/session', session), web.get('/api/overview', overview),
                     web.get('/api/jobs', jobs), web.get('/api/jobs/{prompt_id}', detail),
                     web.get('/api/users', users), web.get('/api/series', series),

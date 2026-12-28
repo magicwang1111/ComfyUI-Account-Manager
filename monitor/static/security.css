@@ -1,0 +1,141 @@
+﻿* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  color: #192f45;
+  background: #f3f6fa;
+  font:
+    14px/1.6 system-ui,
+    "Microsoft YaHei",
+    sans-serif;
+}
+header,
+nav,
+#controls,
+#metrics,
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+header {
+  background: #142d45;
+  color: white;
+  padding: 20px 4%;
+}
+header b {
+  font-size: 20px;
+  margin-right: auto;
+}
+header a {
+  color: #a9d8ff;
+  text-decoration: none;
+  margin-right: 25px;
+}
+main {
+  margin: 28px auto;
+  width: 92%;
+}
+button,
+input,
+select,
+textarea {
+  padding: 8px 12px;
+  border: 1px solid #cdd9e5;
+  color: inherit;
+  background: white;
+  font: inherit;
+  border-radius: 7px;
+}
+button {
+  cursor: pointer;
+  color: #175c9e;
+  white-space: nowrap;
+}
+button:hover,
+button.selected {
+  background: #165d9c;
+  color: white;
+}
+button.danger,
+#notice {
+  color: #b83a2e;
+}
+button.danger:hover {
+  background: #fff0ee;
+}
+section div,
+article {
+  background: white;
+  border: 1px solid #e0e8ef;
+  border-radius: 12px;
+  padding: 20px;
+}
+section div {
+  flex: 1;
+  min-width: 145px;
+  color: #587088;
+}
+section strong {
+  display: block;
+  color: #143c62;
+  font-size: 30px;
+}
+article {
+  overflow: auto;
+  margin-top: 14px;
+  max-height: 68vh;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+}
+th,
+td {
+  padding: 10px;
+  border-bottom: 1px solid #e6ebf0;
+  max-width: 330px;
+  overflow-wrap: anywhere;
+}
+th {
+  position: sticky;
+  top: -20px;
+  background: #eef4fa;
+  white-space: nowrap;
+}
+td button {
+  margin: 2px;
+  padding: 4px 9px;
+}
+#controls {
+  margin-top: 18px;
+}
+label {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 2fr;
+  align-items: center;
+  gap: 10px;
+  padding: 9px;
+  border-bottom: 1px solid #eef2f6;
+}
+input[type="checkbox"] {
+  justify-self: start;
+  width: 18px;
+  height: 18px;
+}
+input {
+  min-width: 0;
+}
+textarea {
+  width: 100%;
+  min-height: 66px;
+}
+small {
+  color: #678098;
+}
+#notice {
+  min-height: 20px;
+}
