@@ -176,7 +176,7 @@ def action(store, accounts, ctx, actor, sid, data):
     return result
 
 
-def report(store, accounts, ip=""):
+def report(store, accounts, ip="", query=""):
     now = time.time()
     with store.db() as db:
 
@@ -187,11 +187,9 @@ def report(store, accounts, ip=""):
             r["uid"]: dict(version=r["version"], body=json.loads(r["body"]))
             for r in db.execute("SELECT * FROM policy")
         }
-        events = (
-            rows("SELECT * FROM events WHERE ip=? ORDER BY at DESC LIMIT 500", ip)
-            if ip
-            else rows("SELECT * FROM events ORDER BY at DESC LIMIT 500")
-        )
+        events = rows("""SELECT * FROM events WHERE (?='' OR ip=?)
+                       AND (?='' OR instr(name,?) OR instr(detail,?)) ORDER BY at DESC LIMIT 500""",
+                      ip, ip, query, query, query)
         devices = rows(
             """SELECT d.id,d.uid,d.name,d.label,d.ip,d.created,d.until,d.last,d.state,d.scope,d.note,
                       coalesce(i.first_ip,d.ip) AS first_ip,coalesce(i.trust_start,d.created) AS trust_start,
@@ -204,6 +202,8 @@ def report(store, accounts, ip=""):
             uid = d["uid"]
             policy = {**DEFAULTS, **policies.get("", {}).get("body", {}),
                       **policies.get(uid, {}).get("body", {})}
+            if d["state"] == "pending" and d["until"] <= now:
+                d["state"] = "expired"
             if d["state"] == "active":
                 if min(d["until"], d["last"] + policy["idle_days"] * 86400) <= now:
                     d["state"] = "expired"
@@ -265,6 +265,6 @@ async def center(request):
         )
     else:
         result = await state.work(
-            report, state.security, accounts, request.query.get("ip", "")
+            report, state.security, accounts, request.query.get("ip", ""), request.query.get("q", "")[:128]
         )
     return web.json_response(result, status=result.pop("status", 200), headers={"Cache-Control": "no-store"})

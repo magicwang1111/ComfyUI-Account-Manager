@@ -123,3 +123,28 @@ async def test_live_tls(tmp_path, monkeypatch):
             assert await call('/history/abc') == 401
     finally:
         await server.close()
+
+
+@pytest.mark.asyncio
+async def test_admin_otp_and_query(tmp_path):
+    import time
+    from test_monitor_http import client_for, signin
+    from monitor.security.admin import action
+    from monitor.auth import read_accounts
+
+    client, state, _, password = await client_for(tmp_path)
+    try:
+        assert (await signin(client, state, password)).status == 200
+        store = state.security
+        accounts = read_accounts(state.config.users)
+        ctx = dict(ip='127.0.0.1', peer='127.0.0.1', port=8188, secure=True)
+        sid = report(store, accounts)['sessions'][0]['id']
+        params = dict(action='api_device', uid='b', label='office', fingerprint='1'*64)
+        assert action(store, accounts, ctx, 'a', sid, params)['status'] == 403
+        params['otp'] = state.test_otp.at(time.time()+30)
+        result = action(store, accounts, ctx, 'a', sid, params)
+        assert action(store, accounts, ctx, 'a', sid, params)['status'] == 403
+        events = report(store, accounts, query=result['id'])['events']
+        assert len(events) == 1 and events[0]['kind'] == 'admin_api_device'
+    finally:
+        await client.close()

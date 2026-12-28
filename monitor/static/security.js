@@ -31,7 +31,7 @@ function btn(parent, text, fn, danger = false) {
 }
 async function api(body) {
   const r = await fetch(
-    "/api/security?ip=" + encodeURIComponent(ip),
+    "/api/security?ip=" + encodeURIComponent(ip) + "&q=" + encodeURIComponent(eventQuery),
     body
       ? {
           method: "POST",
@@ -50,12 +50,12 @@ async function api(body) {
 }
 async function act(action, params = {}, message = "确认执行此操作？") {
   if (!confirm(message)) return;
-  const sensitive =
+  const sensitive = action.startsWith("api_") ||
     ["approve", "invite", "reset", "cancel_invite", "regenerate"].includes(action) ||
     Object.keys(params.changes || {}).some((k) =>
       [
         "mfa",
-        "strict_access", "pause_logins", "allow", "deny", "max_devices",
+        "mtls_proxies", "pause_api_submit", "strict_access", "pause_logins", "allow", "deny", "max_devices",
         "require_mfa",
         "self_enroll",
         "program",
@@ -71,6 +71,7 @@ async function act(action, params = {}, message = "确认执行此操作？") {
     if (!params.otp) return;
   }
   const result = await api({ action, ...params });
+  if (result.secret) prompt("请立即保存完整 API Key。关闭后无法再次查看。", result.secret);
   if (result.invite)
     prompt(
       "一次性绑定码，15 分钟有效。仅此一次显示，请经核实的渠道转交。",
@@ -84,6 +85,8 @@ const policy = (id) => data.policies[id] || { body: {}, version: 0 };
 const save = (id, changes, msg) =>
   act("policy", { uid: id, version: policy(id).version, changes }, msg);
 const names = {
+  mtls_proxies: "验证客户端证书的代理（还需加入可信代理）",
+  pause_api_submit: "暂停新增 API 提交",
   strict_access: "强制 HTTPS、绑定码、全员 MFA 和设备审批（首次开启清退其他会话、撤销其他设备）",
   pause_logins: "暂停新登录（保留管理后台）",
   mode: "运行模式",
@@ -146,7 +149,7 @@ function settings() {
       !(k in p) ||
       (uid &&
         [
-          "strict_access", "pause_logins",
+          "mtls_proxies", "pause_api_submit", "strict_access", "pause_logins",
           "mode",
           "mfa",
           "self_enroll",
@@ -249,12 +252,120 @@ function table(rows, fields, actions) {
   }
   if (!rows.length) el(page, "p", "暂无记录");
 }
+let apiOwner = "", eventQuery = "";
+const scopeNames = { upload: "上传素材", submit: "提交任意工作流", jobs: "本人任务", history: "本人历史", download: "本人结果" };
+function showEvents(query) {
+  ip = "";
+  eventQuery = query;
+  tab = "安全事件";
+  return load();
+}
+function field(box, title, value = "", tag = "input") {
+  const input = el(el(box, "label", title), tag);
+  input.value = value;
+  return input;
+}
+function choices(box, title, options, selected) {
+  const group = el(box, "fieldset");
+  el(group, "legend", title);
+  const row = el(group, "div");
+  row.className = "choices";
+  const fields = options.map(([id, text]) => {
+    const input = el(el(row, "label", text), "input");
+    input.type = "checkbox";
+    input.checked = selected.includes(id);
+    return [id, input];
+  });
+  return () => fields.filter(([, input]) => input.checked).map(([id]) => id);
+}
+function keyForm(devices, key) {
+  if (!devices.length) throw Error("请先登记客户端证书");
+  page.replaceChildren();
+  const owner = apiOwner;
+  el(page, "h3", `${key ? "修改" : "创建"} API Key · ${data.accounts[owner].username}`);
+  const name = field(page, "密钥名称", key?.label);
+  const device = field(page, "固定设备", "", "select");
+  for (const d of devices) device.add(new Option(`${d.label} · ${d.fingerprint.slice(-12)}`, d.id));
+  if (key) device.value = key.device;
+  const networks = field(page, "允许 IP / CIDR（每行一项）", key?.networks.join("\n"), "textarea");
+  const lifetime = field(page, "有效期", "", "select");
+  if (key) lifetime.add(new Option("保留当前有效期", "keep"));
+  lifetime.add(new Option("长期有效，直至撤销", "0"));
+  for (const days of [1, 7, 30, 90, 180, 365]) lifetime.add(new Option(`${days} 天`, days));
+  lifetime.add(new Option("自定义时间", "date"));
+  const date = field(page, "到期时间（本机时区）");
+  date.type = "datetime-local";
+  lifetime.onchange = () => date.parentNode.hidden = lifetime.value !== "date";
+  lifetime.onchange();
+  const ports = choices(page, "端口", Array.from({length: 8}, (_, i) => [8180+i, 8180+i]), key?.ports || []);
+  const scopes = choices(page, "接口权限", Object.entries(scopeNames), key?.scopes || []);
+  el(page, "p", "同账号所有密钥共用原有直连调度额度，默认运行 1、等待 1。修改设备或来源会替换原授权。");
+  btn(page, "取消", render);
+  btn(page, "确认保存", () => {
+    const ips = networks.value.split(/\s+/).filter(Boolean);
+    if (!ips.length || !ports().length || !scopes().length || !name.value.trim() || !device.value)
+      throw Error("请填写名称、设备、来源，至少选择一个端口和一项接口权限");
+    const v = lifetime.value;
+    const expires = v === "keep" ? key.expires : v === "date" ? Math.floor(new Date(date.value).getTime()/1000)
+      : v === "0" ? null : Math.floor(Date.now()/1000) + Number(v)*86400;
+    if (expires !== null && !(expires > Date.now()/1000)) throw Error("请选择未来的到期时间");
+    return act(key ? "api_edit" : "api_create", {uid: owner, id: key?.id, label: name.value.trim(),
+      device: device.value, networks: ips, ports: ports(), scopes: scopes(), expires});
+  });
+}
+function apiPanel() {
+  const pick = field(page, "所属账号", "", "select");
+  for (const [id, u] of Object.entries(data.accounts)) pick.add(new Option(u.username, id));
+  if (data.accounts[apiOwner]) pick.value = apiOwner;
+  const owner = apiOwner = pick.value;
+  pick.onchange = () => { apiOwner = pick.value; render(); };
+  if (!owner) return;
+  const p = {...data.defaults, ...policy("").body, ...policy(owner).body};
+  el(page, "p", `全局程序访问${p.programmatic_api_enabled ? "已开启" : "已关闭"} · 账号授权${p.program ? "已开启" : "已关闭"} · ${p.disabled ? "账号已禁用" : "账号正常"}。仍须满足原有 API 管理设置。`);
+  const devices = data.api_devices.filter(d => d.uid === owner && !d.revoked);
+  const keys = data.api_keys.filter(k => k.uid === owner);
+  const controls = el(page, "div");
+  controls.className = "row";
+  btn(controls, "账号策略", () => { uid = owner; tab = "安全策略"; render(); });
+  btn(controls, "登记证书设备", () => {
+    const label = prompt("设备名称");
+    if (!label) return;
+    const fingerprint = prompt("请核对客户端证书的 SHA-256 指纹（64 位十六进制，不要输入私钥）");
+    if (fingerprint) return act("api_device", {uid: owner, label, fingerprint});
+  });
+  btn(controls, "创建 API Key", () => keyForm(devices));
+  btn(controls, "撤销该账号全部密钥", () => act("api_revoke_all", {uid: owner}, `永久撤销 ${data.accounts[owner].username} 的所有 API Key？`), true);
+  el(page, "h3", "API 设备");
+  table(devices, {label:"设备", fingerprint:"证书 SHA-256", created:"登记时间"}, (td, d) => {
+    btn(td, "记录", () => showEvents(d.id));
+    btn(td, "撤销设备及密钥", () => act("api_remove_device", {uid: owner, id:d.id}), true);
+  });
+  el(page, "h3", "独立密钥");
+  table(keys.map(k => ({...k, title: `${k.label} · ${k.id.slice(-8)}`,
+    pc: data.api_devices.find(d => d.id === k.device)?.label,
+    permissions: k.scopes.map(s => scopeNames[s]).join("、"),
+    used: k.last ? time(k.last) : "尚未使用", expiry: k.expires ? time(k.expires) : "长期",
+    status: k.state === "revoked" ? "已撤销" : k.expires && k.expires <= data.server_time ? "已过期" :
+      k.state === "paused" ? "已暂停" : data.server_time-k.issued >= 90*86400 ? "有效 · 建议轮换" : "有效"})),
+    {title:"名称 / 标识", pc:"设备", networks:"允许来源", ports:"端口", permissions:"权限", used:"最近使用", expiry:"到期", status:"密钥状态"}, (td, k) => {
+      const params = {uid: owner, id:k.id};
+      btn(td, "记录", () => showEvents(k.id));
+      if (k.state === "revoked") return;
+      btn(td, "修改", () => keyForm(devices, k));
+      const paused = k.state === "paused";
+      btn(td, paused ? "恢复" : "暂停", () => act(paused ? "api_resume" : "api_pause", params));
+      btn(td, "轮换", () => act("api_rotate", params, "原密钥将立即失效，确认轮换？"));
+      btn(td, "撤销", () => act("api_revoke", params), true);
+    });
+}
+
 function render() {
   page.replaceChildren();
   $("nav").replaceChildren();
   const tabs = [
     "身份验证器",
     "登录设备",
+    "API 密钥",
     "在线会话",
     "IP 限制",
     "安全事件",
@@ -271,7 +382,11 @@ function render() {
     if (t === tab) b.className = "selected";
   }
   if (tab === "安全策略") return settings();
+  if (tab === "API 密钥") return apiPanel();
   if (tab === "安全事件") {
+    const query = field(page, "账号、设备、密钥或任务编号", eventQuery);
+    btn(page, "查询", () => { eventQuery = query.value.trim(); return load(); });
+    btn(page, "清除筛选", () => showEvents(""));
     if (ip) {
       btn(page, ip + " × 清除筛选", () => {
         ip = "";
@@ -326,7 +441,7 @@ function render() {
     el(
       page,
       "p",
-      "默认首次登录自助扫码。管理员每次登录都需要动态码，重置须通过服务器控制台。已发放的绑定码优先使用，15 分钟有效。",
+      "严格模式下首次绑定需要管理员发码。管理员每次登录都需要动态码，重置须通过服务器控制台。已发放的绑定码优先使用，15 分钟有效。",
     );
     btn(page, "更新我的恢复码", () =>
       act("regenerate", {}, "原恢复码将全部失效，确认重新生成？"),
@@ -344,6 +459,8 @@ function render() {
             : factor
               ? "待重新绑定"
               : "未绑定",
+        allowed: (policy(id).body.allow || []).join(", ") || "继承全局",
+        program: policy(id).body.program ? "已授权" : "关闭",
         boundAt: factor?.bound ? time(factor.bound) : "—",
         lastAt: factor?.verified ? time(factor.verified) : "—",
         remaining: factor?.remaining ?? 0,
@@ -358,6 +475,8 @@ function render() {
       {
         username: "账号",
         status: "验证器",
+        allowed: "允许来源",
+        program: "API",
         boundAt: "绑定时间",
         lastAt: "最近验证",
         remaining: "恢复码",
@@ -454,6 +573,8 @@ async function load() {
   for (const [k, v] of Object.entries({
     "24 小时登录": count(["login", "unbound_login"]),
     "24 小时失败": count(["failure", "mfa_failure"]),
+    "来源 / 设备告警": count(["source_denied", "device_invalid", "api_ip_denied", "api_device_denied", "api_key_revoked"]),
+    "待审设备": data.devices.filter(d => d.state === "pending").length,
     已绑定: data.factors.filter((f) => f.bound).length,
     有效会话: data.sessions.length,
     限制来源: data.bans.length,
@@ -461,6 +582,8 @@ async function load() {
     el(el(box, "div", k), "strong", v);
   const c = $("#controls");
   c.replaceChildren();
+  btn(c, p.pause_api_submit ? "解除 API 提交暂停" : "暂停新增 API 提交",
+      () => save("", {pause_api_submit: !p.pause_api_submit}), !p.pause_api_submit);
   btn(c, "清退普通用户", () => act("logout_staff"));
   btn(c, "撤销全部会话", () => act("logout_all"), true);
   btn(c, "仅管理员访问", () => save("", { mode: "emergency" }), true);

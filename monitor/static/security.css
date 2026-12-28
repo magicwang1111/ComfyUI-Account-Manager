@@ -133,3 +133,7 @@ small {
 #notice {
   margin: 14px 0;
 }
+label[hidden] { display: none; }
+.choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.choices label { display: flex; flex-direction: row-reverse; padding: 4px 8px; border: 0; background: #eaf6f0; border-radius: 6px; }
+fieldset { border: 1px solid #e6ebf0; border-radius: 8px; margin: 12px 0; }
