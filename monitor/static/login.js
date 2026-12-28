@@ -19,8 +19,13 @@
     submit.disabled = true;
     error.hidden = true;
     try {
-      const response = await fetch("/api/login", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify({username: form.username.value.trim(), password: password.value})});
+      const response = await fetch("/api/login", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify({username: form.username.value.trim(), password: password.value, enroll: form.enroll.checked})});
       if (!response.ok) {
+        const pending = await response.json().catch(() => ({}));
+        if (pending.label && pending.id) {
+          password.value = '';
+          throw new Error(`${pending.error} ${pending.label} · ${pending.ip} · ${pending.id}`);
+        }
         throw new Error(response.status === 429 ? "登录尝试过于频繁，请稍后重试。" : response.status === 503 ? "账号数据暂时不可用，请稍后重试。" : "登录失败，请检查账号、密码及管理员权限。");
       }
       password.value = "";

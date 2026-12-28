@@ -16,6 +16,9 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
+from .security import Store as SecurityStore, Denied
+from .security.identity import digest
+from .security.http import attach, pending, failure
 from .auth import Auth, AuthError, COOKIE, read_accounts
 from .connection_storage import MonitorStorage
 from .admin_bridge import AdminBridge
@@ -53,6 +56,7 @@ class Runtime:
         self.config = config
         self.administration = AdminBridge(config.admin_bridge_key or config.scheduler.parent/'admin_bridge.key',
                                          [p for p in config.ports if p>=8184]+[p for p in config.ports if p<8184])
+        self.security = SecurityStore(config.users)
         self.auth = Auth(config.users, config.session_hours)
         self.source = Source(config.scheduler, config.history)
         self.store = Store(config.database)
@@ -194,15 +198,20 @@ async def security(request, handler):
         if request.method not in ('GET', 'HEAD'):
             if request.headers.get('Origin') != config.origin:
                 raise AuthError(403, 'invalid_origin')
+        request['security'] = await state.work(state.security.context,request)
         public = request.path in ('/login', '/static/login.css', '/static/login.js', '/api/login')
         if not public:
             try:
                 request[ADMIN] = await state.work(state.auth.validate, request.cookies.get(COOKIE))
+                await state.work(state.security.validate,request['security'],request[ADMIN]['id'],True,
+                                 request.cookies,digest(request.cookies[COOKIE]))
             except AuthError as exc:
                 if exc.status == 401 and request.path == '/':
                     raise web.HTTPFound('/login')
                 raise
         response = await handler(request)
+    except Denied as exc:
+        response = failure(exc)
     except AuthError as exc:
         response = web.json_response({'error': exc.code}, status=exc.status)
         if exc.status in (401, 403):
@@ -240,17 +249,30 @@ async def login(request):
     except asyncio.TimeoutError:
         raise AuthError(429, 'login_busy')
     try:
-        token, user = await state.work(state.auth.login, body.get('username'), body.get('password'), request.remote)
+        ctx=request['security']
+        attempt=await state.work(state.security.attempt,ctx,body.get('username'))
+        try:
+            token, user = await state.work(state.auth.login, body.get('username'), body.get('password'), ctx['ip'])
+        except AuthError:
+            await state.work(state.security.outcome,attempt,'failure')
+            raise
+        await state.work(state.security.outcome,attempt,'verified')
+        result=await state.work(state.security.issue,ctx,user['id'],user['username'],True,request.cookies,
+                                request.headers.get('User-Agent',''),digest(token),state.auth.ttl,False,body.get('enroll') is True)
+        if result.get('pending'):
+            await state.work(state.auth.logout,token)
+            return pending(result,state.config.secure_cookie)
     finally:
         state.login_slots.release()
     response = web.json_response({'user': user})
     response.set_cookie(COOKIE, token, max_age=int(state.auth.ttl), httponly=True,
                         secure=state.config.secure_cookie, samesite='Strict', path='/')
-    return response
+    return attach(response,result,state.config.secure_cookie)
 
 
 async def logout(request):
     state = request.app[STATE]
+    await state.work(state.security.revoke,digest(request.cookies[COOKIE]))
     await state.work(state.auth.logout, request.cookies.get(COOKIE))
     response = web.json_response({'ok': True})
     response.del_cookie(COOKIE, path='/')

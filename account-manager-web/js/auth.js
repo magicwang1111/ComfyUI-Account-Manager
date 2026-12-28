@@ -271,6 +271,13 @@ async function login(event) {
 
       const result = await response.json();
 
+      if (result.label && result.id) {
+        document.getElementById('device-status').textContent = `${result.error} ${result.label} · ${result.ip} · ${new Date(result.created*1000).toLocaleString()} · ${result.id}`;
+        passwordField.value = '';
+        button.disabled = false;
+        button.textContent = '重新验证';
+        return;
+      }
       if (response.ok) {
         localStorage.setItem("Comfy.userId", result.user_settings_id);
         addToast(result.message, "success");

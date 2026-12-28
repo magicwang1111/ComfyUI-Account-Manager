@@ -13,6 +13,8 @@ from server import PromptServer, is_loopback
 from comfy_execution.utils import get_executing_context
 
 from .utils import *
+from .monitor.security import Store as SecurityStore
+from .monitor.security.http import PUBLIC, ingress, authenticate, authenticated
 from .utils.api_audit import attribute_to as attribute_api_calls_to, install_api_audit
 from .utils.api_log_dedupe import DedupingRecorder
 from .utils.frontend import create_jobs_middleware, create_queue_reads, install_origin_middleware
@@ -50,6 +52,7 @@ sanitizer = Sanitizer()
 ip_filter = IPFilter(WHITELIST, BLACKLIST)
 timeout = Timeout(ip_filter, BLACKLIST_AFTER_ATTEMPTS)
 users_db = UsersDB(USERS_FILE)
+security_store = SecurityStore(USERS_FILE)
 scheduler = None
 cloud_archive = None
 event_relay = None
@@ -359,7 +362,7 @@ async def get_login(request: web.Request) -> web.Response:
     except (OSError, ValueError):
         raise web.HTTPServiceUnavailable(reason="Account database unavailable")
     if not registered:
-        return web.HTTPFound("/register")
+        raise web.HTTPServiceUnavailable(reason="Account setup required")
 
     token = jwt_auth.get_token_from_request(request)
     if token:
@@ -379,39 +382,13 @@ async def post_login(request: web.Request) -> web.Response:
             {"error": "Missing login credentials (username and password)"}, status=400
         )
 
-    if users_db.check_username_password(username, password):
-        timeout.remove_failed_attempts(ip)
-
-        user_id, _ = users_db.get_user(username)
-        token = jwt_auth.create_access_token({"id": user_id, "username": username})
-        response = web.json_response(
-            {
-                "message": "Login successful",
-                "jwt_token": token,
-                "user_settings_id": user_id,
-            }
-        )
-        secure_flag = request.headers.get("X-Forwarded-Proto", "http") == "https"
-        response.set_cookie(
-            "jwt_token",
-            token,
-            max_age=TOKEN_EXPIRE_MINUTES * 60,
-            httponly=True,
-            secure=secure_flag,
-            samesite="Strict",
-        )
-        logger.login_success(ip, username)
-        return response
-
-    logger.login_attempt(ip, username, password)
-    timeout.add_failed_attempt(ip)
-    return web.json_response({"error": "Invalid username or password"}, status=401)
+    return await authenticate(security_store, users_db, jwt_auth, request, username, password, TOKEN_EXPIRE_MINUTES)
 
 
 @routes.get("/generate_token")
 async def get_generate_token(request: web.Request) -> web.Response:
     if not users_db.load_users():
-        return web.HTTPFound("/register")
+        raise web.HTTPServiceUnavailable(reason="Account setup required")
 
     token = jwt_auth.get_token_from_request(request)
     if token:
@@ -450,36 +427,7 @@ async def post_generate_token(request: web.Request) -> web.Response:
             {"error": "Missing login credentials (username and password)"}, status=400
         )
 
-    if users_db.check_username_password(username, password):
-        timeout.remove_failed_attempts(ip)
-
-        user_id, _ = users_db.get_user(username)
-        token = jwt_auth.create_access_token(
-            {"id": user_id, "username": username}, expire_minutes=(expire_hours * 60)
-        )
-        response = web.json_response(
-            {
-                "message": "JWT Token successfully generated",
-                "jwt_token": token,
-            }
-        )
-        secure_flag = request.headers.get("X-Forwarded-Proto", "http") == "https"
-        response.set_cookie(
-            "jwt_token",
-            token,
-            max_age=expire_hours * 60 * 60,
-            httponly=True,
-            secure=secure_flag,
-            samesite="Strict",
-        )
-        
-        logger.generate_success(ip, username, expire_hours)
-        
-        return response
-
-    logger.generate_attempt(ip, username, password, expire_hours)
-    timeout.add_failed_attempt(ip)
-    return web.json_response({"error": "Invalid username or password"}, status=401)
+    return await authenticate(security_store, users_db, jwt_auth, request, username, password, expire_hours * 60, program=True)
 
 
 @routes.get("/logout")
@@ -489,38 +437,10 @@ async def get_logout(request: web.Request) -> web.Response:
     unload_models = request.query.get("unload_models", "false").lower() == "true"
 
     token = jwt_auth.get_token_from_request(request)
-    if token and FREE_MEMORY_ON_LOGOUT:
-        try:
-            username = jwt_auth.decode_access_token(token).get("username")
-            if free_memory or unload_models:
-                if hasattr(instance, "post_free"):
-                    json_data = {
-                        "unload_models": unload_models,
-                        "free_memory": free_memory,
-                    }
-                    mock_request = web.Request(
-                        app=app,
-                        method="POST",
-                        path="/free",
-                        headers={},
-                        match_info={},
-                        payload=None,
-                    )
-                    mock_request._post = json_data
-                    await instance.post_free(mock_request)
-                    logger.memory_free(ip, username, free_memory, unload_models)
-
-            logger.logout(ip, username)
-        except jwt.ExpiredSignatureError:
-            pass
-        except jwt.InvalidTokenError:
-            pass
-        except Exception as e:
-            logger.error(f"Unexpected error during logout: {e}")
-
     if token:
         try:
             claims = jwt_auth.decode_access_token(token)
+            await asyncio.to_thread(security_store.revoke, claims.get('sid'))
             if users_db.get_user(user_id=claims.get('id'))[0]:
                 await asyncio.to_thread(port_policy.store.release, claims['id'], INSTANCE_PORT, claims['id'], 'logout')
         except (jwt.InvalidTokenError, sqlite3.Error, OSError):
@@ -542,19 +462,11 @@ app.add_routes(
 if FORCE_HTTPS:
     app.middlewares.append(create_https_middleware(MATCH_HEADERS))
 
+jwt_auth.guard = authenticated(security_store, users_db)
+app.middlewares.append(ingress(security_store))
 app.middlewares.append(ip_filter.create_ip_filter_middleware())
 app.middlewares.append(sanitizer.create_sanitizer_middleware())
-app.middlewares.append(
-    timeout.create_time_out_middleware(
-        limited=("/login", "/register", "/generate_token")
-    )
-)
-app.middlewares.append(
-    jwt_auth.create_jwt_middleware(
-        public=("/login", "/logout", "/register", "/generate_token", "/am/admin/bridge"),
-        public_prefixes=("/account-manager"),
-    )
-)
+app.middlewares.append(jwt_auth.create_jwt_middleware(public=PUBLIC))
 
 if SEPERATE_USERS:
     access_control.patch_comfy_user_manager()

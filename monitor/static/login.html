@@ -11,7 +11,7 @@
     </section>
     <section class="login-panel">
       <div class="login-card"><p class="eyebrow">管理工作台</p><h2>管理员登录</h2><p class="lead">使用 Account Manager 管理员账号继续</p>
-      <form id="login-form"><label for="username">账号名称</label><input id="username" name="username" autocomplete="username" placeholder="请输入管理员账号" required maxlength="256" autofocus><label for="password">密码</label><div class="password-wrap"><input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required maxlength="128"><button type="button" id="password-toggle" aria-label="显示密码">显示</button></div><p id="login-error" class="form-error" role="alert" hidden></p><button id="login-submit" class="submit" type="submit">登录监控看板 <span aria-hidden="true">→</span></button></form>
+      <form id="login-form"><label for="username">账号名称</label><input id="username" name="username" autocomplete="username" placeholder="请输入管理员账号" required maxlength="256" autofocus><label for="password">密码</label><div class="password-wrap"><input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required maxlength="128"><button type="button" id="password-toggle" aria-label="显示密码">显示</button></div><label><input type="checkbox" name="enroll"> 申请可信设备授权</label><p id="login-error" class="form-error" role="alert" hidden></p><button id="login-submit" class="submit" type="submit">登录监控看板 <span aria-hidden="true">→</span></button></form>
       <div class="access-note"><span aria-hidden="true">◇</span><p>仅管理员可访问。监控使用独立会话，<br>不影响现有 ComfyUI 登录状态。</p></div></div>
       <footer>ComfyUI Account Manager <span>管理员监控</span></footer>
     </section>
