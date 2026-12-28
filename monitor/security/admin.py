@@ -8,6 +8,7 @@ from .identity import digest
 
 GLOBAL = {
     "mode",
+    "self_enroll",
     "proxies",
     "programmatic_api_enabled",
     "mfa",
@@ -51,6 +52,10 @@ def write_policy(db, uid, changes, version=None):
     if version is not None and version != current:
         raise Denied("policy_changed", 409)
     value = json.loads(row["body"]) if row else {}
+    if "self_enroll" in changes and changes["self_enroll"] != value.get(
+        "self_enroll", DEFAULTS["self_enroll"]
+    ):
+        db.execute("DELETE FROM challenges WHERE secret IS NOT NULL")
     value.update(changes)
     db.execute(
         "INSERT OR REPLACE INTO policy VALUES(?,?,?)",
@@ -80,6 +85,7 @@ def action(store, accounts, ctx, actor, sid, data):
                 {
                     "mfa",
                     "require_mfa",
+                    "self_enroll",
                     "program",
                     "programmatic_api_enabled",
                     "proxies",

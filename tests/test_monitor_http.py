@@ -63,6 +63,7 @@ async def signin(client,state,password,username='admin',headers=None):
     headers=headers or {'Origin':state.config.origin}
     async def post(**kw):
         return await client.post('/api/login',json=dict(username=username,**kw),headers=headers)
+    state.security.provision()
     response=await post(password=password)
     if response.status!=202:return response
     assert not response.cookies.get(COOKIE)
@@ -75,6 +76,7 @@ async def signin(client,state,password,username='admin',headers=None):
             invite=state.security.invite(db,uid)
         data=await (await post(password=password)).json()
         data=await (await post(challenge=data['challenge'],code=invite)).json()
+    if data['stage']=='bind':
         state.test_otp=pyotp.TOTP(data['secret'])
         response=await post(challenge=data['challenge'],code=state.test_otp.now())
         state.test_codes=(await response.json())['recovery']

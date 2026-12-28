@@ -20,6 +20,7 @@ DEFAULTS = dict(
     admin_rpm=1800,
     static_rpm=6000,
     mfa="all",
+    self_enroll=True,
     require_mfa=False,
     mfa_attempts=5,
     mfa_cooldown=15,

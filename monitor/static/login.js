@@ -76,7 +76,7 @@
     if (stage === "bind") {
       el(
         "p",
-        "在身份验证器中选择添加账号，扫描二维码，再输入手机显示的动态码。",
+        "打开手机上的 Google Authenticator，点「+」选择「扫描二维码」，再输入手机显示的 6 位动态码。",
       );
       const canvas = el("canvas");
       const n = data.matrix.length;

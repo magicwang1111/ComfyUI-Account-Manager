@@ -198,6 +198,21 @@ class MFA:
                 "INSERT INTO challenges VALUES(?,?,?,?,?,?,NULL)",
                 (digest(token), uid, stamp(record), ctx["ip"], purpose, now + 180),
             )
+            # A reset leaves an empty factor row and must never reopen self-service.
+            if (
+                factor is None
+                and p["self_enroll"]
+                and not db.execute(
+                    "SELECT 1 FROM invites WHERE uid=? AND expires>?", (uid, now)
+                ).fetchone()
+            ):
+                secret = pyotp.random_base32()
+                db.execute(
+                    "UPDATE challenges SET secret=? WHERE proof=?",
+                    (self.seal(uid, secret), digest(token)),
+                )
+                self.log(db, ctx, "self_enrollment_started", uid)
+                return dict(stage="bind", challenge=token, secret=secret)
             return dict(stage="verify" if bound else "invite", challenge=token)
         row = db.execute(
             "SELECT * FROM challenges WHERE proof=? AND uid=? AND stamp=? AND ip=? AND purpose=? AND expires>?",

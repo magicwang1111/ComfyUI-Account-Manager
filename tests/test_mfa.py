@@ -88,3 +88,47 @@ async def test_admin_enrollment_requires_fresh_code(tmp_path):
         assert invite not in report and state.test_otp.secret not in report
     finally:
         await client.close()
+
+
+@pytest.mark.parametrize("admin", [True, False])
+def test_first_scan_and_protected_reset(tmp_path, admin):
+    from monitor.security.admin import write_policy
+
+    store = Store(tmp_path / "accounts")
+    store.provision()
+
+    def login(token="", code=""):
+        with store.db(True) as db:
+            return store.challenge(
+                db,
+                ctx,
+                "u",
+                dict(record, admin=admin),
+                "monitor" if admin else "web",
+                store.policy(db),
+                token,
+                code,
+            )
+
+    first = login()
+    assert first["stage"] == "bind"
+    with store.db(True) as db:
+        write_policy(db, "", dict(self_enroll=False))
+    with pytest.raises(Denied):
+        login(first["challenge"], pyotp.TOTP(first["secret"]).now())
+    assert login()["stage"] == "invite"
+    with store.db(True) as db:
+        write_policy(db, "", dict(self_enroll=True))
+    first = login()
+    other = login()
+    assert (
+        len(login(first["challenge"], pyotp.TOTP(first["secret"]).now())["recovery"])
+        == 10
+    )
+    with pytest.raises(Denied):
+        login(other["challenge"], pyotp.TOTP(other["secret"]).now())
+    assert login()["stage"] == "verify"
+    with store.db(True) as db:
+        store.invite(db, "u", reset=True)
+        db.execute("DELETE FROM invites")
+    assert login()["stage"] == "invite"

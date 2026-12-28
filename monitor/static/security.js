@@ -56,6 +56,7 @@ async function act(action, params = {}, message = "确认执行此操作？") {
       [
         "mfa",
         "require_mfa",
+        "self_enroll",
         "program",
         "programmatic_api_enabled",
         "proxies",
@@ -91,6 +92,7 @@ const names = {
   max_devices: "可信设备上限",
   max_sessions: "会话上限",
   mfa: "强制验证范围（已绑定账号始终验证）",
+  self_enroll: "允许所有账号首次登录自助扫码（包括管理员）",
   require_mfa: "指定账号强制验证",
   trust_days: "记住设备天数",
   mfa_attempts: "连续错误上限",
@@ -143,6 +145,7 @@ function settings() {
         [
           "mode",
           "mfa",
+          "self_enroll",
           "proxies",
           "programmatic_api_enabled",
           "retention",
@@ -313,7 +316,7 @@ function render() {
     el(
       page,
       "p",
-      "管理员每次登录都需要动态码。首次绑定和管理员恢复由服务器控制台办理。员工绑定码只显示一次，15 分钟有效。",
+      "默认首次登录自助扫码。管理员每次登录都需要动态码，重置须通过服务器控制台。已发放的绑定码优先使用，15 分钟有效。",
     );
     btn(page, "更新我的恢复码", () =>
       act("regenerate", {}, "原恢复码将全部失效，确认重新生成？"),
