@@ -3,10 +3,10 @@
 }
 body {
   margin: 0;
-  color: #192f45;
-  background: #f3f6fa;
+  color: #253c3b;
+  background: #f6f8f9;
   font:
-    14px/1.6 system-ui,
+    13px/1.6 Inter, "Segoe UI",
     "Microsoft YaHei",
     sans-serif;
 }
@@ -20,21 +20,21 @@ nav,
   flex-wrap: wrap;
 }
 main {
-  padding: 0 8px 16px;
+  padding: 0 0 16px;
 }
 .actions {
   margin-top: 16px;
   justify-content: space-between;
 }
 #mode {
-  color: #175c9e;
+  color: #146c55;
 }
 button,
 input,
 select,
 textarea {
   padding: 8px 12px;
-  border: 1px solid #cdd9e5;
+  border: 1px solid #dce6e3;
   color: inherit;
   background: white;
   font: inherit;
@@ -42,12 +42,12 @@ textarea {
 }
 button {
   cursor: pointer;
-  color: #175c9e;
+  color: #146c55;
   white-space: nowrap;
 }
 button:hover,
 button.selected {
-  background: #165d9c;
+  background: #198568;
   color: white;
 }
 button.danger,
@@ -56,22 +56,23 @@ button.danger,
 }
 button.danger:hover {
   background: #fff0ee;
+  color: #b83a2e;
 }
 section div,
 article {
   background: white;
-  border: 1px solid #e0e8ef;
+  border: 1px solid #e7edeb;
   border-radius: 12px;
-  padding: 20px;
+  padding: 16px;
 }
 section div {
   flex: 1;
   min-width: 145px;
-  color: #587088;
+  color: #637974;
 }
 section strong {
   display: block;
-  color: #143c62;
+  color: #253c3b;
   font-size: 30px;
 }
 article {
@@ -93,8 +94,8 @@ td {
 }
 th {
   position: sticky;
-  top: -20px;
-  background: #eef4fa;
+  top: -16px;
+  background: #eaf6f0;
   white-space: nowrap;
 }
 td button {
@@ -125,5 +126,5 @@ small {
   color: #678098;
 }
 #notice {
-  min-height: 20px;
+  margin: 14px 0;
 }
