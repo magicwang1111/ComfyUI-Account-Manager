@@ -284,14 +284,6 @@
     }
     if (recentFingerprint(rows) !== recentFingerprint(state.recent) || !$("recent-jobs").children.length) jobsTable($("recent-jobs"), rows);
     state.recent = rows; state.pendingRecent = null; $("recent-new").hidden = true; $("recent-refreshed").textContent = `记录更新 ${date(Date.now() / 1000)}`;
-    let warning = $("recent-anomalies");
-    if (!warning) { warning = el("div", "recent-anomalies"); warning.id = "recent-anomalies"; $("recent-jobs").before(warning); }
-    warning.replaceChildren();
-    if (state.recentStatus === "terminal") {
-      const byOwner = new Map();
-      rows.forEach(row => { if (!byOwner.has(row.owner_id)) byOwner.set(row.owner_id, []); byOwner.get(row.owner_id).push(row); });
-      byOwner.forEach(ownerRows => { let count = 0; for (const row of ownerRows) { if (["failed", "worker_lost"].includes(row.status)) count += 1; else break; } if (count >= 2) warning.append(button(`△ ${ownerName(ownerRows[0])} 在本列表内最近 ${count} 次任务异常 · 查看`, () => goJobs({owner_id: ownerRows[0].owner_id, status: "abnormal", range: "24h"}), "alert-chip")); });
-    }
   }
   async function refreshOverview(force = false) {
     if (state.busy) { if (force) state.refreshQueued = true; return; }

@@ -1715,17 +1715,6 @@ input::placeholder {
   }
 }
 
-.recent-anomalies {
-  display:flex;
-  flex-wrap:wrap;
-  gap:7px;
-  padding:0 20px 12px;
-}
-
-.recent-anomalies:empty {
-  display:none;
-}
-
 td {
   color:#627b6a;
 }
