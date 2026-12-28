@@ -45,7 +45,12 @@ async function api(body) {
     throw Error("请重新登录");
   }
   const j = await r.json();
-  if (!r.ok) throw Error(j.error || "请求失败");
+  if (!r.ok) {
+    const reasons = {existing_keys_suspended:'该账号尚有暂停使用的旧密钥，请先核对旧授权。',
+      certificate_already_registered:'该证书已登记给其他账号。', device_invalid:'申请设备已失效，请重新申请。',
+      request_unavailable:'该申请已处理或过期，请刷新。',secure_account_required:'请使用加密管理入口审批。'};
+    throw Error(reasons[j.error] || j.error || '请求失败');
+  }
   return j;
 }
 async function act(action, params = {}, message = "确认执行此操作？") {
@@ -313,6 +318,73 @@ function keyForm(devices, key) {
       device: device.value, networks: ips, ports: ports(), scopes: scopes(), expires});
   });
 }
+const publicKeyId = id => `am_live_${id}.••••`;
+function reviewApplication(r) {
+  page.replaceChildren();
+  const owner = data.accounts[r.uid]?.username || r.uid;
+  el(page,'h3',`审批 API 申请 · ${owner} / ${r.label}`);
+  el(page,'p',`来源 ${r.ip}　入口 ${r.port}　证书尾号 ${r.fingerprint.slice(-12)}`);
+  el(page,'code',publicKeyId(r.key_id));
+  const scopes=choices(page,'授权范围（可以减少）',r.scopes.map(s=>[s,scopeNames[s]]),r.scopes);
+  const lifetime=field(page,'密钥有效期','','select');
+  lifetime.add(new Option('长期有效，直至撤销','0'));
+  for(const days of [1,7,30,90,180,365]) lifetime.add(new Option(`${days} 天`,days));
+  el(page,'p','批准将登记申请设备并开启该账号的程序权限。员工须在 24 小时内回到原设备领取。不会开启全局访问或专用提交。');
+  const row=el(page,'div');row.className='row';
+  btn(row,'返回列表',render);
+  btn(row,'批准申请',()=>{
+    if(!scopes().length)throw Error('请至少选择一项权限。');
+    const expires=Number(lifetime.value)?Math.floor(data.server_time+Number(lifetime.value)*86400):null;
+    return act('api_approve_request',{uid:r.uid,id:r.id,scopes:scopes(),expires},`批准 ${owner} 使用 ${r.ip} / ${r.port} 的申请？`);
+  });
+}
+function applicationPanel() {
+  const requests=data.api_requests || [];
+  const keys=new Map(data.api_keys.map(k=>[k.id,k]));
+  const bar=el(page,'div');bar.className='row';
+  const search=field(bar,'查询申请');search.placeholder='账号、用途、Key 标识或 IP';
+  const filter=field(bar,'状态','','select');
+  const names={pending:'待审批', approved:'待领取', claimed:'已领取', rejected:'已拒绝', cancelled:'已取消'};
+  filter.add(new Option('全部',''));
+  for(const [k,v] of Object.entries(names))filter.add(new Option(v,k));
+  btn(bar,'刷新列表',load);
+  el(page,'p','核对 am_live_ 和小数点前的完整编号即可。编号从申请到领取保持一致，轮换后仍沿用。请勿索取密钥正文。');
+  const list=el(page,'div');list.className='api-requests';
+  function draw(){
+    list.replaceChildren();
+    const q=search.value.trim().toLowerCase();
+    for(const r of requests){
+      const owner=data.accounts[r.uid]?.username || r.uid;
+      if(filter.value && r.state!==filter.value)continue;
+      if(![owner,r.label,r.ip,r.id,publicKeyId(r.key_id),r.fingerprint].some(v=>v.toLowerCase().includes(q)))continue;
+      const card=el(list,'div'), key=keys.get(r.key_id);
+      const line=el(card,'div');line.className='row';
+      el(line,'strong',`${owner} · ${r.label}`);
+      const status=key ? (key.state==='revoked'?'已撤销':key.state==='paused'?'已暂停':key.expires && key.expires<=data.server_time?'已过期':'有效') : '';
+      el(line,'b',names[r.state]+(status?' / '+status:''));
+      el(line,'small',time(r.created));
+      const idLine=el(card,'div');idLine.className='row';
+      el(idLine,'code',publicKeyId(r.key_id));
+      btn(idLine,'复制标识',async()=>{await navigator.clipboard.writeText(`am_live_${r.key_id}`);$('#notice').textContent='已复制核对标识';});
+      el(card,'div',`${r.ip}　端口 ${r.port}　设备证书尾号 ${r.fingerprint.slice(-12)}`);
+      el(card,'div',r.scopes.map(s=>scopeNames[s]).join(' · '));
+      const more=el(card,'details');el(more,'summary','设备和申请详情');
+      el(more,'div','证书 SHA-256　'+r.fingerprint);
+      el(more,'div','申请编号　'+r.id);
+      if(r.state==='pending'||r.state==='approved')el(more,'div','截止时间　'+time(r.until));
+      if(key)el(more,'div',`最近签发 ${time(key.issued)}　最近使用 ${key.last?time(key.last):'暂无'}　到期 ${key.expires?time(key.expires):'长期'}`);
+      const actions=el(card,'div');actions.className='row';
+      if(r.state==='pending')btn(actions,'审核',()=>reviewApplication(r));
+      if(['pending','approved'].includes(r.state))btn(actions,r.state==='pending'?'拒绝':'撤回批准',()=>
+        act('api_reject_request',{uid:r.uid,id:r.id},`终止 ${owner} 的 ${r.label} 申请？`),true);
+      if(key)btn(actions,'管理密钥',()=>{apiOwner=r.uid;tab='API 密钥';render()});
+      btn(actions,'记录',()=>showEvents(r.id));
+    }
+    if(!list.childElementCount)el(list,'p','没有符合条件的申请');
+  }
+  search.oninput=filter.onchange=draw;draw();
+}
+
 function apiPanel() {
   const pick = field(page, "所属账号", "", "select");
   for (const [id, u] of Object.entries(data.accounts)) pick.add(new Option(u.username, id));
@@ -365,6 +437,7 @@ function render() {
   const tabs = [
     "身份验证器",
     "登录设备",
+    "API 申请",
     "API 密钥",
     "在线会话",
     "IP 限制",
@@ -382,6 +455,7 @@ function render() {
     if (t === tab) b.className = "selected";
   }
   if (tab === "安全策略") return settings();
+  if (tab === "API 申请") return applicationPanel();
   if (tab === "API 密钥") return apiPanel();
   if (tab === "安全事件") {
     const query = field(page, "账号、设备、密钥或任务编号", eventQuery);
@@ -574,6 +648,7 @@ async function load() {
     "24 小时登录": count(["login", "unbound_login"]),
     "24 小时失败": count(["failure", "mfa_failure"]),
     "来源 / 设备告警": count(["source_denied", "device_invalid", "api_ip_denied", "api_device_denied", "api_key_revoked"]),
+    "待审 API": (data.api_requests || []).filter(r=>r.state==="pending").length,
     "待审设备": data.devices.filter(d => d.state === "pending").length,
     已绑定: data.factors.filter((f) => f.bound).length,
     有效会话: data.sessions.length,

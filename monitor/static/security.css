@@ -137,3 +137,9 @@ label[hidden] { display: none; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .choices label { display: flex; flex-direction: row-reverse; padding: 4px 8px; border: 0; background: #eaf6f0; border-radius: 6px; }
 fieldset { border: 1px solid #e6ebf0; border-radius: 8px; margin: 12px 0; }
+.api-requests { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr)); gap:14px; }
+.api-requests > div { padding:16px; border-radius:12px; border:1px solid #dce6e3; overflow-wrap:anywhere; }
+.api-requests .row { gap:8px; margin:6px 0; }
+.api-requests code { color:#146c55; user-select:all; font-size:13px; }
+.api-requests b { padding:3px 8px; border-radius:5px; color:#146c55; background:#eaf6f0; }
+.api-requests summary { cursor:pointer; margin:8px 0; color:#50746c; }

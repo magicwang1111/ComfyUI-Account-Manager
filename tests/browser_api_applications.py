@@ -1,0 +1,96 @@
+﻿"""Offline, synthetic employee and approver UI test."""
+import argparse
+from pathlib import Path
+import time
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--chromium')
+    args = parser.parse_args()
+    now = time.time()
+    request = dict(state='none', name='alice', uid='u', port=8180, ip='192.0.2.10', enabled=True,
+                   fingerprint='1'*64, certificate='1'*12, created=now, until=now+86400)
+    records = dict(accounts={'u': {'username': 'alice'}}, server_time=now, policies={}, defaults={'mode':'observe'},
+                   devices=[], events=[], sessions=[], counts=[], factors=[], invitations=[], bans=[],
+                   api_keys=[], api_devices=[], api_requests=[])
+    errors = []
+    def route(r):
+        url = r.request.url
+        if url.endswith('/editor'):
+            return r.fulfill(content_type='text/html', body='<div class="side-tool-bar-end"></div><script type="module" src="/apiApplication.js"></script>')
+        if url.endswith('apiApplication.js'):
+            return r.fulfill(path=ROOT/'web/js/apiApplication.js')
+        if url.endswith('/am/api-request'):
+            if r.request.method == 'POST':
+                body = r.request.post_data_json
+                assert body['otp']=='123456'
+                if body['action']=='apply':
+                    request.update(label=body['label'],scopes=body['scopes'],id='r',key_id='a'*24,state='pending')
+                    records['api_requests']=[request]
+                elif body['action']=='claim':
+                    assert request['state']=='approved' and body['id']=='r'
+                    request['state']='claimed'
+                    records['api_keys']=[dict(id='a'*24,state='active',issued=now)]
+                    return r.fulfill(json={'secret':'one-time-test-value'})
+            return r.fulfill(json=request)
+        if '/api/security?' in url:
+            if r.request.method=='POST':
+                body = r.request.post_data_json
+                assert body['action']=='api_approve_request' and body['otp']=='654321'
+                assert body['uid']=='u' and body['id']=='r' and 'submit' not in body['scopes']
+                request.update(state='approved', scopes=body['scopes'])
+                return r.fulfill(json={'ok':True})
+            return r.fulfill(json=records)
+        name = url.rsplit('/',1)[-1]
+        if name in ('security.html','security.js','security.css'):
+            return r.fulfill(path=ROOT/'monitor/static'/name)
+        r.abort()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=args.chromium)
+        ctx = browser.new_context(locale='zh-CN')
+        ctx.route('**/*', route)
+        ctx.set_default_timeout(5000)
+        # Allow test locators to inspect the isolated dialog DOM.
+        ctx.add_init_script('''const attach=Element.prototype.attachShadow;
+        Element.prototype.attachShadow=function(){return attach.call(this,{mode:'open'})}''')
+        user, admin = ctx.new_page(), ctx.new_page()
+        for page in (user, admin):
+            page.on('pageerror',lambda e: errors.append(str(e)))
+        admin.on('dialog',lambda d:d.accept('654321') if d.type=='prompt' else d.accept())
+        def click(page,name):
+            page.get_by_role('button',name=name,exact=True).click()
+        user.goto('https://sample.invalid/editor')
+        click(user,'申请 API')
+        user.get_by_placeholder('例如 商品图助手').fill('商品图助手')
+        user.get_by_label('Google 动态码').fill('123456')
+        click(user,'提交申请')
+        identifier='am_live_'+'a'*24+'.••••'
+        user.get_by_text(identifier,exact=True).wait_for()
+        admin.goto('https://sample.invalid/security.html')
+        click(admin,'API 申请')
+        admin.get_by_text(identifier,exact=True).wait_for()
+        click(admin,'审核')
+        admin.get_by_label('提交任意工作流').uncheck()
+        click(admin,'批准申请')
+        admin.get_by_text('待领取',exact=False).last.wait_for()
+        click(user,'刷新状态')
+        user.get_by_label('Google 动态码').fill('123456')
+        click(user,'领取 API Key')
+        user.get_by_text('one-time-test-value').wait_for()
+        click(user,'已保存，关闭')
+        click(user,'申请 API')
+        user.get_by_text('已领取',exact=True).wait_for()
+        click(admin,'刷新列表')
+        admin.get_by_text('已领取 / 有效').wait_for()
+        admin.get_by_placeholder('账号、用途、Key 标识或 IP').fill('am_live_'+'a'*24)
+        admin.get_by_text(identifier,exact=True).wait_for()
+        assert 'one-time-test-value' not in admin.content() and not errors, errors
+        browser.close()
+
+
+if __name__=='__main__':
+    main()
