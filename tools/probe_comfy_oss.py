@@ -21,6 +21,13 @@ def check(ok, label):
         raise RuntimeError(label)
 
 
+def denial(exc):
+    if isinstance(exc, oss2.exceptions.AccessDenied):
+        ec = str(exc.details.get('EC', ''))
+        print('Denied', exc.request_id, ec if re.fullmatch('[0-9-]+', ec) else '', flush=True)
+
+
+
 def probe(client, bucket, prefix, payload, media=None):
     key = prefix.strip('/') + '/oss-check-' + uuid.uuid4().hex + '.png'
     started = time.monotonic()
@@ -51,6 +58,7 @@ def probe(client, bucket, prefix, payload, media=None):
             check(result.read() == payload, 'read failed')
         success = True
     except Exception as exc:
+        denial(exc)
         codes.append((type(exc).__name__, getattr(exc, 'status', 0), getattr(exc, 'code', '')))
     finally:
         if put or not any(isinstance(s, int) and 400 <= s < 500 for _, s, _ in codes):
@@ -94,7 +102,17 @@ def main(root):
         auth = tuple(data[prefix+'oss_access_key_'+field] for field in ('id','secret'))
         check(auth==expected, 'video config mismatch')
         client = oss2.Bucket(oss2.Auth(*auth), endpoint, bucket, connect_timeout=20)
-        ok = probe(client, bucket, 'video-preprocess', payload) and ok
+        try:
+            matched = client.get_bucket_location().location == 'oss-cn-' + region
+            print(bucket, 'region check', matched, flush=True)
+            ok = matched and ok
+        except oss2.exceptions.OssError as exc:
+            print(bucket, 'region check', exc.status, type(exc).__name__, flush=True)
+            denial(exc)
+            ok = False
+        for job in (['subtitle-erase', 'logo-erase'] if prefix else ['face-desensitize']):
+            print(job, flush=True)
+            ok = probe(client, bucket, f'video-preprocess/{job}/{uuid.uuid4().hex}', payload) and ok
     return 0 if ok else 1
 
 
