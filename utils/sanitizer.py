@@ -50,7 +50,11 @@ class Sanitizer:
                 try:
                     data = await request.post()
                     sanitized_data = {
-                        key: self.sanitize_input(value) for key, value in data.items()
+                        # Login passwords are opaque. Escaping or trimming changes the bcrypt input.
+                        key: (value if isinstance(value, str) else None)
+                        if request.path == "/login" and key == "password"
+                        else self.sanitize_input(value)
+                        for key, value in data.items()
                     }
                     request["_sanitized_data"] = sanitized_data
                 except Exception:

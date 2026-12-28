@@ -84,7 +84,7 @@ def application(users_file, key, port):
 
 def prepare(root):
     f = root / "users.json"
-    password = secrets.token_hex(12)
+    password = "  &<>()-=`" + secrets.token_hex(12) + "  "
     f.write_text(
         json.dumps(
             {
