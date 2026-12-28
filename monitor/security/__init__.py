@@ -145,6 +145,9 @@ class Store(Identity, MFA):
             if request.get("am_verified_peer"):
                 ip = request["am_verified_peer"]
             local = request.transport.get_extra_info("sockname")
+            if peer == '127.0.0.1' and request.headers.get('X-AM-Gateway'):
+                from .relay import accept
+                ip = accept(self, request, local[1])
             ctx = dict(
                 ip=ip,
                 peer=peer,
@@ -153,8 +156,10 @@ class Store(Identity, MFA):
                 secure=request.secure
                 or (trusted and request.headers.getall("X-Forwarded-Proto", []) == ["https"]),
             )
+            if request.get('am_gateway_application'):
+                ctx.update(secure=True, gateway_application=True)
             request["security"] = ctx
-            if p["strict_access"] and not ctx["secure"] and not request.get("am_verified_peer") and not request.get("am_internal_transport"):
+            if p["strict_access"] and not request.get("am_gateway") and not ctx["secure"] and not request.get("am_verified_peer") and not request.get("am_internal_transport"):
                 raise Denied("https_required")
             self.check_ip(db, ctx, p)
             return ctx

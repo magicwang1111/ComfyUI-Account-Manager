@@ -196,6 +196,10 @@ class Runtime:
                 'sync': sync}
 
 
+def session_cookie(request):
+    return '__Host-am_security' if getattr(request.app[STATE], 'vault', None) else COOKIE
+
+
 @web.middleware
 async def security(request, handler):
     state = request.app[STATE]
@@ -208,11 +212,14 @@ async def security(request, handler):
                 raise AuthError(403, 'invalid_origin')
         request['security'] = await state.work(state.security.context,request)
         public = request.path in ('/login', '/static/login.css', '/static/login.js', '/api/login')
+        if getattr(state, 'vault', None):
+            request['security']['device_prefix'] = '__Host-tls-'
+            public = public or request.path.startswith('/apply/')
         if not public:
             try:
-                request[ADMIN] = await state.work(state.auth.validate, request.cookies.get(COOKIE))
+                request[ADMIN] = await state.work(state.auth.validate, request.cookies.get(session_cookie(request)))
                 await state.work(state.security.validate,request['security'],request[ADMIN]['id'],True,
-                                 request.cookies,digest(request.cookies[COOKIE]),False,
+                                 request.cookies,digest(request.cookies[session_cookie(request)]),False,
                                  (await state.work(read_accounts,config.users,True)).get(request[ADMIN]['id']))
             except AuthError as exc:
                 if exc.status == 401 and request.path == '/':
@@ -223,11 +230,11 @@ async def security(request, handler):
         response = failure(exc)
         if exc.status == 401 and request.path == '/' and request.method == 'GET':
             response = web.Response(status=302, headers={'Location': '/login'})
-            response.del_cookie(COOKIE, path='/')
+            response.del_cookie(session_cookie(request), path='/', secure=session_cookie(request).startswith('__Host-'))
     except AuthError as exc:
         response = web.json_response({'error': exc.code}, status=exc.status)
         if exc.status in (401, 403):
-            response.del_cookie(COOKIE, path='/')
+            response.del_cookie(session_cookie(request), path='/', secure=session_cookie(request).startswith('__Host-'))
     except (ValueError, TypeError, json.JSONDecodeError):
         response = web.json_response({'error': 'invalid_parameters'}, status=400)
     except (sqlite3.Error, OSError):
@@ -288,17 +295,17 @@ async def login(request):
     finally:
         state.login_slots.release()
     response = web.json_response({'user': user,'recovery':result.get('recovery')})
-    response.set_cookie(COOKIE, token, max_age=int(state.auth.ttl), httponly=True,
+    response.set_cookie(session_cookie(request), token, max_age=int(state.auth.ttl), httponly=True,
                         secure=ctx["secure"] or state.config.secure_cookie, samesite='Strict', path='/')
     return attach(response,result,ctx["secure"] or state.config.secure_cookie)
 
 
 async def logout(request):
     state = request.app[STATE]
-    await state.work(state.security.revoke,digest(request.cookies[COOKIE]))
-    await state.work(state.auth.logout, request.cookies.get(COOKIE))
+    await state.work(state.security.revoke,digest(request.cookies[session_cookie(request)]))
+    await state.work(state.auth.logout, request.cookies.get(session_cookie(request)))
     response = web.json_response({'ok': True})
-    response.del_cookie(COOKIE, path='/')
+    response.del_cookie(session_cookie(request), path='/', secure=session_cookie(request).startswith('__Host-'))
     return response
 
 
@@ -432,7 +439,7 @@ async def export_csv(request):
         if result['total'] > 10000:
             return web.json_response({'error': 'export_too_large', 'limit': 10000}, status=400)
         rows.extend(result['items'])
-        await state.work(state.auth.validate, request.cookies.get(COOKIE))
+        await state.work(state.auth.validate, request.cookies.get(session_cookie(request)))
         if kind == 'jobs':
             if not result.get('next_cursor'):
                 break
@@ -466,7 +473,7 @@ async def export_csv(request):
             writer.writerow([csv_value(row.get(key)) for key in columns])
         return output.getvalue().encode('utf-8-sig')
     body = await state.work(encode)
-    await state.work(state.auth.validate, request.cookies.get(COOKIE))
+    await state.work(state.auth.validate, request.cookies.get(session_cookie(request)))
     return web.Response(body=body, content_type='text/csv', charset='utf-8',
                         headers={'Content-Disposition': f'attachment; filename="monitor-{kind}.csv"'})
 

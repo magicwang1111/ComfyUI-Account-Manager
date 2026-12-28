@@ -1,7 +1,7 @@
 ﻿// Employee self-service. No credentials are kept in browser storage.
 const permissions = {upload:'上传素材', submit:'提交任意工作流', jobs:'本人任务', history:'本人历史', download:'本人结果'};
 const messages = {
-  https_required:'请从内网 172.16.4.220 的 8180 至 8187 端口申请，或使用 HTTPS。',
+  https_required:'请使用 HTTPS 申请页。',
   client_certificate_required:'未识别这台电脑的设备证书。请使用公司配置好的电脑和浏览器，或联系运维完成首次配置。无需填写指纹。',
   staff_browser_required:'请使用普通员工账号在已登记的浏览器中登录。',
   request_exists:'已有申请，请刷新状态。', request_limit:'待处理申请已达上限。',
@@ -15,7 +15,7 @@ function add(parent, tag, text) {
   return el;
 }
 async function request(data) {
-  const response = await fetch('/am/api-request', {credentials:'same-origin', cache:'no-store', redirect:'error',
+  const response = await fetch(portal ? '/apply/'+port+'/request' : '/am/api-request', {credentials:'same-origin', cache:'no-store', redirect:'error',
     ...(data && {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)})});
   const result = await response.json();
   if (!response.ok) throw new Error(messages[result.error] || result.error || '请重新登录。');
@@ -58,11 +58,12 @@ function openRequest() {
     body.replaceChildren();footer.replaceChildren();button('刷新状态',refresh);
     const r=await request();
     const state={none:'新申请',pending:'待审批',approved:'已批准 · 待领取',claimed:'已领取',cancelled:'已取消',rejected:'已拒绝',expired:'已过期'};
+    if(!r.certificate) Object.assign(state,{approved:'已批准 · 待管理员签发',claimed:'管理员已签发'});
     const card=add(body,'article');
     add(card,'strong',state[r.state]);
     add(card,'div',`${r.name}　${r.ip}　端口 ${r.port}`);
     if(r.certificate) add(card,'small',`已识别设备 · 证书尾号 ${r.certificate}`);
-    else add(card,'small','内网 HTTP 未加密，请仅在可信网络提交。请回到本浏览器和当前端口查看进度。领取密钥需 HTTPS 和设备证书。');
+    else add(card,'small','已通过 HTTPS 连接。使用本浏览器查看进度，审批后由管理员私下交付。程序仅使用 https://172.16.4.220:8443。');
     if(r.key_id){
       add(card,'div',r.label);add(card,'code',`am_live_${r.key_id}.••••`);
       add(card,'small','核对时只提供上面的标识，不要发送完整密钥。');
@@ -70,7 +71,7 @@ function openRequest() {
     }
     if(!r.enabled) add(body,'p','程序访问当前未开放。申请和审批不会开启全局访问。');
     if(['pending','approved'].includes(r.state)) {
-      add(body,'p',`${r.state==='pending'?'等待管理员审批':r.certificate?'请立即保存完整密钥，只显示一次':'请联系管理员确认领取入口'}。截止 ${new Date(r.until*1000).toLocaleString()}`);
+      add(body,'p',`${r.state==='pending'?'等待管理员审批':r.certificate?'请立即保存完整密钥，只显示一次':'请联系管理员私下领取'}。截止 ${new Date(r.until*1000).toLocaleString()}`);
       button('取消申请',async()=>{if(confirm('取消这次申请？')){await request({action:'cancel',id:r.id});await refresh()}});
       if(r.state==='approved' && r.certificate) {
         add(body,'p',r.expires?'密钥有效至 '+new Date(r.expires*1000).toLocaleString():'密钥长期有效，直至撤销。');
@@ -87,7 +88,7 @@ function openRequest() {
       return;
     }
     if(r.state==='claimed') {
-      add(body,'p','完整密钥无法再次查看。遗失时请凭标识联系管理员轮换。');
+      add(body,'p','请凭标识联系管理员核对交付情况。遗失时请联系管理员撤销并重新申请。');
       button('另申请一把',form);return;
     }
     form();
@@ -115,7 +116,7 @@ function mount() {
   if(current?.parentElement===host)return;
   current?.remove();
   const button=add(host,'button','申请 API');button.id='am-api-apply';button.type='button';
-  button.title='申请 API / 查看审批进度 / 领取密钥';button.setAttribute('aria-label','申请 API');
+  button.title='申请 API / 查看审批进度';button.setAttribute('aria-label','申请 API');
   button.style.cssText='border:1px solid #398876;color:#93f0d7;background:#173c37;border-radius:8px;font:600 12px/1.4 system-ui;padding:6px 2px;white-space:normal;cursor:pointer;max-width:100%;min-height:38px';
   // Recent ComfyUI builds no longer expose a stable sidebar footer.
   if(!bar)Object.assign(button.style,{
@@ -123,7 +124,19 @@ function mount() {
     zIndex:'1000',padding:'8px 12px',whiteSpace:'nowrap',pointerEvents:'auto',
     boxShadow:'0 2px 10px #0004',fontSize:'14px'
   });
-  button.onclick=openRequest;
+  button.onclick=()=>{
+    if(location.hostname==='172.16.4.220' && /^818[0-7]$/.test(location.port)){
+      window.open(`https://172.16.4.220:8444/apply/${location.port}`,'_blank','noopener,noreferrer');
+    }else if(location.protocol==='https:')openRequest();
+    else alert(messages.https_required);
+  };
 }
-mount();
-new MutationObserver(mount).observe(document.body,{childList:true,subtree:true});
+const port=location.pathname.match(/^\/apply\/(818[0-7])$/)?.[1];
+const portal=port && location.protocol==='https:' && location.port==='8444';
+if(portal){
+  document.querySelector('#open').onclick=openRequest;
+  openRequest();
+}else{
+  mount();
+  new MutationObserver(mount).observe(document.body,{childList:true,subtree:true});
+}

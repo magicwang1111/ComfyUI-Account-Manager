@@ -53,6 +53,18 @@ async function api(body) {
   }
   return j;
 }
+function showSecret(value) {
+  const dlg=el(document.body,'dialog');
+  el(dlg,'h3','完整 API Key');
+  el(dlg,'p','仅通过加密渠道交给本人。窗口将在 45 秒后关闭。');
+  const code=el(dlg,'code',value);
+  const actions=el(dlg,'div');actions.className='row';
+  btn(actions,'复制密钥',async()=>{await navigator.clipboard.writeText(value);dlg.close();$('#notice').textContent='已复制，请及时清理剪贴板。'});
+  btn(actions,'关闭',()=>dlg.close());
+  const timer=setTimeout(()=>dlg.close(),45000);
+  dlg.onclose=()=>{clearTimeout(timer);code.textContent='';value='';dlg.remove()};
+  dlg.showModal();
+}
 async function act(action, params = {}, message = "确认执行此操作？") {
   if (!confirm(message)) return;
   const sensitive = action.startsWith("api_") ||
@@ -76,7 +88,8 @@ async function act(action, params = {}, message = "确认执行此操作？") {
     if (!params.otp) return;
   }
   const result = await api({ action, ...params });
-  if (result.secret) prompt("请立即保存完整 API Key。关闭后无法再次查看。", result.secret);
+  if (action==='api_reveal' && result.secret) showSecret(result.secret);
+  else if (result.secret) prompt("请立即保存完整 API Key。关闭后无法再次查看。", result.secret);
   if (result.invite)
     prompt(
       "一次性绑定码，15 分钟有效。仅此一次显示，请经核实的渠道转交。",
@@ -318,32 +331,25 @@ function keyForm(devices, key) {
       device: device.value, networks: ips, ports: ports(), scopes: scopes(), expires});
   });
 }
-const publicKeyId = id => `am_live_${id}.••••`;
+const publicKeyId = r => `am_live_${r.key_id}.••••`;
 function reviewApplication(r) {
   page.replaceChildren();
   const owner = data.accounts[r.uid]?.username || r.uid;
   el(page,'h3',`审批 API 申请 · ${owner} / ${r.label}`);
-  el(page,'p',`来源 ${r.ip}　入口 ${r.port}　${r.fingerprint ? '证书尾号 '+r.fingerprint.slice(-12) : 'HTTP 申请，未验证证书'}`);
-  let device;
-  if(!r.fingerprint){
-    device=field(page,'领取时核验的设备证书','','select');
-    device.add(new Option('请选择该账号已登记的证书',''));
-    for(const d of data.api_devices) if(d.uid===r.uid && !d.revoked) device.add(new Option(`${d.label} · ${d.fingerprint.slice(-12)}`,d.id));
-    el(page,'p','请先确认员工可用所选证书通过 HTTPS 领取。');
-  }
-  el(page,'code',publicKeyId(r.key_id));
+  el(page,'p',`来源 ${r.ip}　入口 ${r.port}　${r.fingerprint ? '证书尾号 '+r.fingerprint.slice(-12) : 'HTTPS 网页申请'}`);
+  if(!r.fingerprint) el(page,'p',`登录设备 ${r.platform || '未知'} · 浏览器编号尾号 ${r.browser_id || '未知'}。请私下核对申请人和用途。`);
+  el(page,'code',publicKeyId(r));
   const scopes=choices(page,'授权范围（可以减少）',r.scopes.map(s=>[s,scopeNames[s]]),r.scopes);
   const lifetime=field(page,'密钥有效期','','select');
   lifetime.add(new Option('长期有效，直至撤销','0'));
   for(const days of [1,7,30,90,180,365]) lifetime.add(new Option(`${days} 天`,days));
-  el(page,'p','批准将开启该账号的程序权限。员工须在 24 小时内回到原设备领取。不会开启全局访问或专用提交。');
+  el(page,'p',r.fingerprint?'批准后员工须在 24 小时内回到原设备领取。':'批准即签发密钥并开启账号权限。请在此处查看并私下交付。全局开关独立控制。');
   const row=el(page,'div');row.className='row';
   btn(row,'返回列表',render);
   btn(row,'批准申请',()=>{
-    if(device && !device.value)throw Error('请先登记并选择该员工的设备证书。');
     if(!scopes().length)throw Error('请至少选择一项权限。');
     const expires=Number(lifetime.value)?Math.floor(data.server_time+Number(lifetime.value)*86400):null;
-    return act('api_approve_request',{uid:r.uid,id:r.id,scopes:scopes(),expires,device:device?.value},`批准 ${owner} 使用 ${r.ip} / ${r.port} 的申请？`);
+    return act('api_approve_request',{uid:r.uid,id:r.id,scopes:scopes(),expires},`批准 ${owner} 使用 ${r.ip} / ${r.port} 的申请？`);
   });
 }
 function applicationPanel() {
@@ -356,7 +362,7 @@ function applicationPanel() {
   filter.add(new Option('全部',''));
   for(const [k,v] of Object.entries(names))filter.add(new Option(v,k));
   btn(bar,'刷新列表',load);
-  el(page,'p','核对 am_live_ 和小数点前的完整编号即可。编号从申请到领取保持一致，轮换后仍沿用。请勿索取密钥正文。');
+  el(page,'p','核对小数点前的完整编号即可。编号从申请到领取保持一致，轮换后仍沿用。请勿索取密钥正文。');
   const list=el(page,'div');list.className='api-requests';
   function draw(){
     list.replaceChildren();
@@ -364,17 +370,22 @@ function applicationPanel() {
     for(const r of requests){
       const owner=data.accounts[r.uid]?.username || r.uid;
       if(filter.value && r.state!==filter.value)continue;
-      if(![owner,r.label,r.ip,r.id,publicKeyId(r.key_id),r.fingerprint].some(v=>v.toLowerCase().includes(q)))continue;
+      if(![owner,r.label,r.ip,r.id,publicKeyId(r),r.fingerprint].some(v=>v.toLowerCase().includes(q)))continue;
       const card=el(list,'div'), key=keys.get(r.key_id);
       const line=el(card,'div');line.className='row';
       el(line,'strong',`${owner} · ${r.label}`);
       const status=key ? (key.state==='revoked'?'已撤销':key.state==='paused'?'已暂停':key.expires && key.expires<=data.server_time?'已过期':'有效') : '';
-      el(line,'b',names[r.state]+(status?' / '+status:''));
+      const stage=!r.fingerprint && ({approved:'待管理员签发',claimed:'已签发'})[r.state];
+      el(line,'b',(stage || names[r.state])+(status?' / '+status:''));
       el(line,'small',time(r.created));
       const idLine=el(card,'div');idLine.className='row';
-      el(idLine,'code',publicKeyId(r.key_id));
-      btn(idLine,'复制标识',async()=>{await navigator.clipboard.writeText(`am_live_${r.key_id}`);$('#notice').textContent='已复制核对标识';});
-      el(card,'div',`${r.ip}　端口 ${r.port}　${r.fingerprint ? '设备证书尾号 '+r.fingerprint.slice(-12) : '内网 HTTP 申请'}`);
+      el(idLine,'code',publicKeyId(r));
+      btn(idLine,'复制标识',async()=>{const text=publicKeyId(r).split('.')[0];if(!navigator.clipboard)return prompt('复制标识',text);await navigator.clipboard.writeText(text);$('#notice').textContent='已复制核对标识';});
+      el(card,'div',`${r.ip}　端口 ${r.port}　${r.fingerprint ? '设备证书尾号 '+r.fingerprint.slice(-12) : 'HTTPS 网页申请'}`);
+      if(!r.fingerprint){
+        el(card,'div',`${r.platform || '未知系统'} · 浏览器编号尾号 ${r.browser_id || '未知'}`);
+        if(key?.managed && key.state!=='revoked')btn(card,'查看完整密钥',()=>act('api_reveal',{uid:r.uid,id:r.key_id},`查看 ${owner} 的密钥？`));
+      }
       el(card,'div',r.scopes.map(s=>scopeNames[s]).join(' · '));
       const more=el(card,'details');el(more,'summary','设备和申请详情');
       if(r.fingerprint)el(more,'div','证书 SHA-256　'+r.fingerprint);
@@ -413,10 +424,10 @@ function apiPanel() {
     const fingerprint = prompt("请核对客户端证书的 SHA-256 指纹（64 位十六进制，不要输入私钥）");
     if (fingerprint) return act("api_device", {uid: owner, label, fingerprint});
   });
-  btn(controls, "创建 API Key", () => keyForm(devices));
+  btn(controls, "创建 API Key", () => keyForm(devices.filter(d=>!d.fingerprint.startsWith("gateway:"))));
   btn(controls, "撤销该账号全部密钥", () => act("api_revoke_all", {uid: owner}, `永久撤销 ${data.accounts[owner].username} 的所有 API Key？`), true);
   el(page, "h3", "API 设备");
-  table(devices, {label:"设备", fingerprint:"证书 SHA-256", created:"登记时间"}, (td, d) => {
+  table(devices.map(d=>({...d,fingerprint:d.fingerprint.startsWith("gateway:")?"网关 · 浏览器 "+d.fingerprint.slice(-8):d.fingerprint})), {label:"设备", fingerprint:"身份标识", created:"登记时间"}, (td, d) => {
     btn(td, "记录", () => showEvents(d.id));
     btn(td, "撤销设备及密钥", () => act("api_remove_device", {uid: owner, id:d.id}), true);
   });
@@ -431,7 +442,8 @@ function apiPanel() {
       const params = {uid: owner, id:k.id};
       btn(td, "记录", () => showEvents(k.id));
       if (k.state === "revoked") return;
-      btn(td, "修改", () => keyForm(devices, k));
+      if(k.managed) btn(td,'查看完整密钥',()=>act('api_reveal',params,'查看完整密钥并记录本次操作？'));
+      btn(td, "修改", () => keyForm(devices.filter(d=>d.fingerprint.startsWith("gateway:")===!!k.managed), k));
       const paused = k.state === "paused";
       btn(td, paused ? "恢复" : "暂停", () => act(paused ? "api_resume" : "api_pause", params));
       btn(td, "轮换", () => act("api_rotate", params, "原密钥将立即失效，确认轮换？"));
@@ -453,6 +465,7 @@ function render() {
     "安全策略",
     ...(data.routes ? ["路由清单"] : []),
   ];
+  if(!tab && !location.hash && location.port==='8444') tab='API 申请';
   tab ||= tabs.find((t) => `#${encodeURIComponent(t)}` === location.hash) || tabs[0];
   history.replaceState(null, "", `#${encodeURIComponent(tab)}`);
   for (const t of tabs) {
@@ -665,6 +678,10 @@ async function load() {
     el(el(box, "div", k), "strong", v);
   const c = $("#controls");
   c.replaceChildren();
+  if(location.port==='8444'){
+    el(c,'strong','安全中心 · API 入口 https://'+location.hostname+':8443');
+    btn(c,'退出登录',async()=>{await fetch('/api/logout',{method:'POST'});location.replace('/login')});
+  }
   btn(c, p.pause_api_submit ? "解除 API 提交暂停" : "暂停新增 API 提交",
       () => save("", {pause_api_submit: !p.pause_api_submit}), !p.pause_api_submit);
   btn(c, "清退普通用户", () => act("logout_staff"));

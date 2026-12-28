@@ -80,7 +80,7 @@ class Identity:
         name = record["username"]
         if purpose == "monitor" and not admin:
             raise Denied("administrator_required")
-        key = cookie(uid)
+        key = ctx.get('device_prefix','') + cookie(uid)
         with self.db(True) as db:
             p = self.check_user(db, ctx, uid, admin)
             if db.execute(
@@ -233,7 +233,7 @@ class Identity:
                     not self.valid_device(row, ctx, p, now)
                     or row["ip"] != ctx["ip"]
                     or not secrets.compare_digest(
-                        row["proof"], digest(cookies.get(cookie(uid), ""))
+                        row["proof"], digest(cookies.get(ctx.get('device_prefix','') + cookie(uid), ''))
                     )
                 ):
                     raise Denied("device_invalid", 401)

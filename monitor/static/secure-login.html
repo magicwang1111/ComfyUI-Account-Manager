@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>管理员登录 · ComfyUI 安全中心</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23198568'/%3E%3Ctext x='7' y='24' fill='white' font-size='25' font-family='sans-serif'%3EC%3C/text%3E%3C/svg%3E"><link rel="stylesheet" href="/static/login.css"><script src="/static/login.js" defer></script></head>
+<body>
+  <main class="login-shell">
+    <section class="intro" aria-label="监控系统介绍">
+      <div class="brand"><span class="brand-symbol">C</span><span>ComfyUI <strong>SECURITY</strong></span></div>
+      <div class="intro-copy"><p class="eyebrow">ACCOUNT MANAGER / 安全中心</p><h1>审批与授权，<br>集中管理。</h1><p>核实申请来源、管理 API 密钥与访问范围，<br>查看登录设备和安全事件。</p></div>
+      <p class="intro-foot">HTTPS · 管理员身份验证 · 操作审计</p>
+    </section>
+    <section class="login-panel">
+      <div class="login-card"><p class="eyebrow">管理工作台</p><h2>管理员登录</h2><p class="lead">使用 Account Manager 管理员账号继续</p>
+      <form id="login-form" method="post" action="/api/login"><label for="username">账号名称</label><input id="username" name="username" autocomplete="username" placeholder="请输入管理员账号" required maxlength="256" autofocus><label for="password">密码</label><div class="password-wrap"><input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required maxlength="128"><button type="button" id="password-toggle" aria-label="显示密码">显示</button></div><p id="login-error" class="form-error" role="alert" hidden></p><button id="login-submit" class="submit" type="submit">登录安全中心 <span aria-hidden="true">→</span></button></form>
+      <div class="access-note"><span aria-hidden="true">◇</span><p>仅管理员可访问。安全中心使用独立会话，<br>不影响现有 ComfyUI 登录状态。</p></div></div>
+      <footer>ComfyUI Account Manager <span>安全中心</span></footer>
+    </section>
+  </main>
+</body></html>

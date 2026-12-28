@@ -143,25 +143,35 @@ def test_closed_requests_cannot_issue(tmp_path, outcome):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('port', range(8180, 8188))
-async def test_lan_application(tmp_path, port):
+async def test_gateway_application(tmp_path, port):
     from unittest.mock import AsyncMock, Mock
     from aiohttp.test_utils import make_mocked_request
-    from monitor.security.applications import endpoint, decide
-    from monitor.security.api_keys import manage
+    from monitor.security.applications import endpoint
+    from monitor.security.api_keys import authorize
+    from monitor.security.mfa import stamp
+    from monitor.security.relay import route, accept
+    from cryptography.fernet import Fernet
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-    _, _, store, _ = prepare(tmp_path)
+    users, _, store, _ = prepare(tmp_path)
+    accounts = json.loads(users.read_text())
+    accounts['u']['admin'] = False
+    accounts['a'] = dict(username='admin',admin=True)
+    admin = pyotp.TOTP(pyotp.random_base32())
     now = time.time()
     ip = '172.16.4.35'
     host = f'172.16.4.220:{port}'
-    ctx = dict(ip=ip, peer=ip, port=port, secure=False)
+    ctx = dict(ip=ip, peer=ip, port=port, secure=True, gateway_application=True)
     user = pyotp.TOTP(pyotp.random_base32())
     with store.db(True) as db:
         db.execute("INSERT INTO sessions VALUES('sid','u','alice',0,'browser',?,?,0,0,?,0)", (ip,str(port),now+600))
         db.execute("INSERT INTO devices VALUES('browser','u','alice','test',?,?,?,?,'active','proof','','')", (ip,now,now+600,now))
-        db.execute("INSERT INTO authenticated VALUES('sid','stamp',1)")
+        db.execute("INSERT INTO authenticated VALUES('sid',?,1)", (stamp(accounts['u']),))
+        db.execute("INSERT INTO sessions VALUES('as','a','admin',1,'',?,'8191',0,0,?,0)", (ip,now+600))
+        db.execute("INSERT INTO factors VALUES('a',?,0,0,0)", (store.seal('a',admin.secret),))
         db.execute("INSERT INTO factors VALUES('u',?,0,0,0)", (store.seal('u',user.secret),))
 
-    async def call(data=None, origin='http://'+host, authority=host):
+    async def call(data=None, origin='https://'+host, authority=host):
         transport = Mock()
         transport.get_extra_info.return_value = ('172.16.4.220',port)
         headers = {'Host':authority, 'Origin':origin, 'Content-Type':'application/json',
@@ -176,24 +186,49 @@ async def test_lan_application(tmp_path, port):
     with pytest.raises(Denied):
         await call(apply, origin='http://172.16.4.220:8191')
     with pytest.raises(Denied):
-        await call(authority='172.16.4.220:8179')
+        await call(apply,authority='172.16.4.220:8179')
     rid = (await call(apply))['id']
     assert (await call())['state'] == 'pending'
     if port == 8180:
         await call(dict(action='cancel',id=rid))
         assert (await call())['state'] == 'cancelled'
         return
-    approval = dict(action='api_approve_request',id=rid,scopes=['jobs'])
-    with pytest.raises(Denied), store.db(True) as db:
-        decide(store,db,'u',approval)
+    review = dict(ctx,port=8444,secure=True,vault=AESGCM(secrets.token_bytes(32)))
+    approval = dict(action='api_approve_request',id=rid,uid='u',scopes=['jobs'],otp=admin.now())
+    with pytest.raises(Denied):
+        action(store,accounts,dict(ctx,secure=False),'a','as',approval)
+    assert 'secret' not in action(store,accounts,review,'a','as',approval)
+    status = await call()
+    assert status['state']=='claimed' and 'secret' not in status
+    assert report(store,accounts)['api_requests'][0]['platform']=='test'
+    with pytest.raises(Denied):
+        await call(dict(action='claim',id=rid,otp=user.at(time.time()+30)))
+    kid = status['key_id']
+    reveal = dict(action='api_reveal',uid='u',id=kid,otp=admin.at(time.time()+30))
+    key = action(store,accounts,review,'a','as',reveal)['secret']
+    assert key not in json.dumps(report(store,accounts)) and key.encode() not in store.file.read_bytes()
+    (store.key_file.parent/'gateway.key').write_bytes(Fernet.generate_key())
+    userdb = Mock()
+    userdb.get_user.return_value = ('u',accounts['u'])
+    def routed(path):
+        target, headers = route(store,'Bearer '+key,ip,'GET',path)
+        assert target==port and key not in str(headers)
+        req = make_mocked_request('GET',path,headers=headers)
+        assert accept(store,req,port)==ip
+        req['security'] = ctx
+        return req
+    req = routed('/api/jobs')
+    with pytest.raises(Denied,match='PROGRAMMATIC_API_DISABLED'):
+        authorize(store,userdb,req)
     with store.db(True) as db:
-        device = manage(store,db,'u',dict(action='api_device',label='employee',fingerprint='a'*64))['id']
-        decide(store,db,'u',dict(approval,device=device))
-    assert (await call())['state'] == 'approved'
-    claim = dict(action='claim',id=rid,otp=user.at(time.time()+30))
+        write_policy(db,'',dict(programmatic_api_enabled=True))
+    assert authorize(store,userdb,req)[0]=='u'
+    with pytest.raises(Denied,match='api_scope_denied'):
+        authorize(store,userdb,routed('/view'))
     with pytest.raises(Denied):
-        await call(claim)
+        route(store,'Bearer '+key,'172.16.4.36','GET','/api/jobs')
+    with store.db(True) as db:
+        revoke_all(db,'u')
+        assert not db.execute('SELECT * FROM api_vault').fetchall()
     with pytest.raises(Denied):
-        process(store,'u','sid',dict(ctx,secure=True),'b'*64,claim)
-    assert 'secret' in process(store,'u','sid',dict(ctx,secure=True),'a'*64,claim)
-    assert (await call())['state'] == 'claimed'
+        routed('/api/jobs')

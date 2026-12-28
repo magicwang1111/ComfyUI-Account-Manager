@@ -111,11 +111,17 @@ def action(store, accounts, ctx, actor, sid, data):
             if not uid or not ctx.get("secure"):
                 raise Denied("secure_account_required")
             if op in applications.DECISIONS:
+                if not ctx.get('vault') and db.execute(
+                    "SELECT 1 FROM api_requests WHERE id=? AND fingerprint=''", (key,)).fetchone():
+                    raise Denied('secure_account_required')
                 if accounts[uid]['admin'] or actor == uid:
                     raise Denied('staff_account_required')
-                result.update(applications.decide(store, db, uid, data))
+                result.update(applications.decide(store, db, uid, data, vault=ctx.get('vault')))
+            elif op == 'api_reveal':
+                from .vault import reveal
+                result.update(id=key, secret=reveal(db, ctx.get('vault'), uid, key))
             else:
-                result.update(api_keys.manage(store, db, uid, data))
+                result.update(api_keys.manage(store, db, uid, data, vault=ctx.get('vault')))
         elif op in ("invite", "reset", "cancel_invite"):
             if not uid or accounts[uid]["admin"]:
                 raise Denied("管理员绑定仅允许服务器控制台操作")
@@ -229,11 +235,14 @@ def report(store, accounts, ip="", query=""):
         return dict(
             server_time=now,
             api_requests=[{**dict(r), 'scopes': json.loads(r['scopes'])} for r in db.execute(
-                """SELECT id,uid,ip,port,label,scopes,created,until,state,fingerprint,expires,key_id FROM api_requests
+                """SELECT id,uid,ip,port,label,scopes,created,until,state,fingerprint,expires,key_id,
+                   substr(browser,-8) AS browser_id,
+                   (SELECT d.label FROM devices d WHERE d.id=api_requests.browser AND d.uid=api_requests.uid) AS platform
+                   FROM api_requests
                    WHERE state='claimed' OR until>? ORDER BY (state='pending') DESC,created DESC""", (now,))],
             api_devices=rows("SELECT * FROM api_devices ORDER BY created DESC"),
             api_keys=[{**dict(r), **{k: json.loads(r[k]) for k in ("ports", "networks", "scopes")}}
-                      for r in db.execute("SELECT id,uid,device,label,ports,networks,scopes,created,issued,expires,last,state FROM api_keys ORDER BY created DESC")],
+                      for r in db.execute("SELECT id,uid,device,label,ports,networks,scopes,created,issued,expires,last,state, EXISTS(SELECT 1 FROM api_vault v WHERE v.id=api_keys.id) AS managed FROM api_keys ORDER BY created DESC")],
             factors=rows(
                 """SELECT uid,bound,verified,(SELECT count(*) FROM recovery r WHERE r.uid=f.uid) AS remaining FROM factors f"""
             ),
@@ -256,7 +265,7 @@ def report(store, accounts, ip="", query=""):
 
 
 async def center(request):
-    from ..api import STATE, ADMIN, COOKIE
+    from ..api import STATE, ADMIN, session_cookie
 
     state = request.app[STATE]
     accounts = await state.work(read_accounts, state.config.users)
@@ -268,9 +277,9 @@ async def center(request):
             action,
             state.security,
             accounts,
-            request["security"],
+            dict(request["security"], vault=getattr(state, 'vault', None) if request.secure else None),
             request[ADMIN]["id"],
-            digest(request.cookies[COOKIE]),
+            digest(request.cookies[session_cookie(request)]),
             data,
         )
     else:

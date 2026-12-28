@@ -143,3 +143,4 @@ fieldset { border: 1px solid #e6ebf0; border-radius: 8px; margin: 12px 0; }
 .api-requests code { color:#146c55; user-select:all; font-size:13px; }
 .api-requests b { padding:3px 8px; border-radius:5px; color:#146c55; background:#eaf6f0; }
 .api-requests summary { cursor:pointer; margin:8px 0; color:#50746c; }
+dialog{max-width:min(540px,90vw);border-radius:16px;border:1px solid #8498a8;padding:24px;color:#173448;background:#fff}dialog::backdrop{background:#10283a88}dialog code{display:block;overflow-wrap:anywhere;user-select:all;padding:16px;background:#eef5f7;color:#123d51;margin:14px 0}

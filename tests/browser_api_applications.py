@@ -25,9 +25,11 @@ def main():
         url = r.request.url
         if url.endswith('/editor'):
             return r.fulfill(content_type='text/html', body='<nav data-testid="side-toolbar" class="side-tool-bar-container"></nav><div class="comfy-menu" hidden></div><script type="module" src="/apiApplication.js"></script>')
-        if url.endswith('apiApplication.js'):
+        if '/apply/' in url and url.rsplit('/',1)[-1].isdigit():
+            return r.fulfill(path=ROOT/'monitor/static/apply.html')
+        if url.endswith(('apiApplication.js','/apply/application.js')):
             return r.fulfill(path=ROOT/'web/js/apiApplication.js')
-        if url.endswith('/am/api-request'):
+        if url.endswith(('/am/api-request','/request')):
             if r.request.method == 'POST':
                 body = r.request.post_data_json
                 assert body['otp']=='123456'
@@ -70,16 +72,20 @@ def main():
         for port in range(8180,8188):
             request.update(port=port,state='none')
             user.goto(f'http://172.16.4.220:{port}/editor')
-            click(user,'申请 API')
-            user.get_by_text('内网 HTTP 未加密',exact=False).wait_for()
-            user.get_by_placeholder('例如 商品图助手').fill('内网工具')
-            user.get_by_label('Google 动态码').fill('123456')
-            click(user,'提交申请')
-            user.get_by_text('待审批',exact=True).wait_for()
-            request.update(state='approved')
-            click(user,'刷新状态')
-            user.get_by_text('请联系管理员确认领取入口',exact=False).wait_for()
-            assert not user.get_by_text('领取 API Key').count()
+            with ctx.expect_page() as opened:
+                click(user,'申请 API')
+            page = opened.value
+            page.wait_for_url(f'https://172.16.4.220:8444/apply/{port}')
+            page.get_by_text('已通过 HTTPS 连接',exact=False).wait_for()
+            page.get_by_placeholder('例如 商品图助手').fill('内网工具')
+            page.get_by_label('Google 动态码').fill('123456')
+            click(page,'提交申请')
+            page.get_by_text('待审批',exact=True).wait_for()
+            request.update(state='claimed')
+            click(page,'刷新状态')
+            page.get_by_text('管理员已签发',exact=True).wait_for()
+            assert not page.get_by_text('领取 API Key').count()
+            page.close()
         records['api_requests']=[]
         request.update(port=8180,state='none',key_id='',certificate='1'*12,fingerprint='1'*64)
         user.goto('https://sample.invalid/editor')

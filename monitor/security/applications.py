@@ -7,23 +7,12 @@ import time
 from aiohttp import web
 
 from . import Denied, api_keys
-from .source import address, matches
-
-
-def lan_application(request):
-    ctx = request['security']
-    host = '172.16.4.220'
-    local = request.transport.get_extra_info('sockname')
-    return (ctx['port'] in range(8180, 8188) and str(address(local[0])) == host
-            and request.headers.getall('Host', []) == [f"{host}:{ctx['port']}"]
-            and ctx['peer'] == ctx['ip'] and matches(ctx['peer'], ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
-
 
 DECISIONS = {'api_approve_request', 'api_reject_request'}
 OPEN = ('pending', 'approved')
 
 
-def decide(store, db, uid, data):
+def decide(store, db, uid, data, *, vault=None):
     from .admin import write_policy
 
     now = time.time()
@@ -49,15 +38,11 @@ def decide(store, db, uid, data):
         if db.execute("SELECT 1 FROM api_keys WHERE uid=? AND state!='revoked'", (uid,)).fetchone():
             raise Denied('existing_keys_suspended', 409)
         write_policy(db, uid, {'program': True})
-    if row['fingerprint']:
-        existing = db.execute('SELECT uid,id FROM api_devices WHERE fingerprint=? AND revoked IS NULL',
-                              (row['fingerprint'],)).fetchone()
-    else:
-        # HTTP establishes browser identity only. The approver must select a registered certificate.
-        existing = db.execute('SELECT uid,id FROM api_devices WHERE uid=? AND id=? AND revoked IS NULL',
-                              (uid, data.get('device'))).fetchone()
-        if not existing:
-            raise Denied('device_invalid')
+    if not row['fingerprint']:
+        from .vault import approve
+        return approve(store, db, row, data, vault)
+    existing = db.execute('SELECT uid,id FROM api_devices WHERE fingerprint=? AND revoked IS NULL',
+                          (row['fingerprint'],)).fetchone()
     if existing and existing['uid'] != uid:
         raise Denied('certificate_already_registered', 409)
     device = existing['id'] if existing else api_keys.manage(store, db, uid, dict(
@@ -79,6 +64,8 @@ def process(store, uid, sid, ctx, fingerprint, data):
         if not session:
             raise Denied('staff_browser_required')
         if not ctx['secure']:
+            raise Denied('https_required')
+        if ctx.get('gateway_application'):
             if fingerprint or op not in ('status', 'apply', 'cancel'):
                 raise Denied('https_required')
         elif not fingerprint:
@@ -87,10 +74,7 @@ def process(store, uid, sid, ctx, fingerprint, data):
             raise Denied('api_port_denied')
         binding = (uid, session['device'], session['stamp'], fingerprint, ctx['ip'], ctx['port'])
         row = db.execute('''SELECT * FROM api_requests WHERE uid=? AND browser=? AND stamp=?
-                            AND (fingerprint=? OR (fingerprint='' AND device IN
-                                (SELECT id FROM api_devices WHERE fingerprint=? AND uid=? AND revoked IS NULL)))
-                            AND ip=? AND port=? ORDER BY created DESC LIMIT 1''',
-                         (*binding[:4], fingerprint, uid, *binding[4:])).fetchone()
+                            AND fingerprint=? AND ip=? AND port=? ORDER BY created DESC LIMIT 1''', binding).fetchone()
         state = row['state'] if row else 'none'
         if state in OPEN and row['until'] <= now:
             state = 'expired'
@@ -141,15 +125,14 @@ def process(store, uid, sid, ctx, fingerprint, data):
 def endpoint(store):
     async def handle(request):
         ctx = request['security']
-        if request.get('am_internal_transport') or (not ctx['secure'] and not lan_application(request)):
+        if request.get('am_internal_transport') or not ctx['secure']:
             raise Denied('https_required')
         if not request.get('am_browser_sid') or 'Authorization' in request.headers:
             raise Denied('staff_browser_required')
         if request.method == 'GET':
             data = {'action': 'status'}
         else:
-            scheme = 'https://' if ctx['secure'] else 'http://'
-            if request.headers.getall('Origin', []) != [scheme + request.host]:
+            if request.headers.getall('Origin', []) != ['https://' + request.host]:
                 raise Denied('invalid_origin')
             if request.content_type != 'application/json' or not 0 < (request.content_length or 0) <= 2048:
                 raise Denied('invalid_application', 400)
@@ -160,7 +143,7 @@ def endpoint(store):
                     raise ValueError
             except (KeyError, TypeError, ValueError):
                 raise Denied('invalid_application', 400)
-        fingerprint = api_keys.certificate(request, request['am_mtls_proxies']) if ctx['secure'] else ''
+        fingerprint = '' if ctx.get('gateway_application') else api_keys.certificate(request, request['am_mtls_proxies'])
         try:
             result = await asyncio.to_thread(process, store, request['user_id'], request['am_browser_sid'],
                                              ctx, fingerprint, data)
