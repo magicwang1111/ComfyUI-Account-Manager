@@ -2,7 +2,7 @@
 const $ = (s) => document.querySelector(s),
   page = $("article");
 let data,
-  tab = "身份验证器",
+  tab,
   ip = "",
   uid = "";
 function el(parent, tag, text = "") {
@@ -89,7 +89,7 @@ const names = {
   proxies: "可信代理",
   disabled: "禁止登录",
   devices: "允许记住设备",
-  max_devices: "可信设备上限",
+  max_devices: "普通用户设备上限",
   max_sessions: "普通用户会话上限",
   mfa: "强制验证范围（已绑定账号始终验证）",
   self_enroll: "允许所有账号首次登录自助扫码（包括管理员）",
@@ -214,7 +214,9 @@ function settings() {
     ),
   );
 }
-const time = (t) => new Date(t * 1000).toLocaleString();
+const time = (t) => new Date(t * 1000).toLocaleString("zh-CN", {
+  timeZone: "Asia/Shanghai", hour12: false,
+});
 function table(rows, fields, actions) {
   const grid = el(page, "table"),
     head = el(grid, "tr");
@@ -225,6 +227,7 @@ function table(rows, fields, actions) {
     for (const key of Object.keys(fields)) {
       const td = el(tr, "td"),
         v = r[key];
+      if (key === "name" || key === "username") td.className = "account-name";
       if (key === "ip" && v)
         btn(td, v, () => {
           ip = v;
@@ -245,15 +248,18 @@ function table(rows, fields, actions) {
 function render() {
   page.replaceChildren();
   $("nav").replaceChildren();
-  for (const t of [
+  const tabs = [
     "身份验证器",
-    "可信设备",
+    "登录设备",
     "在线会话",
     "IP 限制",
     "安全事件",
     "安全策略",
     ...(data.routes ? ["路由清单"] : []),
-  ]) {
+  ];
+  tab ||= tabs.find((t) => `#${encodeURIComponent(t)}` === location.hash) || tabs[0];
+  history.replaceState(null, "", `#${encodeURIComponent(tab)}`);
+  for (const t of tabs) {
     const b = btn($("nav"), t, () => {
       tab = t;
       render();
@@ -282,10 +288,10 @@ function render() {
   }
   if (tab === "在线会话")
     return table(
-      data.sessions,
+      data.sessions.map((s) => ({ ...s, label: s.label ? `${s.label} · ${s.device.slice(-6)}` : "旧会话（未登记）" })),
       {
         name: "账号",
-        device: "设备",
+        label: "设备",
         ip: "登录来源",
         ports: "端口",
         last: "最近活动",
@@ -351,7 +357,7 @@ function render() {
         boundAt: "绑定时间",
         lastAt: "最近验证",
         remaining: "恢复码",
-        devices: "可信设备",
+        devices: "已登记设备",
       },
       (td, r) => {
         const params = { uid: r.uid };
@@ -383,22 +389,39 @@ function render() {
       },
     );
   }
+  el(page, "p", "登录成功后自动登记浏览器。管理员每次登录仍需二次验证。在线表示近 5 分钟有活动，空闲表示会话仍有效。");
+  const sessions = new Map();
+  for (const session of data.sessions) {
+    if (!session.device) continue;
+    sessions.set(session.device, Math.max(sessions.get(session.device) || 0, session.last));
+  }
+  const devices = data.devices.map((d) => {
+    const last = sessions.get(d.id);
+    const status = d.state === "expired" ? "已过期" : d.state !== "active" ? "已撤销"
+      : !last ? "离线" : data.server_time - last <= 300 ? "在线" : "空闲";
+    return {
+      ...d, status, connected: !!last,
+      label: `${d.label} · ${d.id.slice(-6)}`,
+      exemption: d.trusted_until ? time(d.trusted_until) : "不免验",
+    };
+  });
   table(
-    data.devices,
+    devices,
     {
       name: "账号",
       label: "设备",
-      ip: "来源",
-      state: "状态",
+      status: "状态",
+      first_ip: "首次登录 IP",
+      ip: "最近登录 IP",
       created: "登记时间",
       last: "最近活动",
-      until: "到期",
+      exemption: "免验证至",
     },
     (td, r) => {
-      if (r.state === "active") {
-        btn(td, "下线", () => act("logout_device", { id: r.id }));
-        btn(td, "撤销", () => act("revoke", { id: r.id }), true);
-      }
+      if (r.state !== "active") return;
+      if (r.connected)
+        btn(td, "下线", () => act("logout_device", { id: r.id }, `结束 ${r.name} 在此设备上的全部会话？保留设备登记和免验证授权。`));
+      btn(td, "撤销", () => act("revoke", { id: r.id }, `撤销 ${r.name} 的设备登记和免验证授权，并立即结束该设备的全部会话？`), true);
     },
   );
 }

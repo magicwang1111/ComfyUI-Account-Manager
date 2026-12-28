@@ -118,7 +118,7 @@
       remember = el("input", "", l);
       remember.type = "checkbox";
       remember.checked = true;
-      l.append(document.createTextNode(" 记住此设备（管理员除外）"));
+      l.append(document.createTextNode(" 在此浏览器免二次验证（仅限普通用户，按策略生效）"));
     }
     notice = el("p");
     notice.className = "form-error";

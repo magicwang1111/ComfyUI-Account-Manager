@@ -98,6 +98,11 @@ th {
   background: #eaf6f0;
   white-space: nowrap;
 }
+td.account-name {
+  min-width: 9ch;
+  overflow-wrap: normal;
+  word-break: normal;
+}
 td button {
   margin: 2px;
   padding: 4px 9px;
