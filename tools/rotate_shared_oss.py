@@ -47,25 +47,45 @@ def replace_file(path, content):
             temp.unlink(missing_ok=True)
 
 
-def rotate(root, env, expected, new=None):
+def video_settings(content, new):
+    text = content.decode('utf-8-sig')
+    expected = json.loads(text)
+    for prefix in ('', 'ims_'):
+        for name, value in zip(FIELDS, new):
+            key = prefix + name.lower()
+            require(isinstance(expected.get(key), str), 'missing video OSS field')
+            pattern = r'("' + key + r'"\s*:\s*)"[^"\\]*"'
+            text, count = re.subn(pattern, lambda m: m[1] + json.dumps(value), text)
+            require(count == 1, 'ambiguous video OSS field')
+            expected[key] = value
+    require(json.loads(text) == expected, 'unrelated video settings changed')
+    return text.encode('utf-8-sig' if content.startswith(b'\xef\xbb\xbf') else 'utf-8')
+
+
+def rotate(root, env, expected, new=None, include_video=False):
+    video = root / 'ComfyUI-Video-Preprocess/config.json' if include_video else None
     original = {env: env.read_bytes()}
     old = pair(original[env].decode())
     for p in sorted(root.glob('*/config*.json')):
         if 'example' in p.name or not p.is_file():
             continue
         content = p.read_bytes()
-        if old[0].encode() not in content:
+        if p != video and old[0].encode() not in content:
             continue
-        require(pair(content.decode('utf-8-sig')) == old, 'conflicting OSS credentials')
+        if p == video:
+            video_settings(content, old)
+        else:
+            require(pair(content.decode('utf-8-sig')) == old, 'conflicting OSS credentials')
         git = subprocess.run(['git', '-C', str(p.parent), 'ls-files', '--error-unmatch', p.name],
                              capture_output=True)
         require(git.returncode == 1, 'configuration tracked or repository unavailable')
         original[p] = content
+    require(video is None or video in original, 'video configuration not found')
     require(len(original) == expected + 1, 'unexpected number of matching plugins')
     for p, data in original.items():
         require(not p.is_symlink() and p.stat().st_nlink == 1 and stat.S_ISREG(p.stat().st_mode),
                 'unsafe target')
-        require(all(data.count(x.encode()) == 1 for x in old), 'ambiguous credential fields')
+        require(p == video or all(data.count(x.encode()) == 1 for x in old), 'ambiguous credential fields')
         print('matched', p.name if p == env else p.relative_to(root))
     if new is None:
         print('Preflight only. No changes.')
@@ -75,10 +95,11 @@ def rotate(root, env, expected, new=None):
     try:
         for p, data in original.items():
             require(p.read_bytes() == data, 'configuration changed during rotation')
-            updated = data.replace(old[0].encode(), new[0].encode()).replace(old[1].encode(), new[1].encode())
+            updated = (video_settings(data, new) if p == video else
+                       data.replace(old[0].encode(), new[0].encode()).replace(old[1].encode(), new[1].encode()))
             replace_file(p, updated)
             changed.append(p)
-            require(pair(p.read_text(encoding='utf-8-sig')) == new, 'readback failed')
+            require(p.read_bytes() == updated and pair(updated.decode('utf-8-sig')) == new, 'readback failed')
     except BaseException:
         for p in reversed(changed):
             replace_file(p, original[p])
@@ -91,8 +112,9 @@ if __name__ == '__main__':
     parser.add_argument('custom_nodes', type=Path)
     parser.add_argument('env_file', type=Path)
     parser.add_argument('expected_plugins', type=int)
+    parser.add_argument('--include-video', action='store_true')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     os.umask(0o077)
     rotate(args.custom_nodes, args.env_file, args.expected_plugins,
-           pair(sys.stdin.read()) if args.apply else None)
+           pair(sys.stdin.read()) if args.apply else None, args.include_video)
