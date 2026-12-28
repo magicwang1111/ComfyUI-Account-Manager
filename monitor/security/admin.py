@@ -23,6 +23,8 @@ def validate(uid, changes):
     for key, value in changes.items():
         if key not in DEFAULTS or type(value) != type(DEFAULTS[key]):
             raise ValueError("field")
+        if key == "mfa" and value not in ("all", "selected", "admins"):
+            raise ValueError("mfa")
         if key == "mode" and value not in ("observe", "enforce", "emergency"):
             raise ValueError("mode")
         if type(value) == int and not 1 <= value <= 100000:
@@ -63,20 +65,46 @@ def action(store, accounts, ctx, actor, sid, data):
         ).fetchone()
         if not session:
             raise Denied("session_expired", 401)
-        if op == "policy":
-            changes = data["changes"]
-            if (
-                changes.get("mode") in ("emergency", "enforce")
-                and not session["device"]
-            ):
-                raise Denied("请先授权当前管理员设备并重新登录")
+        changes = data.get("changes", {})
+        result = {"ok": True}
+        sensitive = op in ("invite", "reset", "cancel_invite", "regenerate") or (
+            op == "policy"
+            and set(changes).intersection(
+                {
+                    "mfa",
+                    "require_mfa",
+                    "program",
+                    "programmatic_api_enabled",
+                    "proxies",
+                    "trust_days",
+                    "mfa_attempts",
+                    "mfa_cooldown",
+                }
+            )
+        )
+        if sensitive:
+            if not store.verify(db, actor, data.get("otp", ""), ctx):
+                return store.wrong(db, actor, ctx, store.policy(db, actor))
+        if op in ("invite", "reset", "cancel_invite"):
+            if not uid or accounts[uid]["admin"]:
+                raise Denied("管理员绑定仅允许服务器控制台操作")
+            if op == "cancel_invite":
+                db.execute("DELETE FROM invites WHERE uid=?", (uid,))
+                db.execute("DELETE FROM challenges WHERE uid=?", (uid,))
+            else:
+                result["invite"] = store.invite(db, uid, op == "reset")
+        elif op == "regenerate":
+            result["recovery"] = store.recovery_codes(db, actor)
+        elif op == "clear_devices" and uid:
+            store.clear_user(db, uid)
+        elif op == "policy":
             if uid == actor and changes.get("disabled"):
                 raise Denied("cannot_disable_self")
             write_policy(db, uid, changes, int(data["version"]))
             store.check_user(db, ctx, actor, True)
             if changes.get("disabled"):
                 db.execute("DELETE FROM sessions WHERE uid=?", (uid,))
-        elif op in ("approve", "temporary", "reject", "revoke"):
+        elif op == "revoke":
             scope = data.get("scope", "").strip()
             for rule in scope.split():
                 ip_network(rule)
@@ -112,7 +140,7 @@ def action(store, accounts, ctx, actor, sid, data):
             actor,
             uid or key or ",".join(data.get("changes", {})),
         )
-    return {"ok": True}
+    return result
 
 
 def report(store, accounts, ip=""):
@@ -132,6 +160,13 @@ def report(store, accounts, ip=""):
             else rows("SELECT * FROM events ORDER BY at DESC LIMIT 500")
         )
         return dict(
+            server_time=now,
+            factors=rows(
+                """SELECT uid,bound,verified,(SELECT count(*) FROM recovery r WHERE r.uid=f.uid) AS remaining FROM factors f"""
+            ),
+            invitations=rows(
+                "SELECT uid,expires FROM invites WHERE expires>? AND failures<5", now
+            ),
             defaults=DEFAULTS,
             policies=policies,
             accounts=accounts,
@@ -173,4 +208,4 @@ async def center(request):
         result = await state.work(
             report, state.security, accounts, request.query.get("ip", "")
         )
-    return web.json_response(result)
+    return web.json_response(result, status=result.pop("status", 200))

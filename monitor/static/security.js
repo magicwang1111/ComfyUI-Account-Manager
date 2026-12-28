@@ -2,7 +2,7 @@
 const $ = (s) => document.querySelector(s),
   page = $("article");
 let data,
-  tab = "设备审批",
+  tab = "身份验证器",
   ip = "",
   uid = "";
 function el(parent, tag, text = "") {
@@ -50,7 +50,31 @@ async function api(body) {
 }
 async function act(action, params = {}, message = "确认执行此操作？") {
   if (!confirm(message)) return;
-  await api({ action, ...params });
+  const sensitive =
+    ["invite", "reset", "cancel_invite", "regenerate"].includes(action) ||
+    Object.keys(params.changes || {}).some((k) =>
+      [
+        "mfa",
+        "require_mfa",
+        "program",
+        "programmatic_api_enabled",
+        "proxies",
+        "trust_days",
+        "mfa_attempts",
+        "mfa_cooldown",
+      ].includes(k),
+    );
+  if (sensitive) {
+    params.otp = prompt("请输入管理员新的 6 位动态码，已使用的验证码不能重用");
+    if (!params.otp) return;
+  }
+  const result = await api({ action, ...params });
+  if (result.invite)
+    prompt(
+      "一次性绑定码，15 分钟有效。仅此一次显示，请经核实的渠道转交。",
+      result.invite,
+    );
+  if (result.recovery) alert(result.recovery.join("\n"));
   await load();
   $("#notice").textContent = "操作已记录";
 }
@@ -63,13 +87,14 @@ const names = {
   deny: "拒绝 IP / CIDR",
   proxies: "可信代理",
   disabled: "禁止登录",
-  devices: "要求可信设备",
+  devices: "允许记住设备",
   max_devices: "可信设备上限",
   max_sessions: "会话上限",
-  requests: "每日设备申请上限",
-  pending_minutes: "申请有效分钟",
-  temp_hours: "临时授权小时",
-  days: "长期授权天数",
+  mfa: "强制验证范围（已绑定账号始终验证）",
+  require_mfa: "指定账号强制验证",
+  trust_days: "记住设备天数",
+  mfa_attempts: "连续错误上限",
+  mfa_cooldown: "冷却分钟",
   idle_days: "闲置失效天数",
   bind_ip: "设备固定 IP",
   programmatic_api_enabled: "全局开放外部程序化访问（仍需账号授权）",
@@ -117,6 +142,7 @@ function settings() {
       (uid &&
         [
           "mode",
+          "mfa",
           "proxies",
           "programmatic_api_enabled",
           "retention",
@@ -129,9 +155,21 @@ function settings() {
       row = el(page, "label", title),
       input = el(
         row,
-        k === "mode" ? "select" : typeof v === "object" ? "textarea" : "input",
+        ["mode", "mfa"].includes(k)
+          ? "select"
+          : typeof v === "object"
+            ? "textarea"
+            : "input",
       );
-    if (k === "mode") {
+    if (k === "mfa") {
+      for (const [key, t] of Object.entries({
+        all: "所有用户",
+        admins: "仅管理员",
+        selected: "管理员及指定账号",
+      }))
+        input.add(new Option(t, key));
+      input.value = v;
+    } else if (k === "mode") {
       for (const [key, t] of Object.entries({
         observe: "观察",
         enforce: "正式拦截",
@@ -205,7 +243,7 @@ function render() {
   page.replaceChildren();
   $("nav").replaceChildren();
   for (const t of [
-    "设备审批",
+    "身份验证器",
     "可信设备",
     "在线会话",
     "IP 限制",
@@ -271,43 +309,90 @@ function render() {
       route: "方法和路径",
       category: "分类",
     });
-  const waiting = tab === "设备审批";
+  if (tab === "身份验证器") {
+    el(
+      page,
+      "p",
+      "管理员每次登录都需要动态码。首次绑定和管理员恢复由服务器控制台办理。员工绑定码只显示一次，15 分钟有效。",
+    );
+    btn(page, "更新我的恢复码", () =>
+      act("regenerate", {}, "原恢复码将全部失效，确认重新生成？"),
+    );
+    const rows = Object.entries(data.accounts).map(([id, user]) => {
+      const factor = data.factors.find((f) => f.uid === id);
+      const invite = data.invitations.find((i) => i.uid === id);
+      return {
+        ...user,
+        uid: id,
+        status: factor?.bound
+          ? "已绑定"
+          : invite
+            ? "已发码"
+            : factor
+              ? "待重新绑定"
+              : "未绑定",
+        boundAt: factor?.bound ? time(factor.bound) : "—",
+        lastAt: factor?.verified ? time(factor.verified) : "—",
+        remaining: factor?.remaining ?? 0,
+        devices: data.devices.filter(
+          (d) =>
+            d.uid === id && d.state === "active" && d.until > data.server_time,
+        ).length,
+      };
+    });
+    return table(
+      rows,
+      {
+        username: "账号",
+        status: "验证器",
+        boundAt: "绑定时间",
+        lastAt: "最近验证",
+        remaining: "恢复码",
+        devices: "可信设备",
+      },
+      (td, r) => {
+        const params = { uid: r.uid };
+        btn(td, "策略", () => {
+          uid = r.uid;
+          tab = "安全策略";
+          render();
+        });
+        if (!r.admin) {
+          if (r.status === "已绑定")
+            btn(
+              td,
+              "重置验证器",
+              () =>
+                act(
+                  "reset",
+                  params,
+                  "已核实本人身份？将清退全部会话及设备并发放新绑定码。",
+                ),
+              true,
+            );
+          else {
+            btn(td, "发放绑定码", () => act("invite", params));
+            if (r.status === "已发码")
+              btn(td, "撤销绑定码", () => act("cancel_invite", params));
+          }
+        }
+        btn(td, "清除设备并下线", () => act("clear_devices", params), true);
+      },
+    );
+  }
   table(
-    data.devices.filter((r) =>
-      waiting
-        ? r.state === "pending" && r.until > Date.now() / 1000
-        : r.state !== "pending",
-    ),
+    data.devices,
     {
       name: "账号",
       label: "设备",
-      ip: "申请来源",
-      id: "申请编号",
+      ip: "来源",
       state: "状态",
-      created: "申请时间",
+      created: "登记时间",
+      last: "最近活动",
       until: "到期",
-      scope: "网段",
-      note: "备注",
     },
     (td, r) => {
-      if (waiting) {
-        for (const [op, title] of [
-          ["approve", "长期批准"],
-          ["temporary", "临时批准"],
-        ])
-          btn(td, title, () => {
-            const scope = prompt("限制 IP 或 CIDR，空格分隔，留空不限", "");
-            if (scope === null) return;
-            const note = prompt("设备归属备注", "");
-            if (note !== null)
-              return act(
-                op,
-                { id: r.id, scope, note },
-                `已线下核对 ${r.name} 的申请编号和来源？`,
-              );
-          });
-        btn(td, "拒绝", () => act("reject", { id: r.id }), true);
-      } else if (["active", "approved"].includes(r.state)) {
+      if (r.state === "active") {
         btn(td, "下线", () => act("logout_device", { id: r.id }));
         btn(td, "撤销", () => act("revoke", { id: r.id }), true);
       }
@@ -316,7 +401,10 @@ function render() {
 }
 async function load() {
   data = await api();
-  $("#notice").textContent = "";
+  $("#notice").textContent =
+    Math.abs(Date.now() / 1000 - data.server_time) > 30
+      ? "本机与服务器时间相差超过 30 秒，请检查自动校时。"
+      : "";
   const p = { ...data.defaults, ...policy("").body };
   $("#mode").textContent = {
     observe: "观察模式",
@@ -331,10 +419,8 @@ async function load() {
       .reduce((a, r) => a + r.n, 0);
   for (const [k, v] of Object.entries({
     "24 小时登录": count(["login", "unbound_login"]),
-    "24 小时失败": count(["failure"]),
-    待审批: data.devices.filter(
-      (r) => r.state === "pending" && r.until > Date.now() / 1000,
-    ).length,
+    "24 小时失败": count(["failure", "mfa_failure"]),
+    已绑定: data.factors.filter((f) => f.bound).length,
     有效会话: data.sessions.length,
     限制来源: data.bans.length,
   }))

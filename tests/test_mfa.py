@@ -63,3 +63,28 @@ def test_recover(tmp_path):
     assert r["status"] == 429
     with pytest.raises(Denied):
         challenge(store)
+
+
+@pytest.mark.asyncio
+async def test_admin_enrollment_requires_fresh_code(tmp_path):
+    from test_monitor_http import client_for, signin
+
+    client, state, _, password = await client_for(tmp_path)
+    try:
+        assert (await signin(client, state, password)).status == 200
+
+        async def change(**data):
+            return await client.post(
+                "/api/security", json=data, headers={"Origin": state.config.origin}
+            )
+
+        assert (await change(action="invite", uid="b")).status == 403
+        code = state.test_otp.at(time.time() + 30)
+        response = await change(action="invite", uid="b", otp=code)
+        assert response.status == 200
+        invite = (await response.json())["invite"]
+        assert (await change(action="reset", uid="b", otp=code)).status == 403
+        report = await (await client.get("/api/security")).text()
+        assert invite not in report and state.test_otp.secret not in report
+    finally:
+        await client.close()
