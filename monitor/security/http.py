@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import sqlite3
 import uuid
 from aiohttp import web
@@ -59,7 +60,13 @@ def services(app, store, port):
             (r.method + " " + r.resource.canonical, category(r.resource.canonical))
             for r in app.router.routes()
         ]
-        await asyncio.to_thread(inventory, store, port, rows)
+        try:
+            await asyncio.to_thread(inventory, store, port, rows)
+        except (sqlite3.Error, OSError):
+            # Keep independent signed workers running. Public requests still need context().
+            logging.getLogger(__name__).error(
+                "Security route inventory unavailable on %s", port
+            )
 
     app.on_startup.append(startup)
 
@@ -132,6 +139,16 @@ def ingress(store, signer=None):
                 )
             except (sqlite3.Error, OSError):
                 pass
+        if (
+            response.status == 401
+            and request.method == "GET"
+            and request.path == "/"
+            and "text/html" in request.headers.get("Accept", "")
+        ):
+            response = web.Response(
+                status=302, headers={"Location": "/login", "Cache-Control": "no-store"}
+            )
+            response.del_cookie("jwt_token", path="/")
         return response
 
     return middleware

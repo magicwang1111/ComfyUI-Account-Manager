@@ -220,6 +220,9 @@ async def security(request, handler):
         response = await handler(request)
     except Denied as exc:
         response = failure(exc)
+        if exc.status == 401 and request.path == '/' and request.method == 'GET':
+            response = web.Response(status=302, headers={'Location': '/login'})
+            response.del_cookie(COOKIE, path='/')
     except AuthError as exc:
         response = web.json_response({'error': exc.code}, status=exc.status)
         if exc.status in (401, 403):

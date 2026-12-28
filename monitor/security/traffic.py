@@ -5,6 +5,7 @@ from collections import Counter, OrderedDict
 from datetime import datetime, timezone, timedelta
 import json
 import logging
+from threading import Lock
 import time
 
 SCHEMA = """
@@ -80,10 +81,15 @@ def audit(store):
             0
         ]
         rows = db.execute(
-            "SELECT * FROM events WHERE id>? AND kind!=? ORDER BY id LIMIT 2000",
-            (start, "attempt"),
+            "SELECT * FROM events WHERE id>? ORDER BY id LIMIT 2000",
+            (start,),
         ).fetchall()
         retention = store.policy(db)["retention"]
+    # Keep the cursor behind in-flight password checks until outcome() commits.
+    for index, row in enumerate(rows):
+        if row["kind"] == "attempt" and row["at"] > now - 300:
+            rows = rows[:index]
+            break
     if not rows:
         return
     groups = {}
@@ -133,6 +139,7 @@ class Traffic:
         self.active = Counter()
         self.rates = OrderedDict()
         self.recent = OrderedDict()
+        self.recent_lock = Lock()
 
     def acquire(self, request, p, admin, path):
         from . import Denied
@@ -181,10 +188,11 @@ class Traffic:
     def record(self, store, ctx, name, reason, route):
         key = (ctx["ip"], name, reason, route)
         now = time.monotonic()
-        if now - self.recent.get(key, -60) < 30:
-            return
-        self.recent[key] = now
-        if len(self.recent) > 4096:
-            self.recent.popitem(last=False)
+        with self.recent_lock:
+            if now - self.recent.get(key, -60) < 30:
+                return
+            self.recent[key] = now
+            if len(self.recent) > 4096:
+                self.recent.popitem(last=False)
         with store.db(True) as db:
             store.log(db, ctx, reason, name, route)

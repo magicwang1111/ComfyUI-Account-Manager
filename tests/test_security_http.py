@@ -134,6 +134,14 @@ async def test_eight_apps(tmp_path):
                     servers[0].make_url("/"), cookies={"jwt_token": legacy}
                 )
             ).status == 401
+            page = await client.get(
+                servers[0].make_url("/"),
+                cookies={"jwt_token": legacy},
+                headers={"Accept": "text/html"},
+                allow_redirects=False,
+            )
+            assert page.status == 302 and page.headers["Location"] == "/login"
+            assert page.cookies["jwt_token"]["max-age"] == "0"
             binding = await post(1, challenge=data["challenge"], code=invite)
             assert binding.status == 202 and not binding.cookies
             data = await binding.json()
@@ -174,3 +182,21 @@ async def test_eight_apps(tmp_path):
     finally:
         for server in servers:
             await server.close()
+
+
+def test_audit_waits_for_outcome(tmp_path):
+    store = Store(tmp_path / "users.json")
+    ctx = dict(ip="127.0.0.1", peer="127.0.0.1", port=8180)
+    with store.db(True) as db:
+        first = store.log(db, ctx, "attempt")
+        store.log(db, ctx, "login")
+    audit(store)
+    store.outcome(first, "failure")
+    audit(store)
+    audit(store)
+    rows = [
+        json.loads(line)["kind"]
+        for file in (store.root / "security-audit").glob("*.jsonl")
+        for line in file.read_text().splitlines()
+    ]
+    assert rows == ["failure", "login"]
