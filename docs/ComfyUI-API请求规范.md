@@ -1,78 +1,22 @@
-# ComfyUI 普通账号工作流 API
+# ComfyUI API 请求规范
 
-固定同一 HTTPS 入口，使用已登记的 mTLS 客户端证书并发送 `Authorization: Bearer <COMFY_API_KEY>`。程序无需登录。管理员首次签发和变更使用新的 Google 动态码，长期授权没有 15 分钟刷新要求。提交可能触发已有第三方服务费用。参见[安全中心配置](security-220.md)。
+本文供客户端开发者和编程助手使用。使用固定 HTTPS 入口、客户端证书（mTLS）和独立 API Key，完成素材上传、工作流提交、状态查询与结果下载。工作流提交可能产生费用。
 
-## 从网页登录迁移到程序调用
+## 调用约定
 
-旧客户端请移除 `POST /login`、`COMFY_USER`、`COMFY_PASSWORD` 和获取 `jwt_token` 的代码。网页登录使用账号、验证码和浏览器会话，网页 JWT 无法授权 `/am/api/prompt`。程序的每个请求都带同一组凭据，包括查询、上传和下载。不要把网页登录 Cookie 或 `X-AM-Web-Grant` 混入程序请求。
-
-1. 向管理员确认固定 HTTPS 入口、许可来源 IP 和端口。管理员需启用全局程序化访问和账号 API 权限，登记设备证书的 SHA-256 指纹，签发绑定该设备的独立密钥。提交还需开放专用提交开关并解除暂停。部署新版代码不会自动开放这些权限。
-2. 在授权设备上配置下表参数。证书和私钥用于 TLS 握手，API Key 放在 HTTP 请求头。不要自行发送代理证明头，不要关闭服务端证书校验，也不要改用 HTTP 或直接访问后端端口。
-3. 先执行 `python examples/comfy_api.py jobs` 验证只读访问，再按需上传和提交。已获长期授权的客户端重启后可继续使用，密钥过期、撤销或轮换后应更新凭据。更换设备或超出许可地址范围需管理员重新授权。
+- 每次请求都发送 `Authorization: Bearer <COMFY_API_KEY>` 并使用同一客户端证书，包括轮询和下载。长期密钥无须每 15 分钟刷新。不要调用 `/login`，不要传网页 JWT、Cookie、`X-AM-Web-Grant` 或代理证明头。
+- 从运行环境读取下表参数。缺少必要配置时停止并报告缺失的参数名。不要要求用户把密钥、私钥或密码粘贴到对话里，不要在代码、日志、URL 或工作流中保存凭据。
+- 固定协议、主机和端口，校验服务端证书，禁用自动重定向。禁止回退到明文 HTTP 或关闭 TLS 校验。只使用已授权的设备和来源 IP。
+- 具备本人任务查询权限时，可先用 `GET /api/jobs?limit=1&offset=0` 验证连通性，成功返回 HTTP 200 和 `jobs` 数组。只测试连接时不要提交工作流。
+- 提交成功立即保存 `prompt_id`。提交超时、断线或收到未知 5xx 时先核实任务记录，不能自动重提。多进程使用同一账号时共享频率和并发限制。
 
 | 参数 | 用途 |
 |---|---|
-| `COMFY_BASE` | 管理员提供的固定 HTTPS 入口，如 `https://comfy.example.org`，不含接口路径 |
+| `COMFY_BASE` | 已配置的固定 HTTPS 入口，如 `https://comfy.example.org`，不含接口路径 |
 | `COMFY_CLIENT_CERT` | 已登记的客户端证书链 PEM 文件路径 |
 | `COMFY_CLIENT_KEY` | 与证书匹配的私钥 PEM 文件路径，仅限授权设备上的运行账号读取 |
-| `COMFY_API_KEY` | 独立密钥，由安全存储注入。未设置时示例会隐藏输入 |
+| `COMFY_API_KEY` | 独立密钥，由安全存储注入。示例从环境变量读取 |
 | `REQUESTS_CA_BUNDLE` | 可选，使用私有 CA 时指定可信 CA 文件 |
-
-## 管理员怎样给普通用户开通 API Key
-
-**当前版本由管理员登记 API 设备和创建密钥。** 普通用户无权自行签发。员工可以先把以下资料交给管理员，管理员无需接触员工的电脑、密码或私钥。网页登录用的「登录设备」与「API 密钥」里的证书设备分别管理，批准浏览器不会自动批准程序。
-
-### 第一步 · 确认公司已提供 HTTPS 入口和设备证书
-
-如果员工还没有客户端证书，请先让公司运维提供受信任的 HTTPS 入口，并为每台设备签发独立的客户端证书，安装在实际运行程序的用户账户下。优先使用不可导出的设备私钥。仅有电脑名称、IP、浏览器登录记录或服务器网站证书时，无法完成 API 设备登记。不要随便填一串指纹，也不要把同一个证书和私钥发给多台设备。
-
-### 第二步 · 员工在自己电脑上查指纹
-
-Windows 用户在日常运行客户端的账号下打开 PowerShell，粘贴以下命令。它只读取当前用户证书的公开标识，不导出私钥。请对照公司签发的证书主题、签发者和有效期，选择用于该程序的客户端证书。有多张且无法确认时，交由签发人员核对。
-
-```powershell
-$sha = [System.Security.Cryptography.SHA256]::Create()
-try {
-    Get-ChildItem -Path Cert:\CurrentUser\My |
-        Where-Object { $_.HasPrivateKey -and $_.NotBefore -le (Get-Date) -and $_.NotAfter -gt (Get-Date) } |
-        ForEach-Object {
-            [PSCustomObject]@{
-                Device = $env:COMPUTERNAME
-                Subject = $_.Subject
-                Issuer = $_.Issuer
-                Expires = $_.NotAfter
-                SHA256 = [BitConverter]::ToString($sha.ComputeHash($_.RawData)).Replace('-', '')
-            }
-        } | Format-List
-} finally { $sha.Dispose() }
-```
-
-没有输出表示当前用户证书库未找到有效且带私钥的证书。若 Python 程序使用独立的 PEM 文件，请对实际配置的 `COMFY_CLIENT_CERT` 执行 `openssl x509 -in client.pem -noout -fingerprint -sha256`，把 `client.pem` 换成真实的证书路径。只复制等号后的指纹。后台接受 64 位十六进制 SHA-256 指纹，可带冒号。不要填 Windows 默认的 40 位 Thumbprint，也不要填证书文件本身的文件哈希。
-
-员工可复制以下申请单，通过公司认可的渠道提交。管理员应与签发记录核对指纹，并以服务端实际识别的来源为准。共享出口下不同设备可共用一个出口 IP。
-
-```text
-账号：
-设备名称：
-客户端证书 SHA-256：
-用途：
-需要的权限：本人任务 / 本人历史 / 本人结果 / 上传素材 / 提交任意工作流
-期望有效期：
-```
-
-### 第三步 · 管理员在 8191 后台办理
-
-1. 使用受保护的管理入口登录，进入 **安全中心 → API 密钥 → 所属账号**，选中申请人的普通账号。先核对页面显示的全局程序访问、账号授权和账号状态。
-2. 在 **安全中心 → 安全策略** 核对「全局开放外部程序化访问（仍需账号授权）」。全局开关影响所有已获授权的账号，仅在入口和上线范围已确认后开启。返回 **API 密钥 → 账号策略**，为该用户勾选「允许本账号程序化访问」并保存。
-3. 回到 **API 密钥**，再次核对所属账号，点击 **登记证书设备**。填写便于辨认的设备名称，粘贴已核对的 SHA-256 指纹，按提示输入管理员自己的 Google 动态码。每次敏感操作使用新码。
-4. 点击 **创建 API Key**，填写密钥名称，选中刚登记的固定设备，填写允许 IP 或 CIDR（每行一项），设置有效期和实际映射的后端端口。只查任务就勾选「本人任务」。完整上传、提交和下载流程需要申请单中的五项权限。
-5. 点击 **确认保存** 并完成动态码验证。完整密钥只显示一次，通过公司安全凭据交付渠道交给本人。不要发布到群聊、工单、截图或工作流里。关闭后若未保存，请使用「轮换」，旧值立即失效。
-6. 在 **API 管理** 核对直连、账号权限及专用提交开关，并检查安全中心的「暂停新增 API 提交」。只签发密钥不会自动开放提交。先让员工通过同一 HTTPS 入口查询本人任务，确认返回 200，再根据业务需要提交工作流。换机或设备遗失时，在原账号下点击「撤销设备及密钥」。
-
-### 能否由员工发起、管理员只点批准
-
-当前版本没有 API 自助申请入口。建议后续让员工登录并完成二次验证后，在实际运行设备上申请。客户端通过证书握手证明持有私钥，服务端记录证书指纹与来源 IP，员工填写用途。管理员核对账号、来源、权限和期限后批准，申请设备再通过同一证书一次性领取密钥。审批前不生成可用密钥。这样管理员不用抄指纹或转交密钥，仍然掌握最终授权决定权。
-
 
 ## 接口与频率
 
@@ -86,7 +30,7 @@ try {
 | `GET /api/jobs?limit=20&offset=0` | → `jobs[].id` | 列表 15 s |
 | `GET /view` | query `filename,subfolder,type=output` → 文件 | — |
 
-`examples/comfy_api.py` 使用同一组配置。`jobs` 列出任务，`upload 文件` 上传素材，`submit 工作流.json` 提交一次且仅输出任务 ID，`wait 任务ID` 等待，`outputs 任务ID` 列出结果，`download 任务ID 序号 文件名` 下载。当前五项密钥权限不包括取消任务，取消请在网页操作。Windows 证书存储示例见 `examples/ComfyApiJobs.ps1`。
+当前密钥权限不包含取消任务。
 
 ## 图片与视频通用上传规则
 
@@ -102,7 +46,7 @@ try {
 
 ## Python 公共代码
 
-先运行 `python -m pip install requests`。设置 `COMFY_BASE` 为可信 HTTPS 地址，`COMFY_CLIENT_CERT` 和 `COMFY_CLIENT_KEY` 分别指向受保护的客户端证书链和私钥 PEM 文件。私有 CA 用 `REQUESTS_CA_BUNDLE` 指定，保持服务器证书校验开启。`COMFY_API_KEY` 仅由安全存储注入当前程序，交互模式可使用隐藏输入。不要把完整密钥写入脚本、命令行、查询参数、工作流或日志。执行公共代码后任选 A 或 B，提交可能计费。
+先运行 `python -m pip install requests`。设置 `COMFY_BASE` 为可信 HTTPS 地址，`COMFY_CLIENT_CERT` 和 `COMFY_CLIENT_KEY` 分别指向受保护的客户端证书链和私钥 PEM 文件。私有 CA 用 `REQUESTS_CA_BUNDLE` 指定，保持服务器证书校验开启。`COMFY_API_KEY` 仅由安全存储注入当前程序。不要把完整密钥写入脚本、命令行、查询参数、工作流或日志。执行公共代码后任选 A 或 B，提交可能计费。
 
 ```python
 import re
@@ -116,15 +60,14 @@ import requests
 BASE = os.environ['COMFY_BASE'].rstrip('/')
 workflow = Path(os.getenv('COMFY_WORKFLOW', 'workflow.json'))
 folder = workflow.parent
-from getpass import getpass
 from urllib.parse import urlsplit
 url = urlsplit(BASE)
 if url.scheme != 'https' or not url.hostname or url.username is not None or url.path or url.query or url.fragment:
     raise ValueError('请指定受信任的 HTTPS 入口')
 cert = (os.environ['COMFY_CLIENT_CERT'], os.environ['COMFY_CLIENT_KEY'])
-key = os.getenv('COMFY_API_KEY') or getpass('API Key：')
+key = os.environ['COMFY_API_KEY']
 if not re.fullmatch(r'am_live_[a-f0-9]{24}\.[A-Za-z0-9_-]{43}', key):
-    raise ValueError('请使用管理员签发的独立 API Key')
+    raise ValueError('请使用有效的独立 API Key')
 headers = {'Authorization': 'Bearer ' + key}
 
 def call(method, path, **kwargs):
@@ -269,12 +212,12 @@ download(video, folder / f'Kling_{job_id}.mp4')
 |---|---|---|
 | 400 | `invalid_workflow` | 画布直传、重复包装 `prompt`、额外顶层字段或节点格式错误 |
 | 400 | `invalid_pagination` | `limit` 取 1～20，`offset` 取 0～1000 |
-| TLS 握手失败 | 可能没有 HTTP 响应 | 核对入口域名、CA、证书有效期及证书与私钥是否匹配 |
+| TLS 握手失败 | 可能没有 HTTP 响应 | 核对入口主机、CA、证书有效期及证书与私钥是否匹配 |
 | 401 | `invalid_api_key`、`api_key_revoked` | 核对密钥是否完整、已轮换或已撤销。不要自动登录或重复提交 |
-| 403 | `https_required`、`api_device_denied` | 核对 HTTPS、设备证书登记及受信代理的证书验证配置 |
+| 403 | `https_required`、`api_device_denied` | 核对 HTTPS 入口和本次使用的客户端证书 |
 | 403 | `api_ip_denied`、`api_port_denied`、`api_scope_denied` | 核对实际出口 IP、授权端口和本次操作的密钥权限 |
-| 403 | `api_inactive`、`api_expired` | 请管理员检查账号、设备、密钥状态与有效期 |
-| 403 | `PROGRAMMATIC_API_DISABLED`、`api_prompt_paused` | 联系管理员确认全局及账号开关、提交暂停状态，禁止自动重提 |
+| 403 | `api_inactive`、`api_expired` | 凭据停用或过期，停止调用并报告错误码 |
+| 403 | `PROGRAMMATIC_API_DISABLED`、`api_prompt_paused` | 程序访问或新提交已暂停，停止调用并报告错误码 |
 | 409 | 以接口响应为准 | 核对账号端口冲突 |
 | 403 | `api_bearer_required`、`web_authorization_required` | 使用独立 API Key、设备证书和 `/am/api/prompt`，禁用 `/prompt`、`/api/prompt`，不传 `X-AM-Web-Grant` |
 | 403 | `api_permission_denied`、`api_user_disabled` | 缺少操作权限或账号 API 已暂停 |
@@ -292,7 +235,7 @@ download(video, folder / f'Kling_{job_id}.mp4')
 | 429 | `api_user_download_limited`、`api_global_download_busy` | 降低并行下载数 |
 | 503 | `api_web_priority`、`api_web_queue_active`、`api_web_capacity_reserved`、`api_processing_busy` | 网页优先或处理通道已满 |
 | 503 | `api_cpu_busy`、`api_system_overloaded`、`api_memory_low`、`api_disk_io_busy`、`api_recovery_pending` | 资源超限或恢复中 |
-| 503 | `api_isolation_unavailable`、`security_or_storage_unavailable` | 停止请求，联系管理员检查运行环境和安全存储 |
+| 503 | `api_isolation_unavailable`、`security_or_storage_unavailable` | 服务暂不可用，保留请求 ID，停止提交 |
 | 503 | `api_globally_disabled`、`api_resource_monitor_unavailable` | API 暂停或监控不可用 |
 | 507 | `api_disk_space_low`、`api_disk_reservation_failed` | 磁盘余量或预留空间不足 |
 | 节点错误 | `提示词缺少引用` | 补齐已连接图片的 `@image_N` |
