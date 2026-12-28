@@ -49,3 +49,23 @@ def test_approval(tmp_path):
         store.decide(db,'admin',r['id'],'revoke')
     with pytest.raises(Denied):
         store.validate(ctx,'u',False,cookies,'session')
+
+
+def test_budget_race(tmp_path):
+    import concurrent.futures
+    store=Store(tmp_path/'users')
+    with store.db(True) as db:
+        db.execute('INSERT INTO policy VALUES(?,?,1)',('', '{"mode":"enforce","day_fen":100,"prices":{"video":60}}'))
+    def reserve(i):
+        try:
+            store.reserve(dict(call_id=str(i),owner_id='u',prompt_id='p',provider='video'))
+            return 1
+        except Denied:
+            return 0
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        assert sum(pool.map(reserve,range(8)))==1
+    with store.db(True) as db:
+        db.execute('UPDATE policy SET body=?',('{"pause_paid":true}',))
+        key=db.execute('SELECT id FROM spending').fetchone()[0]
+    store.settled(key)
+    assert not reserve(10)

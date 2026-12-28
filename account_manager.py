@@ -67,6 +67,7 @@ if DISTRIBUTED_QUEUE_ENABLED:
         dynamic_concurrency=config.get("dynamic_concurrency"),
         worker_stale_seconds=WORKER_STALE_SECONDS,
     )
+    scheduler.security = security_store
     if scheduler.dynamic.enabled:
         logging.getLogger(__name__).info("Dynamic API concurrency enabled %s", scheduler.dynamic.settings())
     internal_signer = InternalSigner(SCHEDULER_SECRET_FILE)
@@ -209,6 +210,7 @@ if scheduler:
         on_round=_after_round, attribute=attribute_api_calls_to,
     )
     if cloud_calls_store is not None and scheduler is not None:
+        cloud_calls_store.security = security_store
         cloud_calls_store.active_claim = access_control.active_claim
     if wan_workflow is not None:
         instance.account_manager_wan_workflow = wan_workflow

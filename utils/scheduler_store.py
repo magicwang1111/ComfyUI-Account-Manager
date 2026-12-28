@@ -466,6 +466,8 @@ class SchedulerStore:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                if getattr(self, 'security', None):
+                    self.security.submission(connection, owner_id, item, ingress_port, concurrency_exempt)
                 if direct_owner is not None:
                     if not owner_id or owner_id != direct_owner or request_source != 'api':
                         raise ValueError('Invalid direct submission identity')
@@ -881,6 +883,8 @@ class SchedulerStore:
                 ).fetchall()
                 row = None
                 for candidate in candidates:
+                    if getattr(self, 'security', None) and not self.security.can_run(candidate['owner_id'], candidate['owner_active']):
+                        continue
                     if candidate['direct'] and (not gate or not gate.can_claim(connection, candidate['owner_id'])):
                         continue
                     if self.disk_budget is None or self.disk_budget.admit(connection, candidate['prompt_id']):

@@ -335,6 +335,9 @@ class CloudCallStore:
                 if not changed:
                     connection.execute("ROLLBACK")
                     raise StaleLease("调用已不由本进程提交，停止发送付费请求")
+                if getattr(self, 'security', None):
+                    call = connection.execute('SELECT * FROM scheduler_cloud_calls WHERE call_id=?', (call_id,)).fetchone()
+                    self.security.reserve(call)
                 connection.execute("COMMIT")
             except Exception:
                 if connection.in_transaction:
@@ -658,6 +661,13 @@ class CloudCallStore:
                 if connection.in_transaction:
                     connection.execute("ROLLBACK")
                 raise
+        if getattr(self, 'security', None):
+            try:
+                self.security.settled(call_id)
+            except (OSError, sqlite3.Error):
+                # Keep the reservation conservative, never retry a completed provider call.
+                import logging
+                logging.getLogger(__name__).error('Security reconciliation required for %s', call_id)
         return self.get(call_id)
 
     def update_video_delivery(self, call, **changes):

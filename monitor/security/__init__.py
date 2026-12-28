@@ -21,7 +21,11 @@ class Denied(Exception):
 from .identity import Identity, SCHEMA
 
 
-class Store(Identity):
+from .budget import Budget, LIMITS, SCHEMA as COST_SCHEMA
+DEFAULTS.update(LIMITS)
+
+
+class Store(Identity,Budget):
     def __init__(self, users):
         self.root = Path(users).resolve().parent / 'security-data'
         self.file = self.root / 'security.sqlite3'
@@ -36,7 +40,7 @@ class Store(Identity):
             db.execute('PRAGMA journal_mode=WAL')
             if marker.exists():
                 db.execute('SELECT version FROM policy LIMIT 1')
-            db.executescript(SCHEMA + '''
+            db.executescript(SCHEMA + COST_SCHEMA + '''
             CREATE TABLE IF NOT EXISTS policy(uid TEXT PRIMARY KEY, body TEXT, version INTEGER);
             CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, kind TEXT, name TEXT,
                 ip TEXT, peer TEXT, port INTEGER, detail TEXT);
