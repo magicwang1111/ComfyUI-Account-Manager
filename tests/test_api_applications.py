@@ -139,3 +139,61 @@ def test_closed_requests_cannot_issue(tmp_path, outcome):
     with pytest.raises(Denied):
         staff(action='claim',id=rid,otp=user.at(time.time()+30))
     assert not report(store, {})['api_keys']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('port', range(8180, 8188))
+async def test_lan_application(tmp_path, port):
+    from unittest.mock import AsyncMock, Mock
+    from aiohttp.test_utils import make_mocked_request
+    from monitor.security.applications import endpoint, decide
+    from monitor.security.api_keys import manage
+
+    _, _, store, _ = prepare(tmp_path)
+    now = time.time()
+    ip = '172.16.4.35'
+    host = f'172.16.4.220:{port}'
+    ctx = dict(ip=ip, peer=ip, port=port, secure=False)
+    user = pyotp.TOTP(pyotp.random_base32())
+    with store.db(True) as db:
+        db.execute("INSERT INTO sessions VALUES('sid','u','alice',0,'browser',?,?,0,0,?,0)", (ip,str(port),now+600))
+        db.execute("INSERT INTO devices VALUES('browser','u','alice','test',?,?,?,?,'active','proof','','')", (ip,now,now+600,now))
+        db.execute("INSERT INTO authenticated VALUES('sid','stamp',1)")
+        db.execute("INSERT INTO factors VALUES('u',?,0,0,0)", (store.seal('u',user.secret),))
+
+    async def call(data=None, origin='http://'+host, authority=host):
+        transport = Mock()
+        transport.get_extra_info.return_value = ('172.16.4.220',port)
+        headers = {'Host':authority, 'Origin':origin, 'Content-Type':'application/json',
+                   'Content-Length':str(len(json.dumps(data)))}
+        request = make_mocked_request('POST' if data else 'GET','/am/api-request',headers=headers,transport=transport)
+        request.update(security=ctx, am_browser_sid='sid', user_id='u')
+        request.json = AsyncMock(return_value=data)
+        return json.loads((await endpoint(store)(request)).body)
+
+    assert (await call())['certificate'] == ''
+    apply = dict(action='apply', label='office', scopes=['jobs'], otp=user.now())
+    with pytest.raises(Denied):
+        await call(apply, origin='http://172.16.4.220:8191')
+    with pytest.raises(Denied):
+        await call(authority='172.16.4.220:8179')
+    rid = (await call(apply))['id']
+    assert (await call())['state'] == 'pending'
+    if port == 8180:
+        await call(dict(action='cancel',id=rid))
+        assert (await call())['state'] == 'cancelled'
+        return
+    approval = dict(action='api_approve_request',id=rid,scopes=['jobs'])
+    with pytest.raises(Denied), store.db(True) as db:
+        decide(store,db,'u',approval)
+    with store.db(True) as db:
+        device = manage(store,db,'u',dict(action='api_device',label='employee',fingerprint='a'*64))['id']
+        decide(store,db,'u',dict(approval,device=device))
+    assert (await call())['state'] == 'approved'
+    claim = dict(action='claim',id=rid,otp=user.at(time.time()+30))
+    with pytest.raises(Denied):
+        await call(claim)
+    with pytest.raises(Denied):
+        process(store,'u','sid',dict(ctx,secure=True),'b'*64,claim)
+    assert 'secret' in process(store,'u','sid',dict(ctx,secure=True),'a'*64,claim)
+    assert (await call())['state'] == 'claimed'

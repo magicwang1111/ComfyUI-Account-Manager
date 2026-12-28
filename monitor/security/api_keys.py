@@ -80,7 +80,7 @@ def manage(store, db, uid, data, *, reserved_id=None):
             raise ValueError('device')
         db.execute("UPDATE api_keys SET state='revoked',proof=NULL WHERE device=?", (key,))
         db.execute("""UPDATE api_requests SET state='cancelled' WHERE state IN ('pending','approved')
-                      AND fingerprint=(SELECT fingerprint FROM api_devices WHERE id=?)""", (key,))
+                      AND (device=? OR fingerprint=(SELECT fingerprint FROM api_devices WHERE id=?))""", (key, key))
         return {'id': key}
     if op in ('api_device', 'api_create', 'api_edit', 'api_resume', 'api_rotate') and store.policy(db, uid)['disabled']:
         raise Denied('account_restricted')

@@ -1,7 +1,7 @@
 ﻿// Employee self-service. No credentials are kept in browser storage.
 const permissions = {upload:'上传素材', submit:'提交任意工作流', jobs:'本人任务', history:'本人历史', download:'本人结果'};
 const messages = {
-  https_required:'请从公司提供的 HTTPS 入口打开 ComfyUI，当前连接无法安全申请。',
+  https_required:'请从内网 172.16.4.220 的 8180 至 8187 端口申请，或使用 HTTPS。',
   client_certificate_required:'未识别这台电脑的设备证书。请使用公司配置好的电脑和浏览器，或联系运维完成首次配置。无需填写指纹。',
   staff_browser_required:'请使用普通员工账号在已登记的浏览器中登录。',
   request_exists:'已有申请，请刷新状态。', request_limit:'待处理申请已达上限。',
@@ -56,13 +56,13 @@ function openRequest() {
   }
   async function refresh() {
     body.replaceChildren();footer.replaceChildren();button('刷新状态',refresh);
-    if(location.protocol!=='https:') throw Error(messages.https_required);
     const r=await request();
     const state={none:'新申请',pending:'待审批',approved:'已批准 · 待领取',claimed:'已领取',cancelled:'已取消',rejected:'已拒绝',expired:'已过期'};
     const card=add(body,'article');
     add(card,'strong',state[r.state]);
     add(card,'div',`${r.name}　${r.ip}　端口 ${r.port}`);
-    add(card,'small',`已识别设备 · 证书尾号 ${r.certificate}`);
+    if(r.certificate) add(card,'small',`已识别设备 · 证书尾号 ${r.certificate}`);
+    else add(card,'small','内网 HTTP 未加密，请仅在可信网络提交。请回到本浏览器和当前端口查看进度。领取密钥需 HTTPS 和设备证书。');
     if(r.key_id){
       add(card,'div',r.label);add(card,'code',`am_live_${r.key_id}.••••`);
       add(card,'small','核对时只提供上面的标识，不要发送完整密钥。');
@@ -70,9 +70,9 @@ function openRequest() {
     }
     if(!r.enabled) add(body,'p','程序访问当前未开放。申请和审批不会开启全局访问。');
     if(['pending','approved'].includes(r.state)) {
-      add(body,'p',`${r.state==='pending'?'等待审批，批准后请在本机领取':'请立即保存完整密钥，只显示一次'}。截止 ${new Date(r.until*1000).toLocaleString()}`);
+      add(body,'p',`${r.state==='pending'?'等待管理员审批':r.certificate?'请立即保存完整密钥，只显示一次':'请联系管理员确认领取入口'}。截止 ${new Date(r.until*1000).toLocaleString()}`);
       button('取消申请',async()=>{if(confirm('取消这次申请？')){await request({action:'cancel',id:r.id});await refresh()}});
-      if(r.state==='approved') {
+      if(r.state==='approved' && r.certificate) {
         add(body,'p',r.expires?'密钥有效至 '+new Date(r.expires*1000).toLocaleString():'密钥长期有效，直至撤销。');
         const otp=otpInput();
         button('领取 API Key',async()=>{

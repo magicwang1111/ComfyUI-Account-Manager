@@ -323,19 +323,27 @@ function reviewApplication(r) {
   page.replaceChildren();
   const owner = data.accounts[r.uid]?.username || r.uid;
   el(page,'h3',`审批 API 申请 · ${owner} / ${r.label}`);
-  el(page,'p',`来源 ${r.ip}　入口 ${r.port}　证书尾号 ${r.fingerprint.slice(-12)}`);
+  el(page,'p',`来源 ${r.ip}　入口 ${r.port}　${r.fingerprint ? '证书尾号 '+r.fingerprint.slice(-12) : 'HTTP 申请，未验证证书'}`);
+  let device;
+  if(!r.fingerprint){
+    device=field(page,'领取时核验的设备证书','','select');
+    device.add(new Option('请选择该账号已登记的证书',''));
+    for(const d of data.api_devices) if(d.uid===r.uid && !d.revoked) device.add(new Option(`${d.label} · ${d.fingerprint.slice(-12)}`,d.id));
+    el(page,'p','请先确认员工可用所选证书通过 HTTPS 领取。');
+  }
   el(page,'code',publicKeyId(r.key_id));
   const scopes=choices(page,'授权范围（可以减少）',r.scopes.map(s=>[s,scopeNames[s]]),r.scopes);
   const lifetime=field(page,'密钥有效期','','select');
   lifetime.add(new Option('长期有效，直至撤销','0'));
   for(const days of [1,7,30,90,180,365]) lifetime.add(new Option(`${days} 天`,days));
-  el(page,'p','批准将登记申请设备并开启该账号的程序权限。员工须在 24 小时内回到原设备领取。不会开启全局访问或专用提交。');
+  el(page,'p','批准将开启该账号的程序权限。员工须在 24 小时内回到原设备领取。不会开启全局访问或专用提交。');
   const row=el(page,'div');row.className='row';
   btn(row,'返回列表',render);
   btn(row,'批准申请',()=>{
+    if(device && !device.value)throw Error('请先登记并选择该员工的设备证书。');
     if(!scopes().length)throw Error('请至少选择一项权限。');
     const expires=Number(lifetime.value)?Math.floor(data.server_time+Number(lifetime.value)*86400):null;
-    return act('api_approve_request',{uid:r.uid,id:r.id,scopes:scopes(),expires},`批准 ${owner} 使用 ${r.ip} / ${r.port} 的申请？`);
+    return act('api_approve_request',{uid:r.uid,id:r.id,scopes:scopes(),expires,device:device?.value},`批准 ${owner} 使用 ${r.ip} / ${r.port} 的申请？`);
   });
 }
 function applicationPanel() {
@@ -366,10 +374,10 @@ function applicationPanel() {
       const idLine=el(card,'div');idLine.className='row';
       el(idLine,'code',publicKeyId(r.key_id));
       btn(idLine,'复制标识',async()=>{await navigator.clipboard.writeText(`am_live_${r.key_id}`);$('#notice').textContent='已复制核对标识';});
-      el(card,'div',`${r.ip}　端口 ${r.port}　设备证书尾号 ${r.fingerprint.slice(-12)}`);
+      el(card,'div',`${r.ip}　端口 ${r.port}　${r.fingerprint ? '设备证书尾号 '+r.fingerprint.slice(-12) : '内网 HTTP 申请'}`);
       el(card,'div',r.scopes.map(s=>scopeNames[s]).join(' · '));
       const more=el(card,'details');el(more,'summary','设备和申请详情');
-      el(more,'div','证书 SHA-256　'+r.fingerprint);
+      if(r.fingerprint)el(more,'div','证书 SHA-256　'+r.fingerprint);
       el(more,'div','申请编号　'+r.id);
       if(r.state==='pending'||r.state==='approved')el(more,'div','截止时间　'+time(r.until));
       if(key)el(more,'div',`最近签发 ${time(key.issued)}　最近使用 ${key.last?time(key.last):'暂无'}　到期 ${key.expires?time(key.expires):'长期'}`);

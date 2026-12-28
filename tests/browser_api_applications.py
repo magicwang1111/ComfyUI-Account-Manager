@@ -66,6 +66,22 @@ def main():
         admin.on('dialog',lambda d:d.accept('654321') if d.type=='prompt' else d.accept())
         def click(page,name):
             page.get_by_role('button',name=name,exact=True).click()
+        request.update(certificate='',fingerprint='')
+        for port in range(8180,8188):
+            request.update(port=port,state='none')
+            user.goto(f'http://172.16.4.220:{port}/editor')
+            click(user,'申请 API')
+            user.get_by_text('内网 HTTP 未加密',exact=False).wait_for()
+            user.get_by_placeholder('例如 商品图助手').fill('内网工具')
+            user.get_by_label('Google 动态码').fill('123456')
+            click(user,'提交申请')
+            user.get_by_text('待审批',exact=True).wait_for()
+            request.update(state='approved')
+            click(user,'刷新状态')
+            user.get_by_text('请联系管理员确认领取入口',exact=False).wait_for()
+            assert not user.get_by_text('领取 API Key').count()
+        records['api_requests']=[]
+        request.update(port=8180,state='none',key_id='',certificate='1'*12,fingerprint='1'*64)
         user.goto('https://sample.invalid/editor')
         apply=user.locator('#am-api-apply')
         apply.wait_for(state='visible')
