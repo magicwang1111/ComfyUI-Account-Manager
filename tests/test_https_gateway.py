@@ -65,12 +65,25 @@ async def test_https_stack(tmp_path):
             r=await client.post(console.make_url(path),ssl=client_tls,headers={'Origin':config.origin},json=data)
             assert r.status in (200,202), (r.status,await r.text())
             return await r.json()
-        rid=(await post(staff,'/apply/8187/request',action='apply',label='test',scopes=['jobs','submit'],otp=otp.now()))['id']
+        path = '/apply/8187/request'
+        async def apply_status(**data):
+            async with staff.post(console.make_url(path), ssl=client_tls,
+                                  headers={'Origin': config.origin}, json=data) as r:
+                return r.status
+        assert await apply_status(action='apply', scopes=['jobs'], otp=otp.now()) == 400
+        assert await apply_status(action='apply', otp=otp.at(time.time()-30)) == 403
+        result = await post(staff, path, action='apply', otp=otp.now())
+        assert result['secret']
+        status = await (await staff.get(console.make_url(path), ssl=client_tls)).json()
+        assert status['state'] == 'claimed' and 'secret' not in status
+        assert status['ip'] == '127.0.0.1' and status['port'] == 8187
+        assert set(status['scopes']) == {'upload','submit','jobs','history','download'}
+        assert await apply_status(action='apply', otp=otp.at(time.time()+30)) == 409
         challenge=await post(manager,'/api/login',username='admin',password=password)
         await post(manager,'/api/login',username='admin',challenge=challenge['challenge'],code=admin.at(time.time()-30))
-        result=await post(manager,'/api/security',action='api_approve_request',uid='u',id=rid,scopes=['jobs','submit'],otp=admin.now())
-        assert 'secret' not in result
-        key=(await post(manager,'/api/security',action='api_reveal',uid='u',id=result['key_id'],otp=admin.at(time.time()+30)))['secret']
+        key=(await post(manager,'/api/security',action='api_reveal',uid='u',id=result['key_id'],otp=admin.now()))['secret']
+        assert key == result['secret']
+        assert key == (await post(manager,'/api/security',action='api_reveal',uid='u',id=result['key_id'],otp=admin.at(time.time()+30)))['secret']
         assert key not in await (await manager.get(console.make_url('/api/security'),ssl=client_tls)).text()
         headers={'Authorization':'Bearer '+key}
         assert (await staff.get(worker.make_url('/api/jobs'),headers=headers)).status==403

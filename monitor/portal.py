@@ -8,6 +8,37 @@ from aiohttp import web
 
 from . import api
 from .security.relay import cipher
+from .security import Denied, applications, vault
+
+
+STAFF_SCOPES = ['upload', 'submit', 'jobs', 'history', 'download']
+
+
+def issue(state, rid, ip, port):
+    """Only consume the fresh reservation returned by the OTP-verifying worker."""
+    store = state.security
+    with store.db(True) as db:
+        row = db.execute("""SELECT * FROM api_requests WHERE id=? AND ip=? AND port=?
+                            AND state='pending' AND fingerprint=''""", (rid, ip, port)).fetchone()
+        if not row:
+            raise Denied('request_unavailable', 409)
+        uid = row['uid']
+        account = api.read_accounts(state.config.users).get(uid)
+        policy = db.execute('SELECT body FROM policy WHERE uid=?', (uid,)).fetchone()
+        # Explicit suspension and previous grants must survive a change of browser or port.
+        if not account or account['admin'] or (policy and json.loads(policy[0]).get('program') is False):
+            reason = 'api_user_disabled'
+        elif db.execute('SELECT 1 FROM api_keys WHERE uid=?', (uid,)).fetchone():
+            reason = 'key_already_issued'
+        else:
+            result = applications.decide(store, db, uid, dict(action='api_approve_request', id=rid,
+                                         scopes=STAFF_SCOPES), vault=state.vault)
+            result['secret'] = vault.reveal(db, state.vault, uid, result['key_id'])
+            store.log(db, dict(ip=ip, peer=ip, port=port), 'api_auto_issue', account['username'],
+                      rid + ' ' + result['key_id'])
+            return result
+        db.execute("UPDATE api_requests SET state='cancelled' WHERE id=?", (rid,))
+    raise Denied(reason, 409)
 
 
 @web.middleware
@@ -47,14 +78,30 @@ def staff_routes(app,state):
         cookies = {k:v for k,v in request.cookies.items() if k=='jwt_token' or re.fullmatch('am_device_[a-f0-9]{16}',k)}
         if not cookies.get('jwt_token'):
             return web.json_response({'error':'session_expired'},status=401)
-        body = await request.read() if request.method=='POST' else None
+        body = None
+        applying = False
+        if request.method == 'POST':
+            data = await request.json()
+            if not isinstance(data, dict):
+                raise Denied('invalid_application', 400)
+            if data.get('action') == 'cancel' and set(data) == {'action', 'id'}:
+                body = json.dumps(data).encode()
+            elif (data.get('action') == 'apply' and set(data) == {'action', 'otp'}
+                  and isinstance(data['otp'], str) and re.fullmatch('[0-9]{6}', data['otp'])):
+                applying = True
+                body = json.dumps(dict(data, label=f'ComfyUI {port}', scopes=STAFF_SCOPES)).encode()
+            else:
+                raise Denied('invalid_application', 400)
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as client:
                 async with client.request(request.method,'http://'+origin+target,headers=headers,cookies=cookies,
                                           data=body,allow_redirects=False) as response:
                     if response.content_type!='application/json':
                         return web.json_response({'error':'session_expired'},status=401)
-                    return web.json_response(await response.json(),status=response.status)
+                    result = await response.json()
+                    if applying and response.status == 200:
+                        result = await state.work(issue, state, result['id'], request.remote, port)
+                    return web.json_response(result, status=response.status)
         except (aiohttp.ClientError,asyncio.TimeoutError):
             return web.json_response({'error':'request_unavailable'},status=503)
 
