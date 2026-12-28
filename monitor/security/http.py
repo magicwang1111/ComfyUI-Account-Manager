@@ -76,7 +76,7 @@ def services(app, store, port):
     app.on_startup.append(startup)
 
 
-def ingress(store, signer=None):
+def ingress(store, signer=None, local_delegation=None):
     @web.middleware
     async def middleware(request, handler):
         try:
@@ -91,8 +91,17 @@ def ingress(store, signer=None):
                         "/am/admin/bridge",
                     ):
                         return await handler(request)
+                    # Local child tasks carry scoped, signed JWTs. The downstream
+                    # task handlers still check the active parent, lease and route.
+                    if (local_delegation and request.headers.get("Authorization")
+                            and await asyncio.to_thread(local_delegation, request)):
+                        request["am_internal_transport"] = True
+                    signed = (signer and request.headers.get(signer.HEADER_SIGNATURE)
+                            and await signer.verify_request(request, await request.read()))
+                    if signed:
+                        request["am_internal_transport"] = True
                     if (
-                        signer
+                        signed
                         and request.headers.get("X-AM-Peer")
                         and signer.verify(
                             "SOURCE",
@@ -101,15 +110,10 @@ def ingress(store, signer=None):
                             request.headers.get("X-AM-Peer-Time", ""),
                             request.headers.get("X-AM-Peer-Proof", ""),
                         )
-                        and await signer.verify_request(request, await request.read())
                     ):
                         request["am_verified_peer"] = str(
                             address(request.headers["X-AM-Peer"])
                         )
-                if (peer and address(peer[0]).is_loopback and signer
-                        and request.headers.get(signer.HEADER_SIGNATURE)
-                        and await signer.verify_request(request, await request.read())):
-                    request["am_internal_transport"] = True
                 request["security"] = await asyncio.to_thread(store.context, request)
             except ValueError:
                 raise Denied("invalid_source")
@@ -235,12 +239,14 @@ async def authenticate(
     return attach(response, result, ctx["secure"])
 
 
-def api_guard(store, users, access):
+def api_guard(store, users, access, *, isolated=True):
     from .api_keys import authorize
     import json
     import re
 
     async def guard(request, handler):
+        if not isolated:
+            raise Denied("api_isolation_unavailable", 503)
         uid, policy = await asyncio.to_thread(authorize, store, users, request)
         request["user_id"] = uid
         request["am_api_authenticated"] = True

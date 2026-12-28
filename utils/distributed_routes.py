@@ -320,7 +320,7 @@ class DistributedRoutes:
                              not all(isinstance(pid, str) for pid in targets)):
             return
         await asyncio.to_thread(self.scheduler.record_cancel_requests, request.get('user_id'),
-                                self._is_admin(request), route, request.remote, self.instance_port,
+                                self._is_admin(request), route, request.get("security", {}).get("ip", request.remote), self.instance_port,
                                 targets, statuses)
 
     def middleware(self) -> web.middleware:

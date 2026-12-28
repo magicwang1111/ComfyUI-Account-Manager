@@ -221,7 +221,7 @@ class Identity:
                 or (required(p, admin) and not s["mfa"])
             ):
                 raise Denied("session_expired", 401)
-            if bearer and not (p["programmatic_api_enabled"] and p["program"]):
+            if bearer:
                 raise Denied("PROGRAMMATIC_API_DISABLED")
             if (p["bind_ip"] or admin or s["mfa"]) and s["ip"] != ctx["ip"]:
                 raise Denied("ip_changed", 401)

@@ -62,6 +62,16 @@ class JWTAuth:
             raise jwt.DecodeError("Account removed or password changed")
         return claims
 
+    def local_delegation(self, request):
+        header = request.headers.get("Authorization", "")
+        if not header.startswith("Bearer ") or header.startswith("Bearer am_live_"):
+            return False
+        try:
+            claims = self.decode_access_token(header[7:])
+        except jwt.InvalidTokenError:
+            return False
+        return bool(claims.get("am_task") or claims.get("am_agent"))
+
     def create_jwt_middleware(
         self,
         public: tuple = (),

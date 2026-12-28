@@ -68,6 +68,8 @@ def manage(store, db, uid, data):
             raise ValueError('device')
         db.execute("UPDATE api_keys SET state='revoked',proof=NULL WHERE device=?", (key,))
         return {'id': key}
+    if op in ('api_device', 'api_create', 'api_edit', 'api_resume', 'api_rotate') and store.policy(db, uid)['disabled']:
+        raise Denied('account_restricted')
     if op == 'api_device':
         fingerprint = data['fingerprint'].replace(':', '').lower().strip()
         if not re.fullmatch('[0-9a-f]{64}', fingerprint):
@@ -138,7 +140,7 @@ def authorize(store, users, request):
     from . import Denied
 
     ctx = request['security']
-    if not ctx['secure'] or request.get('am_verified_peer'):
+    if not ctx['secure'] or request.get('am_internal_transport'):
         raise Denied('https_required')
     auth = request.headers.getall('Authorization', [])
     match = len(auth) == 1 and re.fullmatch(r'Bearer am_live_([0-9a-f]{24})\.[\w-]{43}', auth[0], re.ASCII)

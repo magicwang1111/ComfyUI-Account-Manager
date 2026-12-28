@@ -148,3 +148,38 @@ async def test_admin_otp_and_query(tmp_path):
         assert len(events) == 1 and events[0]['kind'] == 'admin_api_device'
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_verified_proxy(tmp_path, monkeypatch):
+    f, store, _, _, pem, _, issued = setup(tmp_path)
+    context = Store.context
+
+    def local(self, request):
+        ctx = context(self, request)
+        ctx['port'] = 8180
+        return ctx
+
+    monkeypatch.setattr(Store, 'context', local)
+    app, auth = application(f, secrets.token_hex(32), 8180)
+    auth.access_control.api_identity = contextvars.ContextVar('identity')
+    auth.api_guard = api_guard(store, auth.users_db, auth.access_control)
+    server = TestServer(app)
+    await server.start_server()
+    try:
+        with store.db(True) as db:
+            write_policy(db, '', dict(strict_access=True, proxies=['127.0.0.1']))
+        async with ClientSession() as session:
+            headers = {'Authorization': 'Bearer ' + issued['secret'], 'X-Forwarded-Proto': 'https',
+                       'X-Forwarded-For': '127.0.0.1', 'X-AM-Client-Verify': 'SUCCESS',
+                       'X-AM-Client-Cert': quote(pem)}
+            url = server.make_url('/api/jobs')
+            assert (await session.get(url, headers=headers)).status == 403
+            with store.db(True) as db:
+                write_policy(db, '', dict(mtls_proxies=['127.0.0.1']))
+            assert (await session.get(url, headers=headers)).status == 200
+            for field, value in [('X-Forwarded-Proto', 'http'), ('X-AM-Client-Verify', 'NONE'),
+                                 ('X-AM-Client-Cert', 'invalid'), ('X-Forwarded-For', '192.0.2.5')]:
+                assert (await session.get(url, headers={**headers, field: value})).status == 403
+    finally:
+        await server.close()

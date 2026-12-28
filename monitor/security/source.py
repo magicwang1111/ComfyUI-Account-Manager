@@ -18,6 +18,8 @@ def source(request, proxies=()):
     client = actual
     trusted = matches(actual, proxies)
     if trusted:
+        if len(request.headers.getall("X-Real-IP", [])) > 1:
+            raise ValueError("invalid forwarding chain")
         header = request.headers.get("X-Forwarded-For") or request.headers.get(
             "X-Real-IP"
         )

@@ -67,7 +67,7 @@ class Upload:
                     'route': request.path.removeprefix('/api'), 'method': request.method,
                     'upload_method': request.content_type, 'direction': 'authenticated_ingress',
                     'started_at': time.time(), 'expected_body_bytes': request.content_length,
-                    'source_ip': request.remote, 'target_port': None, 'logical_upload_id': None,
+                    'source_ip': request.get('security', {}).get('ip', request.remote), 'target_port': None, 'logical_upload_id': None,
                     'http_timing': request.get('am_http_timing'),
                     'client_hint': client_hint(request.headers),
                     'page_id': None, 'client': None, 'retry': None,

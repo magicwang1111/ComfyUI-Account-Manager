@@ -423,10 +423,10 @@ app.add_routes(
 if FORCE_HTTPS:
     app.middlewares.append(create_https_middleware(MATCH_HEADERS))
 
-jwt_auth.api_guard = api_guard(security_store, users_db, access_control)
+jwt_auth.api_guard = api_guard(security_store, users_db, access_control, isolated=SEPERATE_USERS and scheduler is not None)
 jwt_auth.guard = authenticated(security_store, users_db)
 services(app,security_store,INSTANCE_PORT)
-app.middlewares.append(ingress(security_store,internal_signer))
+app.middlewares.append(ingress(security_store, internal_signer, jwt_auth.local_delegation))
 app.middlewares.append(ip_filter.create_ip_filter_middleware())
 app.middlewares.append(sanitizer.create_sanitizer_middleware())
 app.middlewares.append(jwt_auth.create_jwt_middleware(public=PUBLIC))

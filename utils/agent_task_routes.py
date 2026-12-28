@@ -116,7 +116,7 @@ class AgentTaskRoutes:
         for child in self.store.children(task['id']):
             try:
                 await asyncio.to_thread(self.scheduler.record_cancel_requests, task['owner'], False,
-                                        'agent/cancel', request.remote, self.server.port, [child['prompt_id']])
+                                        'agent/cancel', request.get('security', {}).get('ip', request.remote), self.server.port, [child['prompt_id']])
             except Exception:
                 logging.getLogger(__name__).error('Agent cancellation audit unavailable')
             await asyncio.to_thread(self.scheduler.cancel, child['prompt_id'], owner_id=task['owner'])

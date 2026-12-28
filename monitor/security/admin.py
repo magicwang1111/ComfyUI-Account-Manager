@@ -135,7 +135,7 @@ def action(store, accounts, ctx, actor, sid, data):
             store.check_user(db, ctx, actor, True)
             if changes.get("disabled"):
                 api_keys.revoke_all(db, uid)
-                db.execute("DELETE FROM sessions WHERE uid=?", (uid,))
+                store.clear_user(db, uid)
         elif op in ("revoke", "approve", "reject"):
             scope = data.get("scope", "").strip()
             for rule in scope.split():

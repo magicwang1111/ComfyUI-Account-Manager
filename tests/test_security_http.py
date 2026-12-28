@@ -35,7 +35,7 @@ def application(users_file, key, port):
     auth.guard = authenticated(store, users)
     app = web.Application(
         middlewares=[
-            ingress(store),
+            ingress(store, local_delegation=auth.local_delegation),
             Sanitizer().create_sanitizer_middleware(),
             auth.create_jwt_middleware(public=PUBLIC),
         ]
@@ -200,3 +200,33 @@ def test_audit_waits_for_outcome(tmp_path):
         for line in file.read_text().splitlines()
     ]
     assert rows == ["failure", "login"]
+
+
+@pytest.mark.asyncio
+async def test_strict_internal_transport(tmp_path):
+    from monitor.security.admin import write_policy
+    f, _, store, _ = prepare(tmp_path)
+    with store.db(True) as db:
+        write_policy(db, '', {'strict_access': True})
+    app, auth = application(f, secrets.token_hex(32), 8180)
+    server = TestServer(app)
+    await server.start_server()
+    seen = []
+
+    async def authorize(request, claims):
+        seen.append(claims['am_task'])
+        if request.path != '/view':
+            raise web.HTTPForbidden()
+
+    auth.task_sessions = SimpleNamespace(authorize=authorize)
+    try:
+        async with ClientSession() as client:
+            async def get(path, **kwargs):
+                jwt = auth.create_access_token(dict(id='u', username='alice', **kwargs))
+                return await client.get(server.make_url(path), headers={'Authorization': 'Bearer ' + jwt})
+            assert (await get('/view')).status == 403
+            assert (await get('/view', am_task='parent')).status == 200
+            assert (await get('/api/jobs', am_task='parent')).status == 403
+            assert seen == ['parent', 'parent']
+    finally:
+        await server.close()

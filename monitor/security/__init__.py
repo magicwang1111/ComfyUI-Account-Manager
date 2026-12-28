@@ -151,7 +151,7 @@ class Store(Identity, MFA):
                 port=local[1],
                 trusted=trusted,
                 secure=request.secure
-                or (trusted and request.headers.get("X-Forwarded-Proto") == "https"),
+                or (trusted and request.headers.getall("X-Forwarded-Proto", []) == ["https"]),
             )
             request["security"] = ctx
             if p["strict_access"] and not ctx["secure"] and not request.get("am_verified_peer") and not request.get("am_internal_transport"):
