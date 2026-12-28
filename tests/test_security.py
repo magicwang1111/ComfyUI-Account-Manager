@@ -25,3 +25,27 @@ def test_shared(tmp_path):
     with pytest.raises(OSError):
         Store(tmp_path/'users').initialize()
 
+
+
+def test_approval(tmp_path):
+    store=Store(tmp_path/'users')
+    with store.db(True) as db:
+        db.execute('INSERT INTO policy VALUES(?,?,1)',('', '{"mode":"enforce"}'))
+    def login(cookies):
+        return store.issue(ctx,'u','name',False,cookies,'Windows Chrome/1','session',3600)
+    r=login({})
+    assert r['pending']
+    with store.db(True) as db:
+        store.decide(db,'admin',r['id'],'approve')
+    old={r['key']:r['credential']}
+    new=login(old)
+    cookies={new['key']:new['credential']}
+    assert cookies!=old
+    with pytest.raises(Denied):
+        store.validate(ctx,'u',False,old,'session')
+    for port in range(8180,8188):
+        Store(tmp_path/'users').validate(dict(ctx,port=port),'u',False,cookies,'session')
+    with store.db(True) as db:
+        store.decide(db,'admin',r['id'],'revoke')
+    with pytest.raises(Denied):
+        store.validate(ctx,'u',False,cookies,'session')

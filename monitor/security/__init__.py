@@ -1,4 +1,4 @@
-﻿from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 import json
 import sqlite3
@@ -18,7 +18,10 @@ class Denied(Exception):
         super().__init__(reason)
 
 
-class Store:
+from .identity import Identity, SCHEMA
+
+
+class Store(Identity):
     def __init__(self, users):
         self.root = Path(users).resolve().parent / 'security-data'
         self.file = self.root / 'security.sqlite3'
@@ -33,7 +36,7 @@ class Store:
             db.execute('PRAGMA journal_mode=WAL')
             if marker.exists():
                 db.execute('SELECT version FROM policy LIMIT 1')
-            db.executescript('''
+            db.executescript(SCHEMA + '''
             CREATE TABLE IF NOT EXISTS policy(uid TEXT PRIMARY KEY, body TEXT, version INTEGER);
             CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, at REAL, kind TEXT, name TEXT,
                 ip TEXT, peer TEXT, port INTEGER, detail TEXT);
