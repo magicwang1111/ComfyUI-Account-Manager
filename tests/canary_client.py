@@ -83,9 +83,20 @@ def main(root, passwords):
     workflow(root, admin, issued, act, api)
 
 
-def admitted(operation, *args):
+def wait_for_capacity():
+    deadline = time.monotonic() + 480
+    while time.monotonic() < deadline:
+        if checked(requests.get(WEB+'/_canary/ready', timeout=5, allow_redirects=False))['ready']:
+            return
+        time.sleep(2)
+    raise TimeoutError('isolated resource gate is still busy')
+
+
+def admitted(operation, *args, before=None):
     # Only explicit resource rejections in this private, synthetic run can be retried.
     for attempt in range(3):
+        if before:
+            before()
         try:
             return operation(*args)
         except RequestRejected as exc:
@@ -100,7 +111,7 @@ def workflow(root, admin, issued, act, api):
     source=root/'canary.png'
     Image.new('RGB',(320,320),(24,90,183)).save(source)
     if not (root/'input.json').exists():
-        item=admitted(api.upload, source)
+        item=admitted(api.upload, source, before=wait_for_capacity)
         (root/'input.json').write_text(json.dumps(item))
         print('multipart upload OK',flush=True)
     item=json.loads((root/'input.json').read_text())
@@ -112,7 +123,7 @@ def workflow(root, admin, issued, act, api):
     if not (root/'job.txt').exists():
         if api.jobs()['jobs']:
             raise RuntimeError('existing submission; check server before proceeding')
-        pid=admitted(api.submit, path)
+        pid=admitted(api.submit, path, before=wait_for_capacity)
         (root/'job.txt').write_text(pid)
         print('accepted',pid,flush=True)
     pid=(root/'job.txt').read_text()

@@ -1,5 +1,6 @@
 """Single-worker canary. Run only in a fresh systemd private network/runtime directory."""
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import time
 from urllib.parse import quote
 
 from aiohttp import web, ClientSession, DummyCookieJar
@@ -66,6 +68,19 @@ async def main():
         '--scheduler','scheduler.sqlite3','--users','users_db.json','--database',str(base/'monitor.sqlite3'),
         '--ports','8187','--public-origin','https://127.0.0.1:28191'],cwd=plugin,
         stdout=open('monitor.log','wb'),stderr=subprocess.STDOUT)
+    # Mirror SharedSampler's key for this isolated database only, never the production gate.
+    key = hashlib.sha256(os.fsencode((plugin/'port_leases.sqlite3').resolve())).hexdigest()[:24]
+    snapshot = Path('/dev/shm') / f'am-pressure-{os.geteuid()}-{key}' / 'sample.json'
+
+    async def readiness(request):
+        try:
+            data = json.loads(snapshot.read_bytes())
+            ready = (data['pid'] == child.pid and data['metrics'] and not data['blocked']
+                     and not data['io'] and 0 <= time.time() - snapshot.stat().st_mtime < 4)
+        except FileNotFoundError:
+            ready = False
+        return web.json_response({'ready': bool(ready)})
+
     async with ClientSession(cookie_jar=DummyCookieJar(), auto_decompress=False, trust_env=False) as client:
         async def proxy(request):
             port = request.app['target']
@@ -86,6 +101,8 @@ async def main():
         for port in (8187,8191):
             app = web.Application(client_max_size=16*1024**2)
             app['target'] = port
+            if port == 8187:
+                app.router.add_get('/_canary/ready', readiness)
             app.router.add_route('*','/{path:.*}',proxy)
             runner = web.AppRunner(app,access_log=None)
             await runner.setup()
