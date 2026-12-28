@@ -93,3 +93,36 @@ async def test_center(tmp_path):
         assert (await client.get("/api/security")).status == 401
     finally:
         await client.close()
+
+
+@pytest.mark.parametrize("remember", [True, False])
+def test_single_browser_takeover(tmp_path, remember):
+    from test_mfa import enroll, record
+
+    store = Store(tmp_path / "users")
+    otp, codes = enroll(store)
+
+    def login(sid, cookies, token="", code="", save=True):
+        return store.issue(
+            ctx, "u", record, cookies, "Chrome/1", sid, 3600, "web", token, code, save
+        )
+
+    old = login("one", {}, login("one", {})["challenge"], codes.pop())
+    cookies = {old["key"]: old["credential"]}
+    pending = login("two", {})["challenge"]
+    assert login("two", {}, pending, "invalid")["status"] == 403
+    store.validate(ctx, "u", False, cookies, "one", False, record)
+    new = login("two", {}, pending, codes.pop(), remember)
+    with pytest.raises(Denied):
+        Store(tmp_path / "users").validate(
+            ctx, "u", False, cookies, "one", False, record
+        )
+    assert login("three", cookies)["stage"] == "verify"
+    store.validate(
+        ctx, "u", False, {new["key"]: new["credential"]}, "two", False, record
+    )
+    with store.db() as db:
+        assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
+        assert db.execute(
+            "SELECT count(*) FROM devices WHERE state='active'"
+        ).fetchone()[0] == int(remember)

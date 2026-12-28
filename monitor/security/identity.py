@@ -112,6 +112,23 @@ class Identity:
                     return result
                 if result.get("recovery") and purpose != "renew":
                     valid = False
+            # A successful takeover must also retire remembered browsers when
+            # the incoming browser opts out of remembering this device.
+            if p["max_devices"] == 1 and not known:
+                retired = db.execute(
+                    "UPDATE devices SET state='revoked',proof=NULL WHERE uid=? AND state='active'",
+                    (uid,),
+                ).rowcount
+                if retired:
+                    db.execute(
+                        "DELETE FROM sessions WHERE uid=? AND device!=''", (uid,)
+                    )
+                    db.execute(
+                        "DELETE FROM trusted WHERE device IN (SELECT id FROM devices WHERE uid=?)",
+                        (uid,),
+                    )
+                    self.log(db, ctx, "device_replaced", name)
+                valid = False
             credential = None
             device = row["id"] if valid else ""
             if needs and not known and remember and not admin and p["devices"]:
