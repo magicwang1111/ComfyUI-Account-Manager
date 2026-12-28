@@ -1,0 +1,102 @@
+import asyncio
+import contextvars
+import json
+import secrets
+import ssl
+import time
+
+import pyotp
+import pytest
+from aiohttp import ClientSession, CookieJar
+from aiohttp.test_utils import TestServer
+
+from monitor.security import Denied, Store
+from monitor.security.admin import action, report, write_policy
+from monitor.security.api_keys import revoke_all
+from monitor.security.applications import process
+from monitor.security.http import api_guard
+from test_api_keys import tls_pair
+from test_security_http import application, prepare
+
+
+@pytest.mark.asyncio
+async def test_request_to_first_call(tmp_path, monkeypatch):
+    users, password, store, invite = prepare(tmp_path)
+    server_tls, client_tls, pem, fingerprint = tls_pair(tmp_path)
+    ctx = dict(ip='127.0.0.1', peer='127.0.0.1', port=8191, secure=True)
+    accounts = {'u': dict(username='alice', admin=False), 'a': dict(username='admin', admin=True)}
+    admin = pyotp.TOTP(pyotp.random_base32())
+    with store.db(True) as db:
+        write_policy(db, '', {'programmatic_api_enabled': True})
+        db.execute("INSERT INTO sessions VALUES('sid','a','admin',1,'','127.0.0.1','8191',0,0,?,0)", (time.time()+600,))
+        db.execute("INSERT INTO factors VALUES('a',?,0,0,0)", (store.seal('a', admin.secret),))
+    original = Store.context
+    def context(self, request):
+        result = original(self, request)
+        result['port'] = 8180
+        return result
+    monkeypatch.setattr(Store, 'context', context)
+    app, auth = application(users, secrets.token_hex(32), 8180)
+    auth.access_control.api_identity = contextvars.ContextVar('identity')
+    auth.api_guard = api_guard(Store(users), auth.users_db, auth.access_control)
+    server = TestServer(app, scheme='https')
+    await server.start_server(ssl=server_tls)
+    try:
+        async with ClientSession(cookie_jar=CookieJar(unsafe=True)) as client:
+            origin = str(server.make_url('/')).rstrip('/')
+            url = server.make_url('/am/api-request')
+            async def login(**data):
+                r = await client.post(server.make_url('/login'), ssl=client_tls, data=dict(username='alice', **data))
+                return await r.json()
+            async def post(data, source=origin):
+                return await client.post(url, ssl=client_tls, json=data, headers={'Origin': source})
+            assert (await client.get(url, ssl=client_tls)).status == 401
+            first = await login(password=password)
+            bind = await login(challenge=first['challenge'], code=invite)
+            otp = pyotp.TOTP(bind['secret'])
+            assert (await login(challenge=bind['challenge'], code=otp.at(time.time()-30)))['authenticated']
+            plain = ssl.create_default_context(cadata=pem.decode())
+            assert (await client.get(url, ssl=plain)).status == 403
+            apply = dict(action='apply', label='office', scopes=['jobs', 'submit'], otp=otp.now())
+            assert (await post(apply, 'https://other.invalid')).status == 403
+            assert (await post(dict(apply, uid='a'))).status == 400
+            assert (await post(dict(apply, otp='bad'))).status == 403
+            response = await post(apply)
+            assert response.status == 200, await response.text()
+            rid = (await response.json())['id']
+            assert (await post(apply)).status == 409
+            row = report(store, accounts)['api_requests'][0]
+            assert row['fingerprint'] == fingerprint and row['port'] == 8180 and 'stamp' not in row
+            claim = dict(action='claim', id=rid, otp=otp.at(time.time()+30))
+            assert (await post(claim)).status == 409
+            approval = dict(action='api_approve_request', uid='u', id=rid, scopes=['jobs'], otp=admin.now())
+            def decide(data):
+                return action(Store(users), accounts, ctx, 'a', 'sid', data)
+            assert decide(dict(approval, otp='invalid'))['status'] == 403
+            with pytest.raises(Denied):
+                decide(dict(approval, scopes=['download']))
+            assert 'secret' not in decide(approval)
+            assert not report(store, accounts)['api_keys']
+            assert (await (await client.get(url, ssl=client_tls)).json())['state'] == 'approved'
+            sid = next(s['id'] for s in report(store, accounts)['sessions'] if s['uid']=='u')
+            for ip, port, fp in [('127.0.0.2',8180,fingerprint), ('127.0.0.1',8181,fingerprint), ('127.0.0.1',8180,'0'*64)]:
+                with pytest.raises(Denied):
+                    process(store, 'u', sid, dict(ctx, ip=ip, port=port), fp, claim)
+            results = await asyncio.gather(post(claim), post(claim))
+            assert sorted(r.status for r in results) == [200, 409]
+            response = next(r for r in results if r.status == 200)
+            assert response.headers['Cache-Control'] == 'no-store'
+            key = (await response.json())['secret']
+            entry = report(store, accounts)['api_requests'][0]
+            assert entry['state'] == 'claimed' and entry['key_id'] == row['key_id']
+            assert key.startswith('am_live_' + row['key_id'] + '.')
+            assert (await (await client.get(url, ssl=client_tls)).json())['key_id'] == row['key_id']
+            assert key not in json.dumps(report(store, accounts)) and key.encode() not in store.file.read_bytes()
+            headers = {'Authorization': 'Bearer '+key}
+            assert (await client.get(server.make_url('/api/jobs'), ssl=client_tls, headers=headers)).status == 200
+            assert (await client.post(server.make_url('/am/api/prompt'), ssl=client_tls, headers=headers)).status == 403
+            with store.db(True) as db:
+                revoke_all(db, 'u')
+            assert (await client.get(server.make_url('/api/jobs'), ssl=client_tls, headers=headers)).status == 401
+    finally:
+        await server.close()

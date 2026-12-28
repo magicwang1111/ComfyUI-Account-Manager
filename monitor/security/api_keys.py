@@ -14,6 +14,17 @@ from .identity import digest
 from .source import matches
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS api_requests(
+    id TEXT PRIMARY KEY, uid TEXT NOT NULL, browser TEXT NOT NULL, stamp TEXT NOT NULL,
+    fingerprint TEXT NOT NULL, ip TEXT NOT NULL, port INTEGER NOT NULL, label TEXT NOT NULL,
+    scopes TEXT NOT NULL, created REAL NOT NULL, until REAL NOT NULL, state TEXT NOT NULL,
+    device TEXT, expires REAL, key_id TEXT);
+CREATE INDEX IF NOT EXISTS api_request_owner ON api_requests(uid,created);
+CREATE INDEX IF NOT EXISTS api_request_queue ON api_requests(state,until);
+CREATE TRIGGER IF NOT EXISTS close_browser_applications AFTER UPDATE OF state ON devices
+WHEN NEW.state!='active' BEGIN
+    UPDATE api_requests SET state='cancelled' WHERE browser=NEW.id AND state IN ('pending','approved');
+END;
 CREATE TABLE IF NOT EXISTS api_devices(
     id TEXT PRIMARY KEY, uid TEXT NOT NULL, label TEXT NOT NULL, fingerprint TEXT NOT NULL,
     created REAL, revoked REAL);
@@ -30,6 +41,7 @@ ACTIONS = {'api_device', 'api_remove_device', 'api_create', 'api_edit', 'api_rot
 
 
 def revoke_all(db, uid):
+    db.execute("UPDATE api_requests SET state='cancelled' WHERE uid=? AND state IN ('pending','approved')", (uid,))
     db.execute("UPDATE api_keys SET state='revoked',proof=NULL WHERE uid=?", (uid,))
 
 
@@ -54,7 +66,7 @@ def permissions(data):
     return json.dumps(networks), json.dumps(ports), json.dumps(scopes), expires
 
 
-def manage(store, db, uid, data):
+def manage(store, db, uid, data, *, reserved_id=None):
     from . import Denied
 
     op, now = data['action'], time.time()
@@ -67,6 +79,8 @@ def manage(store, db, uid, data):
                           (now, key, uid)).rowcount:
             raise ValueError('device')
         db.execute("UPDATE api_keys SET state='revoked',proof=NULL WHERE device=?", (key,))
+        db.execute("""UPDATE api_requests SET state='cancelled' WHERE state IN ('pending','approved')
+                      AND fingerprint=(SELECT fingerprint FROM api_devices WHERE id=?)""", (key,))
         return {'id': key}
     if op in ('api_device', 'api_create', 'api_edit', 'api_resume', 'api_rotate') and store.policy(db, uid)['disabled']:
         raise Denied('account_restricted')
@@ -98,7 +112,7 @@ def manage(store, db, uid, data):
             db.execute('UPDATE api_keys SET device=?,label=?,networks=?,ports=?,scopes=?,expires=? WHERE id=?',
                        (device, label(data), *values, key))
             return {'id': key}
-        key = secrets.token_hex(12)
+        key = reserved_id or secrets.token_hex(12)
         db.execute("INSERT INTO api_keys VALUES(?,?,?,?,NULL,?,?,?,?,?,?,NULL,'active')",
                    (key, uid, device, label(data), *values[:3], now, now, values[3]))
     elif op != 'api_rotate':

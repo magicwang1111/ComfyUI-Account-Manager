@@ -59,6 +59,11 @@ def intermediate(result, name):
 
 def services(app, store, port):
     from .traffic import inventory, category
+    from .applications import endpoint
+
+    handle = endpoint(store)
+    app.router.add_get('/am/api-request', handle, allow_head=False)
+    app.router.add_post('/am/api-request', handle)
 
     async def startup(app):
         rows = [
@@ -292,9 +297,9 @@ def authenticated(store, users):
                 request.headers.get("Authorization", "").startswith("Bearer "),
                 record,
             )
-            return admin, p
+            return admin, p, record.get("disabled", False)
 
-        admin, p = await asyncio.to_thread(check)
+        admin, p, record_disabled = await asyncio.to_thread(check)
         path = (
             request.path.removeprefix("/api/")
             if request.path.startswith("/api/")
@@ -315,6 +320,9 @@ def authenticated(store, users):
         if path.split("/")[0] in ("view", "assets") and not p["web_view"]:
             raise Denied("preview_disabled")
         request["am_web_only"] = True
+        if request.path == '/am/api-request' and not admin and not record_disabled:
+            request['am_browser_sid'] = claims.get('sid')
+            request['am_mtls_proxies'] = p['mtls_proxies']
         from .traffic import category
 
         if category(request.path) == "administrator" and not admin:

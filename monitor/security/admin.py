@@ -5,7 +5,7 @@ from aiohttp import web
 from ..auth import read_accounts
 from . import DEFAULTS, Denied
 from .identity import digest
-from . import api_keys
+from . import api_keys, applications
 
 GLOBAL = {
     "mtls_proxies", "pause_api_submit", "strict_access", "pause_logins",
@@ -58,6 +58,8 @@ def write_policy(db, uid, changes, version=None):
         "self_enroll", DEFAULTS["self_enroll"]
     ):
         db.execute("DELETE FROM challenges WHERE secret IS NOT NULL")
+    if changes.get('program') is False:
+        db.execute("UPDATE api_requests SET state='cancelled' WHERE uid=? AND state='approved'", (uid,))
     value.update(changes)
     db.execute(
         "INSERT OR REPLACE INTO policy VALUES(?,?,?)",
@@ -81,7 +83,7 @@ def action(store, accounts, ctx, actor, sid, data):
             raise Denied("session_expired", 401)
         changes = data.get("changes", {})
         result = {"ok": True}
-        sensitive = op in api_keys.ACTIONS or op in ("approve", "invite", "reset", "cancel_invite", "regenerate") or (
+        sensitive = op in (api_keys.ACTIONS | applications.DECISIONS) or op in ("approve", "invite", "reset", "cancel_invite", "regenerate") or (
             op == "policy"
             and set(changes).intersection(
                 {
@@ -105,10 +107,15 @@ def action(store, accounts, ctx, actor, sid, data):
         if sensitive:
             if not store.verify(db, actor, data.get("otp", ""), ctx):
                 return store.wrong(db, actor, ctx, store.policy(db, actor))
-        if op in api_keys.ACTIONS:
+        if op in (api_keys.ACTIONS | applications.DECISIONS):
             if not uid or not ctx.get("secure"):
                 raise Denied("secure_account_required")
-            result.update(api_keys.manage(store, db, uid, data))
+            if op in applications.DECISIONS:
+                if accounts[uid]['admin'] or actor == uid:
+                    raise Denied('staff_account_required')
+                result.update(applications.decide(store, db, uid, data))
+            else:
+                result.update(api_keys.manage(store, db, uid, data))
         elif op in ("invite", "reset", "cancel_invite"):
             if not uid or accounts[uid]["admin"]:
                 raise Denied("管理员绑定仅允许服务器控制台操作")
@@ -170,7 +177,7 @@ def action(store, accounts, ctx, actor, sid, data):
             ctx,
             "admin_" + op,
             actor,
-            (uid + " " + result.get("id", "")) if op in api_keys.ACTIONS else
+            (uid + " " + result.get("id", "")) if op in (api_keys.ACTIONS | applications.DECISIONS) else
             uid or key or ",".join(data.get("changes", {})),
         )
     return result
@@ -221,6 +228,9 @@ def report(store, accounts, ip="", query=""):
         )
         return dict(
             server_time=now,
+            api_requests=[{**dict(r), 'scopes': json.loads(r['scopes'])} for r in db.execute(
+                """SELECT id,uid,ip,port,label,scopes,created,until,state,fingerprint,expires,key_id FROM api_requests
+                   WHERE state='claimed' OR until>? ORDER BY (state='pending') DESC,created DESC""", (now,))],
             api_devices=rows("SELECT * FROM api_devices ORDER BY created DESC"),
             api_keys=[{**dict(r), **{k: json.loads(r[k]) for k in ("ports", "networks", "scopes")}}
                       for r in db.execute("SELECT id,uid,device,label,ports,networks,scopes,created,issued,expires,last,state FROM api_keys ORDER BY created DESC")],
