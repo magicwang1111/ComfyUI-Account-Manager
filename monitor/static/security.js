@@ -242,8 +242,8 @@ function settings() {
 const time = (t) => new Date(t * 1000).toLocaleString("zh-CN", {
   timeZone: "Asia/Shanghai", hour12: false,
 });
-function table(rows, fields, actions) {
-  const grid = el(page, "table"),
+function table(rows, fields, actions, target=page) {
+  const grid = el(target, "table"),
     head = el(grid, "tr");
   for (const label of Object.values(fields)) el(head, "th", label);
   if (actions) el(head, "th", "操作");
@@ -268,7 +268,7 @@ function table(rows, fields, actions) {
     }
     if (actions) actions(el(tr, "td"), r);
   }
-  if (!rows.length) el(page, "p", "暂无记录");
+  if (!rows.length) el(target, "p", "暂无记录");
 }
 let apiOwner = "", eventQuery = "";
 const scopeNames = { upload: "上传素材", submit: "提交任意工作流", jobs: "本人任务", history: "本人历史", download: "本人结果" };
@@ -404,7 +404,35 @@ function applicationPanel() {
   search.oninput=filter.onchange=draw;draw();
 }
 
+function keyOverview() {
+  el(page,'h2','员工 API 密钥');
+  el(page,'p','员工验证动态码后自动签发。来源 IP 和浏览器为申请时的登记信息，查看完整密钥需要管理员动态码。');
+  const query=field(page,'搜索账号、IP、浏览器或密钥标识','');
+  const records=new Map(data.api_requests.map(r=>[r.key_id,r]));
+  const rows=data.api_keys.map(k=>{
+    const r=records.get(k.id);
+    return {...k, username:data.accounts[k.uid]?.username || k.uid, source:r?.ip || k.networks.join(', '),
+      browser:r ? `${r.platform || '未知'} · ${r.browser_id}` : '—',
+      short:k.id.slice(-8), used:k.last?time(k.last):'尚未使用',
+      status:k.state==='revoked'?'已撤销':k.state==='paused'?'已暂停':k.expires && k.expires<=data.server_time?'已过期':'有效'};
+  });
+  const list=el(page,'div');
+  function draw(){
+    list.replaceChildren();
+    const q=query.value.trim().toLowerCase();
+    const visible=rows.filter(k=>[k.username,k.source,k.browser,k.id,...k.networks].some(x=>x.toLowerCase().includes(q)));
+    table(visible,{username:'账号',source:'申请 IP',browser:'系统 / 浏览器 · 编号',short:'标识尾号',ports:'端口',created:'签发时间',used:'最近使用',status:'状态'},(td,k)=>{
+      if(k.managed && k.state!=='revoked')btn(td,'查看完整密钥',()=>act('api_reveal',{uid:k.uid,id:k.id},`查看 ${k.username} 的密钥并记录本次操作？`));
+      btn(td,'管理',()=>{apiOwner=k.uid;apiPanel()});
+    },list);
+  }
+  query.oninput=draw;draw();
+}
+
 function apiPanel() {
+  if(location.port==='8444'){
+    page.replaceChildren();btn(page,'返回全部密钥',render);
+  }
   const pick = field(page, "所属账号", "", "select");
   for (const [id, u] of Object.entries(data.accounts)) pick.add(new Option(u.username, id));
   if (data.accounts[apiOwner]) pick.value = apiOwner;
@@ -412,7 +440,7 @@ function apiPanel() {
   pick.onchange = () => { apiOwner = pick.value; render(); };
   if (!owner) return;
   const p = {...data.defaults, ...policy("").body, ...policy(owner).body};
-  if(location.port==='8444')el(page,'p','在「API 申请」审核员工提交的申请。批准后，使用下方「查看完整密钥」并输入新的管理员动态码。');
+  if(location.port==='8444')el(page,'p','员工首次验证动态码后自动签发。轮换后请通过安全渠道交付新密钥。');
   el(page, "p", `全局程序访问${p.programmatic_api_enabled ? "已开启" : "已关闭"} · 账号授权${p.program ? "已开启" : "已关闭"} · ${p.disabled ? "账号已禁用" : "账号正常"}。仍须满足原有 API 管理设置。`);
   const devices = data.api_devices.filter(d => d.uid === owner && !d.revoked);
   const keys = data.api_keys.filter(k => k.uid === owner);
@@ -466,7 +494,10 @@ function render() {
     "安全策略",
     ...(data.routes ? ["路由清单"] : []),
   ];
-  if(!tab && !location.hash && location.port==='8444') tab='API 申请';
+  if(location.port==='8444') {
+    tabs.splice(0,tabs.length,'API 密钥','安全事件','安全策略');
+    if(!tabs.includes(tab))tab=tabs.find(t=>'#'+encodeURIComponent(t)===location.hash)||tabs[0];
+  }
   tab ||= tabs.find((t) => `#${encodeURIComponent(t)}` === location.hash) || tabs[0];
   history.replaceState(null, "", `#${encodeURIComponent(tab)}`);
   for (const t of tabs) {
@@ -478,7 +509,7 @@ function render() {
   }
   if (tab === "安全策略") return settings();
   if (tab === "API 申请") return applicationPanel();
-  if (tab === "API 密钥") return apiPanel();
+  if (tab === "API 密钥") return location.port==='8444'?keyOverview():apiPanel();
   if (tab === "安全事件") {
     const query = field(page, "账号、设备、密钥或任务编号", eventQuery);
     btn(page, "查询", () => { eventQuery = query.value.trim(); return load(); });
@@ -666,7 +697,16 @@ async function load() {
     data.counts
       .filter((r) => types.includes(r.kind))
       .reduce((a, r) => a + r.n, 0);
-  for (const [k, v] of Object.entries({
+  const keys=data.api_keys;
+  const recent=data.server_time-86400;
+  const metrics=location.port==='8444'?{
+    '密钥总数':keys.length,
+    '可查看完整密钥':keys.filter(k=>k.managed).length,
+    '24 小时内签发':keys.filter(k=>k.issued>=recent).length,
+    '24 小时内使用':keys.filter(k=>k.last>=recent).length,
+    '已暂停':keys.filter(k=>k.state==='paused').length,
+    '已撤销':keys.filter(k=>k.state==='revoked').length,
+  }:{
     "24 小时登录": count(["login", "unbound_login"]),
     "24 小时失败": count(["failure", "mfa_failure"]),
     "来源 / 设备告警": count(["source_denied", "device_invalid", "api_ip_denied", "api_device_denied", "api_key_revoked"]),
@@ -675,16 +715,19 @@ async function load() {
     已绑定: data.factors.filter((f) => f.bound).length,
     有效会话: data.sessions.length,
     限制来源: data.bans.length,
-  }))
+  };
+  for (const [k,v] of Object.entries(metrics))
     el(el(box, "div", k), "strong", v);
   const c = $("#controls");
   c.replaceChildren();
   if(location.port==='8444'){
     el(c,'strong','安全中心 · API 入口 https://'+location.hostname+':8443');
+    btn(c,'刷新',load);
     btn(c,'退出登录',async()=>{await fetch('/api/logout',{method:'POST'});location.replace('/login')});
   }
   btn(c, p.pause_api_submit ? "解除 API 提交暂停" : "暂停新增 API 提交",
       () => save("", {pause_api_submit: !p.pause_api_submit}), !p.pause_api_submit);
+  if(location.port==='8444')return render();
   btn(c, "清退普通用户", () => act("logout_staff"));
   btn(c, "撤销全部会话", () => act("logout_all"), true);
   btn(c, "仅管理员访问", () => save("", { mode: "emergency" }), true);
