@@ -1,12 +1,13 @@
 ﻿// Employee self-service. No credentials are kept in browser storage.
 const permissions = {upload:'上传素材', submit:'提交任意工作流', jobs:'本人任务', history:'本人历史', download:'本人结果'};
 const messages = {
+  key_already_issued:'该账号已有签发记录，请联系管理员查看、轮换或恢复密钥。', api_user_disabled:'账号的程序访问已被停用，请联系管理员。',
   https_required:'请使用 HTTPS 申请页。',
   client_certificate_required:'未识别这台电脑的设备证书。请使用公司配置好的电脑和浏览器，或联系运维完成首次配置。无需填写指纹。',
   staff_browser_required:'请使用普通员工账号在已登记的浏览器中登录。',
   request_exists:'已有申请，请刷新状态。', request_limit:'待处理申请已达上限。',
   request_unavailable:'申请状态已变化，请刷新后核对。', api_expired:'授权已过期，请重新申请。',
-  invalid_application:'请检查用途、权限与验证码。', session_expired:'登录已过期，请重新登录。',
+  invalid_application:'请刷新页面并输入新的 6 位动态码。', session_expired:'登录已过期，请重新登录。',
 };
 function add(parent, tag, text) {
   const el = document.createElement(tag);
@@ -43,7 +44,7 @@ function openRequest() {
     busy=true; notice.textContent=''; close.disabled=true;
     footer.querySelectorAll('button').forEach(b=>b.disabled=true);
     try { await fn(); }
-    catch(e) { notice.textContent=e instanceof TypeError ? '连接异常，请先刷新核对状态。已领取但未保存时请申请轮换。' : e.message; }
+    catch(e) { notice.textContent=e instanceof TypeError ? '连接异常，请先刷新核对状态。如已签发但未保存，请联系管理员。' : e.message; }
     finally { busy=false; close.disabled=false; footer.querySelectorAll('button').forEach(b=>b.disabled=false); }
   }
   function button(text, fn, primary=false) {
@@ -58,12 +59,30 @@ function openRequest() {
     body.replaceChildren();footer.replaceChildren();button('刷新状态',refresh);
     const r=await request();
     const state={none:'新申请',pending:'待审批',approved:'已批准 · 待领取',claimed:'已领取',cancelled:'已取消',rejected:'已拒绝',expired:'已过期'};
-    if(!r.certificate) Object.assign(state,{approved:'已批准 · 待管理员签发',claimed:'管理员已签发'});
+    if(portal) Object.assign(state,{pending:'签发未完成',approved:'签发未完成',claimed:'已签发'});
     const card=add(body,'article');
     add(card,'strong',state[r.state]);
     add(card,'div',`${r.name}　${r.ip}　端口 ${r.port}`);
     if(r.certificate) add(card,'small',`已识别设备 · 证书尾号 ${r.certificate}`);
-    else add(card,'small','已通过 HTTPS 连接。使用本浏览器查看进度，审批后由管理员私下交付。程序仅使用 https://172.16.4.220:8443。');
+    else add(card,'small','程序统一使用 https://172.16.4.220:8443。');
+    if(portal && r.state!=='claimed') {
+      if(['pending','approved'].includes(r.state)) {
+        add(body,'p','请刷新状态。如果仍未完成，可取消后用新的动态码重试。');
+        button('取消申请',async()=>{await request({action:'cancel',id:r.id});await refresh()});return;
+      }
+      add(body,'p','验证后自动签发，支持上传、提交工作流、查询本人任务与历史、下载本人结果。提交工作流可能产生费用。');
+      const otp=otpInput();
+      button('提交申请',async()=>{
+        const result=await request({action:'apply',otp:otp()});
+        body.replaceChildren();footer.replaceChildren();
+        add(body,'strong','已自动签发 API Key');
+        add(body,'p','完整密钥只显示一次，请立即复制到安全存储。关闭后如需找回，请联系管理员。');
+        const value=add(add(body,'article'),'code',result.secret);
+        button('已保存，关闭',()=>dialog.close());
+        button('复制密钥',async()=>{await navigator.clipboard.writeText(value.textContent);notice.textContent='已复制，请妥善保管并及时清理剪贴板。'},true);
+      },true);
+      return;
+    }
     if(r.key_id){
       add(card,'div',r.label);add(card,'code',`am_live_${r.key_id}.••••`);
       add(card,'small','核对时只提供上面的标识，不要发送完整密钥。');
@@ -88,6 +107,7 @@ function openRequest() {
       return;
     }
     if(r.state==='claimed') {
+      if(portal){add(body,'p','如需找回密钥或更换来源 IP，请联系管理员。');return;}
       add(body,'p','请凭标识联系管理员核对交付情况。遗失时请联系管理员撤销并重新申请。');
       button('另申请一把',form);return;
     }
@@ -116,7 +136,7 @@ function mount() {
   if(current?.parentElement===host)return;
   current?.remove();
   const button=add(host,'button','申请 API');button.id='am-api-apply';button.type='button';
-  button.title='申请 API / 查看审批进度';button.setAttribute('aria-label','申请 API');
+  button.title='申请 API / 查看密钥标识';button.setAttribute('aria-label','申请 API');
   button.style.cssText='border:1px solid #398876;color:#93f0d7;background:#173c37;border-radius:8px;font:600 12px/1.4 system-ui;padding:6px 2px;white-space:normal;cursor:pointer;max-width:100%;min-height:38px';
   // Recent ComfyUI builds no longer expose a stable sidebar footer.
   if(!bar)Object.assign(button.style,{
