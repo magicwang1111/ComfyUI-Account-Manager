@@ -504,3 +504,5 @@ a:focus-visible {
         width: calc(100vw - 24px);
     }
 }
+
+#login-form canvas{max-width:100%;height:auto;margin:auto;display:block}#login-form code{overflow-wrap:anywhere}#login-form .mfa-code{font:18px monospace;width:100%;text-align:center;padding:10px}#login-form input[type=checkbox]{width:18px;height:18px}#login-form pre{user-select:all;font:15px/1.45 monospace}#login-form button[type=button]:not(#password-toggle){margin-top:8px}

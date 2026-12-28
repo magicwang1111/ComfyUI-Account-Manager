@@ -50,7 +50,7 @@ class Auth:
     def fingerprint(record):
         return hashlib.sha256(record['password'].encode()).hexdigest()
 
-    def login(self, username, password, remote):
+    def verify_password(self, username, password, remote):
         if (not isinstance(username, str) or not isinstance(password, str)
                 or not 1 <= len(username) <= 256 or not 1 <= len(password.encode()) <= 1024):
             raise AuthError(400, 'invalid_credentials_format')
@@ -86,7 +86,16 @@ class Auth:
         fresh = read_accounts(self.path, passwords=True).get(uid)
         if not fresh or not fresh.get('admin') or fresh['password'] != record['password']:
             raise AuthError(403, 'account_changed')
-        token = secrets.token_urlsafe(48)
+        return uid,fresh
+
+    def login(self,username,password,remote):
+        uid, fresh=self.verify_password(username,password,remote)
+        token=secrets.token_urlsafe(48)
+        return token,self.establish(uid,fresh,token)
+
+    def establish(self,uid,record,token):
+        now=self.clock()
+        username=record['username']
         with self.lock:
             for old in list(self.sessions):
                 if self.sessions[old]['expires'] <= now:
@@ -95,7 +104,7 @@ class Auth:
                 self.sessions.popitem(last=False)
             self.sessions[token] = {'id': uid, 'fingerprint': self.fingerprint(record), 'expires': now + self.ttl}
             self.attempts.pop(('account', username), None)
-        return token, {'id': uid, 'username': fresh['username']}
+        return {'id': uid, 'username': username}
 
     def validate(self, token):
         with self.lock:

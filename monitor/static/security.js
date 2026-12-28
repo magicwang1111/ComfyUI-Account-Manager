@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 const $ = (s) => document.querySelector(s),
   page = $("article");
 let data,
@@ -72,7 +72,12 @@ const names = {
   days: "长期授权天数",
   idle_days: "闲置失效天数",
   bind_ip: "设备固定 IP",
-  program: "允许程序化调用",
+  programmatic_api_enabled: "全局开放外部程序化访问（仍需账号授权）",
+  program: "允许本账号程序化访问",
+  web_submit: "网页提交",
+  web_upload: "上传素材",
+  web_history: "本人任务和历史",
+  web_view: "预览和下载",
   cooldown: "每分钟失败冷却阈值",
   failures: "十分钟失败封禁阈值",
   account_failures: "账号失败阈值",
@@ -113,10 +118,11 @@ function settings() {
         [
           "mode",
           "proxies",
+          "programmatic_api_enabled",
           "retention",
           "routes",
         ].includes(k)) ||
-      (!uid && ["disabled"].includes(k))
+      (!uid && ["disabled", "program"].includes(k))
     )
       continue;
     const v = p[k],

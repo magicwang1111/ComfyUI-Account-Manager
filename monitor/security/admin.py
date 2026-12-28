@@ -9,6 +9,8 @@ from .identity import digest
 GLOBAL = {
     "mode",
     "proxies",
+    "programmatic_api_enabled",
+    "mfa",
     "retention",
     "reject_legacy",
     "routes",
@@ -23,7 +25,7 @@ def validate(uid, changes):
             raise ValueError("field")
         if key == "mode" and value not in ("observe", "enforce", "emergency"):
             raise ValueError("mode")
-        if type(value)==int and not 1<=value<=100000:
+        if type(value) == int and not 1 <= value <= 100000:
             raise ValueError("range")
         if isinstance(value, list):
             for entry in value:
@@ -31,6 +33,8 @@ def validate(uid, changes):
                     raise ValueError("entry")
                 if key in ("allow", "deny", "proxies"):
                     ip_network(entry)
+
+
 def write_policy(db, uid, changes, version=None):
     validate(uid, changes)
     row = db.execute("SELECT * FROM policy WHERE uid=?", (uid,)).fetchone()

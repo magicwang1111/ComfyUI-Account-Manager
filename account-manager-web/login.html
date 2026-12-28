@@ -15,7 +15,7 @@
     <div class="container">
         <img class="logo" src="/account-manager/assets/1.png?v=20260427" alt="Account Manager Logo">
         <h1 class="title login">Login</h1>
-        <form id="login-form" onsubmit="login(event)">
+        <form id="login-form">
             <div class="form-field">
                 <label for="username">Username:</label>
                 <input type="text" id="username" name="username" required>
@@ -24,17 +24,11 @@
                 <label for="password">Password:</label>
                 <input type="password" id="password" name="password" required>
             </div>
-            <div class="form-field">
-                <a href="/generate_token">Get API Token</a>
-            </div>
-            <div class="form-field">
-                <label><input type="checkbox" name="enroll" value="1"> 申请可信设备授权</label><p id="device-status" role="status"></p>
-            </div>
             <button class="btn" type="submit">Login</button>
         </form>
     </div>
     <div class="toast-container" id="toasts"></div>
 </body>
-<script src="/account-manager/js/auth.js"></script>
+<script src="/am/security/login.js"></script>
 
 </html>

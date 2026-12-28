@@ -52,101 +52,104 @@ class Identity:
         self,
         ctx,
         uid,
-        name,
-        admin,
+        record,
         cookies,
         agent,
         sid,
         ttl,
-        program=False,
-        enroll=False,
+        purpose,
+        token="",
+        code="",
+        remember=False,
     ):
         from . import Denied
+        from .mfa import required, stamp
 
         now = time.time()
+        admin = bool(record.get("admin"))
+        name = record["username"]
+        if purpose == "monitor" and not admin:
+            raise Denied("administrator_required")
         key = cookie(uid)
-        proof = digest(cookies.get(key, ""))
         with self.db(True) as db:
             p = self.check_user(db, ctx, uid, admin)
-            strict = p["mode"] != "observe"
-            if program and strict and not p["program"]:
-                raise Denied("program_disabled")
-            row = db.execute(
-                "SELECT * FROM devices WHERE uid=? AND proof=?", (uid, proof)
+            if db.execute(
+                "SELECT 1 FROM bans WHERE ip=? AND until>?", (ctx["ip"], now)
+            ).fetchone():
+                raise Denied("login_cooldown", 429)
+            old = db.execute(
+                "SELECT stamp FROM authenticated JOIN sessions ON sessions.id=authenticated.sid WHERE sessions.uid=? AND stamp!=? LIMIT 1",
+                (uid, stamp(record)),
             ).fetchone()
-            credential = None
-            if (
-                row
-                and row["state"] == "approved"
-                and row["until"] > now
+            if old:
+                self.clear_user(db, uid)
+            row = db.execute(
+                "SELECT d.*,t.stamp,t.until AS trusted_until FROM devices d JOIN trusted t ON t.device=d.id WHERE d.uid=? AND d.proof=?",
+                (uid, digest(cookies.get(key, ""))),
+            ).fetchone()
+            valid = self.valid_device(row, ctx, p, now) and row["stamp"] == stamp(
+                record
+            )
+            known = (
+                valid
+                and not admin
+                and p["devices"]
+                and row["trusted_until"] > now
                 and row["ip"] == ctx["ip"]
-            ):
+            )
+            factor = db.execute(
+                "SELECT secret FROM factors WHERE uid=?", (uid,)
+            ).fetchone()
+            needs = required(p, admin) or bool(factor)
+            result = {}
+            if token or (needs and not known):
+                result = self.challenge(db, ctx, uid, record, purpose, p, token, code)
+                if "stage" in result or "error" in result:
+                    return result
+                if result.get("recovery"):
+                    valid = False
+            credential = None
+            device = row["id"] if valid else ""
+            if needs and not known and remember and not admin and p["devices"]:
+                if not device:
+                    active = db.execute(
+                        "SELECT id FROM devices WHERE uid=? AND state='active' AND until>? ORDER BY last",
+                        (uid, now),
+                    ).fetchall()
+                    for previous in active[
+                        : max(0, len(active) - p["max_devices"] + 1)
+                    ]:
+                        self.decide(db, "system", previous[0], "revoke")
+                    device = secrets.token_hex(12)
                 credential = secrets.token_urlsafe(48)
+                until = now + p["trust_days"] * 86400
                 db.execute(
-                    "UPDATE devices SET proof=?,state='active',last=? WHERE id=?",
-                    (digest(credential), now, row["id"]),
-                )
-                row = db.execute(
-                    "SELECT * FROM devices WHERE id=?", (row["id"],)
-                ).fetchone()
-            device = row["id"] if self.valid_device(row, ctx, p, now) else ""
-            if not device and (enroll or (strict and (p["devices"] or admin))):
-                if (
-                    row
-                    and row["state"] == "pending"
-                    and row["until"] > now
-                    and row["ip"] == ctx["ip"]
-                ):
-                    return dict(
-                        pending=True,
-                        id=row["id"],
-                        ip=row["ip"],
-                        label=row["label"],
-                        created=row["created"],
-                    )
-                if (
-                    db.execute(
-                        "SELECT count(*) FROM devices WHERE uid=? AND created>?",
-                        (uid, now - 86400),
-                    ).fetchone()[0]
-                    >= p["requests"]
-                ):
-                    raise Denied("device_request_limit", 429)
-                rid, challenge = secrets.token_hex(12), secrets.token_urlsafe(48)
-                db.execute(
-                    """INSERT INTO devices(id,uid,name,label,ip,created,until,last,state,proof)
-                    VALUES(?,?,?,?,?,?,?,?,'pending',?)""",
+                    "INSERT OR REPLACE INTO devices VALUES(?,?,?,?,?,?,?,?,'active',?,'','')",
                     (
-                        rid,
+                        device,
                         uid,
                         name,
                         label(agent),
                         ctx["ip"],
                         now,
-                        now + p["pending_minutes"] * 60,
+                        until,
                         now,
-                        digest(challenge),
+                        digest(credential),
                     ),
                 )
-                self.log(db, ctx, "pending", name, rid)
-                return dict(
-                    pending=True,
-                    id=rid,
-                    ip=ctx["ip"],
-                    label=label(agent),
-                    created=now,
-                    credential=challenge,
-                    key=key,
-                    age=p["pending_minutes"] * 60,
-                )
-            if strict:
                 db.execute(
-                    """DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE uid=?
-                    ORDER BY created DESC LIMIT -1 OFFSET ?)""",
-                    (uid, p["max_sessions"] - 1),
+                    "INSERT OR REPLACE INTO trusted VALUES(?,?,?)",
+                    (device, stamp(record), until),
                 )
+                self.log(db, ctx, "device_remembered", name, device)
+            elif not known:
+                device = ""
             db.execute(
-                "INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE uid=? ORDER BY created DESC LIMIT -1 OFFSET ?)",
+                (uid, p["max_sessions"] - 1),
+            )
+            db.execute(
+                "INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,0)",
                 (
                     sid,
                     uid,
@@ -158,46 +161,51 @@ class Identity:
                     now,
                     now,
                     now + ttl,
-                    program,
                 ),
             )
-            self.log(db, ctx, "login" if device else "unbound_login", name, device)
-            return dict(credential=credential, key=key, age=p["days"] * 86400)
+            db.execute(
+                "INSERT INTO authenticated VALUES(?,?,?)", (sid, stamp(record), needs)
+            )
+            self.log(db, ctx, "login", name, device)
+            return dict(
+                result, credential=credential, key=key, age=p["trust_days"] * 86400
+            )
 
-    def validate(self, ctx, uid, admin, cookies, sid, bearer=False):
+    def validate(self, ctx, uid, admin, cookies, sid, bearer=False, record=None):
         from . import Denied
+        from .mfa import stamp, required
 
         now = time.time()
         with self.db() as db:
             p = self.check_user(db, ctx, uid, admin)
-            strict = p["mode"] != "observe"
-            if (
-                not sid
-                and not strict
-                and not p.get("reject_legacy")
-                and not p["reject_user_legacy"]
-            ):
-                return p
             s = db.execute(
-                "SELECT * FROM sessions WHERE id=? AND uid=? AND until>?",
+                "SELECT s.*,a.stamp,a.mfa FROM sessions s JOIN authenticated a ON a.sid=s.id WHERE s.id=? AND s.uid=? AND s.until>?",
                 (sid, uid, now),
             ).fetchone()
-            if not s or s["admin"] != bool(admin):
+            if (
+                not s
+                or s["admin"] != bool(admin)
+                or not record
+                or s["stamp"] != stamp(record)
+                or (required(p, admin) and not s["mfa"])
+            ):
                 raise Denied("session_expired", 401)
-            if strict and (bearer or s["program"]) and not p["program"]:
-                raise Denied("program_disabled")
+            if bearer and not (p["programmatic_api_enabled"] and p["program"]):
+                raise Denied("PROGRAMMATIC_API_DISABLED")
+            if p["bind_ip"] and s["ip"] != ctx["ip"]:
+                raise Denied("ip_changed", 401)
             if s["device"]:
                 row = db.execute(
                     "SELECT * FROM devices WHERE uid=? AND id=?", (uid, s["device"])
                 ).fetchone()
-                if not self.valid_device(
-                    row, ctx, p, now
-                ) or not secrets.compare_digest(
-                    row["proof"], digest(cookies.get(cookie(uid), ""))
+                if (
+                    not self.valid_device(row, ctx, p, now)
+                    or row["ip"] != ctx["ip"]
+                    or not secrets.compare_digest(
+                        row["proof"], digest(cookies.get(cookie(uid), ""))
+                    )
                 ):
                     raise Denied("device_invalid", 401)
-            elif strict and (p["devices"] or admin):
-                raise Denied("device_required", 401)
             ports = s["ports"].split(",")
             port = str(ctx["port"])
         if now - s["last"] >= 60 or port not in ports:
@@ -227,26 +235,4 @@ class Identity:
             )
             db.execute("DELETE FROM sessions WHERE device=?", (rid,))
             return
-        if (
-            action not in ("approve", "temporary")
-            or r["state"] != "pending"
-            or r["until"] <= now
-            or actor == r["uid"]
-        ):
-            raise Denied("approval_invalid")
-        p = self.policy(db, r["uid"])
-        if (
-            db.execute(
-                "SELECT count(*) FROM devices WHERE uid=? AND state IN ('active','approved') AND until>? AND last>?",
-                (r["uid"], now, now - p["idle_days"] * 86400),
-            ).fetchone()[0]
-            >= p["max_devices"]
-        ):
-            raise Denied("device_limit")
-        duration = (
-            p["temp_hours"] * 3600 if action == "temporary" else p["days"] * 86400
-        )
-        db.execute(
-            "UPDATE devices SET state='approved',until=?,scope=?,note=? WHERE id=?",
-            (now + duration, scope, note, rid),
-        )
+        raise Denied("unknown_device_action")

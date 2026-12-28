@@ -58,9 +58,28 @@ async def client_for(root):
     return client, app[STATE], records, password
 
 
-async def signin(client, state, password, username='admin'):
-    return await client.post('/api/login', json={'username': username, 'password': password},
-                             headers={'Origin': state.config.origin})
+async def signin(client,state,password,username='admin',headers=None):
+    import pyotp
+    headers=headers or {'Origin':state.config.origin}
+    async def post(**kw):
+        return await client.post('/api/login',json=dict(username=username,**kw),headers=headers)
+    response=await post(password=password)
+    if response.status!=202:return response
+    assert not response.cookies.get(COOKIE)
+    data=await response.json()
+    if data['stage']=='invite':
+        state.security.provision()
+        with state.security.db(True) as db:
+            # Console issues the invite before a fresh password challenge.
+            uid=next(k for k,v in json.loads(state.config.users.read_text()).items() if v['username']==username)
+            invite=state.security.invite(db,uid)
+        data=await (await post(password=password)).json()
+        data=await (await post(challenge=data['challenge'],code=invite)).json()
+        state.test_otp=pyotp.TOTP(data['secret'])
+        response=await post(challenge=data['challenge'],code=state.test_otp.now())
+        state.test_codes=(await response.json())['recovery']
+        return response
+    return await post(challenge=data['challenge'],code=state.test_codes.pop())
 
 
 @pytest.mark.asyncio
@@ -161,8 +180,7 @@ async def test_internal_http_retains_auth_host_and_origin_checks(tmp_path):
         assert (await client.get('/api/overview', headers=headers)).status == 401
         assert (await client.post('/api/login', headers=headers,
             json={'username': 'normal', 'password': password})).status == 403
-        response = await client.post('/api/login', headers=headers,
-            json={'username': 'admin', 'password': password})
+        response = await signin(client,state,password,headers=headers)
         assert response.status == 200
         assert not response.cookies[COOKIE]['secure']
         assert (await client.get('/api/overview', headers=headers)).status == 200

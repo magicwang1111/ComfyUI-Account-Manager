@@ -58,6 +58,7 @@ def create_queue_reads(prompt_queue):
                 options = {k: int(request.query[k]) for k in ('max_items', 'offset') if k in request.query}
             except ValueError:
                 return web.json_response({'error': 'Invalid pagination'}, status=400)
+            options['max_items'] = max(1, min(200, options.get('max_items', 200)))
         elif name in ('get_history_prompt_id', 'get_job_by_id'):
             options = {'prompt_id': request.match_info['job_id' if name == 'get_job_by_id' else 'prompt_id']}
         elif name == 'get_queue':
@@ -150,7 +151,7 @@ def create_jobs_middleware(prompt_queue, get_history, delivery_retry=None):
             "workflow_id": query.get("workflow_id"),
             "sort_by": sort_by,
             "sort_order": sort_order,
-            "limit": limit,
+            "limit": min(limit or 200, 200),
             "offset": offset,
         })
 

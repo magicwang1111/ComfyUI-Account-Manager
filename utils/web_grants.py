@@ -261,6 +261,8 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
         user = request.get('user_id')
         # Privilege affects admission only. Do not apply ordinary upload quotas
         # to an administrator who supplied a valid editor ticket.
+        if request.get('am_web_only') and not verified:
+            return denial()
         if user and (not verified or path in UPLOADS) and await asyncio.to_thread(is_admin, user):
             explicit = request.headers.get('Authorization','').startswith('Bearer ')
             channel = 'web' if verified or editor(request) else ('api' if explicit and cookie not in request.cookies else 'unknown')

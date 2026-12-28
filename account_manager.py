@@ -355,6 +355,11 @@ async def post_register(request: web.Request) -> web.Response:
     return web.json_response({"message": "User registered successfully"})
 
 
+@routes.get('/am/security/login.js')
+async def mfa_script(request):
+    return web.FileResponse(Path(__file__).parent / 'monitor' / 'static' / 'login.js')
+
+
 @routes.get("/login")
 async def get_login(request: web.Request) -> web.Response:
     try:
@@ -377,57 +382,13 @@ async def post_login(request: web.Request) -> web.Response:
     username = sanitized_data.get("username")
     password = sanitized_data.get("password")
 
-    if not username or not password:
-        return web.json_response(
-            {"error": "Missing login credentials (username and password)"}, status=400
-        )
-
     return await authenticate(security_store, users_db, jwt_auth, request, username, password, TOKEN_EXPIRE_MINUTES)
 
 
-@routes.get("/generate_token")
-async def get_generate_token(request: web.Request) -> web.Response:
-    if not users_db.load_users():
-        raise web.HTTPServiceUnavailable(reason="Account setup required")
-
-    token = jwt_auth.get_token_from_request(request)
-    if token:
-        return web.HTTPFound("/logout")
-    return web.FileResponse(os.path.join(HTML_DIR, "generate_token.html"))
-
-
-@routes.post("/generate_token")
-async def post_generate_token(request: web.Request) -> web.Response:
-    sanitized_data = request.get("_sanitized_data", {})
-    ip = get_ip(request)
-    username = sanitized_data.get("username")
-    password = sanitized_data.get("password")
-
-    try:
-        expire_hours = int(
-            sanitized_data.get("expire_hours", TOKEN_EXPIRE_MINUTES / 60)
-        )
-
-    except ValueError:
-        return web.json_response(
-            {"error": "Expiration hours must be a number"},
-            status=400,
-        )
-
-    if expire_hours > MAX_TOKEN_EXPIRE_MINUTES / 60:
-        return web.json_response(
-            {
-                "error": f"Expiration hours must be smaller than {MAX_TOKEN_EXPIRE_MINUTES / 60}"
-            },
-            status=400,
-        )
-
-    if not username or not password:
-        return web.json_response(
-            {"error": "Missing login credentials (username and password)"}, status=400
-        )
-
-    return await authenticate(security_store, users_db, jwt_auth, request, username, password, expire_hours * 60, program=True)
+@routes.get('/generate_token')
+@routes.post('/generate_token')
+async def disabled_token(request):
+    raise web.HTTPForbidden(reason='Personal token issuance disabled')
 
 
 @routes.get("/logout")

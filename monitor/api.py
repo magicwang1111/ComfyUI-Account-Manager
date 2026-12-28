@@ -1,4 +1,5 @@
 """Same-origin administrator HTTP API and isolated background workers."""
+import secrets
 import asyncio
 import csv
 import functools
@@ -19,7 +20,7 @@ from aiohttp import web
 from .security import Store as SecurityStore, Denied
 from .security.admin import center
 from .security.identity import digest
-from .security.http import attach, pending, failure
+from .security.http import attach, intermediate, failure
 from .auth import Auth, AuthError, COOKIE, read_accounts
 from .connection_storage import MonitorStorage
 from .admin_bridge import AdminBridge
@@ -205,7 +206,8 @@ async def security(request, handler):
             try:
                 request[ADMIN] = await state.work(state.auth.validate, request.cookies.get(COOKIE))
                 await state.work(state.security.validate,request['security'],request[ADMIN]['id'],True,
-                                 request.cookies,digest(request.cookies[COOKIE]))
+                                 request.cookies,digest(request.cookies[COOKIE]),False,
+                                 (await state.work(read_accounts,config.users,True)).get(request[ADMIN]['id']))
             except AuthError as exc:
                 if exc.status == 401 and request.path == '/':
                     raise web.HTTPFound('/login')
@@ -251,21 +253,29 @@ async def login(request):
         raise AuthError(429, 'login_busy')
     try:
         ctx=request['security']
-        attempt=await state.work(state.security.attempt,ctx,body.get('username'))
-        try:
-            token, user = await state.work(state.auth.login, body.get('username'), body.get('password'), ctx['ip'])
-        except AuthError:
-            await state.work(state.security.outcome,attempt,'failure')
-            raise
-        await state.work(state.security.outcome,attempt,'verified')
-        result=await state.work(state.security.issue,ctx,user['id'],user['username'],True,request.cookies,
-                                request.headers.get('User-Agent',''),digest(token),state.auth.ttl,False,body.get('enroll') is True)
-        if result.get('pending'):
-            await state.work(state.auth.logout,token)
-            return pending(result,state.config.secure_cookie)
+        username=body.get('username')
+        challenge=body.get('challenge','')
+        if not challenge:
+            attempt=await state.work(state.security.attempt,ctx,username)
+            try:
+                uid,record=await state.work(state.auth.verify_password,username,body.get('password'),ctx['ip'])
+            except AuthError:
+                await state.work(state.security.outcome,attempt,'failure')
+                raise
+            await state.work(state.security.outcome,attempt,'verified')
+        else:
+            accounts=await state.work(read_accounts,state.config.users,True)
+            matches=[(uid,r) for uid,r in accounts.items() if r['username']==username and r.get('admin')]
+            if len(matches)!=1:raise AuthError(403,'invalid_challenge')
+            uid,record=matches[0]
+        token=secrets.token_urlsafe(48)
+        result=await state.work(state.security.issue,ctx,uid,record,request.cookies,
+                                request.headers.get('User-Agent',''),digest(token),state.auth.ttl,'monitor',challenge,body.get('code',''))
+        if 'credential' not in result:return intermediate(result,username)
+        user=state.auth.establish(uid,record,token)
     finally:
         state.login_slots.release()
-    response = web.json_response({'user': user})
+    response = web.json_response({'user': user,'recovery':result.get('recovery')})
     response.set_cookie(COOKIE, token, max_age=int(state.auth.ttl), httponly=True,
                         secure=state.config.secure_cookie, samesite='Strict', path='/')
     return attach(response,result,state.config.secure_cookie)

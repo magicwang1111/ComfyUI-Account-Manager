@@ -248,54 +248,6 @@ function isTimedOut() {
   return false;
 }
 
-async function login(event) {
-  event.preventDefault();
-
-  if (!isTimedOut()) {
-    const button = event.submitter;
-    const form = document.getElementById("login-form");
-    const formData = new FormData(form);
-    const usernameField = document.getElementById("username");
-    const passwordField = document.getElementById("password");
-
-    try {
-      usernameField.classList.remove("error");
-      passwordField.classList.remove("error");
-      button.disabled = true;
-      button.textContent = "Sending...";
-
-      const response = await fetch("/login", {
-        method: "POST",
-        body: formData,
-      });
-
-      const result = await response.json();
-
-      if (result.label && result.id) {
-        document.getElementById('device-status').textContent = `${result.error} ${result.label} · ${result.ip} · ${new Date(result.created*1000).toLocaleString()} · ${result.id}`;
-        passwordField.value = '';
-        button.disabled = false;
-        button.textContent = '重新验证';
-        return;
-      }
-      if (response.ok) {
-        localStorage.setItem("Comfy.userId", result.user_settings_id);
-        addToast(result.message, "success");
-        window.location.href = "/";
-      } else {
-        usernameField.classList.add("error");
-        passwordField.classList.add("error");
-        addToast(result.error || result.message || "Login failed", "error");
-      }
-      updateFailedAttempts(response.status, result, "login");
-    } catch (error) {
-      addToast("An error occurred: " + error.message, "error");
-      button.disabled = false;
-      button.textContent = "Login";
-    }
-  }
-}
-
 async function register(event) {
   event.preventDefault();
 

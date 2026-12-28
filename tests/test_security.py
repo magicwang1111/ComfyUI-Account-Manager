@@ -28,34 +28,41 @@ def test_shared(tmp_path):
         Store(tmp_path / "users").initialize()
 
 
-def test_approval(tmp_path):
-    store = Store(tmp_path / "users")
-    with store.db(True) as db:
-        db.execute("INSERT INTO policy VALUES(?,?,1)", ("", '{"mode":"enforce"}'))
+def test_memory(tmp_path):
+    from test_mfa import enroll, record
 
-    def login(cookies):
+    store = Store(tmp_path / "users")
+    otp, codes = enroll(store)
+
+    def login(cookies, sid, token="", code=""):
         return store.issue(
-            ctx, "u", "name", False, cookies, "Windows Chrome/1", "session", 3600
+            ctx,
+            "u",
+            record,
+            cookies,
+            "Windows Chrome/1",
+            sid,
+            3600,
+            "web",
+            token,
+            code,
+            True,
         )
 
-    r = login({})
-    assert r["pending"]
-    with store.db(True) as db:
-        store.decide(db, "admin", r["id"], "approve")
-    old = {r["key"]: r["credential"]}
-    new = login(old)
-    cookies = {new["key"]: new["credential"]}
-    assert cookies != old
-    with pytest.raises(Denied):
-        store.validate(ctx, "u", False, old, "session")
+    first = login({}, "1")
+    result = login({}, "1", first["challenge"], codes.pop())
+    cookies = {result["key"]: result["credential"]}
+    assert "credential" in login(cookies, "2")
     for port in range(8180, 8188):
         Store(tmp_path / "users").validate(
-            dict(ctx, port=port), "u", False, cookies, "session"
+            dict(ctx, port=port), "u", False, cookies, "2", False, record
         )
     with store.db(True) as db:
-        store.decide(db, "admin", r["id"], "revoke")
+        device = db.execute("SELECT id FROM devices").fetchone()[0]
+        store.decide(db, "admin", device, "revoke")
     with pytest.raises(Denied):
-        store.validate(ctx, "u", False, cookies, "session")
+        store.validate(ctx, "u", False, cookies, "2", False, record)
+    assert login(cookies, "3")["stage"] == "verify"
 
 
 @pytest.mark.asyncio

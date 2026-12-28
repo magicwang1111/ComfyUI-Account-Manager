@@ -1,39 +1,191 @@
-"use strict";
+﻿"use strict";
 (() => {
-  const form = document.getElementById("login-form");
-  const error = document.getElementById("login-error");
-  const submit = document.getElementById("login-submit");
-  const password = document.getElementById("password");
-  document.getElementById("password-toggle").addEventListener("click", event => {
-    const show = password.type === "password";
-    password.type = show ? "text" : "password";
-    event.currentTarget.textContent = show ? "隐藏" : "显示";
-    event.currentTarget.setAttribute("aria-label", show ? "隐藏密码" : "显示密码");
-  });
-  if (new URLSearchParams(location.search).get("expired")) {
-    error.hidden = false;
-    error.textContent = "会话已失效，请重新使用管理员账号登录。";
+  const form = document.querySelector("#login-form"),
+    monitor =
+      location.pathname === "/login" &&
+      !!document.querySelector("#login-submit");
+  if (!form) return;
+  const el = (tag, text = "", parent = form) => {
+    const n = document.createElement(tag);
+    n.textContent = text;
+    parent.append(n);
+    return n;
+  };
+  const button = (title, fn) => {
+    const n = el("button", title);
+    n.type = "button";
+    n.className = monitor ? "submit" : "btn";
+    n.onclick = fn;
+    return n;
+  };
+  const toggle = document.querySelector("#password-toggle");
+  if (toggle)
+    toggle.onclick = () => {
+      const p = form.password;
+      p.type = p.type === "password" ? "text" : "password";
+      toggle.textContent = p.type === "text" ? "隐藏" : "显示";
+    };
+  let stage = "",
+    challenge = "",
+    username = "",
+    busy = false,
+    code,
+    remember,
+    notice = document.querySelector("#login-error") || el("p"),
+    submit = form.querySelector("[type=submit]");
+  const title = document.querySelector(monitor ? "h2" : "h1");
+  function finish() {
+    location.replace("/");
   }
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    submit.disabled = true;
-    error.hidden = true;
-    try {
-      const response = await fetch("/api/login", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify({username: form.username.value.trim(), password: password.value, enroll: form.enroll.checked})});
-      if (!response.ok) {
-        const pending = await response.json().catch(() => ({}));
-        if (pending.label && pending.id) {
-          password.value = '';
-          throw new Error(`${pending.error} ${pending.label} · ${pending.ip} · ${pending.id}`);
-        }
-        throw new Error(response.status === 429 ? "登录尝试过于频繁，请稍后重试。" : response.status === 503 ? "账号数据暂时不可用，请稍后重试。" : "登录失败，请检查账号、密码及管理员权限。");
+  function recover(values) {
+    form.replaceChildren();
+    title.textContent = "保存一次性恢复码";
+    el("p", "每个恢复码仅可使用一次。关闭后无法再次查看。");
+    const text = values.join("\n");
+    el("pre", text);
+    button("下载恢复码", () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+      a.download = "ComfyUI-recovery.txt";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    });
+    button("复制恢复码", async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(form.querySelector("pre"));
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
       }
-      password.value = "";
-      location.replace("/");
-    } catch (cause) {
-      error.textContent = cause instanceof TypeError ? "无法连接监控服务，请检查服务是否启动。" : cause.message;
-      error.hidden = false;
+    });
+    button("我已保存，继续", finish);
+  }
+  function promptFactor(data) {
+    stage = data.stage;
+    challenge = data.challenge;
+    form.replaceChildren();
+    title.textContent = {
+      invite: "首次绑定资格验证",
+      bind: "绑定身份验证器",
+      verify: "两步身份验证",
+    }[stage];
+    el("p", `ComfyUI · ${username}`);
+    if (stage === "bind") {
+      el(
+        "p",
+        "在身份验证器中选择添加账号，扫描二维码，再输入手机显示的动态码。",
+      );
+      const canvas = el("canvas");
+      const n = data.matrix.length;
+      canvas.width = canvas.height = n * 4;
+      const c = canvas.getContext("2d");
+      c.fillStyle = "white";
+      c.fillRect(0, 0, n * 4, n * 4);
+      c.fillStyle = "black";
+      data.matrix.forEach((row, y) =>
+        [...row].forEach((v, x) => {
+          if (v === "1") c.fillRect(x * 4, y * 4, 4, 4);
+        }),
+      );
+      const details = el("details");
+      el("summary", "无法扫码？手动输入设置密钥", details);
+      el("code", data.secret, details);
+    }
+    const invite = stage === "invite";
+    el(
+      "label",
+      invite ? "请输入管理员发放的一次性绑定码" : "输入 6 位动态验证码",
+    );
+    code = el("input");
+    code.className = "mfa-code";
+    code.required = true;
+    code.autocomplete = "one-time-code";
+    code.type = "text";
+    code.inputMode = invite ? "text" : "numeric";
+    code.maxLength = 64;
+    if (stage === "verify")
+      button("使用恢复码", () => {
+        code.inputMode = "text";
+        code.placeholder = "一次性恢复码";
+        code.value = "";
+        code.focus();
+      });
+    if (!monitor && !invite) {
+      const l = el("label");
+      remember = el("input", "", l);
+      remember.type = "checkbox";
+      remember.checked = true;
+      l.append(document.createTextNode(" 记住此设备（管理员除外）"));
+    }
+    notice = el("p");
+    notice.className = "form-error";
+    notice.setAttribute("role", "alert");
+    submit = el(
+      "button",
+      invite
+        ? "验证绑定码"
+        : stage === "bind"
+          ? "验证并完成绑定"
+          : "验证并登录",
+    );
+    submit.type = "submit";
+    submit.className = monitor ? "submit" : "btn";
+    button("返回登录", () => location.reload());
+    code.focus();
+    code.oninput = () => {
+      if (
+        !invite &&
+        code.inputMode === "numeric" &&
+        /^\d{6}$/.test(code.value.trim())
+      )
+        form.requestSubmit();
+    };
+  }
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    busy = true;
+    submit.disabled = true;
+    notice.hidden = true;
+    try {
+      if (!challenge) username = form.username.value.trim();
+      const body = challenge
+        ? {
+            username,
+            challenge,
+            code: code.value.trim(),
+            remember: remember?.checked ? "1" : "0",
+          }
+        : { username, password: form.password.value };
+      const r = await fetch(monitor ? "/api/login" : "/login", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: monitor ? { "Content-Type": "application/json" } : {},
+        body: monitor ? JSON.stringify(body) : new URLSearchParams(body),
+      });
+      const data = await r.json();
+      if (!r.ok) throw Error(data.error || "验证失败");
+      if (r.status === 202) {
+        if (form.password) form.password.value = "";
+        promptFactor(data);
+        return;
+      }
+      if (!monitor) localStorage.setItem("Comfy.userId", data.user_settings_id);
+      if (data.recovery) recover(data.recovery);
+      else finish();
+    } catch (err) {
+      notice.textContent = err.message;
+      notice.hidden = false;
+      if (code) {
+        code.value = "";
+        code.focus();
+      }
+    } finally {
+      busy = false;
       submit.disabled = false;
     }
-  });
+  };
 })();

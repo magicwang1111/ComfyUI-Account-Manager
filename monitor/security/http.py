@@ -7,6 +7,7 @@ from . import Denied
 
 PUBLIC = (
     "/login",
+    "/am/security/login.js",
     "/logout",
     "/generate_token",
     "/am/admin/bridge",
@@ -40,12 +41,14 @@ def attach(response, result, secure):
     return response
 
 
-def pending(result, secure):
-    public = {key: result[key] for key in ("id", "ip", "label", "created")}
-    response = web.json_response(
-        dict(public, error="设备待审批，通过后请在当前浏览器重新登录。"), status=403
+def intermediate(result, name):
+    from .mfa import qr
+
+    if "secret" in result:
+        result["matrix"] = qr(result["secret"], name)
+    return web.json_response(
+        result, status=result.pop("status", 202), headers={"Cache-Control": "no-store"}
     )
-    return attach(response, result, secure)
 
 
 def ingress(store):
@@ -71,34 +74,52 @@ async def authenticate(
     store, users, auth, request, username, password, minutes, program=False
 ):
     ctx = request["security"]
-    attempt = await asyncio.to_thread(store.attempt, ctx, username)
-    if not await asyncio.to_thread(users.check_username_password, username, password):
-        await asyncio.to_thread(store.outcome, attempt, "failure")
-        raise Denied("Invalid username or password", 401)
-    await asyncio.to_thread(store.outcome, attempt, "verified")
-    uid, record = users.get_user(username)
-    if not uid or minutes <= 0:
+    body = await request.post()
+    challenge = body.get("challenge", "")
+    if not challenge:
+        attempt = await asyncio.to_thread(store.attempt, ctx, username)
+        uid, record = users.get_user(username)
+        if (
+            not password
+            or not uid
+            or not await asyncio.to_thread(
+                users.check_username_password, username, password
+            )
+        ):
+            await asyncio.to_thread(store.outcome, attempt, "failure")
+            raise Denied("Invalid username or password", 401)
+        await asyncio.to_thread(store.outcome, attempt, "verified")
+    else:
+        uid, record = users.get_user(username)
+    if not uid:
         raise Denied("invalid_login")
     sid = uuid.uuid4().hex
     result = await asyncio.to_thread(
         store.issue,
         ctx,
         uid,
-        username,
-        bool(record.get("admin")),
+        record,
         request.cookies,
         request.headers.get("User-Agent", ""),
         sid,
         minutes * 60,
-        program,
-        request["_sanitized_data"].get("enroll") == "1",
+        "web",
+        challenge,
+        body.get("code", ""),
+        body.get("remember") == "1",
     )
-    if result.get("pending"):
-        return pending(result, ctx["secure"])
+    if "credential" not in result:
+        return intermediate(result, username)
     token = auth.create_access_token(
         {"id": uid, "username": username, "sid": sid}, expire_minutes=minutes
     )
-    body = {"message": "Login successful", "user_settings_id": uid, "jwt_token": token}
+    body = {
+        "message": "Login successful",
+        "user_settings_id": uid,
+        "authenticated": True,
+    }
+    if result.get("recovery"):
+        body["recovery"] = result["recovery"]
     response = web.json_response(body)
     response.set_cookie(
         "jwt_token",
@@ -130,6 +151,7 @@ def authenticated(store, users):
                 request.cookies,
                 claims.get("sid"),
                 request.headers.get("Authorization", "").startswith("Bearer "),
+                record,
             )
             return admin, p
 
@@ -139,6 +161,23 @@ def authenticated(store, users):
             if request.path.startswith("/api/")
             else request.path.lstrip("/")
         )
+        if path == "am/api/prompt" and not (
+            p["programmatic_api_enabled"] and p["program"]
+        ):
+            raise Denied("PROGRAMMATIC_API_DISABLED")
+        if request.method in ("POST", "PUT"):
+            if path in ("prompt", "am/api/prompt") and not p["web_submit"]:
+                raise Denied("submission_disabled")
+            if (
+                path.startswith(("upload/", "assets", "easyuse/upload/"))
+                and not p["web_upload"]
+            ):
+                raise Denied("uploads_disabled")
+        if path.split("/")[0] in ("jobs", "history", "queue") and not p["web_history"]:
+            raise Denied("history_disabled")
+        if path.split("/")[0] in ("view", "assets") and not p["web_view"]:
+            raise Denied("preview_disabled")
+        request["am_web_only"] = not (p["programmatic_api_enabled"] and p["program"])
         if path.split("/")[0] in (
             "register",
             "manager",
