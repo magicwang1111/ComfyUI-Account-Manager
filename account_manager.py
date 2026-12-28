@@ -509,4 +509,5 @@ upload_monitor = UploadMonitor(Path(os.getenv('AM_UPLOAD_MONITOR_DIR', str(Path(
 upload_monitor.install(app)
 
 install_video_limits(app, folder_paths.get_input_directory, access_control.is_admin_user,
-                     sys.modules.get('app.assets.api.routes'))
+                     sys.modules.get('app.assets.api.routes'),
+                     validate_upload=access_control.validate_upload if SEPERATE_USERS else None)

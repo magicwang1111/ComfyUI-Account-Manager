@@ -282,6 +282,35 @@ class AccessControl:
         user_manager.get_request_user_id = get_request_user_id
         self.sync_comfy_users()
 
+    def validate_upload(self, form, uid, mask=False):
+        import folder_paths
+        from pathlib import Path
+        def allowed(kind, folder, name):
+            if kind not in ('input','temp','output') or not name or '/' in name or '\\' in name:
+                return False
+            root=Path(folder_paths.get_directory_by_type(kind)).resolve()
+            target=(root/folder/name).resolve()
+            if not target.is_relative_to(root):return False
+            if kind=='output':
+                if self.asset_access is not None:
+                    return self.asset_access.owner_for_path(str(target))==uid
+                return self._can_access_output_subfolder(str(target.parent.relative_to(root)),uid)
+            return True
+        try:
+            for field in form.values():
+                if isinstance(field,web.FileField) and not allowed(form.get('type','input'),form.get('subfolder',''),field.filename):return False
+            if mask:
+                import json
+                ref=json.loads(form['original_ref'])
+                name,annotated=folder_paths.annotated_filepath(ref['filename'])
+                kind=ref.get('type','output')
+                if annotated:
+                    kind=next(k for k in ('input','temp','output') if folder_paths.get_directory_by_type(k)==annotated)
+                return allowed(kind,ref.get('subfolder',''),name)
+            return True
+        except (TypeError,KeyError,OSError,ValueError,StopIteration,RuntimeError,AttributeError):
+            return False
+
     def create_view_access_control_middleware(self) -> web.middleware:
         """Guard /view and /api/view output access by top-level user folder."""
 

@@ -21,7 +21,7 @@ def main():
     store = Store(args.users)
     store.provision()
     if args.action == "init":
-        print("MFA storage ready")
+        print("MFA storage ready")  # noqa: T201
         return
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise SystemExit("Interactive terminal required")
@@ -40,7 +40,7 @@ def main():
         store.log(
             db, dict(ip="local", peer="console", port=0), "console_" + args.action, uid
         )
-    print("One-use enrollment code, valid for 15 minutes:", code)
+    print("One-use enrollment code, valid for 15 minutes:", code)  # noqa: T201
 
 
 if __name__ == "__main__":

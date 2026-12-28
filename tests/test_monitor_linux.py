@@ -81,6 +81,11 @@ def test_linux_process_identity_standalone_start_restart_and_duplicate_lock(tmp_
         command = [sys.executable, '-m', 'monitor', '--scheduler', str(source), '--users', str(users),
                    '--database', str(target), '--host', '127.0.0.1', '--port', str(port), '--interval', '1']
         origin = 'http://127.0.0.1:' + str(port)
+        from monitor.security import Store
+        import pyotp
+        store=Store(users)
+        store.provision()
+        with store.db(True) as db:invite=store.invite(db,'test-admin')
         for restart in range(2):
             child = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             wait_http(origin, child)
@@ -93,7 +98,16 @@ def test_linux_process_identity_standalone_start_restart_and_duplicate_lock(tmp_
                 data=json.dumps({'username': 'synthetic-admin', 'password': password}).encode(),
                 headers={'Content-Type': 'application/json', 'Origin': origin})
             with client.open(request, timeout=3) as response:
-                assert response.status == 200
+                assert response.status==202
+                stage=json.load(response)
+            def verify(stage,code):
+                body={'username':'synthetic-admin','challenge':stage['challenge'],'code':code}
+                req=urllib.request.Request(origin+'/api/login',data=json.dumps(body).encode(),headers={'Content-Type':'application/json','Origin':origin})
+                with client.open(req,timeout=3) as res:return json.load(res)
+            if not restart:
+                stage=verify(stage,invite)
+                recovery=verify(stage,pyotp.TOTP(stage['secret']).now())['recovery']
+            else:verify(stage,recovery.pop())
             deadline = time.monotonic() + 5
             while True:
                 with client.open(origin + '/api/jobs', timeout=3) as response:

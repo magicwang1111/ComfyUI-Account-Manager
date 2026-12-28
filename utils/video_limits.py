@@ -209,7 +209,7 @@ def direct_message(error):
             'video_limit_exceeded': '视频长边最多 1024 像素，帧率最多 24 fps。'}.get(error, '无法读取素材元数据，请检查文件格式。')
 
 
-def install_video_limits(app, get_directory, is_admin, asset_routes=None):
+def install_video_limits(app, get_directory, is_admin, asset_routes=None, validate_upload=None):
     slots = asyncio.Semaphore(2)
 
     async def run(fn, *args):
@@ -224,11 +224,15 @@ def install_video_limits(app, get_directory, is_admin, asset_routes=None):
         path = '/prompt' if request.get('am_prompt_checked') else request.path.removeprefix('/api')
         media_limits = request.get('am_media_limits', False)
         if (request.method not in ('POST', 'PUT')
-                or (not media_limits and path not in ('/prompt', '/upload/image', '/upload/video', '/assets'))
+                or (not media_limits and path not in ('/prompt', '/upload/image', '/upload/video', '/upload/mask', '/assets'))
                 or not request.get('user_id') or request.get('am_trusted_service')):
             return await handler(request)
         if await asyncio.to_thread(is_admin, request['user_id']):
             return await handler(request)
+        if validate_upload and path in ('/upload/image','/upload/video','/upload/mask'):
+            if not await run(validate_upload,await request.post(),request['user_id'],path=='/upload/mask'):
+                raise web.HTTPForbidden(reason='Invalid upload destination')
+            if path=='/upload/mask':return await handler(request)
         if path == '/prompt':
             try:
                 payload = await request.json()

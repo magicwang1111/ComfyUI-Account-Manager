@@ -1,0 +1,176 @@
+"""Isolated loopback apps. No production modules, users, providers or scheduler files."""
+
+import asyncio
+import json
+from pathlib import Path
+import secrets
+from types import SimpleNamespace
+
+from aiohttp import web, ClientSession, CookieJar, WSMsgType
+from aiohttp.test_utils import TestServer
+import bcrypt
+import pyotp
+import pytest
+
+from monitor.security import Store
+from monitor.security.http import PUBLIC, ingress, authenticated, authenticate, services
+from monitor.security.traffic import audit
+from resource_test_support import module
+from test_port_upload import auth_module
+
+ROOT = Path(__file__).resolve().parents[1]
+Users = module("utils.users_db", "utils/users_db.py").UsersDB
+Sanitizer = module("utils.sanitizer", "utils/sanitizer.py").Sanitizer
+
+
+def application(users_file, key, port):
+    store = Store(users_file)
+    users = Users(users_file)
+    access = SimpleNamespace(
+        sync_comfy_users=lambda: None, set_current_user_id=lambda *a: None
+    )
+    auth = auth_module.JWTAuth(
+        users, access, SimpleNamespace(error=lambda msg: None), key
+    )
+    auth.guard = authenticated(store, users)
+    app = web.Application(
+        middlewares=[
+            ingress(store),
+            Sanitizer().create_sanitizer_middleware(),
+            auth.create_jwt_middleware(public=PUBLIC),
+        ]
+    )
+    services(app, store, port)
+
+    async def login(request):
+        data = request["_sanitized_data"]
+        return await authenticate(
+            store, users, auth, request, data.get("username"), data.get("password"), 60
+        )
+
+    async def echo(request):
+        return web.json_response({"user": request["user_id"]})
+
+    async def socket(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.receive()
+        return ws
+
+    async def page(request):
+        return web.FileResponse(ROOT / "account-manager-web/login.html")
+
+    async def script(request):
+        return web.FileResponse(ROOT / "monitor/static/login.js")
+
+    app.router.add_get("/login", page)
+    app.router.add_get("/am/security/login.js", script)
+    app.router.add_static("/account-manager/", ROOT / "account-manager-web")
+    app.router.add_post("/login", login)
+    app.router.add_get("/ws", socket)
+    for route in (
+        "/",
+        "/view",
+        "/history/{id}",
+        "/api/jobs",
+        "/api/jobs/{id}",
+        "/am/uploads/limits",
+    ):
+        app.router.add_get(route, echo)
+    for route in ("/prompt", "/am/api/prompt", "/upload/image"):
+        app.router.add_post(route, echo)
+    return app, auth
+
+
+def prepare(root):
+    f = root / "users.json"
+    password = secrets.token_hex(12)
+    f.write_text(
+        json.dumps(
+            {
+                "u": {
+                    "username": "alice",
+                    "password": bcrypt.hashpw(
+                        password.encode(), bcrypt.gensalt(4)
+                    ).decode(),
+                }
+            }
+        )
+    )
+    store = Store(f)
+    store.provision()
+    with store.db(True) as db:
+        invite = store.invite(db, "u")
+    return f, password, store, invite
+
+
+@pytest.mark.asyncio
+async def test_eight_apps(tmp_path):
+    f, password, store, invite = prepare(tmp_path)
+    key = secrets.token_urlsafe(48)
+    servers = []
+    try:
+        for port in range(8180, 8188):
+            app, auth = application(f, key, port)
+            server = TestServer(app)
+            await server.start_server()
+            servers.append(server)
+        async with ClientSession(cookie_jar=CookieJar(unsafe=True)) as client:
+
+            async def post(i, **kwargs):
+                return await client.post(
+                    servers[i].make_url("/login"), data=dict(username="alice", **kwargs)
+                )
+
+            start = await post(0, password=password)
+            assert start.status == 202 and not start.cookies
+            data = await start.json()
+            assert "jwt_token" not in data
+            for route in ("/api/jobs", "/view", "/history/a", "/am/uploads/limits"):
+                assert (await client.get(servers[0].make_url(route))).status == 401
+            legacy = auth.create_access_token(dict(id="u", username="alice"))
+            assert (
+                await client.get(
+                    servers[0].make_url("/"), cookies={"jwt_token": legacy}
+                )
+            ).status == 401
+            binding = await post(1, challenge=data["challenge"], code=invite)
+            assert binding.status == 202 and not binding.cookies
+            data = await binding.json()
+            final = await post(
+                2,
+                challenge=data["challenge"],
+                code=pyotp.TOTP(data["secret"]).now(),
+                remember="1",
+            )
+            assert (
+                final.status == 200
+                and final.cookies["jwt_token"]["httponly"]
+                and "jwt_token" not in await final.json()
+            )
+            for s in servers:
+                assert (await client.get(s.make_url("/"))).status == 200
+                assert (await client.post(s.make_url("/am/api/prompt"))).status == 403
+            ws = await client.ws_connect(servers[0].make_url("/ws"))
+            with store.db(True) as db:
+                assert (
+                    db.execute("SELECT count(DISTINCT port) FROM routes").fetchone()[0]
+                    == 8
+                )
+                store.clear_user(db, "u")
+            for s in servers:
+                assert (await client.get(s.make_url("/"))).status == 401
+            assert (await asyncio.wait_for(ws.receive(), 6)).type in (
+                WSMsgType.CLOSED,
+                WSMsgType.CLOSE,
+                WSMsgType.ERROR,
+            )
+            audit(store)
+            for log in (store.root / "security-audit").glob("*.jsonl"):
+                assert all(
+                    value not in log.read_text(encoding="utf8")
+                    for value in (password, invite, data["secret"], legacy)
+                )
+    finally:
+        for server in servers:
+            await server.close()

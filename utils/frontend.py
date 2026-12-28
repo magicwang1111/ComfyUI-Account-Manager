@@ -31,21 +31,35 @@ def install_origin_middleware(app, is_loopback):
             app.middlewares[index] = origin_only_middleware
 
 
+def public_result(value):
+    """Filter credential fields on copies only. Stored workflow data remains unchanged."""
+    if isinstance(value,dict):
+        hidden={'api_key','apikey','access_token','refresh_token','jwt_token','password','authorization',
+                'secret_key','client_secret','auth_token_comfy_org','api_key_comfy_org'}
+        return {key:public_result(item) for key,item in value.items() if str(key).lower() not in hidden}
+    if isinstance(value,(tuple,list)):
+        return [public_result(item) for item in value]
+    return value
+
+
 def create_queue_reads(prompt_queue):
     """Offload the core's synchronous reads only after account and port checks."""
     slots = asyncio.Semaphore(2)
 
     def read(name, options):
         if name in ('get_history', 'get_history_prompt_id'):
-            return web.json_response(prompt_queue.get_history(**options))
+            history=prompt_queue.get_history(**options)
+            if name=='get_history_prompt_id' and not history:
+                return web.json_response({'error':'History not found'},status=404)
+            return web.json_response(public_result(history))
         running, queued = prompt_queue.get_current_queue_volatile()
         running, queued = [item[:5] for item in running], [item[:5] for item in queued]
         if name == 'get_queue':
-            return web.json_response({'queue_running': running, 'queue_pending': queued})
+            return web.json_response(public_result({'queue_running': running, 'queue_pending': queued}))
         job = get_job(options['prompt_id'], running, queued, prompt_queue.get_history(**options))
         if job is None:
             return web.json_response({'error': 'Job not found'}, status=404)
-        return web.json_response(job)
+        return web.json_response(public_result(job))
 
     @web.middleware
     async def queue_reads(request, handler):
@@ -101,7 +115,7 @@ def create_jobs_middleware(prompt_queue, get_history, delivery_retry=None):
                 if job["id"] in retryable:
                     job["delivery_retry"] = retryable[job["id"]]
         return web.json_response({
-            "jobs": jobs,
+            "jobs": public_result(jobs),
             "pagination": {
                 "offset": options["offset"],
                 "limit": options["limit"],

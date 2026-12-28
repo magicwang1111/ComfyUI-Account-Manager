@@ -21,13 +21,13 @@ def validate(uid, changes):
     if not isinstance(changes, dict) or (uid and GLOBAL.intersection(changes)):
         raise ValueError("scope")
     for key, value in changes.items():
-        if key not in DEFAULTS or type(value) != type(DEFAULTS[key]):
+        if key not in DEFAULTS or type(value) is not type(DEFAULTS[key]):
             raise ValueError("field")
         if key == "mfa" and value not in ("all", "selected", "admins"):
             raise ValueError("mfa")
         if key == "mode" and value not in ("observe", "enforce", "emergency"):
             raise ValueError("mode")
-        if type(value) == int and not 1 <= value <= 100000:
+        if type(value) is int and not 1 <= value <= 100000:
             raise ValueError("range")
         if isinstance(value, list):
             for entry in value:

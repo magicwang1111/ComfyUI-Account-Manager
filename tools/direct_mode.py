@@ -41,7 +41,7 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, default=Path.cwd())
     args = parser.parse_args()
     cfg = json.loads((args.root / "config.json").read_text(encoding="utf-8-sig"))
-    print(
+    print(  # noqa: T201
         switch(
             args.root / cfg.get("port_leases_db", "port_leases.sqlite3"), args.action
         )

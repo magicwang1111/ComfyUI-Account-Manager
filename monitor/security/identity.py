@@ -225,7 +225,6 @@ class Identity:
     def decide(self, db, actor, rid, action, scope="", note=""):
         from . import Denied
 
-        now = time.time()
         r = db.execute("SELECT * FROM devices WHERE id=?", (rid,)).fetchone()
         if not r:
             raise ValueError("device")
