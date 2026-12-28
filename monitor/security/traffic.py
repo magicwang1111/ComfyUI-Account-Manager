@@ -119,6 +119,7 @@ def audit(store):
             "DELETE FROM authenticated WHERE sid NOT IN (SELECT id FROM sessions)"
         )
         db.execute("DELETE FROM devices WHERE until<?", (cutoff,))
+        db.execute("DELETE FROM device_info WHERE device NOT IN (SELECT id FROM devices)")
         db.execute("DELETE FROM trusted WHERE until<?", (now,))
     for path in folder.glob("events-????-??-??.jsonl"):
         if path.stat().st_mtime < cutoff:

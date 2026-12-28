@@ -164,6 +164,7 @@ class Runtime:
         return self.syncer.tick()
 
     async def start(self, app):
+        await self.work(self.security.reset_monitor_sessions, self.config.port)
         if self.background:
             from .security.traffic import audit_loop
             self.audit_task=asyncio.create_task(audit_loop(self.security))

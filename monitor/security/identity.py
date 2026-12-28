@@ -8,8 +8,10 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY,uid TEXT,name TEXT,label TEXT,ip TEXT,
     created REAL,until REAL,last REAL,state TEXT,proof TEXT,scope TEXT DEFAULT '',note TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS device_owner ON devices(uid,created);
+CREATE TABLE IF NOT EXISTS device_info(device TEXT PRIMARY KEY,first_ip TEXT,trust_start REAL);
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,uid TEXT,name TEXT,admin INTEGER,device TEXT,
     ip TEXT,ports TEXT,created REAL,last REAL,until REAL,program INTEGER);
+CREATE INDEX IF NOT EXISTS session_device ON sessions(device);
 CREATE INDEX IF NOT EXISTS session_owner ON sessions(uid,until);
 """
 
@@ -34,10 +36,18 @@ def label(agent):
     browser = next(
         (x for x in ("Edg", "Firefox", "Chrome", "Safari") if x + "/" in agent), "Other"
     )
+    if browser == "Edg":
+        browser = "Edge"
     return f"{os} / {browser}"
 
 
 class Identity:
+    def reset_monitor_sessions(self, port):
+        # Monitor sessions depend on this process's in-memory Auth. Web JWTs survive.
+        with self.db(True) as db:
+            db.execute("DELETE FROM authenticated WHERE sid IN (SELECT id FROM sessions WHERE admin=1 AND ports=?)", (str(port),))
+            db.execute("DELETE FROM sessions WHERE admin=1 AND ports=?", (str(port),))
+
     def valid_device(self, row, ctx, p, now):
         return (
             row
@@ -84,17 +94,16 @@ class Identity:
             if old:
                 self.clear_user(db, uid)
             row = db.execute(
-                "SELECT d.*,t.stamp,t.until AS trusted_until FROM devices d JOIN trusted t ON t.device=d.id WHERE d.uid=? AND d.proof=?",
+                "SELECT d.*,t.stamp,t.until AS trusted_until,coalesce(i.trust_start,d.created) AS trust_start FROM devices d LEFT JOIN trusted t ON t.device=d.id LEFT JOIN device_info i ON i.device=d.id WHERE d.uid=? AND d.proof=?",
                 (uid, digest(cookies.get(key, ""))),
             ).fetchone()
-            valid = self.valid_device(row, ctx, p, now) and row["stamp"] == stamp(
-                record
-            )
+            valid = self.valid_device(row, ctx, p, now)
             known = (
                 valid
                 and not admin
                 and p["devices"]
-                and min(row["trusted_until"], row["created"] + p["trust_days"] * 86400)
+                and row["stamp"] == stamp(record)
+                and min(row["trusted_until"], row["trust_start"] + p["trust_days"] * 86400)
                 > now
                 and row["ip"] == ctx["ip"]
             )
@@ -112,59 +121,48 @@ class Identity:
                     return result
                 if result.get("recovery") and purpose != "renew":
                     valid = False
-            # A successful takeover must also retire remembered browsers when
-            # the incoming browser opts out of remembering this device.
-            if not admin and p["max_devices"] == 1 and not known:
-                retired = db.execute(
-                    "UPDATE devices SET state='revoked',proof=NULL WHERE uid=? AND state='active'",
-                    (uid,),
-                ).rowcount
-                if retired:
-                    db.execute(
-                        "DELETE FROM sessions WHERE uid=? AND device!=''", (uid,)
-                    )
-                    db.execute(
-                        "DELETE FROM trusted WHERE device IN (SELECT id FROM devices WHERE uid=?)",
-                        (uid,),
-                    )
-                    self.log(db, ctx, "device_replaced", name)
-                valid = False
-            credential = None
-            device = row["id"] if valid else ""
-            if needs and not known and remember and not admin and p["devices"]:
-                if not device:
-                    active = db.execute(
-                        "SELECT id FROM devices WHERE uid=? AND state='active' AND until>? ORDER BY last",
-                        (uid, now),
-                    ).fetchall()
-                    for previous in active[
-                        : max(0, len(active) - p["max_devices"] + 1)
-                    ]:
-                        self.decide(db, "system", previous[0], "revoke")
-                    device = secrets.token_hex(12)
-                credential = secrets.token_urlsafe(48)
-                until = now + p["trust_days"] * 86400
+            # Registration identifies the browser. Only a separate trust grant
+            # can skip MFA, and that grant never applies to administrators.
+            device = row["id"] if valid else secrets.token_hex(12)
+            credential = cookies[key] if valid else secrets.token_urlsafe(48)
+            age = max(90 * 86400, int(ttl))
+            if not admin:
+                others = db.execute(
+                    "SELECT id FROM devices WHERE uid=? AND id!=? AND state='active' ORDER BY last DESC",
+                    (uid, device),
+                ).fetchall()
+                for previous in others[p["max_devices"] - 1:]:
+                    self.decide(db, "system", previous[0], "revoke")
+                    self.log(db, ctx, "device_replaced", name, previous[0])
+            if valid:
+                if row["ip"] != ctx["ip"] or (not admin and not known):
+                    credential = secrets.token_urlsafe(48)
+                    db.execute("DELETE FROM sessions WHERE device=?", (device,))
                 db.execute(
-                    "INSERT OR REPLACE INTO devices VALUES(?,?,?,?,?,?,?,?,'active',?,'','')",
-                    (
-                        device,
-                        uid,
-                        name,
-                        label(agent),
-                        ctx["ip"],
-                        now,
-                        until,
-                        now,
-                        digest(credential),
-                    ),
+                    "UPDATE devices SET label=?,ip=?,last=?,until=?,proof=? WHERE id=?",
+                    (label(agent), ctx["ip"], now, now + age, digest(credential), device),
                 )
+            else:
                 db.execute(
-                    "INSERT OR REPLACE INTO trusted VALUES(?,?,?)",
-                    (device, stamp(record), until),
+                    "INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,'active',?,'','')",
+                    (device, uid, name, label(agent), ctx["ip"], now, now + age, now, digest(credential)),
                 )
-                self.log(db, ctx, "device_remembered", name, device)
-            elif not known:
-                device = ""
+                self.log(db, ctx, "device_registered", name, device)
+            db.execute(
+                "INSERT OR IGNORE INTO device_info VALUES(?,?,?)",
+                (device, row["ip"] if valid else ctx["ip"], row["created"] if valid else now),
+            )
+            if not known:
+                db.execute("DELETE FROM trusted WHERE device=?", (device,))
+                if needs and remember and not admin and p["devices"]:
+                    db.execute("UPDATE device_info SET trust_start=? WHERE device=?", (now, device))
+                    db.execute(
+                        "INSERT INTO trusted VALUES(?,?,?)",
+                        (device, stamp(record), now + p["trust_days"] * 86400),
+                    )
+                    self.log(db, ctx, "device_remembered", name, device)
+            if purpose == "monitor":
+                db.execute("DELETE FROM sessions WHERE device=? AND ports=?", (device, str(ctx["port"])))
             if not admin:
                 db.execute(
                     "DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE uid=? ORDER BY created DESC LIMIT -1 OFFSET ?)",
@@ -190,7 +188,7 @@ class Identity:
             )
             self.log(db, ctx, "login", name, device)
             return dict(
-                result, credential=credential, key=key, age=p["trust_days"] * 86400
+                result, credential=credential, key=key, age=age
             )
 
     def validate(self, ctx, uid, admin, cookies, sid, bearer=False, record=None):
@@ -217,8 +215,6 @@ class Identity:
             if (p["bind_ip"] or admin or s["mfa"]) and s["ip"] != ctx["ip"]:
                 raise Denied("ip_changed", 401)
             if s["device"]:
-                if not p["devices"]:
-                    raise Denied("device_invalid", 401)
                 row = db.execute(
                     "SELECT * FROM devices WHERE uid=? AND id=?", (uid, s["device"])
                 ).fetchone()
@@ -256,6 +252,7 @@ class Identity:
             db.execute(
                 "UPDATE devices SET state=?,proof=NULL WHERE id=?", (action, rid)
             )
+            db.execute("DELETE FROM trusted WHERE device=?", (rid,))
             db.execute("DELETE FROM sessions WHERE device=?", (rid,))
             return
         raise Denied("unknown_device_action")

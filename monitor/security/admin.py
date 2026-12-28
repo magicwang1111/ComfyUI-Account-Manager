@@ -172,6 +172,33 @@ def report(store, accounts, ip=""):
             if ip
             else rows("SELECT * FROM events ORDER BY at DESC LIMIT 500")
         )
+        devices = rows(
+            """SELECT d.id,d.uid,d.name,d.label,d.ip,d.created,d.until,d.last,d.state,d.scope,d.note,
+                      coalesce(i.first_ip,d.ip) AS first_ip,coalesce(i.trust_start,d.created) AS trust_start,
+                      t.until AS trusted_until
+               FROM devices d LEFT JOIN device_info i ON i.device=d.id
+               LEFT JOIN trusted t ON t.device=d.id ORDER BY d.last DESC LIMIT 1000"""
+        )
+        active = set()
+        for d in devices:
+            uid = d["uid"]
+            policy = {**DEFAULTS, **policies.get("", {}).get("body", {}),
+                      **policies.get(uid, {}).get("body", {})}
+            if d["state"] == "active":
+                if min(d["until"], d["last"] + policy["idle_days"] * 86400) <= now:
+                    d["state"] = "expired"
+                else:
+                    active.add(d["id"])
+            trust_end = min(d["trusted_until"] or 0, d.pop("trust_start") + policy["trust_days"] * 86400)
+            if d["id"] not in active or accounts.get(uid, {}).get("admin") or not policy["devices"] or trust_end <= now:
+                trust_end = None
+            d["trusted_until"] = trust_end
+        sessions = rows(
+            """SELECT s.*,d.label FROM sessions s JOIN authenticated a ON a.sid=s.id
+               LEFT JOIN devices d ON d.id=s.device AND d.uid=s.uid
+               WHERE s.until>? AND (s.device='' OR (d.state='active' AND d.until>?))
+               ORDER BY s.last DESC LIMIT 1000""", now, now
+        )
         return dict(
             server_time=now,
             factors=rows(
@@ -185,13 +212,8 @@ def report(store, accounts, ip=""):
             policies=policies,
             accounts=accounts,
             events=events,
-            devices=rows(
-                "SELECT id,uid,name,label,ip,created,until,last,state,scope,note FROM devices ORDER BY created DESC LIMIT 1000"
-            ),
-            sessions=rows(
-                "SELECT * FROM sessions WHERE until>? ORDER BY last DESC LIMIT 1000",
-                now,
-            ),
+            devices=devices,
+            sessions=sessions,
             bans=rows("SELECT * FROM bans WHERE until>?", now),
             counts=rows(
                 "SELECT kind,count(*) AS n FROM events WHERE at>? GROUP BY kind",

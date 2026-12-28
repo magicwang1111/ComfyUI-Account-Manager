@@ -125,7 +125,10 @@ def test_single_browser_takeover(tmp_path, remember):
         assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
         assert db.execute(
             "SELECT count(*) FROM devices WHERE state='active'"
-        ).fetchone()[0] == int(remember)
+        ).fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM trusted").fetchone()[0] == int(remember)
+    if not remember:
+        assert login("four", {new["key"]: new["credential"]})["stage"] == "verify"
 
 
 def test_admin_parallel_sessions(tmp_path):
@@ -141,7 +144,45 @@ def test_admin_parallel_sessions(tmp_path):
         challenge = store.issue(*args)
         assert challenge["stage"] == "verify"
         result = store.issue(*args, challenge["challenge"], codes.pop(), True)
-        assert result["credential"] is None
-        sessions.append((source, sid))
-    for source, sid in sessions:
-        Store(tmp_path / "users").validate(source, "u", True, {}, sid, False, admin)
+        browser = {result["key"]: result["credential"]}
+        sessions.append((source, sid, browser))
+    for source, sid, browser in sessions:
+        Store(tmp_path / "users").validate(source, "u", True, browser, sid, False, admin)
+    with store.db() as db:
+        assert db.execute("SELECT count(*) FROM devices").fetchone()[0] == 3
+        assert not db.execute("SELECT * FROM trusted").fetchall()
+
+
+def test_admin_registration_and_monitor_restart(tmp_path):
+    from test_mfa import enroll, record
+    from monitor.security.admin import report
+
+    store = Store(tmp_path / 'users')
+    _, codes = enroll(store)
+    admin = dict(record, admin=True)
+    cookies = {}
+    def login(sid, purpose, port, ip=ctx['ip']):
+        args = (dict(ctx, port=port, ip=ip), 'u', admin, cookies, 'Windows Edg/1', sid, 3600, purpose)
+        challenge = store.issue(*args)
+        assert challenge['stage'] == 'verify'
+        result = store.issue(*args, challenge['challenge'], codes.pop(), True)
+        cookies[result['key']] = result['credential']
+
+    login('a', 'monitor', 8191)
+    login('b', 'web', 8181)
+    login('c', 'monitor', 8191)
+    data = report(store, {'u': {'admin': True}})
+    assert len(data['devices']) == 1
+    device = data['devices'][0]
+    assert device['label'] == 'Windows / Edge' and 'proof' not in device
+    assert device['trusted_until'] is None
+    assert {s['id'] for s in data['sessions']} == {'b', 'c'}
+    store.reset_monitor_sessions(8191)
+    assert [s['id'] for s in report(store, {})['sessions']] == ['b']
+    store.validate(dict(ctx, port=8181), 'u', True, cookies, 'b', False, admin)
+    login('d', 'monitor', 8191, '192.0.2.2')
+    current, = report(store, {})['devices']
+    assert current['first_ip'] == ctx['ip'] and current['ip'] == '192.0.2.2'
+    with store.db(True) as db:
+        store.decide(db, 'u', device['id'], 'revoke')
+    assert not report(store, {})['sessions']
