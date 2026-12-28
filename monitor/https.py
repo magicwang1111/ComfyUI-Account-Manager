@@ -19,9 +19,14 @@ from .portal import portal, staff_routes
 from .security.source import matches
 
 
+# The office has routed VLANs outside RFC 1918. Do not allow the entire 172/8.
+OFFICE_NETWORKS = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.1',
+                   '172.100.19.0/24', '172.100.60.0/24', '172.100.61.0/24', '172.100.63.0/24')
+
+
 @web.middleware
 async def internal_only(request, handler):
-    if not request.secure or not request.remote or not matches(request.remote, ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','127.0.0.1')):
+    if not request.secure or not request.remote or not matches(request.remote, OFFICE_NETWORKS):
         raise web.HTTPForbidden()
     return await handler(request)
 

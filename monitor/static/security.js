@@ -412,19 +412,20 @@ function apiPanel() {
   pick.onchange = () => { apiOwner = pick.value; render(); };
   if (!owner) return;
   const p = {...data.defaults, ...policy("").body, ...policy(owner).body};
+  if(location.port==='8444')el(page,'p','在「API 申请」审核员工提交的申请。批准后，使用下方「查看完整密钥」并输入新的管理员动态码。');
   el(page, "p", `全局程序访问${p.programmatic_api_enabled ? "已开启" : "已关闭"} · 账号授权${p.program ? "已开启" : "已关闭"} · ${p.disabled ? "账号已禁用" : "账号正常"}。仍须满足原有 API 管理设置。`);
   const devices = data.api_devices.filter(d => d.uid === owner && !d.revoked);
   const keys = data.api_keys.filter(k => k.uid === owner);
   const controls = el(page, "div");
   controls.className = "row";
   btn(controls, "账号策略", () => { uid = owner; tab = "安全策略"; render(); });
-  btn(controls, "登记证书设备", () => {
+  if(location.port!=='8444')btn(controls, "登记证书设备", () => {
     const label = prompt("设备名称");
     if (!label) return;
     const fingerprint = prompt("请核对客户端证书的 SHA-256 指纹（64 位十六进制，不要输入私钥）");
     if (fingerprint) return act("api_device", {uid: owner, label, fingerprint});
   });
-  btn(controls, "创建 API Key", () => keyForm(devices.filter(d=>!d.fingerprint.startsWith("gateway:"))));
+  if(location.port!=='8444')btn(controls, "创建 API Key", () => keyForm(devices.filter(d=>!d.fingerprint.startsWith("gateway:"))));
   btn(controls, "撤销该账号全部密钥", () => act("api_revoke_all", {uid: owner}, `永久撤销 ${data.accounts[owner].username} 的所有 API Key？`), true);
   el(page, "h3", "API 设备");
   table(devices.map(d=>({...d,fingerprint:d.fingerprint.startsWith("gateway:")?"网关 · 浏览器 "+d.fingerprint.slice(-8):d.fingerprint})), {label:"设备", fingerprint:"身份标识", created:"登记时间"}, (td, d) => {
