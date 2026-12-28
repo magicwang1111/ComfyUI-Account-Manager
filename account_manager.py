@@ -14,7 +14,7 @@ from comfy_execution.utils import get_executing_context
 
 from .utils import *
 from .monitor.security import Store as SecurityStore
-from .monitor.security.http import PUBLIC, ingress, authenticate, authenticated, services
+from .monitor.security.http import PUBLIC, api_guard, ingress, authenticate, authenticated, services
 from .utils.api_audit import attribute_to as attribute_api_calls_to, install_api_audit
 from .utils.api_log_dedupe import DedupingRecorder
 from .utils.frontend import create_jobs_middleware, create_queue_reads, install_origin_middleware
@@ -423,6 +423,7 @@ app.add_routes(
 if FORCE_HTTPS:
     app.middlewares.append(create_https_middleware(MATCH_HEADERS))
 
+jwt_auth.api_guard = api_guard(security_store, users_db, access_control)
 jwt_auth.guard = authenticated(security_store, users_db)
 services(app,security_store,INSTANCE_PORT)
 app.middlewares.append(ingress(security_store,internal_signer))

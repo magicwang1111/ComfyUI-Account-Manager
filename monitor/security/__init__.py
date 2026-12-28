@@ -4,6 +4,7 @@ import json
 import sqlite3
 import time
 
+from .api_keys import SCHEMA as API_SCHEMA
 from .identity import Identity, SCHEMA
 from .mfa import MFA, SCHEMA as MFA_SCHEMA
 from .source import matches, source
@@ -20,6 +21,8 @@ DEFAULTS = dict(
     admin_rpm=1800,
     static_rpm=6000,
     mfa="all",
+    mtls_proxies=[],
+    pause_api_submit=False,
     strict_access=False,
     pause_logins=False,
     self_enroll=True,
@@ -77,6 +80,7 @@ class Store(Identity, MFA):
                 db.execute("SELECT version FROM policy LIMIT 1")
             db.executescript(
                 SCHEMA
+                + API_SCHEMA
                 + MFA_SCHEMA
                 + TRAFFIC_SCHEMA
                 + """

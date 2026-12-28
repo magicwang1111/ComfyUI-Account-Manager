@@ -5,9 +5,10 @@ from aiohttp import web
 from ..auth import read_accounts
 from . import DEFAULTS, Denied
 from .identity import digest
+from . import api_keys
 
 GLOBAL = {
-    "strict_access", "pause_logins",
+    "mtls_proxies", "pause_api_submit", "strict_access", "pause_logins",
     "mode",
     "self_enroll",
     "proxies",
@@ -42,7 +43,7 @@ def validate(uid, changes):
             for entry in value:
                 if not isinstance(entry, str) or not entry or len(entry) > 200:
                     raise ValueError("entry")
-                if key in ("allow", "deny", "proxies"):
+                if key in ("allow", "deny", "proxies", "mtls_proxies"):
                     ip_network(entry)
 
 
@@ -80,11 +81,11 @@ def action(store, accounts, ctx, actor, sid, data):
             raise Denied("session_expired", 401)
         changes = data.get("changes", {})
         result = {"ok": True}
-        sensitive = op in ("approve", "invite", "reset", "cancel_invite", "regenerate") or (
+        sensitive = op in api_keys.ACTIONS or op in ("approve", "invite", "reset", "cancel_invite", "regenerate") or (
             op == "policy"
             and set(changes).intersection(
                 {
-                    "strict_access", "pause_logins", "allow", "deny", "max_devices",
+                    "mtls_proxies", "pause_api_submit", "strict_access", "pause_logins", "allow", "deny", "max_devices",
                     "mfa",
                     "require_mfa",
                     "self_enroll",
@@ -104,7 +105,11 @@ def action(store, accounts, ctx, actor, sid, data):
         if sensitive:
             if not store.verify(db, actor, data.get("otp", ""), ctx):
                 return store.wrong(db, actor, ctx, store.policy(db, actor))
-        if op in ("invite", "reset", "cancel_invite"):
+        if op in api_keys.ACTIONS:
+            if not uid or not ctx.get("secure"):
+                raise Denied("secure_account_required")
+            result.update(api_keys.manage(store, db, uid, data))
+        elif op in ("invite", "reset", "cancel_invite"):
             if not uid or accounts[uid]["admin"]:
                 raise Denied("管理员绑定仅允许服务器控制台操作")
             if op == "cancel_invite":
@@ -129,6 +134,7 @@ def action(store, accounts, ctx, actor, sid, data):
             write_policy(db, uid, changes, int(data["version"]))
             store.check_user(db, ctx, actor, True)
             if changes.get("disabled"):
+                api_keys.revoke_all(db, uid)
                 db.execute("DELETE FROM sessions WHERE uid=?", (uid,))
         elif op in ("revoke", "approve", "reject"):
             scope = data.get("scope", "").strip()
@@ -164,6 +170,7 @@ def action(store, accounts, ctx, actor, sid, data):
             ctx,
             "admin_" + op,
             actor,
+            (uid + " " + result.get("id", "")) if op in api_keys.ACTIONS else
             uid or key or ",".join(data.get("changes", {})),
         )
     return result
@@ -214,6 +221,9 @@ def report(store, accounts, ip=""):
         )
         return dict(
             server_time=now,
+            api_devices=rows("SELECT * FROM api_devices ORDER BY created DESC"),
+            api_keys=[{**dict(r), **{k: json.loads(r[k]) for k in ("ports", "networks", "scopes")}}
+                      for r in db.execute("SELECT id,uid,device,label,ports,networks,scopes,created,issued,expires,last,state FROM api_keys ORDER BY created DESC")],
             factors=rows(
                 """SELECT uid,bound,verified,(SELECT count(*) FROM recovery r WHERE r.uid=f.uid) AS remaining FROM factors f"""
             ),
@@ -257,4 +267,4 @@ async def center(request):
         result = await state.work(
             report, state.security, accounts, request.query.get("ip", "")
         )
-    return web.json_response(result, status=result.pop("status", 200))
+    return web.json_response(result, status=result.pop("status", 200), headers={"Cache-Control": "no-store"})

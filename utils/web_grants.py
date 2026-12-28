@@ -219,9 +219,10 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
             if not enabled:
                 return reject('api_prompt_paused', 0, 403, '管理员已暂停 POST /am/api/prompt。')
             user = request.get('user_id')
-            if (not user or request.get('am_trusted_service') or 'X-AM-Web-Grant' in request.headers
+            if (not user or (request.get('security') and not request.get('am_api_authenticated'))
+                    or request.get('am_trusted_service') or 'X-AM-Web-Grant' in request.headers
                     or not request.headers.get('Authorization', '').startswith('Bearer ')):
-                return reject('api_bearer_required', 0, 403, '请使用登录返回的 Bearer 令牌。')
+                return reject('api_bearer_required', 0, 403, '请使用独立 API Key 和设备证书。')
             if request.content_type != 'application/json' or request.headers.get('Content-Encoding'):
                 return reject('invalid_workflow', 0, 415, '请使用未压缩的 application/json。')
             if request.content_length is None or request.content_length > BODY:

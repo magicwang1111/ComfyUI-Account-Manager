@@ -73,6 +73,11 @@ class JWTAuth:
         @web.middleware
         async def jwt_middleware(request: web.Request, handler) -> web.Response:
             """Middleware to handle JWT authentication."""
+            headers = request.headers.getall("Authorization", [])
+            if len(headers) > 1:
+                raise web.HTTPUnauthorized(reason="Ambiguous credentials")
+            if headers and headers[0].startswith("Bearer am_live_") and getattr(self, "api_guard", None):
+                return await self.api_guard(request, handler)
             if (
                 request.path in public
                 or request.path.startswith(public_prefixes)

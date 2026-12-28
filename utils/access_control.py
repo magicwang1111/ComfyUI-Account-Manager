@@ -61,6 +61,7 @@ class AccessControl:
         self._active_claim = None
         self._finishing = set()
 
+        self.api_identity = contextvars.ContextVar("api_identity", default=None)
         self._current_user = contextvars.ContextVar("user_id", default=None)
         self.__current_user_id = None
 
@@ -118,7 +119,7 @@ class AccessControl:
         return self._current_user.get()
 
     def is_admin_user(self, user_id: str) -> bool:
-        if not user_id:
+        if not user_id or self.api_identity.get() == user_id:
             return False
         _, user = self.users_db.get_user(user_id=user_id)
         return bool(user and user.get("admin"))

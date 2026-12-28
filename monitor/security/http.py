@@ -144,7 +144,8 @@ def ingress(store, signer=None):
                     request["security"],
                     request.get("user", ""),
                     reason,
-                    resource.canonical if resource else "unknown",
+                    " ".join(filter(None, [resource.canonical if resource else "unknown",
+                                           request.get("am_key_id"), request.get("am_device_id")])),
                 )
             except (sqlite3.Error, OSError):
                 pass
@@ -234,6 +235,36 @@ async def authenticate(
     return attach(response, result, ctx["secure"])
 
 
+def api_guard(store, users, access):
+    from .api_keys import authorize
+    import json
+    import re
+
+    async def guard(request, handler):
+        uid, policy = await asyncio.to_thread(authorize, store, users, request)
+        request["user_id"] = uid
+        request["am_api_authenticated"] = True
+        access.sync_comfy_users()
+        access.set_current_user_id(uid, request.path == "/am/api/prompt")
+        store.traffic.acquire(request, policy, False, request.path.lstrip("/"))
+        token = access.api_identity.set(uid)
+        try:
+            response = await handler(request)
+        finally:
+            access.api_identity.reset(token)
+        if request.path == "/am/api/prompt" and response.status == 200 and isinstance(response, web.Response):
+            try:
+                pid = json.loads(response.body).get("prompt_id")
+                if isinstance(pid, str) and re.fullmatch(r"[0-9a-fA-F-]{1,64}", pid):
+                    await asyncio.to_thread(store.traffic.record, store, request["security"], request["user"],
+                                            "api_task", f"{request['am_key_id']} {request['am_device_id']} {pid}")
+            except (ValueError, TypeError, AttributeError, sqlite3.Error, OSError):
+                pass  # An accepted job must never look retryable due to audit failure.
+        return response
+
+    return guard
+
+
 def authenticated(store, users):
     async def guard(request, claims, handler):
         uid = claims["id"]
@@ -263,9 +294,7 @@ def authenticated(store, users):
             if request.path.startswith("/api/")
             else request.path.lstrip("/")
         )
-        if path == "am/api/prompt" and not (
-            p["programmatic_api_enabled"] and p["program"]
-        ):
+        if path == "am/api/prompt":
             raise Denied("PROGRAMMATIC_API_DISABLED")
         if request.method in ("POST", "PUT"):
             if path in ("prompt", "am/api/prompt") and not p["web_submit"]:
@@ -279,7 +308,7 @@ def authenticated(store, users):
             raise Denied("history_disabled")
         if path.split("/")[0] in ("view", "assets") and not p["web_view"]:
             raise Denied("preview_disabled")
-        request["am_web_only"] = not (p["programmatic_api_enabled"] and p["program"])
+        request["am_web_only"] = True
         from .traffic import category
 
         if category(request.path) == "administrator" and not admin:

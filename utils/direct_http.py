@@ -151,7 +151,7 @@ async def send_file(response, request, file, offset, count):
 
 
 def prompt_info(request):
-    # Only the TCP peer is known. Forwarding headers and raw UA strings are untrusted.
+    # Prefer the source resolved by authenticated ingress, never raw forwarding headers.
     peer = request.transport.get_extra_info('peername') if request.transport else None
     address = None
     if isinstance(peer, tuple) and peer:
@@ -160,7 +160,7 @@ def prompt_info(request):
     ua = request.headers.get('User-Agent', '')[:256].lower()
     client = next((tag for tag in ('python-requests', 'httpx', 'aiohttp', 'curl', 'node', 'go-http-client',
                                     'postman', 'mozilla') if tag in ua), 'other' if ua else 'unknown')
-    return dict(peer=address, client=client, bytes=request.content_length)
+    return dict(peer=request.get('security', {}).get('ip', address), client=client, bytes=request.content_length)
 
 
 def request_info(request, gate):

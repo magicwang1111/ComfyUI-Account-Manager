@@ -91,6 +91,8 @@ class MFA:
         from . import Denied
 
         if reset:
+            from .api_keys import revoke_all
+            revoke_all(db, uid)
             self.clear_user(db, uid)
             db.execute("DELETE FROM recovery WHERE uid=?", (uid,))
             db.execute("DELETE FROM cooling WHERE uid=?", (uid,))
