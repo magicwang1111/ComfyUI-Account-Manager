@@ -1,5 +1,5 @@
 [Unit]
-Description=ComfyUI 220 HTTPS ingress
+Description=ComfyUI isolated HTTPS test ingress
 After=network-online.target
 Wants=network-online.target
 [Service]
@@ -14,6 +14,4 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=full
-InaccessiblePaths=/etc/comfy-https/ca.key /etc/comfy-https/vault.key /mnt/ComfyUI/custom_nodes/ComfyUI-Account-Manager/security-keys
-[Install]
-WantedBy=multi-user.target
+InaccessiblePaths=-/etc/comfy-https/ca.key -/etc/comfy-https/vault.key -/mnt/ComfyUI/custom_nodes/ComfyUI-Account-Manager/security-keys

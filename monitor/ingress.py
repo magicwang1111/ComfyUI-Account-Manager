@@ -43,6 +43,20 @@ class Ingress:
                 nets.append(str(net))
             self.networks[role] = tuple(nets)
 
+    def readiness(self, role):
+        if role == 'staff':
+            for logical, public in self.ports.items():
+                if self.application(logical):
+                    yield public, '/login'
+                    yield self.admin, '/apply/'+logical
+        elif role == 'management':
+            yield self.ports['8191'], '/login'
+            yield self.admin, '/login'
+        elif role == 'clients':
+            yield self.gateway, '/healthz'
+        else:
+            raise ValueError('unknown role')
+
     def origin(self, port):
         return f'https://{self.host}:{self.ports[str(port)]}'
 

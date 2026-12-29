@@ -1,5 +1,7 @@
 """Render a dedicated nginx configuration. Never start, stop or reload services."""
 import argparse
+from http.client import HTTPSConnection, HTTPException
+import ssl
 import os
 from pathlib import Path
 import subprocess
@@ -19,7 +21,16 @@ HEADER = '''pid /run/comfy-ingress.pid;
 error_log /dev/null;
 events { worker_connections 4096; }
 http {
-log_format limited '$request_id $server_port $status $request_time';
+map $uri $am_route {
+    default other;
+    /login login;
+    /logout logout;
+    ~^/(api/)?ws$ socket;
+    ~^/(api/)?upload/ upload;
+    ~^/(api/)?view$ media;
+    ~^/(api/)?prompt$ submit;
+}
+log_format limited '$request_id $server_port $am_route $status $request_time';
 access_log /var/log/nginx/comfy-ingress.log limited;
 map $http_upgrade $am_connection { default upgrade; '' close; }
 map "$http_upgrade:$http_origin" $am_bad_upgrade { default 1; ~^: 0; ~*^websocket:https:// 0; }
@@ -65,10 +76,32 @@ def install(text, action, site=SITE):
         stage.replace(site)
 
 
+def readiness(cfg, role, context, serial, source=None):
+    """No redirects or retries. Report only predeclared paths, not response bodies."""
+    results = []
+    for port, path in cfg.readiness(role):
+        conn = HTTPSConnection(cfg.host,port,timeout=5,context=context,source_address=source)
+        try:
+            conn.connect()
+            if int(conn.sock.getpeercert()['serialNumber'],16) != serial:
+                status = 'certificate mismatch'
+            else:
+                conn.request('GET',path,headers={'Connection':'close'})
+                with conn.getresponse() as response:
+                    status = response.status
+        except (OSError,HTTPException) as exc:
+            status = type(exc).__name__
+        finally:
+            conn.close()
+        results.append((port,path,status))
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', nargs='?', default='plan', choices=('plan','render','validate','apply','status','rollback'))
     parser.add_argument('--config', type=Path, default=SITE.with_name('ingress.json'))
+    parser.add_argument('--role', choices=('staff','management','clients'), default='staff')
     args = parser.parse_args()
     cfg = load(args.config)
     text = render(cfg)
@@ -80,10 +113,14 @@ def main():
         print('sources', {k: len(v) for k,v in cfg.networks.items()})
         print('configuration', 'current' if SITE.exists() and SITE.read_text() == text else 'pending')
         if args.action == 'status':
-            from tools.https_220 import probe
+            from tools.https_220 import inspect_leaf
             validate_tls(SITE.parent,cfg.host)
-            for port in [*cfg.ports.values(), cfg.admin, cfg.gateway]:
-                print(port, probe(cfg.host,port))
+            context = ssl.create_default_context(cafile=str(SITE.parent/'ca.crt'))
+            checks = readiness(cfg,args.role,context,inspect_leaf(SITE.parent/'server.crt').serial_number)
+            for check in checks:
+                print(*check)
+            if any(status != 200 for _,_,status in checks):
+                raise SystemExit(1)
     else:
         os.umask(0o077)
         check_files(args.config)

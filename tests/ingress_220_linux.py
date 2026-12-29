@@ -119,6 +119,13 @@ async def test_ingress(tmp_path, monkeypatch, request):
         stack.callback(proc.terminate)
         await asyncio.sleep(.3)
         assert proc.poll() is None
+        from tools.deploy_https_proxy import readiness
+        from cryptography import x509
+        serial = x509.load_pem_x509_certificate(pem).serial_number
+        for role in cfg.networks:
+            source = ('127.0.0.3' if role == 'management' else '127.0.0.1',0)
+            checks = await asyncio.to_thread(readiness,cfg,role,trusted,serial,source)
+            assert checks and all(code == 200 for _,_,code in checks), checks
         client = await stack.enter_async_context(ClientSession(cookie_jar=CookieJar(unsafe=True),connector=TCPConnector(ssl=trusted)))
         for port in range(8180,8188):
             assert (await client.get(f'http://127.0.0.1:{port}/am/ready')).status == 200
