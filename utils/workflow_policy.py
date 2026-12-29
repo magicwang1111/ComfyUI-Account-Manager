@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import math
+import os
 import sys
 from pathlib import Path, PureWindowsPath
 
@@ -19,7 +20,7 @@ CORE_SCHEMA = {
         'clip': 'CLIP', 'stop_at_clip_layer': 'INT',
     }, ('CLIP',)),
     'CLIPTextEncode': ({
-        'text': 'STRING', 'clip': 'CLIP',
+        'text': 'PROMPT', 'clip': 'CLIP',
     }, ('CONDITIONING',)),
     'CheckpointLoaderSimple': ({
         'ckpt_name': 'STRING',
@@ -196,6 +197,71 @@ def contained(root, parts):
         raise Denied('redirected_path')
 
 
+# Profiles are local operator choices. No module is imported from a submission.
+API_CLASSES = {
+    **{f'ComfyUI-LLM {name}': ('llm', f'{name}LLMNode')
+       for name in ('GPT', 'Claude', 'Gemini', 'DeepSeek', 'Qwen')},
+    **{f'ComfyUI-Nanobanana Nano Banana{suffix}': ('nano', f'NanoBanana{version}Node')
+       for suffix, version in (('', '25'), (' 2', '31'), (' 2.1', '21'), (' 3', '3'), (' Pro', 'Pro'))},
+    'ComfyUI-Seedance Text-to-Video': ('seedance', 'SeedanceTextNode'),
+}
+API_FIELDS = {
+    'llm': dict(model='ENUM', thinking_level='ENUM', system_prompt='STRING',
+                user_prompt='STRING', image='IMAGE'),
+    'nano': dict(prompt='PROMPT', seed='INT', aspect_ratio='ENUM', response_mode='ENUM',
+                 images='IMAGE', system_prompt='STRING', parallel_requests='INT',
+                 resolution='ENUM', thinking_level='ENUM', include_thoughts='BOOLEAN'),
+    'seedance': dict(model='ENUM', prompt='PROMPT', resolution='ENUM', duration='ENUM',
+                     ratio='ENUM', generate_audio='BOOLEAN', watermark='BOOLEAN',
+                     output_format='ENUM', draft='BOOLEAN'),
+}
+# Expose only generated text for prompt slots and the primary generated image.
+API_OUTPUTS = {'llm': ('PROMPT',), 'nano': ('IMAGE',), 'seedance': ()}
+
+
+def _api_contract(kind, fields, core):
+    profile, name = API_CLASSES[kind]
+    enabled = {v.strip() for v in os.getenv('AM_API_NODE_PROFILES', '').split(',') if v.strip()}
+    if profile not in enabled or enabled - API_FIELDS.keys():
+        raise Denied('unapproved_node')
+    plugin = kind.split()[0]
+    impl = core.NODE_CLASS_MAPPINGS.get(kind)
+    module = sys.modules.get(getattr(impl, '__module__', ''))
+    source = 'nodes.py' if profile == 'llm' else 'py/nodes.py'
+    if (impl is None or getattr(module, name, None) is not impl
+            or getattr(impl, 'RELATIVE_PYTHON_MODULE', '') != 'custom_nodes.' + plugin
+            or not getattr(module, '__file__', None) or not getattr(core, '__file__', None)
+            or Path(module.__file__).resolve() != Path(core.__file__).resolve().parent / 'custom_nodes' / plugin / source):
+        raise Denied('unapproved_implementation')
+    allowed = API_FIELDS[profile]
+    if fields.keys() - allowed.keys():
+        raise Denied('unknown_input')
+    try:
+        specs = impl.INPUT_TYPES()
+        required = specs['required']
+        available = {**required, **specs.get('optional', {})}
+        if required.keys() - fields.keys() or fields.keys() - available.keys():
+            raise Denied('invalid_input')
+        if API_OUTPUTS[profile] and impl.RETURN_TYPES[0] != ('STRING' if profile == 'llm' else 'IMAGE'):
+            raise Denied('unapproved_implementation')
+        for key, value in fields.items():
+            expected = allowed[key]
+            spec = available[key]
+            if expected == 'ENUM':
+                if not isinstance(spec[0], (tuple, list)) or not isinstance(value, str) or value not in spec[0]:
+                    raise Denied('invalid_input')
+            elif spec[0] != ('STRING' if expected == 'PROMPT' else expected):
+                raise Denied('unapproved_implementation')
+            elif expected == 'INT' and (type(value) is not int or not spec[1]['min'] <= value <= spec[1]['max']):
+                raise Denied('invalid_input')
+    except Denied:
+        raise
+    except Exception:
+        # Plugin exceptions can include configuration details.
+        raise Denied('policy_unavailable') from None
+    return allowed, API_OUTPUTS[profile]
+
+
 def _node_contract(node, core):
     if (not isinstance(node, dict) or not isinstance(node.get('inputs'), dict)
             or node.keys() - {'class_type', 'inputs', '_meta'}):
@@ -205,6 +271,8 @@ def _node_contract(node, core):
             or not isinstance(meta.get('title', ''), str)):
         raise Denied('invalid_graph')
     kind = node.get('class_type')
+    if isinstance(kind, str) and kind in API_CLASSES:
+        return _api_contract(kind, node['inputs'], core)
     if not isinstance(kind, str) or kind not in CORE:
         raise Denied('unapproved_node')
     impl = core.NODE_CLASS_MAPPINGS.get(kind)
@@ -221,7 +289,9 @@ def _check_value(value, expected, contracts):
         outputs = contracts[value[0]][1]
         if value[1] >= len(outputs) or outputs[value[1]] != expected:
             raise Denied('invalid_link')
-    elif expected == 'STRING' and isinstance(value, str):
+    elif expected in ('STRING', 'PROMPT', 'ENUM') and isinstance(value, str):
+        return
+    elif expected == 'BOOLEAN' and type(value) is bool:
         return
     elif expected == 'INT' and type(value) is int:
         return

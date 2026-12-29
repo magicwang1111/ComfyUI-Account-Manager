@@ -236,3 +236,78 @@ def test_node_shape(worker, update):
     data['1'].update(update)
     with pytest.raises(policy.Denied):
         worker.check_workflow(data, 'u')
+
+def register_api(monkeypatch, root, kind, schema):
+    core = sys.modules['nodes']
+    core.__file__ = str(root / 'nodes.py')
+    plugin = kind.split()[0]
+    profile, name = policy.API_CLASSES[kind]
+    module = ModuleType('test_' + name)
+    module.__file__ = str(root / 'custom_nodes' / plugin / ('nodes.py' if profile == 'llm' else 'py/nodes.py'))
+    impl = type(name, (), {'__module__': module.__name__, 'INPUT_TYPES': Mock(return_value=schema),
+                           'RELATIVE_PYTHON_MODULE': 'custom_nodes.' + plugin,
+                           'RETURN_TYPES': ('IMAGE' if profile == 'nano' else 'STRING', 'STRING')})
+    setattr(module, name, impl)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    core.NODE_CLASS_MAPPINGS[kind] = impl
+    return impl
+
+
+@pytest.fixture
+def api_graph(worker, tmp_path, monkeypatch):
+    monkeypatch.setenv('AM_API_NODE_PROFILES', 'llm,nano')
+    llm = 'ComfyUI-LLM Qwen'
+    nano = 'ComfyUI-Nanobanana Nano Banana Pro'
+    register_api(monkeypatch, tmp_path, llm, {'required': {
+        'model': (['demo'],), 'system_prompt': ('STRING',), 'user_prompt': ('STRING',)}})
+    register_api(monkeypatch, tmp_path, nano, {'required': {
+        'prompt': ('STRING',), 'seed': ('INT', {'min': 0, 'max': 10}),
+        'aspect_ratio': (['auto'],), 'response_mode': (['both'],)},
+        'optional': {'images': ('IMAGE',), 'api_source': ('STRING',)}})
+    data = graph(llm, model='demo', system_prompt='', user_prompt='"art"\n{scene} \u4e2d\u6587')
+    data['2'] = graph(nano, prompt=['1', 0], seed=1, aspect_ratio='auto', response_mode='both')['1']
+    data['3'] = graph('PreviewImage', images=['2', 0])['1']
+    return data
+
+
+def test_api_claim_rechecks(worker, api_graph, monkeypatch):
+    worker.user_queue_put(item('api', api_graph))
+    monkeypatch.delenv('AM_API_NODE_PROFILES')
+    assert worker.user_queue_get(timeout=0) is None
+    assert worker.scheduler.get_job('api')['status'] == 'failed'
+
+
+@pytest.mark.parametrize('field,value', [
+    ('prompt', ['1', 1]), ('prompt', {}), ('seed', True), ('seed', 11), ('seed', ['1', 0]),
+    ('api_source', 'custom'), ('headers', {}), ('api_key', 'demo'), ('images', 'demo.png'),
+    ('images', ['1', 0]), ('resolution', '1K'), ('response_mode', 'other'),
+])
+def test_api_fields(worker, api_graph, field, value):
+    api_graph['2']['inputs'][field] = value
+    with pytest.raises(policy.Denied):
+        worker.check_workflow(api_graph, 'u')
+
+
+def test_api_origin_and_schema(worker, api_graph, monkeypatch):
+    worker.check_workflow(api_graph, 'u')
+    impl = sys.modules['nodes'].NODE_CLASS_MAPPINGS[api_graph['1']['class_type']]
+    impl.INPUT_TYPES.side_effect = RuntimeError('private-demo')
+    with pytest.raises(policy.Denied, match='^policy_unavailable$'):
+        worker.check_workflow(api_graph, 'u')
+    monkeypatch.setattr(sys.modules[impl.__module__], '__file__', 'other.py')
+    with pytest.raises(policy.Denied, match='implementation'):
+        worker.check_workflow(api_graph, 'u')
+
+
+def test_seedance(worker, tmp_path, monkeypatch):
+    monkeypatch.setenv('AM_API_NODE_PROFILES', 'seedance')
+    kind = 'ComfyUI-Seedance Text-to-Video'
+    register_api(monkeypatch, tmp_path, kind, {'required': {
+        'model': (['demo'],), 'prompt': ('STRING',), 'duration': (['5'],), 'ratio': (['auto'],),
+        'resolution': (['720p'],), 'generate_audio': ('BOOLEAN',), 'watermark': ('BOOLEAN',)}})
+    data = graph(kind, model='demo', prompt='sea', duration='5', ratio='auto', resolution='720p',
+                 generate_audio=False, watermark=True)
+    worker.check_workflow(data, 'u')
+    for field in ('model', 'watermark', 'duration'):
+        with pytest.raises(policy.Denied):
+            worker.check_workflow(graph(kind, **{**data['1']['inputs'], field: 1}), 'u')
