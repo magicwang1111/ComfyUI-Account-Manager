@@ -54,7 +54,7 @@ class Staff:
         return sid, uid, policy
 
 
-def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,)):
+def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), tracking=None):
     business = canvas == 'business'
     if not slots or len(set(slots)) != len(slots) or any(type(i) is not int or not 1 <= i <= 8 for i in slots):
         raise ValueError('Expected dedicated employee slots 1 to 8')
@@ -119,8 +119,12 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,)):
             from .canvas_114 import assign, dispatch
             slot = await asyncio.to_thread(assign, uid, slots=slots)
             if slot:
-                return await dispatch(request, f'/run/am114-canvas-{slot}/editor.sock', policy,
-                                      lambda: auth.validate(request['security'], request.cookies), business=business)
+                async def send():
+                    return await dispatch(request, f'/run/am114-canvas-{slot}/editor.sock', policy,
+                                          lambda: auth.validate(request['security'], request.cookies), business=business)
+                if tracking and request.method == 'POST' and request.path == '/api/prompt':
+                    return await tracking.submit(request,uid,slot,send)
+                return await send()
             if request.path != '/':
                 raise web.HTTPForbidden()
         return web.FileResponse(ROOT / 'monitor/static/staff.html')
@@ -132,6 +136,8 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,)):
     app.router.add_get('/', home)
     app.router.add_post('/logout', home)
     if canvas:
+        if tracking:
+            app.cleanup_ctx.append(tracking.run)
         app.router.add_route('*', '/{tail:.*}', home)
     return app
 
@@ -147,5 +153,9 @@ if __name__ == '__main__':
     auth = Staff(Path('/var/lib/am114-monitor/users_db.json'))
     mode = os.environ.get('AM_CANVAS')
     slots = tuple(range(1, 9)) if mode == 'business' else (1,)
-    web.run_app(application(auth, canvas=mode if mode in ('pilot', 'business') else False, slots=slots),
+    tracking = None
+    if mode in ('pilot','business'):
+        from .canvas_tracking import Tracker
+        tracking = Tracker(Path('/var/lib/am114-monitor/monitor.sqlite3'))
+    web.run_app(application(auth, canvas=mode if mode in ('pilot', 'business') else False, slots=slots, tracking=tracking),
                 host=HOST, port=443, ssl_context=tls, access_log=None)

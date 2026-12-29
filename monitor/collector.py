@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import re
+import sqlite3
 import os
 import time
 from pathlib import Path
@@ -176,6 +177,13 @@ class Collector:
             source = dict(workers=[], jobs=[], counts=None, draining=None)
             source_error = 'SOURCE_UNAVAILABLE'
             alerts.append(dict(code=source_error, message='调度数据采集失败，实例和队列状态未知'))
+        if getattr(self.config, 'database', None):
+            from .canvas_tracking import include_canvas
+            try:
+                include_canvas(source, self.config.database)
+            except (OSError, sqlite3.Error):
+                source['partial'] = True
+                alerts.append(dict(code='CANVAS_INDEX', message='独立画布任务索引暂时不可用'))
         workers = {int(row['port']): row for row in source.get('workers', [])}
         jobs = {row['prompt_id']: copy.copy(row) for row in source.get('jobs', [])}
         running = {}

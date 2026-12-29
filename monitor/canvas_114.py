@@ -171,6 +171,8 @@ async def dispatch(request, sock, policy, validate, *, business=False):
         options['data'] = form
     else:
         raise web.HTTPForbidden()
+    if request.method == 'POST' and path == '/api/prompt' and 'canvas_prompt_id' in request:
+        options['json']['prompt_id'] = request['canvas_prompt_id']
     try:
         async with worker_session(sock) as session:
             if path == '/ws':

@@ -4,6 +4,7 @@ import io
 import os
 from pathlib import Path
 import secrets
+import uuid
 import socket
 import struct
 import subprocess
@@ -56,6 +57,43 @@ def normalize(data, directory):
     return name
 
 
+def history_status(item):
+    # PromptQueue.get_history applies this under its lock. No deepcopy of graphs,
+    # outputs, arbitrary node results, exception text or client metadata.
+    info = item.get('status') or {}
+    status = {'success':'completed','error':'failed'}.get(info.get('status_str'))
+    start = end = None
+    for message in info.get('messages', ()):
+        if not isinstance(message,(tuple,list)) or len(message)!=2 or not isinstance(message[1],dict):
+            continue
+        event, data = message
+        at = data.get('timestamp')
+        if event=='execution_interrupted':
+            status='cancelled'
+        if type(at) is int and 0 < at < 253402128000000:
+            if event=='execution_start':
+                start=at
+            elif event in ('execution_success','execution_error','execution_interrupted'):
+                end=at
+    return dict(status=status, start_ms=start, end_ms=end)
+
+
+def job_status(queue, prompt_id):
+    try:
+        if str(uuid.UUID(prompt_id))!=prompt_id:
+            raise ValueError
+    except ValueError:
+        raise web.HTTPBadRequest() from None
+    running, queued = queue.get_current_queue_volatile()
+    terminal = queue.get_history(prompt_id=prompt_id, map_function=history_status).get(prompt_id)
+    if terminal:
+        return dict(id=prompt_id, **terminal)
+    for state, items in (('running',running),('queued',queued)):
+        if any(item[1]==prompt_id for item in items):
+            return dict(id=prompt_id,status=state)
+    return dict(id=prompt_id,status='missing')
+
+
 def guard(uid, directory, queue, media=None):
     submissions = asyncio.Lock()
     uploads = asyncio.Semaphore(2)
@@ -67,6 +105,8 @@ def guard(uid, directory, queue, media=None):
                 struct.unpack('3i', sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] != uid
                 or 'Authorization' in request.headers or 'Cookie' in request.headers):
             raise web.HTTPForbidden()
+        if request.method=='GET' and request.path.startswith('/am114/job/'):
+            return web.json_response(job_status(queue,request.path.removeprefix('/am114/job/')))
         if media and request.method in ('GET','HEAD') and request.path in (
                 '/api/view','/api/vhs/viewaudio','/api/vhs/viewvideo','/api/vhs/queryvideo','/api/viewvideo','/internal/files/input'):
             import folder_paths

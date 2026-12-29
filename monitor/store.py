@@ -12,6 +12,8 @@ from .source import SourceError, safe_job_times, safe_timestamp
 
 LOG = logging.getLogger(__name__)
 
+# Positive sequence numbers belong to scheduler_jobs, negative numbers to the
+# historical archive. Sequence zero is reserved for direct Unix-socket jobs.
 JOB_COLUMNS = (
     "request_source", "retry_source",
     "prompt_id", "sequence", "owner_id", "status", "ingress_port", "worker_port",
@@ -260,7 +262,7 @@ class SyncEngine:
             # Rotate unresolved IDs even when they disappeared from the source's
             # active index. Disappearance is never interpreted as completion.
             unresolved = [row[0] for row in local.execute(
-                "SELECT prompt_id FROM jobs WHERE status IN ('queued','running','waiting') "
+                "SELECT prompt_id FROM jobs WHERE sequence<>0 AND status IN ('queued','running','waiting') "
                 "ORDER BY last_checked_at,sequence LIMIT ?", (self.batch_size,))]
             # Late results are most likely just after a worker disappears. Keep
             # periodic full reconciliation independent of this targeted retry.
@@ -278,7 +280,7 @@ class SyncEngine:
             reconcile = self.reconcile_limit(state, now)
             old = []
             error_backfill = [dict(row) for row in local.execute(
-                "SELECT * FROM jobs WHERE status='failed' AND error_message IS NULL AND diagnostic_attempts<3 "
+                "SELECT * FROM jobs WHERE sequence<>0 AND status='failed' AND error_message IS NULL AND diagnostic_attempts<3 "
                 "AND (diagnostic_checked_at IS NULL OR diagnostic_checked_at<=?) "
                 "ORDER BY diagnostic_attempts,sequence DESC LIMIT ?", (now - 30, self.batch_size))]
             if reconcile:
