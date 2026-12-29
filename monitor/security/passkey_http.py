@@ -29,7 +29,8 @@ async def handle(request,store,auth,minutes):
         rid = await asyncio.to_thread(enrollment.apply,store,users,ctx,body.get('username'),body.get('employee'))
         return answer({'id':rid})
     if operation == 'begin':
-        return answer(await asyncio.to_thread(passkeys.begin,store,ctx,body.get('purpose')))
+        result = await asyncio.to_thread(passkeys.begin,store,ctx,body.get('purpose'),body.get('code'))
+        return web.json_response(result,status=result.pop('status',200),headers={'Cache-Control':'no-store'})
     if operation == 'complete':
         rid = await asyncio.to_thread(passkeys.complete,store,users,ctx,body.get('purpose'),
                                       body.get('ticket'),body.get('credential'))

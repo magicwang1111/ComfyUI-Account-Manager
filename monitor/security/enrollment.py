@@ -70,7 +70,24 @@ def apply(store, users, ctx, username, employee):
         return rid
 
 
-def decide(store, db, ctx, actor, rid, op):
+def sole_admin(accounts, actor):
+    return [uid for uid, record in accounts.items() if record.get('admin') is True] == [actor]
+
+
+def previous_reset(db, uid):
+    return db.execute("""SELECT actor,until FROM enrollments WHERE uid=? AND state='reset'
+                         ORDER BY until DESC, rowid DESC LIMIT 1""", (uid,)).fetchone()
+
+
+def original_factor(db, uid, reset):
+    factor = db.execute('SELECT bound FROM factors WHERE uid=? AND secret IS NOT NULL AND bound<=?',
+                        (uid,reset['until'])).fetchone()
+    if not factor:
+        raise Denied('original_mfa_required')
+    return factor['bound']
+
+
+def decide(store, db, ctx, actor, rid, op, *, single_admin=False):
     now = time.time()
     row = db.execute('SELECT * FROM enrollments WHERE id=?',(rid,)).fetchone()
     if not ctx['secure'] or not row or row['uid'] == actor:
@@ -91,10 +108,12 @@ def decide(store, db, ctx, actor, rid, op):
             db.execute('DELETE FROM ceremonies WHERE enrollment=?',(rid,))
         approved = op == 'passkey_approve'
         if approved:
-            previous = db.execute("SELECT actor FROM enrollments WHERE uid=? AND state='reset' ORDER BY until DESC LIMIT 1",
-                                  (uid,)).fetchone()
-            if previous and previous[0] == actor:
-                raise Denied('second_reviewer_required')
+            previous = previous_reset(db,uid)
+            if previous and previous['actor'] == actor:
+                if not single_admin:
+                    raise Denied('second_reviewer_required')
+                original_factor(db,uid,previous)
+                store.log(db,ctx,'passkey_single_admin_review',row['username'],rid+' '+actor)
             if ctx['inventory'].get(row['cert']) != row['asset']:
                 raise Denied('device_unapproved')
         db.execute('UPDATE enrollments SET state=?, actor=?, until=? WHERE id=?',

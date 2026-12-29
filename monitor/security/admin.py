@@ -108,7 +108,8 @@ def action(store, accounts, ctx, actor, sid, data):
             if not store.verify(db, actor, data.get("otp", ""), ctx):
                 return store.wrong(db, actor, ctx, store.policy(db, actor))
         if op in enrollment.ACTIONS:
-            enrollment.decide(store, db, ctx, actor, key, op)
+            enrollment.decide(store, db, ctx, actor, key, op,
+                              single_admin=enrollment.sole_admin(accounts, actor))
             return result
         if op in (api_keys.ACTIONS | applications.DECISIONS):
             if not uid or not ctx.get("secure"):
@@ -299,6 +300,7 @@ async def center(request):
             report, state.security, accounts, request.query.get("ip", ""), request.query.get("q", "")[:128]
         )
         if can_review:
+            result['single_admin'] = enrollment.sole_admin(accounts, request[ADMIN]['id'])
             result['enrollments'] = await state.work(enrollment.listing, state.security)
         result['issuance_disabled'] = bool(current())
         result['managed_gateway'] = bool(getattr(state, 'vault', None))

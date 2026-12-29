@@ -9,7 +9,7 @@ from fido2.webauthn import (AttestedCredentialData, AuthenticationResponse, Regi
                             UserVerificationRequirement, ResidentKeyRequirement, AuthenticatorAttachment)
 
 from . import Denied
-from .enrollment import expire
+from .enrollment import expire, previous_reset, original_factor
 
 
 def server(ctx):
@@ -24,12 +24,22 @@ def current(db,ctx):
                          ORDER BY created DESC LIMIT 1''',(ctx['certificate'],ctx['asset'])).fetchone()
 
 
+def single_review(db,row):
+    if row['state'] == 'approved':
+        reset = previous_reset(db,row['uid'])
+        if reset and reset['actor'] == row['actor']:
+            return reset
+    return None
+
+
 def status(store,ctx):
     with store.db(True) as db:
         row = current(db,ctx)
         if not row:
             return dict(state='new',asset=ctx['asset'])
-        return {k:row[k] for k in ('id','username','asset','state','until')}
+        info = {k:row[k] for k in ('id','username','asset','state','until')}
+        info['confirm_mfa'] = bool(single_review(db,row))
+        return info
 
 
 def check(store,db,ctx,row,op):
@@ -42,10 +52,19 @@ def check(store,db,ctx,row,op):
         raise Denied('login_cooldown',429)
 
 
-def begin(store,ctx,op):
+def begin(store,ctx,op,code=None):
     with store.db(True) as db:
         row = current(db,ctx)
         check(store,db,ctx,row,op)
+        reset = single_review(db,row)
+        if reset:
+            bound = original_factor(db,row['uid'],reset)
+            if not isinstance(code,str) or len(code) != 6:
+                raise Denied('original_mfa_required')
+            if not store.verify(db,row['uid'],code,ctx,allow_recovery=False):
+                # Return normally so the failed attempt and cooldown commit.
+                return store.wrong(db,row['uid'],ctx,store.policy(db,row['uid']))
+            store.log(db,ctx,'passkey_rebind_mfa_verified',row['username'],row['id'])
         api = server(ctx)
         required = UserVerificationRequirement.REQUIRED
         if op == 'register':
@@ -56,6 +75,8 @@ def begin(store,ctx,op):
         else:
             options, state = api.authenticate_begin([AttestedCredentialData(row['credential'])],
                                                     user_verification=required)
+        if reset:
+            state['original_factor_bound'] = bound
         now = time.time()
         db.execute('DELETE FROM ceremonies WHERE expires<=?',(now,))
         if db.execute('SELECT count(*) FROM ceremonies WHERE enrollment=?',(row['id'],)).fetchone()[0] >= 8:
@@ -101,7 +122,8 @@ def complete(store,users,ctx,op,ticket,body):
         db.execute('DELETE FROM ceremonies WHERE id=?',(ticket,))
     attempt = store.attempt(ctx,row['username'])
     try:
-        auth = verify(ctx,row,op,json.loads(ceremony[0]),body)
+        state = json.loads(ceremony[0])
+        auth = verify(ctx,row,op,state,body)
     except Denied:
         store.outcome(attempt,'failure')
         raise
@@ -115,6 +137,9 @@ def complete(store,users,ctx,op,ticket,body):
         if fresh['id'] != row['id'] or fresh['counter'] != row['counter']:
             raise Denied('registration_changed',409)
         if op == 'register':
+            reset = single_review(db,fresh)
+            if reset and state.get('original_factor_bound') != original_factor(db,row['uid'],reset):
+                raise Denied('original_mfa_required')
             credential = auth.credential_data
             if db.execute('SELECT 1 FROM enrollments WHERE key_id=?',(credential.credential_id,)).fetchone():
                 raise Denied('credential_in_use',409)
