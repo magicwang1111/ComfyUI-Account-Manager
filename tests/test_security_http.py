@@ -23,7 +23,7 @@ Users = module("utils.users_db", "utils/users_db.py").UsersDB
 Sanitizer = module("utils.sanitizer", "utils/sanitizer.py").Sanitizer
 
 
-def application(users_file, key, port):
+def application(users_file, key, port, signer=None):
     store = Store(users_file)
     users = Users(users_file)
     access = SimpleNamespace(
@@ -35,7 +35,7 @@ def application(users_file, key, port):
     auth.guard = authenticated(store, users)
     app = web.Application(
         middlewares=[
-            ingress(store, local_delegation=auth.local_delegation),
+            ingress(store, signer=signer, local_delegation=auth.local_delegation),
             Sanitizer().create_sanitizer_middleware(),
             auth.create_jwt_middleware(public=PUBLIC),
         ]
