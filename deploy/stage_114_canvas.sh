@@ -15,7 +15,8 @@ tar --exclude=__pycache__ --exclude='*.pyc' --exclude='.git' -cf - \
     latent_preview.py main.py middleware node_helpers.py nodes.py protocol.py requirements.txt server.py utils |
     tar --no-same-owner --no-same-permissions -xf - -C "$base/core"
 [[ -z $(find "$base/core" -type l -print -quit) ]]
-mkdir "$base/core"/{custom_nodes,models}
+# folder_paths imports before ComfyUI applies each canvas's private --input-directory.
+mkdir "$base/core"/{custom_nodes,models,input}
 chmod -R a+rX,go-w "$base/core"
 cd "$work/miniconda/envs/comfyui"
 install -m 755 bin/python3.11 "$base/runtime/bin/python"
