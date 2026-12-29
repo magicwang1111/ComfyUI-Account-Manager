@@ -13,7 +13,7 @@ from aiohttp import ClientSession, ClientTimeout, UnixConnector, web
 
 HOST = '172.16.4.114'
 PORT = 9445
-SOURCES = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '172.100.19.0/24')
+SOURCES = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '172.100.19.0/24', '172.100.61.0/24')
 SOCKET = '/run/am114-issuer.sock'
 
 

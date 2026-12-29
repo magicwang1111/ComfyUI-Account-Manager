@@ -81,7 +81,7 @@ RestartSec=8
 InaccessiblePaths=/etc/am114-monitor /etc/comfy114-tls /etc/am114-enroll $data
 RestrictAddressFamilies=AF_INET AF_UNIX
 IPAddressDeny=any
-IPAddressAllow=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 172.100.19.0/24
+IPAddressAllow=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 172.100.19.0/24 172.100.61.0/24
 EOF
 for unit in /etc/systemd/system/am114-{issuer,enroll}.service; do
     cat >>"$unit" <<'EOF'
@@ -118,7 +118,7 @@ done
 systemctl enable am114-enroll.service
 if [[ ${1:-} == --open ]]; then
     LC_ALL=C ufw status | grep -q '^Status: active'
-    for source in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 172.100.19.0/24; do
+    for source in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 172.100.19.0/24 172.100.61.0/24; do
         ufw allow in on eth0 proto tcp from "$source" to 172.16.4.114 port 9445 comment '114 device enrollment only'
     done
 fi
