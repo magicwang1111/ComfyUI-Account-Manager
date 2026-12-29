@@ -1,5 +1,6 @@
 """Render a dedicated nginx configuration. Never start, stop or reload services."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import ssl
@@ -54,6 +55,14 @@ def validate_tls(folder, host, cert=None):
     cert = cert or folder/'server.crt'
     key, ca = folder/'server.key', folder/'ca.crt'
     check_files(cert, key, ca)
+    if (folder/'ca.key').exists():
+        raise ValueError('keep CA signing material outside the service environment')
+    pem = ca.read_text(encoding='ascii').strip()
+    if pem.count('-----BEGIN CERTIFICATE-----') != 1:
+        raise ValueError('expected one test root')
+    fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+    if fingerprint == '36386b035a8bdddd6443d0026229ad71d8edd7f550e80dccb0d47df2dcf449f7':
+        raise ValueError('retired root')
     ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(cert, key)
     subprocess.run(['openssl', 'verify', '-purpose', 'sslserver', '-CAfile', ca,
                     '-verify_ip', host, cert], check=True)
@@ -97,9 +106,10 @@ def main():
         print('sources', {k: len(v) for k,v in cfg.networks.items()})
         print('configuration', 'current' if SITE.exists() and SITE.read_text() == text else 'pending')
         if args.action == 'status':
-            from https_220 import probe
+            from tools.https_220 import probe
+            validate_tls(SITE.parent,cfg.host)
             for port in [*cfg.ports.values(), cfg.admin, cfg.gateway]:
-                print(port, probe(port))
+                print(port, probe(cfg.host,port))
     else:
         os.umask(0o077)
         check_files(args.config)

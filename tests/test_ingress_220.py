@@ -70,12 +70,12 @@ def test_renew_inactive(monkeypatch):
     monkeypatch.setattr(tls.subprocess,'check_output',lambda *a,**k:'inactive')
     calls = []
     monkeypatch.setattr(tls.subprocess,'run',lambda cmd,**k:calls.append(cmd))
-    tls.refresh(tls.active_services(cfg),123)
+    tls.refresh(cfg,tls.active_services(cfg),123)
     assert not calls
     monkeypatch.setattr(tls.subprocess,'check_output',lambda cmd,**k:'inactive' if cmd[-1].endswith('admin') else 'active')
     ports = []
-    monkeypatch.setattr(tls,'probe',lambda p:ports.append(p) or 123)
-    tls.refresh(tls.active_services(cfg),123)
+    monkeypatch.setattr(tls,'probe',lambda host,p:ports.append(p) or 123)
+    tls.refresh(cfg,tls.active_services(cfg),123)
     assert calls[0][:2] == ['nginx','-t']
     assert calls[1:] == [['systemctl','reload','comfy-ingress'], ['systemctl','try-restart','comfy-https-gateway']]
     assert ports == [9180,9181,9182,9183,9191,8443]
@@ -97,3 +97,31 @@ def test_worker_preserves_only_signed_editor_audience(tmp_path):
     assert headers['If-Range'] == 'test'
     assert signer.verify('SOURCE',headers['X-AM-Peer'],headers['X-AM-Audience'].encode(),
                          headers['X-AM-Peer-Time'],headers['X-AM-Peer-Proof'])
+
+
+def test_rotation_recovery(tmp_path,monkeypatch):
+    from tools import https_220 as tls
+    from types import SimpleNamespace
+    monkeypatch.setattr(tls,'check_files',lambda *p:None)
+    monkeypatch.setattr(tls,'validate_tls',lambda *p:None)
+    def leaf(path):
+        value = int(path.read_text())
+        return SimpleNamespace(serial_number=value,not_valid_after_utc=value)
+    monkeypatch.setattr(tls,'inspect_leaf',leaf)
+    current = tmp_path/'server.crt'
+    candidate = tmp_path/'next.crt'
+    current.write_text('1')
+    candidate.write_text('2')
+    seen = []
+    def fail(serial):
+        seen.append(serial)
+        assert serial == int(current.read_text())
+        if serial == 2:
+            raise RuntimeError('test activation failure')
+    cfg = load(EXAMPLE)
+    with pytest.raises(RuntimeError,match='test activation failure'):
+        tls.rotate(cfg,tmp_path,candidate,fail)
+    assert seen == [2,1] and current.read_text() == '1'
+    assert tls.rotate(cfg,tmp_path,candidate,seen.append)
+    assert not tls.rotate(cfg,tmp_path,candidate,seen.append)
+    assert seen == [2,1,2]
