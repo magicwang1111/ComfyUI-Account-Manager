@@ -63,3 +63,40 @@ def audit(ids, *, trial=False, editor=None):
         assert sorted(row['calls'])==sorted(row['replies']) and len(row['calls'])==len({x[1] for x in row['calls']})
         row['ordering']=[list(r[1:]) for r in sorted(row['ordering'])]
     return records
+
+
+
+def observe(job, editor, *, seconds=600, interval=0.5):
+    """Sample this one job's ownership and 8191 mirror, without exporting any other ID."""
+    import time
+    if not (str(uuid.UUID(job,version=4))==job and editor and 0<seconds<=3600 and 0.25<=interval<=10):
+        raise ValueError('Invalid observation scope')
+    scheduler=sqlite3.connect('file:/var/lib/am114-jobs/scheduler.sqlite3?mode=ro',uri=True)
+    report=sqlite3.connect('file:/var/lib/am114-monitor/monitor.sqlite3?mode=ro',uri=True)
+    fields='status,wait_round,worker_port'
+    previous=None
+    last=0
+    end=time.monotonic()+seconds
+    try:
+        while time.monotonic()<end:
+            scheduler.execute('BEGIN')
+            state=scheduler.execute(f'SELECT {fields} FROM scheduler_jobs WHERE prompt_id=? AND owner_id=?',
+                                    (job,editor)).fetchone()
+            workers=scheduler.execute('SELECT port,pid,active_prompt_id=? FROM scheduler_workers ORDER BY port',
+                                      (job,)).fetchall()
+            scheduler.rollback()
+            if not state:
+                raise ValueError('Acceptance job missing for this account')
+            mirror=report.execute(f'SELECT {fields} FROM jobs WHERE prompt_id=? AND owner_id=?',(job,editor)).fetchone()
+            active=[p for p,_,busy in workers if busy]
+            key=(state,mirror,active)
+            if previous!=key or time.monotonic()-last>=10:
+                print(json.dumps(dict(at=time.time(),scheduler=state,monitor=mirror,active=active,
+                                      pids={p:pid for p,pid,_ in workers})),flush=True)
+                previous,last=key,time.monotonic()
+            if state[0] not in ('queued','running','waiting') and state==mirror:
+                return
+            time.sleep(interval)
+    finally:
+        scheduler.close()
+        report.close()
