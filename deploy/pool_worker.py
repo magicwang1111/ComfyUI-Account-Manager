@@ -1,0 +1,277 @@
+"""Attach the private 114 intake and dispatcher to a real ComfyUI main.py process."""
+import asyncio
+import base64
+from collections import deque
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+
+from aiohttp import web
+from PIL import Image
+
+if __package__:
+    from . import business_nodes, canvas_114, canvas_events, canvas_media, canvas_workspace as workspace
+    from . import pool_home, pool_media as media, provider_client, provider_worker
+    from .pool_home import require, check_id
+else:
+    import business_nodes, canvas_114, canvas_events, canvas_media, canvas_workspace as workspace
+    import pool_home, pool_media as media, provider_client, provider_worker
+    from pool_home import require, check_id
+
+
+def persist(path, data):
+    raw = json.dumps(data, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
+    require(len(raw) <= media.MAX_RECORD - (1 << 20))
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(stream.name, path)
+    if os.name == 'posix':
+        fd = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+class Worker:
+    def __init__(self, queue, state, port):
+        self.queue = queue
+        self.port = port
+        self.epoch = uuid.uuid4().hex
+        self.started = time.time()
+        self.root = state / 'executions'
+        self.root.mkdir(mode=0o700, exist_ok=True)
+        require(self.root.resolve(strict=True) == self.root)
+        self.marker = self.root / 'current.json'
+        self.current = json.loads(self.marker.read_bytes()) if self.marker.exists() else None
+        self.guard = asyncio.Lock()
+        self.events = deque(maxlen=256)
+        self.event_bytes = 0
+        self.thread = None
+        get, done = queue.get, queue.task_done
+
+        def take(timeout=None):
+            self.thread = threading.current_thread()
+            item = get(timeout=timeout)
+            if item:
+                print('pool_execute', self.port, os.getpid(), item[0][1], flush=True)
+            return item
+
+        def complete(item_id, history_result, status, process_item=None):
+            with queue.mutex:
+                job = queue.currently_running[item_id][1]
+            result = dict(job=job, outputs=history_result.get('outputs', {}), meta=history_result.get('meta', {}),
+                          status=status._asdict())
+            # Never transfer raw node inputs, plugin tracebacks or absolute paths on error.
+            for event, data in result['status']['messages']:
+                if event == 'execution_error':
+                    data.update(current_inputs={}, traceback=[])
+                    evidence = canvas_114.history_status(result)
+                    code = evidence.get('error_code', 'unknown')
+                    data['exception_message'] = provider_client.faults.public_message(code)
+            try:
+                persist(self.folder(job) / 'result.json', result)
+            except (ValueError, TypeError, web.HTTPException):
+                persist(self.folder(job) / 'result.json', dict(pool_home.error(job, 'result'), job=job))
+            done(item_id, history_result, status, process_item)
+            print('pool_finished', self.port, os.getpid(), job, status.status_str, flush=True)
+
+        queue.get = take
+        queue.task_done = complete
+
+    def folder(self, job):
+        root = self.root / check_id(job)
+        require(root.resolve() == root)
+        return root
+
+    def status(self):
+        current = self.current
+        running, pending = self.queue.get_current_queue_volatile()
+        active = running[0][1] if running else None
+        result = dict(pid=os.getpid(), port=self.port, epoch=self.epoch, started=self.started,
+                      thread=bool(self.thread and self.thread.is_alive()), active=active, current=current, phase='idle')
+        if current:
+            job = current['job']
+            if active or pending:
+                require(len(running) + len(pending) == 1 and (active or pending[0][1]) == job)
+                result['phase'] = 'running' if active else 'submitted'
+            elif (self.folder(job) / 'result.json').is_file():
+                result['phase'] = 'finished'
+            else:
+                result['phase'] = 'lost'
+        elif self.guard.locked():
+            result['phase'] = 'transferring'
+        else:
+            require(not running and not pending)
+        return result
+
+    def event(self, sid, event, data):
+        if not self.current or sid != 'pool.' + self.current['job']:
+            return
+        if event != 'preview':
+            if (event not in pool_home.PROGRESS or not isinstance(data, dict)
+                    or data.get('prompt_id') != self.current['job']):
+                return
+        raw = json.dumps((event, data), ensure_ascii=False, separators=(',', ':')).encode()
+        if len(raw) > 12 << 20:
+            return
+        while self.events and (self.event_bytes + len(raw) > 14 << 20 or len(self.events) >= 256):
+            self.event_bytes -= len(self.events.popleft())
+        self.events.append(raw)
+        self.event_bytes += len(raw)
+
+    async def accept(self, request, job, claim):
+        require(self.current is None and not self.queue.get_tasks_remaining())
+        root = self.folder(job)
+        root.mkdir(mode=0o700, exist_ok=True)
+        for name in ('input', 'output', 'temp'):
+            path = root / name
+            path.mkdir(mode=0o700, exist_ok=True)
+            require(path.resolve(strict=True) == path)
+        require(not (root / 'started').exists() and not (root / 'result.json').exists())
+        record = await media.receive(request.content, root, ('input',))
+        require(record.get('job') == job and type(record.get('outputs')) is list)
+        business_nodes.check_prompt(record['graph'], root / 'input')
+        item = (0, job, record['graph'], dict(client_id='pool.' + job, create_time=record['created']),
+                record['outputs'], workspace.run_binding(check_id(job)))
+        # An uncertain handoff is reconciled using this marker, never a second queue.put.
+        with (root / 'started').open('xb') as f:
+            f.write(claim.encode())
+        receipt = {'job': job, 'claim': claim}
+        persist(self.marker, receipt)
+        self.current = receipt
+        self.queue.put(item)
+        return web.json_response({'job': job})
+
+    async def handle(self, request, op, job, claim):
+        require(re.fullmatch('[a-f0-9]{32}', claim))
+        async with self.guard:
+            if op == 'execute' and request.method == 'POST':
+                return await self.accept(request, job, claim)
+            require(self.current == {'job': job, 'claim': claim})
+            if op == 'events' and request.method == 'GET':
+                raw = b'[' + b','.join(self.events) + b']'
+                self.events.clear()
+                self.event_bytes = 0
+                return web.Response(body=raw, content_type='application/json')
+            root = self.folder(job)
+            phase = self.status()['phase']
+            if op == 'result' and request.method == 'GET' and phase == 'finished':
+                return await media.send(request, root, media.outputs(root), json.loads((root / 'result.json').read_bytes()))
+            if op == 'release' and request.method == 'POST' and phase in ('finished', 'lost'):
+                with self.queue.mutex:
+                    self.queue.history.pop(job, None)
+                self.marker.unlink()
+                self.current = None
+                self.events.clear()
+                self.event_bytes = 0
+                if phase == 'finished':
+                    require(root.parent == self.root and root.resolve(strict=True) == root)
+                    await asyncio.to_thread(shutil.rmtree, root)
+                return web.json_response({})
+        raise web.HTTPConflict()
+
+
+def routing(server, worker):
+    send, sync = server.send, server.send_sync
+    canvas_events.install(server)
+    guarded_send, guarded_sync, guarded_bytes = server.send, server.send_sync, server.send_bytes
+
+    def publish(event, data, sid=None):
+        if isinstance(sid, str) and sid.startswith('pool.'):
+            return sync(event, data, sid)
+        return guarded_sync(event, data, sid)
+
+    async def dispatch(event, data, sid=None):
+        if isinstance(sid, str) and sid.startswith('pool.'):
+            if isinstance(event, int):
+                return await send(event, data, sid)
+            return worker.event(sid, event, data)
+        return await guarded_send(event, data, sid)
+
+    async def binary(event, data, sid=None):
+        if isinstance(sid, str) and sid.startswith('pool.'):
+            payload = server.encode_bytes(event, data)
+            return worker.event(sid, 'preview', base64.b64encode(payload).decode('ascii'))
+        return await guarded_bytes(event, data, sid)
+
+    server.send_sync = publish
+    server.send = dispatch
+    server.send_bytes = binary
+
+
+def gate(uid, home, worker):
+    @web.middleware
+    async def route(request, handler):
+        sock = request.transport.get_extra_info('socket')
+        if sock.family == socket.AF_INET:
+            if request.method == 'GET' and request.path == '/api/prompt':
+                return web.json_response({'exec_info': {'queue_remaining': worker.queue.get_tasks_remaining()}})
+            raise web.HTTPForbidden()
+        if not request.path.startswith('/pool/'):
+            return await handler(request)
+        if (sock.family != socket.AF_UNIX or 'Authorization' in request.headers or 'Cookie' in request.headers or
+                'Content-Encoding' in request.headers or
+                struct.unpack('3i', sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] != uid):
+            raise web.HTTPForbidden()
+        if request.path == '/pool/state' and request.method == 'GET':
+            return web.json_response(worker.status())
+        match = re.fullmatch(r'/pool/(home|worker)/([a-z]+)/([a-f0-9-]{36})', request.path)
+        if not match:
+            raise web.HTTPNotFound()
+        role, op, job = match.groups()
+        check_id(job)
+        if role == 'home':
+            return await home.handle(request, op, job)
+        return await worker.handle(request, op, job, request.headers.get('X-Claim', ''))
+    return route
+
+
+def install(server, args):
+    # The normal main.py prompt_worker thread already owns this exact queue. Only
+    # presentation and validation use a second, non-executing PromptQueue.
+    import execution
+    import nodes
+    state = Path(os.environ['STATE_DIRECTORY']).resolve(strict=True)
+    runtime = Path(os.environ['RUNTIME_DIRECTORY'])
+    gateway_uid = int(os.environ['CANVAS_GATEWAY_UID'])
+    dispatcher_uid = int(os.environ['AM114_DISPATCH_UID'])
+    require(args.cache_none and args.listen == '127.0.0.1' and 8180 <= args.port <= 8187
+            and args.max_concurrent_workflows == 1 and gateway_uid != dispatcher_uid)
+    business_nodes.install(nodes)
+    provider_worker.install(nodes.NODE_CLASS_MAPPINGS, provider_client.enabled())
+    worker = Worker(server.prompt_queue, state, args.port)
+    worker.thread, = (t for t in threading.enumerate() if t.name.endswith(' (prompt_worker)'))
+    server.prompt_queue = execution.PromptQueue(server)
+    workspace.install(server, state)
+    home = pool_home.Home(server, state)
+    server.app.middlewares.insert(0, business_nodes.business)
+    routing(server, worker)
+    server.app.middlewares.insert(0, canvas_114.guard(gateway_uid, state/'input', server.prompt_queue, canvas_media, workspace))
+    server.app.middlewares.insert(0, gate(dispatcher_uid, home, worker))
+    Image.MAX_IMAGE_PIXELS = canvas_114.PIXELS
+
+    async def listen(addresses, call_on_start=None, verbose=True):
+        require(list(addresses) == [('127.0.0.1', args.port)])
+        runner = web.AppRunner(server.app, access_log=None)
+        await runner.setup()
+        server.address, server.port = addresses[0]
+        await web.TCPSite(runner, server.address, server.port).start()
+        endpoint = runtime / 'editor.sock'
+        await web.UnixSite(runner, str(endpoint)).start()
+        for path, mode in ((runtime, '--x'), (endpoint, 'rw-')):
+            subprocess.run(['/usr/bin/setfacl', '-m', f'u:{gateway_uid}:{mode},u:{dispatcher_uid}:{mode}', str(path)], check=True)
+        print('pool_ready', server.port, os.getpid(), flush=True)
+
+    server.start_multi_address = listen
