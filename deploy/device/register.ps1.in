@@ -1,0 +1,184 @@
+using namespace System.Security.Cryptography
+using namespace System.Security.Cryptography.X509Certificates
+using namespace System.Windows.Forms
+using namespace System.Drawing
+param([string]$PreviewDirectory, [switch]$TestRequest)
+$ErrorActionPreference = 'Stop'
+$pin = '@PIN@'
+$base = 'https://localhost:9445'
+$login = 'https://localhost:@PORT@/login'
+
+function New-DeviceRequest([RSA]$Key) {
+    $request = [CertificateRequest]::new('CN=ComfyUI Device', $Key, [HashAlgorithmName]::SHA256, [RSASignaturePadding]::Pkcs1)
+    $body = [Convert]::ToBase64String($request.CreateSigningRequest(), [Base64FormattingOptions]::InsertLineBreaks)
+    return "-----BEGIN CERTIFICATE REQUEST-----`r`n$body`r`n-----END CERTIFICATE REQUEST-----"
+}
+if ($TestRequest) {
+    $key = [RSACng]::new(2048)
+    try { New-DeviceRequest $key } finally { $key.Dispose() }
+    return
+}
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing,System.Security
+[Application]::EnableVisualStyles()
+function Add-Field($Dialog, $Kind, $Caption, $Top, $Height) {
+    $control = New-Object "System.Windows.Forms.$Kind"
+    $control.SetBounds(30, $Top, 420, $Height)
+    $control.Text = $Caption
+    $Dialog.Controls.Add($control)
+    return $control
+}
+function New-DeviceDialog($Computer, $Version, $Pending) {
+    $form = [Form]::new()
+    $form.Text = 'ComfyUI  ·  公司设备注册'
+    $form.BackColor = [Color]::White
+    $form.ForeColor = [ColorTranslator]::FromHtml('#102844')
+    $form.Font = [Font]::new('Microsoft YaHei UI', 11)
+    $form.FormBorderStyle = 'FixedDialog'
+    $form.MaximizeBox = $false
+    $form.StartPosition = 'CenterScreen'
+    $form.ClientSize = [Size]::new(480,396)
+    $title = Add-Field $form Label '申请员工账户' 23 43
+    $title.Font = [Font]::new('Microsoft YaHei UI', 17, [FontStyle]::Bold)
+    $null = Add-Field $form Label "$Computer    /    Windows $Version" 73 32
+    $button = Add-Field $form Button '提交注册申请' 324 45
+    $button.FlatStyle = 'Flat'
+    $button.BackColor = [ColorTranslator]::FromHtml('#105eda')
+    $button.ForeColor = [Color]::White
+    if ($Pending) {
+        $title.Text = '等待管理员审批'
+        $null = Add-Field $form Label "设备编号    $($Pending.asset)" 124 36
+        $null = Add-Field $form Label "申请编号`n$($Pending.id)" 169 61
+        $null = Add-Field $form Label "请联系管理员核对姓名、设备和完整申请编号。`n保留此窗口，批准后将自动安装证书并打开登录页。" 245 66
+        $button.Text = '稍后继续'
+        $button.DialogResult = 'Cancel'
+    } else {
+        $null = Add-Field $form Label '员工姓名' 112 27
+        $employee = Add-Field $form TextBox '' 141 32
+        $employee.Name = 'employee'
+        $employee.MaxLength = 48
+        $null = Add-Field $form Label '用户名' 191 27
+        $username = Add-Field $form TextBox '' 220 32
+        $username.Name = 'username'
+        $username.MaxLength = 32
+        $null = Add-Field $form Label '英文字母开头，支持字母、数字和下划线，共 3 至 32 位。' 265 54
+        $button.Add_Click({
+            $fields = $this.FindForm().Controls
+            if ($fields['employee'].Text.Trim() -notmatch '^[\w· .-]{1,48}$' -or $fields['username'].Text.Trim() -cnotmatch '^[a-zA-Z][a-zA-Z0-9_]{2,31}$') {
+                [MessageBox]::Show('请检查姓名及用户名格式。') | Out-Null
+            } else { $this.FindForm().DialogResult = 'OK' }
+        })
+        $form.AcceptButton = $button
+    }
+    return $form
+}
+if ($PreviewDirectory) {
+    foreach ($item in @($null, @{asset='WIN-A2B710F085'; id='0123456789abcdef0123456789abcdef'})) {
+        $form = New-DeviceDialog 'DESIGN-01' '10.0.26100' $item
+        $name = 'pending'
+        if (!$item) {
+            $form.Controls['employee'].Text = '林晓'
+            $form.Controls['username'].Text = 'staff_one'
+            $name = 'register'
+        }
+        $form.StartPosition = 'Manual'
+        $form.Location = [Point]::new(-30000,-30000)
+        $form.ShowInTaskbar = $false
+        $form.Show()
+        [Application]::DoEvents()
+        $bitmap = [Bitmap]::new($form.Width,$form.Height)
+        $form.DrawToBitmap($bitmap, [Rectangle]::new(0,0,$form.Width,$form.Height))
+        $bitmap.Save((Join-Path $PreviewDirectory "$name.png"),[Imaging.ImageFormat]::Png)
+        $bitmap.Dispose()
+        $form.Dispose()
+    }
+    return
+}
+function Invoke-Registration($Route, $Payload) {
+    $body = [Text.Encoding]::UTF8.GetBytes(($Payload | ConvertTo-Json -Compress))
+    Invoke-RestMethod -Method Post -Uri "$base/$Route" -ContentType 'application/json' -Body $body -TimeoutSec 12 -MaximumRedirection 0
+}
+function Set-DeviceTrust {
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'root.cer'))
+    if ([BitConverter]::ToString([SHA256]::Create().ComputeHash($bytes)).Replace('-','') -cne $pin) { throw 'CA 文件不匹配，请联系管理员。' }
+    $ca = [X509Certificate2]::new($bytes)
+    if ($ca.NotAfter -le (Get-Date) -or $ca.NotBefore -gt (Get-Date)) { throw 'CA 不在有效期内。' }
+    if (!(Test-Path "Cert:\CurrentUser\Root\$($ca.Thumbprint)")) {
+        $message = "请先向管理员核对以下指纹。确认后将为当前用户安装根证书，影响其他网站的信任。`n`nSHA-256`n$pin"
+        if ([MessageBox]::Show($message,'确认公司根证书','YesNo','Warning','Button2') -ne 'Yes') { throw '已取消安装。' }
+        $roots = [X509Store]::new('Root','CurrentUser')
+        try { $roots.Open('ReadWrite'); $roots.Add($ca) } finally { $roots.Close() }
+    }
+}
+function Save-Application($Data) {
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($Data | ConvertTo-Json -Compress))
+    $encrypted = [ProtectedData]::Protect($bytes,$null,'CurrentUser')
+    [IO.File]::WriteAllBytes($statePath,$encrypted)
+}
+try {
+    $dir = Join-Path $env:LOCALAPPDATA "ComfyUI-Device\$pin"
+    [IO.Directory]::CreateDirectory($dir) | Out-Null
+    $statePath = Join-Path $dir 'application.bin'
+    $version = (Get-CimInstance Win32_OperatingSystem).Version
+    $computer = $env:COMPUTERNAME
+    if (Test-Path -LiteralPath $statePath) {
+        $bytes = [ProtectedData]::Unprotect([IO.File]::ReadAllBytes($statePath),$null,'CurrentUser')
+        $data = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+        $key = [CngKey]::Open($data.keyName,[CngProvider]::new($data.provider))
+    } else {
+        $form = New-DeviceDialog $computer $version $null
+        if ($form.ShowDialog() -ne 'OK') { return }
+        Set-DeviceTrust
+        $options = [CngKeyCreationParameters]::new()
+        $options.ExportPolicy = [CngExportPolicies]::None
+        $options.KeyUsage = [CngKeyUsages]::Signing
+        $options.Parameters.Add([CngProperty]::new('Length',[BitConverter]::GetBytes([int]2048),0))
+        $keyName = 'ComfyUI-'+[guid]::NewGuid().ToString('N')
+        $options.Provider = [CngProvider]::new('Microsoft Platform Crypto Provider')
+        try { $key = [CngKey]::Create([CngAlgorithm]::Rsa,$keyName,$options) }
+        catch {
+            $options.Provider = [CngProvider]::MicrosoftSoftwareKeyStorageProvider
+            $key = [CngKey]::Create([CngAlgorithm]::Rsa,$keyName,$options)
+        }
+        $random = [byte[]]::new(32)
+        [RandomNumberGenerator]::Create().GetBytes($random)
+        $data = @{keyName=$keyName;provider=$key.Provider.Provider;body=@{
+            token=[BitConverter]::ToString($random).Replace('-','').ToLowerInvariant()
+            platform='Windows';host=$computer;version=$version
+            employee=$form.Controls['employee'].Text.Trim();username=$form.Controls['username'].Text.Trim()
+            csr=New-DeviceRequest ([RSACng]::new($key))
+        }}
+        Save-Application $data
+    }
+    try { $pending = Invoke-Registration 'request' $data.body }
+    catch {
+        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -in 400,409) {
+            Remove-Item -LiteralPath $statePath
+            throw '姓名、用户名或设备信息无法登记，请联系管理员核对后重试。'
+        }
+        throw
+    }
+    $dialog = New-DeviceDialog $computer $version $pending
+    $dialog.Show()
+    while ($dialog.Visible) {
+        $result = Invoke-Registration 'poll' @{token=$data.body.token}
+        if ($result.state -ne 'pending') { break }
+        for ($i=0; $i -lt 50 -and $dialog.Visible; $i++) { [Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+    }
+    if (!$dialog.Visible) { return }
+    $dialog.Close()
+    if ($result.state -in 'expired','rejected','reset') {
+        Remove-Item -LiteralPath $statePath
+        throw '申请已过期、被拒绝或已重置。请向管理员确认后重新运行。'
+    }
+    if ($result.state -eq 'approved') {
+        $leaf = [X509Certificate2]::new([Text.Encoding]::ASCII.GetBytes($result.certificate))
+        if ($leaf.Subject -cne "CN=$($pending.asset)") { throw '设备编号不匹配。' }
+        $identity = [RSACertificateExtensions]::CopyWithPrivateKey($leaf,[RSACng]::new($key))
+        $store = [X509Store]::new('My','CurrentUser')
+        try { $store.Open('ReadWrite'); $store.Add($identity) } finally { $store.Close() }
+    } elseif ($result.state -ne 'active') { throw '未收到批准，已停止。' }
+    Start-Process -FilePath $login
+} catch {
+    [MessageBox]::Show("注册未完成，请联系管理员。`n$($_.Exception.Message)",'ComfyUI') | Out-Null
+    exit 1
+}

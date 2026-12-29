@@ -1,0 +1,76 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+umask 077
+[[ $(uname -s) == Darwin && $EUID -ne 0 ]] || exit 1
+pin='@PIN@'
+base='https://localhost:9445'
+login='https://localhost:@PORT@/login'
+chain="$HOME/Library/Keychains/login.keychain-db"
+work=$(mktemp -d)
+cleanup() {
+    rm -f "$work/root.cer" "$work/key.pem" "$work/request.csr" "$work/body.json" "$work/poll.json" \
+          "$work/response.json" "$work/leaf.pem" "$work/identity.p12"
+    rmdir "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+trap 'echo "注册未完成。请联系管理员核对申请状态，勿发送密钥或验证码。" >&2' ERR
+cp "$(dirname "$0")/root.cer" "$work/root.cer"
+cd "$work"
+[[ $(shasum -a 256 root.cer | awk '{print toupper($1)}') == "$pin" ]] || { echo '根证书指纹不匹配'; exit 1; }
+openssl x509 -inform DER -in root.cer -checkend 0 -noout >/dev/null
+[[ $(date -u +%Y%m%d%H%M%S) < '@NOT_BEFORE@' ]] && { echo '根证书未生效'; exit 1; }
+computer=$(scutil --get LocalHostName)
+version=$(sw_vers -productVersion)
+echo "ComfyUI  ·  公司设备注册    $computer / macOS $version"
+if [[ $(security find-certificate -a -Z "$chain" /Library/Keychains/System.keychain) != *"$pin"* ]]; then
+    osascript - "$pin" <<'APPLESCRIPT'
+on run argv
+    display dialog "请向管理员核对根证书指纹。确认后仅为本机测试站点添加信任。" & return & (item 1 of argv) buttons {"取消", "确认安装"} default button 1 cancel button 1 with title "ComfyUI"
+end run
+APPLESCRIPT
+    security add-trusted-cert -r trustRoot -p ssl -s localhost -k "$chain" root.cer
+fi
+employee=$(osascript -e 'text returned of (display dialog "员工姓名" default answer "" with title "ComfyUI · 申请员工账户")')
+username=$(osascript -e 'text returned of (display dialog "用户名（英文字母开头，可用字母、数字和下划线，共 3 至 32 位）" default answer "" with title "ComfyUI")')
+[[ -n $employee && $username =~ ^[a-zA-Z][a-zA-Z0-9_]{2,31}$ ]] || { echo '请检查姓名和用户名。'; exit 1; }
+secret=$(openssl rand -hex 32)
+printf '%s\n' "$secret" | openssl genrsa -aes256 -passout stdin -out key.pem 2048
+printf '%s\n' "$secret" | openssl req -new -sha256 -key key.pem -passin stdin -subj '/CN=ComfyUI Device' -out request.csr
+# Generate both payloads locally. Do not put the poll token on a command line.
+openssl rand -hex 32 | awk '{printf "{\"token\":\"%s\"}",$1}' >poll.json
+cp poll.json body.json
+for field in platform host version employee username csr; do
+    case "$field" in
+        platform) value=macOS;; host) value=$computer;; version) value=$version;;
+        employee) value=$employee;; username) value=$username;; csr) value=$(cat request.csr);;
+    esac
+    plutil -insert "$field" -string "$value" body.json
+done
+plutil -convert json body.json
+post() {
+    curl -q --silent --show-error --fail --max-time 15 --noproxy '*' --proto '=https' \
+        -H 'Content-Type: application/json' --data-binary "@$2" -o response.json "$base/$1"
+}
+field() { plutil -extract "$1" raw -o - response.json; }
+post request body.json
+asset=$(field asset)
+echo "设备编号    $asset"
+echo "申请编号    $(field id)"
+echo '请联系管理员核对本人、电脑及完整申请编号。请保持本窗口打开，审批后自动继续。'
+for ((i=0; i<17280; i++)); do
+    if ! post poll poll.json; then sleep 5; continue; fi
+    case $(field state) in
+        pending) sleep 5;;
+        approved) field certificate >leaf.pem; break;;
+        *) echo '申请未通过或已过期，请联系管理员。'; exit 1;;
+    esac
+done
+[[ -s leaf.pem && $(openssl x509 -in leaf.pem -noout -subject -nameopt RFC2253 | tr -d ' ') == "subject=CN=$asset" ]] || exit 1
+# The private directory is mode 0700. Only the transient import file has an empty transport password.
+printf '%s\n' "$secret" | openssl pkcs12 -export -in leaf.pem -inkey key.pem -passin stdin -passout pass: -out identity.p12
+security import identity.p12 -f pkcs12 -k "$chain" -x -P ''
+rm -f identity.p12 key.pem
+unset secret
+open "$login"
