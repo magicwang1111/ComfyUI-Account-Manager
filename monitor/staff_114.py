@@ -33,7 +33,7 @@ class Staff:
 
     def context(self, ip, fingerprint, origin):
         ctx = dict(peer=ip, ip=ip, secure=True, trusted=False, port=443, origin=origin,
-                   device_prefix='__Host-staff-')
+                   device_prefix='__Host-staff-', device_review_only=True)
         with self.store.db() as db:
             self.store.check_ip(db, ctx, self.store.policy(db))
             enrollment.resolve(db, SimpleNamespace(devices={}, device_registration=True), ctx, fingerprint)

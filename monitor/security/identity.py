@@ -157,8 +157,10 @@ class Identity:
             device = row["id"] if valid else secrets.token_hex(12)
             credential = cookies[key] if valid else secrets.token_urlsafe(48)
             age = max(90 * 86400, int(ttl))
-            # Explicit strict browser approval remains independent of device enrollment.
-            if p["strict_access"] and not valid:
+            # Only the dedicated employee endpoint can use managed certificate
+            # approval in place of a second browser review. MFA was required above.
+            reviewed = managed and ctx.get('device_review_only') and not admin
+            if p["strict_access"] and not valid and not reviewed:
                 if row and row["state"] == "pending" and row["until"] > now and row["ip"] == ctx["ip"]:
                     device, credential = row["id"], cookies[key]
                 else:
@@ -167,7 +169,7 @@ class Identity:
                                (device, uid, name, label(agent), ctx["ip"], now, now+86400, now, digest(credential)))
                     self.log(db, ctx, "device_requested", name, device)
                 return dict(result, stage="pending", device=device, key=key, credential=credential, age=age)
-            if not admin and not p["strict_access"]:
+            if not admin and (reviewed or not p["strict_access"]):
                 others = db.execute(
                     "SELECT id FROM devices WHERE uid=? AND id!=? AND state='active' ORDER BY last DESC",
                     (uid, device),

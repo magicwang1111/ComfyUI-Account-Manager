@@ -5,6 +5,7 @@ app=/opt/am114-monitor
 data=/var/lib/am114-monitor
 tls=/etc/comfy114-tls
 [[ -s $data/security-data/security.sqlite3 && -s /etc/am114-enroll/client-ca.crt ]]
+install -m 640 -g am114mon release/monitor/security/identity.py "$app/monitor/security/"
 install -m 640 -g am114mon release/monitor/staff_114.py "$app/monitor/"
 install -m 640 -g am114mon release/monitor/static/{staff.html,login.js} "$app/monitor/static/"
 for file in passkey.html css/styles.css assets/1.png; do

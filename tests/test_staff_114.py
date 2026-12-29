@@ -48,11 +48,12 @@ async def test_portal(tmp_path, monkeypatch):
             await page.goto(origin+'/')
             otp = pyotp.TOTP(await page.locator('details code').text_content())
             await page.fill('.mfa-code', otp.now())
-            await page.get_by_text('等待浏览器审批').wait_for()
-            with store.db(True) as db:
-                rid = db.execute("SELECT id FROM devices WHERE state='pending'").fetchone()[0]
-                store.decide(db, 'admin', rid, 'approve')
-            await page.get_by_text('重新登录').click()
+            await page.wait_for_url(origin+'/')
+            await page.get_by_text('设备已绑定，登录成功').wait_for()
+            with store.db() as db:
+                assert not db.execute("SELECT 1 FROM devices WHERE state='pending'").fetchone()
+            await page.context.clear_cookies()
+            await page.goto(origin+'/')
             await page.get_by_text('两步身份验证').wait_for()
             offset += 30
             await page.fill('.mfa-code', otp.at(time.time()+offset))
