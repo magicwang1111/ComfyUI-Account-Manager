@@ -18,7 +18,16 @@ class InternalSigner:
     def __init__(self, secret_file: str, max_age_seconds: int = 30):
         self.secret_file = Path(secret_file)
         self.max_age_seconds = max(5, int(max_age_seconds))
-        self.secret = self._load_or_create_secret()
+        directory = os.environ.get('AM_CREDENTIALS_DIRECTORY')
+        if directory is None:
+            self.secret = self._load_or_create_secret()
+        else:
+            if not Path(directory).is_absolute():
+                raise ValueError('AM_CREDENTIALS_DIRECTORY must be absolute')
+            self.secret_file = Path(directory) / 'scheduler_secret.txt'
+            self.secret = self.secret_file.read_bytes().strip()
+            if len(self.secret) < 32:
+                raise ValueError('Invalid scheduler credential')
 
     def _load_or_create_secret(self) -> bytes:
         if self.secret_file.exists():

@@ -15,7 +15,7 @@ from aiohttp import web
 from .port_leases import PortLeases
 from .validate import validate_password, validate_username
 from .sanitizer import Sanitizer
-from ..monitor.admin_bridge import verify as verify_bridge
+from ..monitor.admin_bridge import bridge_path, verify as verify_bridge
 
 
 UI = Path(__file__).parents[1] / 'account-manager-web'
@@ -63,6 +63,8 @@ class PortPolicy:
         except (OSError, sqlite3.Error): pass  # Admin and trusted task paths remain usable.
 
     def initialize_bridge(self):
+        if 'AM_CREDENTIALS_DIRECTORY' in os.environ:
+            return  # Only the external credential administrator can provision this key.
         path=self.store.path.parent/'admin_bridge.key'
         try: descriptor=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
         except FileExistsError: return
@@ -71,7 +73,7 @@ class PortPolicy:
     async def bridge(self, request):
         data=await small_json(request)
         try:
-            key=await asyncio.to_thread((self.store.path.parent/'admin_bridge.key').read_bytes)
+            key=await asyncio.to_thread(bridge_path(self.store.path.parent/'admin_bridge.key').read_bytes)
             if len(key)!=32: raise ValueError('bridge_key')
             envelope=verify_bridge(key,data)
             if not self.is_admin(envelope['actor']): raise ValueError('administrator_required')

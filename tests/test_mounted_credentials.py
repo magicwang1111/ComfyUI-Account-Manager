@@ -55,3 +55,21 @@ def test_local_persistence(config):
     with pytest.warns(UserWarning):
         first = runpy.run_path(str(config))
     assert runpy.run_path(str(config))['SECRET_KEY'] == first['SECRET_KEY']
+
+
+def test_scheduler_and_admin_do_not_create_local_keys(tmp_path, monkeypatch):
+    from test_internal_api import InternalSigner
+    from monitor.admin_bridge import AdminBridge
+    from test_port_upload import policy, leases
+    keys = tmp_path / 'keys'
+    keys.mkdir()
+    monkeypatch.setenv('AM_CREDENTIALS_DIRECTORY', str(keys))
+    old = tmp_path / 'old.txt'
+    with pytest.raises(FileNotFoundError):
+        InternalSigner(old)
+    (keys / 'scheduler_secret.txt').write_bytes(b'x' * 64)
+    assert InternalSigner(old).secret_file.parent == keys
+    assert not old.exists()
+    policy.PortPolicy(leases.PortLeases(tmp_path / 'ports.db'), 8180, None, None).initialize_bridge()
+    assert not (tmp_path / 'admin_bridge.key').exists()
+    assert AdminBridge(old, []).key_path == keys / 'admin_bridge.key'

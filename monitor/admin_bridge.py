@@ -2,10 +2,21 @@
 import hashlib
 import hmac
 import json
+import os
+from pathlib import Path
 import secrets
 import time
 import urllib.error
 import urllib.request
+
+
+def bridge_path(default):
+    directory = os.environ.get('AM_CREDENTIALS_DIRECTORY')
+    if directory is None:
+        return default
+    if not Path(directory).is_absolute():
+        raise ValueError('AM_CREDENTIALS_DIRECTORY must be absolute')
+    return Path(directory) / 'admin_bridge.key'
 
 
 def signature(key, envelope):
@@ -33,7 +44,7 @@ def verify(key, data):
 
 class AdminBridge:
     def __init__(self, key_path, ports):
-        self.key_path,self.ports=key_path,list(ports)
+        self.key_path,self.ports=bridge_path(key_path),list(ports)
         self.selected=None
 
     def request(self, actor, action):
