@@ -1,5 +1,7 @@
 """Exercise only the temporary acceptance worker, via the same Unix transport as the staff gateway."""
 import asyncio
+import sys
+from pathlib import Path
 import re
 import struct
 import zlib
@@ -15,19 +17,52 @@ def image(width):
             +chunk(b'IDAT',zlib.compress((b'\0'+b'\xff\x00\x00'*width)*5))+chunk(b'IEND',b''))
 
 
+SOCKET = Path('/run/am114-canvas-9/editor.sock')
+
+
 async def check():
-    connector = aiohttp.UnixConnector(path='/run/am114-canvas-9/editor.sock')
-    async with aiohttp.ClientSession(base_url='http://localhost', connector=connector) as web:
-        for path in ('/', '/api/features','/api/i18n','/internal/files/input','/api/users','/api/settings','/api/extensions'):
+    if not sys.argv[1:]:
+        return await exercise('http://localhost', aiohttp.UnixConnector(path=str(SOCKET)))
+    if sys.argv[1:] != ['--dispatch']:
+        raise SystemExit('Use no arguments for the worker or --dispatch for the isolated gateway test')
+    from aiohttp import web as aw
+    from aiohttp.test_utils import TestServer
+    from monitor.canvas_114 import dispatch
+
+    async def handler(request):
+        request['security'] = {'origin':'https://example.invalid'}
+        policy = dict(web_submit=True, web_upload=True, web_view=True, web_history=True)
+        return await dispatch(request, SOCKET, policy, lambda: True)
+    app = aw.Application(client_max_size=(4<<20)+16384)
+    app.router.add_route('*','/{path:.*}',handler)
+    server = TestServer(app)
+    await server.start_server()
+    try:
+        await exercise(str(server.make_url('/')))
+    finally:
+        await server.close()
+
+
+async def exercise(url, connector=None):
+    async with aiohttp.ClientSession(base_url=url, connector=connector, headers={'Origin':'https://example.invalid'}) as web:
+        for path in ('/', '/api/features','/api/i18n','/internal/files/input','/api/users','/api/settings','/api/extensions','/api/default_workflow','/api/system_stats','/api/jobs'):
             r = await web.get(path)
             print(path, r.status)
+            assert r.status == 200
+            await r.read()
+        html = await (await web.get('/')).text()
+        for asset in set(re.findall(r'(?:href|src)="([^"?#]+)',html)):
+            if asset.startswith(('http','data:')):
+                continue
+            asset='/'+asset.removeprefix('./').lstrip('/')
+            r = await web.get(asset)
+            print('asset',asset,r.status)
             assert r.status == 200
             await r.read()
         info = await (await web.get('/api/object_info')).json()
         print('available nodes',sorted(info))
         assert len(info)==10
-        async with web.ws_connect('/ws') as ws:
-            assert (await ws.receive_json(timeout=5))['type']=='status'
+
         for raw, status in [(b'not an image',400),(image(2049),400),(image(12),200)]:
             form = aiohttp.FormData()
             form.add_field('image',raw,filename='sample.png',content_type='image/png')
@@ -45,9 +80,20 @@ async def check():
             '5':dict(class_type='ImageInvert',inputs=dict(image=['4',0])),
             '6':dict(class_type='SaveImage',inputs=dict(images=['5',0],filename_prefix='proof')),
         }
-        r = await web.post('/api/prompt',json={'prompt':graph})
+        ws = await web.ws_connect('/ws?clientId=local9')
+        assert (await ws.receive_json(timeout=5))['type']=='status'
+        await ws.send_json({'type':'feature_flags','data':{}})
+        r = await web.post('/api/prompt',json={'client_id':'local9', 'prompt':graph})
         assert r.status == 200, await r.text()
         pid = (await r.json())['prompt_id']
+        for _ in range(40):
+            msg=await ws.receive_json(timeout=8)
+            print(msg['type'])
+            if msg['type']=='execution_success' and msg['data'].get('prompt_id') == pid:
+                break
+        else:
+            raise AssertionError('Missing execution_success event')
+        await ws.close()
         for _ in range(120):
             await asyncio.sleep(.25)
             result = await (await web.get('/api/history/'+pid)).json()
