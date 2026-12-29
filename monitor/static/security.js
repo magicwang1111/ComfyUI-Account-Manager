@@ -239,9 +239,9 @@ function settings() {
     ),
   );
 }
-const time = (t) => new Date(t * 1000).toLocaleString("zh-CN", {
+const time = (t) => t ? new Date(t * 1000).toLocaleString("zh-CN", {
   timeZone: "Asia/Shanghai", hour12: false,
-});
+}) : "—";
 function table(rows, fields, actions, target=page) {
   const grid = el(target, "table"),
     head = el(grid, "tr");
@@ -515,11 +515,14 @@ function render() {
     const list = data.enrollments;
     const labels = {pending:'待审批',approved:'待绑定',active:'已绑定',expired:'已过期',rejected:'已拒绝',reset:'已重置'};
     el(page,'h3',`员工注册 · ${list.filter(r=>r.state==='pending').length} 份待审批`);
-    el(page,'p','电脑名和系统由客户端报告。请独立核实员工、实物、申请编号和设备编号。审批后员工须在 10 分钟内完成绑定。');
+    el(page,'p','电脑名和系统由客户端报告。请独立核实员工、实物、申请编号和设备编号。使用注册工具的普通员工须在获批后 12 小时内完成绑定。已过期请重新申请。');
     if (data.single_admin) el(page,'p','单管理员模式 · 你可以审批自己重置的员工申请。员工还需使用原 Google 验证器确认。');
     btn(page,'刷新申请',load);
-    return table(list.map(r=>({...r,status:labels[r.state]})),
-      {employee:'申请人',username:'用户名',asset:'设备编号',host:'电脑名',platform:'系统',version:'版本',expires:'证书到期',ip:'来源',created:'申请时间',last:'最近登录',status:'状态'},
+    return table(list.map(r=>({...r,
+      until:['pending','approved','expired'].includes(r.state) ? r.until : null,
+      status:r.state==='expired' && r.expires ? '绑定已过期' : labels[r.state],
+    })),
+      {employee:'申请人',username:'用户名',asset:'设备编号',host:'电脑名',platform:'系统',version:'版本',expires:'证书到期',ip:'来源',created:'申请时间',until:'申请或绑定截止',last:'最近登录',status:'状态'},
       (box,r)=>{
         const info = `${r.employee} · ${r.username} · ${r.asset}\n申请编号 ${r.id}`;
         if(r.state==='pending') {

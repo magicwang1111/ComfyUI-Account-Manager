@@ -3,6 +3,7 @@ import json
 import secrets
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import ClientSession
@@ -69,6 +70,36 @@ def test_approval(tmp_path):
         enrollment.decide(store, db, ctx, 'admin', req['id'], 'passkey_reject')
     assert collect(store, ctx, data, ca, signer) == {'state':'rejected'}
     assert not users.get_user('staff_one')[0]
+
+
+@pytest.mark.parametrize('platform', ['macOS', 'Windows'])
+def test_employee_binding_window_starts_at_approval(tmp_path, monkeypatch, platform):
+    store, users, ctx = lab(tmp_path)
+    ctx.update(device_registration=True)
+    ca, signer = issuer()
+    now = time.time()
+    monkeypatch.setattr(enrollment, 'time', SimpleNamespace(time=lambda: now))
+    body = dict(device()[1], platform=platform)
+    req = request_device(store, users.load_users(), ctx, body)
+    assert enrollment.listing(store)[0]['until'] == now + 86400
+    now += 1800
+    with store.db(True) as db:
+        enrollment.decide(store, db, ctx, 'admin', req['id'], 'passkey_approve')
+    deadline = now + 12 * 3600
+    assert enrollment.listing(store)[0]['until'] == deadline
+    now += 601
+    assert collect(store, ctx, body, ca, signer)['state'] == 'approved'
+    now = deadline - 1
+    with store.db() as db:
+        cert = db.execute('SELECT cert FROM enrollments WHERE id=?', (req['id'],)).fetchone()[0]
+        assert enrollment.issued(db, cert)['until'] == deadline
+    now = deadline
+    with store.db() as db, pytest.raises(Denied, match='device_unapproved'):
+        enrollment.issued(db, cert)
+    assert enrollment.listing(store)[0]['state'] == 'expired'
+    assert collect(store, ctx, body, ca, signer) == {'state': 'expired'}
+    new = request_device(store, users.load_users(), ctx, dict(device()[1], platform=platform))
+    assert new['id'] != req['id'] and new['asset'] != req['asset']
 
 
 def test_disable_requires_otp_and_does_not_restore_previous_certificate(tmp_path, monkeypatch):

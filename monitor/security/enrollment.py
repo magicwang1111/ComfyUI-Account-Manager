@@ -6,6 +6,7 @@ import uuid
 
 from . import Denied
 
+EMPLOYEE_BINDING_SECONDS = 12 * 3600
 ACTIONS = {'passkey_approve', 'passkey_reject', 'passkey_reset'}
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS enrollments(
@@ -133,7 +134,8 @@ def decide(store, db, ctx, actor, rid, op, *, single_admin=False):
     if not ctx['secure'] or not row or row['uid'] == actor:
         raise Denied('request_unavailable',409)
     uid = row['uid']
-    if uid.startswith('editor:'):
+    editor = uid.startswith('editor:')
+    if editor:
         from ..editor_identity import factor_owner
         if (ctx.get('editor_review') != actor or ctx.get('port') != 8191 or uid != 'editor:' + actor
                 or not db.execute('SELECT 1 FROM device_requests WHERE id=?', (rid,)).fetchone()):
@@ -154,6 +156,7 @@ def decide(store, db, ctx, actor, rid, op, *, single_admin=False):
         if cancelling:
             db.execute('DELETE FROM ceremonies WHERE enrollment=?',(rid,))
         approved = op == 'passkey_approve'
+        until = now
         if approved:
             previous = previous_reset(db,uid)
             if previous and previous['actor'] == actor:
@@ -161,11 +164,13 @@ def decide(store, db, ctx, actor, rid, op, *, single_admin=False):
                     raise Denied('second_reviewer_required')
                 original_factor(db,uid,previous)
                 store.log(db,ctx,'passkey_single_admin_review',row['username'],rid+' '+actor)
-            if db.execute('SELECT 1 FROM device_requests WHERE id=?', (rid,)).fetchone():
+            device = db.execute('SELECT 1 FROM device_requests WHERE id=?', (rid,)).fetchone()
+            if device:
                 if not ctx.get('device_registration') or row['asset'] in ctx['inventory'].values():
                     raise Denied('device_unapproved')
             elif ctx['inventory'].get(row['cert']) != row['asset']:
                 raise Denied('device_unapproved')
+            until = now + (EMPLOYEE_BINDING_SECONDS if device and not editor else 10 * 60)
         db.execute('UPDATE enrollments SET state=?, actor=?, until=? WHERE id=?',
-                   ('approved' if approved else 'rejected', actor, now+600 if approved else now,rid))
+                   ('approved' if approved else 'rejected', actor, until, rid))
     store.log(db,ctx,op,row['username'],rid+' '+actor)
