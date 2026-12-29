@@ -63,7 +63,8 @@ class Ingress:
             for logical, public in self.ports.items():
                 if self.application(logical):
                     yield public, '/login'
-                    yield self.admin, '/apply/'+logical
+                    if not self.passkeys:
+                        yield self.admin, '/apply/'+logical
         elif role == 'management':
             yield self.ports['8191'], '/login'
             yield self.admin, '/login'

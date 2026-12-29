@@ -47,6 +47,9 @@ async def portal(request, handler):
     if not request.path.startswith('/apply/'):
         return await handler(request)
     cfg = current()
+    if cfg and cfg.passkeys:
+        # Host-only localhost credentials must stay on the mTLS staff origin.
+        raise web.HTTPNotFound()
     port = request.match_info.get('port')
     if cfg and port and not cfg.application(port):
         raise web.HTTPNotFound()

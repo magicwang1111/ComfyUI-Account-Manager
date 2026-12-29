@@ -88,7 +88,8 @@ def readiness(cfg, role, context, serial, source=None):
     """No redirects or retries. Report only predeclared paths, not response bodies."""
     results = []
     for port, path in cfg.readiness(role):
-        conn = HTTPSConnection(cfg.host,port,timeout=5,context=context,source_address=source)
+        name = 'localhost' if cfg.passkeys and role == 'staff' else cfg.host
+        conn = HTTPSConnection(name,port,timeout=5,context=context,source_address=source)
         try:
             conn.connect()
             if int(conn.sock.getpeercert()['serialNumber'],16) != serial:
@@ -110,6 +111,7 @@ def main():
     parser.add_argument('action', nargs='?', default='plan', choices=('plan','render','validate','apply','status','rollback'))
     parser.add_argument('--config', type=Path, default=SITE.with_name('ingress.json'))
     parser.add_argument('--role', choices=('staff','management','clients'), default='staff')
+    parser.add_argument('--test-client-pem',type=Path,help='Isolated staff readiness only, temporary test identity')
     args = parser.parse_args()
     cfg = load(args.config)
     text = render(cfg)
@@ -124,6 +126,11 @@ def main():
             from tools.https_220 import inspect_leaf
             validate_tls(SITE.parent,cfg.host)
             context = ssl.create_default_context(cafile=str(SITE.parent/'ca.crt'))
+            if cfg.passkeys and args.role == 'staff':
+                if not args.test_client_pem or args.test_client_pem.stat().st_mode & 0o077:
+                    parser.error('provide a private temporary --test-client-pem for isolated mTLS checks')
+                check_files(args.test_client_pem)
+                context.load_cert_chain(args.test_client_pem,password=b'')
             checks = readiness(cfg,args.role,context,inspect_leaf(SITE.parent/'server.crt').serial_number)
             for check in checks:
                 print(*check)

@@ -308,6 +308,12 @@ async def test_passkey_ingress(tmp_path,monkeypatch):
         no_cert = await session(ssl.create_default_context(cadata=server_pem.decode()))
         unknown = await session(clients[1][0])
         approved = await session(clients[0][0])
+        from cryptography import x509
+        from tools.deploy_https_proxy import readiness
+        serial = x509.load_pem_x509_certificate(server_pem).serial_number
+        checks = await asyncio.to_thread(readiness,cfg,'staff',clients[0][0],serial)
+        assert len(checks) == 4 and all(code==200 for _,_,code in checks)
+        assert (await no_cert.get(console.origin+'/apply/8180')).status == 404
         for port in range(8180,8184):
             origin = cfg.origin(port)
             assert (await no_cert.get(origin+'/login')).status == 400

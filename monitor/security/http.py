@@ -79,7 +79,7 @@ def services(app, store, port, auth=None, minutes=60):
         if cfg and (not cfg.application(logical) or logical != int(port)):
             raise Denied('mapping_unavailable', 503)
         return web.json_response(dict(port=logical, origin=cfg.origin(logical) if cfg else None,
-                                      application=cfg.application(logical) if cfg else None,
+                                      application=cfg.application(logical) if cfg and not cfg.passkeys else None,
                                       mode='portal' if cfg else 'direct'), headers={'Cache-Control':'no-store'})
 
     app.router.add_get('/am/instance', instance)
