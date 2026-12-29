@@ -25,7 +25,7 @@ python3 - <<'PY'
 import json, pathlib
 p = pathlib.Path('nodes/ComfyUI-Account-Manager/config.json')
 cfg = json.loads(p.read_text())
-for key, file in dict(users_db='users_db.json', log='lab.log', secret_key_file='secret_key.txt',
+for key, file in dict(agent_tasks_db='agent_tasks.sqlite3', users_db='users_db.json', log='lab.log', secret_key_file='secret_key.txt',
                       scheduler_secret_file='scheduler_secret.txt', port_leases_db='leases.sqlite3',
                       scheduler_db='jobs/scheduler.sqlite3', history_db='jobs/history.sqlite3',
                       whitelist='whitelist.txt', blacklist='blacklist.txt').items():
@@ -33,7 +33,14 @@ for key, file in dict(users_db='users_db.json', log='lab.log', secret_key_file='
 cfg.update(distributed_queue_enabled=True, separate_users=True, manager_admin_only=True)
 p.write_text(json.dumps(cfg))
 PY
-chmod -R a+rX nodes
-sudo -n install -d -m 700 -o comfy114 -g comfy114 worker worker/jobs
+mkdir nodes/ComfyUI-Account-Manager/workflow_checkpoints
+for dir in LLM yolo ultralytics; do
+    if [[ ! -e $work/ComfyUI/models/$dir ]]; then mkdir -m 755 "$work/ComfyUI/models/$dir"; fi
+done
+pip=($work/miniconda/envs/comfyui/bin/python -m pip install --only-binary=:all: --no-deps --disable-pip-version-check)
+"${pip[@]}" --target worker-deps timm==1.0.32 pycocotools==2.0.10
+"${pip[@]}" --target triton-deps triton==3.5.1
+chmod -R a+rX nodes worker-deps triton-deps
+sudo -n install -d -m 700 -o comfy114 -g comfy114 worker worker/jobs worker/workflow_checkpoints
 sudo -n setfacl -m u:ubuntu:--x worker
 sudo -n setfacl -m u:ubuntu:rwx,d:u:ubuntu:rwx,d:u:comfy114:rwx worker/jobs
