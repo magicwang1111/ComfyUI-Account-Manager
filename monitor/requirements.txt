@@ -6,5 +6,5 @@ tzdata>=2024.1
 
 pyotp==2.9.0
 qrcode>=8,<9
-cryptography>=41
+cryptography>=42
 fido2==2.3.0

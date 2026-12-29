@@ -48,6 +48,8 @@ def test_approval(tmp_path):
             request_device(store, users.load_users(), ctx, dict(data, **invalid))
     req = request_device(store, users.load_users(), ctx, data)
     assert req == request_device(store, users.load_users(), ctx, data)
+    with pytest.raises(Denied, match='request_changed'):
+        request_device(store, users.load_users(), ctx, dict(data, host='OTHER'))
     assert collect(store, ctx, data, ca, signer) == {'state':'pending'}
     with pytest.raises(Denied):
         collect(store, ctx, device()[1], ca, signer)

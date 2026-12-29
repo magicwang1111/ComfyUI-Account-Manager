@@ -38,10 +38,11 @@ def request_device(store, accounts, ctx, body):
     public = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
     with store.db(True) as db:
         enrollment.expire(db)
-        existing = db.execute('SELECT id,asset,public FROM device_requests JOIN enrollments USING(id) WHERE proof=?',
+        existing = db.execute('SELECT * FROM device_requests JOIN enrollments USING(id) WHERE proof=?',
                               (digest,)).fetchone()
         if existing:
-            if existing['public'] != public:
+            if existing['public'] != public or any(existing[k] != body.get(k) for k in (
+                    'platform', 'host', 'version', 'username', 'employee')):
                 raise Denied('request_changed', 409)
             return dict(id=existing['id'], asset=existing['asset'])
         if db.execute('SELECT count(*) FROM enrollments WHERE ip=? AND created>?',
@@ -66,15 +67,16 @@ def issue(ca, key, row):
             or key.public_key() != ca.public_key()):
         raise Denied('issuer_unavailable', 503)
     # Subject and extensions are controlled by the issuer. Never copy CSR extensions.
+    public = serialization.load_der_public_key(row['public'])
     return (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, row['asset'])]))
             .issuer_name(ca.subject).serial_number(x509.random_serial_number())
-            .public_key(serialization.load_der_public_key(row['public']))
+            .public_key(public)
             .not_valid_before(now-timedelta(minutes=1)).not_valid_after(min(now+timedelta(days=90), ca.not_valid_after_utc))
             .add_extension(x509.BasicConstraints(False, None), True)
             .add_extension(x509.KeyUsage(True, False, False, False, False, False, False, False, False), True)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), False)
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(key.public_key()), False)
-            .add_extension(x509.SubjectKeyIdentifier.from_public_key(serialization.load_der_public_key(row['public'])), False)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(public), False)
             .sign(key, hashes.SHA256()))
 
 

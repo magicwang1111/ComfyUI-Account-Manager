@@ -4,7 +4,7 @@ PyJWT
 bcrypt
 bleach
 filelock
-cryptography>=41
+cryptography>=42
 fido2==2.3.0
 
 pyotp==2.9.0

@@ -40,7 +40,7 @@ printf '%s\n' "$secret" | openssl genrsa -aes256 -passout stdin -out key.pem 204
 printf '%s\n' "$secret" | openssl req -new -sha256 -key key.pem -passin stdin -subj '/CN=ComfyUI Device' -out request.csr
 # Generate both payloads locally. Do not put the poll token on a command line.
 openssl rand -hex 32 | awk '{printf "{\"token\":\"%s\"}",$1}' >poll.json
-cp poll.json body.json
+plutil -convert xml1 -o body.json poll.json
 for field in platform host version employee username csr; do
     case "$field" in
         platform) value=macOS;; host) value=$computer;; version) value=$version;;
@@ -54,7 +54,11 @@ post() {
         -H 'Content-Type: application/json' --data-binary "@$2" -o response.json "$base/$1"
 }
 field() { plutil -extract "$1" raw -o - response.json; }
-post request body.json
+for retry in 1 2 3; do
+    if post request body.json; then break; fi
+    if [[ $retry == 3 ]]; then echo '未确认申请结果，请联系管理员。'; exit 1; fi
+    sleep 3
+done
 asset=$(field asset)
 echo "设备编号    $asset"
 echo "申请编号    $(field id)"
