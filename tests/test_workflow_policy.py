@@ -210,3 +210,29 @@ def test_editor_metadata_only_on_native_routes():
     assert policy.submission_graph(payload, '/prompt') == graph()
     with pytest.raises(policy.Denied, match='invalid_envelope'):
         policy.submission_graph(payload, '/am/api/prompt')
+
+@pytest.mark.parametrize('value', [['1', True], ['1', -1], ['1', 1], ['missing', 0],
+                                   ['1', 0, 0], {'id': '1'}, 'local.png'])
+def test_image_connection(worker, value):
+    data = graph()
+    data['2'] = graph('PreviewImage', images=value)['1']
+    with pytest.raises(policy.Denied):
+        worker.check_workflow(data, 'u')
+
+
+def test_typed_graph(worker):
+    data = graph('PreviewImage', images=['2', 0])
+    data['2'] = graph('LoadImage', image='photo.png')['1']
+    worker.check_workflow(data, 'u')
+    data['1']['inputs']['images'][1] = 1
+    with pytest.raises(policy.Denied, match='invalid_link'):
+        worker.check_workflow(data, 'u')
+
+
+@pytest.mark.parametrize('update', [{'inputs': {'color': False}}, {'inputs': {'other': 'x'}},
+                                    {'_meta': {'title': []}}, {'custom': {}}])
+def test_node_shape(worker, update):
+    data = graph()
+    data['1'].update(update)
+    with pytest.raises(policy.Denied):
+        worker.check_workflow(data, 'u')
