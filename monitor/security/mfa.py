@@ -212,7 +212,7 @@ class MFA:
             # A reset leaves an empty factor row and must never reopen self-service.
             if (
                 factor is None
-                and (p["self_enroll"] or purpose.startswith("passkey:"))
+                and (p["self_enroll"] or purpose.startswith(("passkey:", "device:")))
                 and not db.execute(
                     "SELECT 1 FROM invites WHERE uid=? AND expires>?", (uid, now)
                 ).fetchone()
@@ -232,7 +232,7 @@ class MFA:
         if not row:
             raise Denied("验证已过期，请重新登录", 401)
         if bound:
-            if not self.verify(db, uid, code, ctx, purpose != "renew"):
+            if not self.verify(db, uid, code, ctx, purpose != "renew" and not purpose.startswith("device:")):
                 return self.wrong(db, uid, ctx, p)
             db.execute("DELETE FROM challenges WHERE proof=?", (digest(token),))
             self.log(db, ctx, "mfa_verified", uid)
@@ -266,4 +266,7 @@ class MFA:
             (uid, row["secret"], now, now, step),
         )
         self.log(db, ctx, "mfa_bound", uid)
+        if purpose.startswith('device:'):
+            db.execute('DELETE FROM recovery WHERE uid=?', (uid,))
+            return {}
         return dict(recovery=self.recovery_codes(db, uid))

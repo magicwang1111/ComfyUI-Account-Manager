@@ -25,7 +25,8 @@
       p.type = p.type === "password" ? "text" : "password";
       toggle.textContent = p.type === "text" ? "隐藏" : "显示";
     };
-  let stage = "",
+  let managedAsset = '',
+    stage = "",
     challenge = "",
     username = "",
     renew = false,
@@ -73,7 +74,7 @@
       bind: "绑定身份验证器",
       verify: "两步身份验证",
     }[stage];
-    el("p", `ComfyUI · ${username}`);
+    el("p", `ComfyUI · ${username}${managedAsset ? " · " + managedAsset : ""}`);
     if (stage === "bind") {
       el(
         "p",
@@ -107,7 +108,7 @@
     code.type = "text";
     code.inputMode = invite ? "text" : "numeric";
     code.maxLength = 64;
-    if (stage === "verify" && !renew)
+    if (stage === "verify" && !renew && !managedAsset)
       button("使用恢复码", () => {
         code.inputMode = "text";
         code.placeholder = "一次性恢复码";
@@ -200,6 +201,13 @@
       };
     };
     el('p', `公司设备 · ${info.asset}`);
+    if (info.state === 'device') {
+      managedAsset = info.asset;
+      title.textContent = '正在核对设备授权';
+      notice = el('p'); notice.setAttribute('role','alert');
+      promptFactor(await passkeyApi({action:'device'}));
+      return;
+    }
     if (info.state === 'active') {
       title.textContent = '员工登录';
       el('p', `${username} · 请先完成本机验证，再输入 Google 动态码。`);

@@ -24,6 +24,27 @@ CREATE TABLE IF NOT EXISTS ceremonies(
 '''
 
 
+def issued(db, fingerprint):
+    now = time.time()
+    row = db.execute("""SELECT e.* FROM enrollments e JOIN device_requests d USING(id)
+                        WHERE e.cert=? AND d.expires>? AND (e.state='active' OR
+                        (e.state='approved' AND e.until>?))""", (fingerprint, now, now)).fetchone()
+    if not row:
+        raise Denied('device_unapproved')
+    return row
+
+
+def resolve(db, cfg, ctx, fingerprint):
+    if fingerprint in cfg.devices:
+        ctx['asset'] = cfg.devices[fingerprint]
+    elif cfg.device_registration:
+        ctx['asset'] = issued(db, fingerprint)['asset']
+        ctx['registered_device'] = True
+    else:
+        raise Denied('device_unapproved')
+    ctx['certificate'] = fingerprint
+
+
 def expire(db):
     db.execute("UPDATE enrollments SET state='expired' WHERE state IN ('pending','approved') AND until<=?",
                (time.time(),))

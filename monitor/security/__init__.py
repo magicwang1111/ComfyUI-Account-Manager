@@ -164,7 +164,8 @@ class Store(Identity, MFA):
             if cfg:
                 port = local[1]
                 if request.get('am_signed_device'):
-                    ctx['certificate'] = request['am_signed_device']
+                    from .enrollment import resolve
+                    resolve(db, cfg, ctx, request['am_signed_device'])
                 if peer == cfg.proxy:
                     try:
                         ip = ingress_client(request, cfg, peer, local)
@@ -172,9 +173,9 @@ class Store(Identity, MFA):
                         raise Denied('invalid_ingress') from None
                     ctx.update(ip=ip, trusted=True, secure=True)
                     if cfg.passkeys and port != 8191:
-                        from .source import approved_device
-                        ctx['certificate'] = approved_device(request, cfg)
-                        ctx['asset'] = cfg.devices[ctx['certificate']]
+                        from .source import device_fingerprint
+                        from .enrollment import resolve
+                        resolve(db, cfg, ctx, device_fingerprint(request, cfg))
                         ctx['origin'] = cfg.origin(port)
                     if request.headers.get('Authorization', '').startswith('Bearer am_live_'):
                         raise Denied('gateway_required')

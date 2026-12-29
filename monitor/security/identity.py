@@ -71,6 +71,7 @@ class Identity:
         token="",
         code="",
         remember=False,
+        *, device_users=None,
     ):
         from . import Denied
         from .mfa import required, stamp
@@ -113,7 +114,20 @@ class Identity:
                 "SELECT secret FROM factors WHERE uid=?", (uid,)
             ).fetchone()
             needs = required(p, admin) or bool(factor)
-            if record.get('passkey_only') or ctx.get('certificate'):
+            managed = ctx.get('registered_device')
+            if managed:
+                from .enrollment import issued, original_factor, previous_reset
+                enrollment = issued(db, ctx['certificate'])
+                if (admin or record.get('disabled') or not record.get('passkey_only') or device_users is None
+                        or enrollment['uid'] != uid or enrollment['username'] != name
+                        or purpose != f"device:{enrollment['id']}:{ctx['origin']}"):
+                    raise Denied('device_unapproved')
+                if enrollment['state'] == 'approved':
+                    reset = previous_reset(db, uid)
+                    if reset:
+                        original_factor(db, uid, reset)
+                known, needs, remember = False, True, False
+            elif record.get('passkey_only') or ctx.get('certificate'):
                 enrollment = db.execute("""SELECT id FROM enrollments WHERE uid=? AND cert=?
                     AND state='active'""",(uid,ctx.get('certificate'))).fetchone()
                 if (not enrollment or not record.get('passkey_only') or admin or record.get('disabled')
@@ -129,6 +143,13 @@ class Identity:
                 result = self.challenge(db, ctx, uid, record, purpose, p, token, code)
                 if "stage" in result or "error" in result:
                     return result
+                if managed and enrollment['state'] == 'approved':
+                    try:
+                        device_users.add_passkey_user(uid, name, version=record['token_version'])
+                    except (KeyError, ValueError):
+                        raise Denied('account_changed', 409) from None
+                    db.execute("UPDATE enrollments SET state='active',until=NULL WHERE id=?", (enrollment['id'],))
+                    self.log(db, ctx, 'device_activated', name, enrollment['id'])
                 if result.get("recovery") and purpose != "renew":
                     valid = False
             # Registration identifies the browser. Only a separate trust grant
@@ -136,6 +157,7 @@ class Identity:
             device = row["id"] if valid else secrets.token_hex(12)
             credential = cookies[key] if valid else secrets.token_urlsafe(48)
             age = max(90 * 86400, int(ttl))
+            # Explicit strict browser approval remains independent of device enrollment.
             if p["strict_access"] and not valid:
                 if row and row["state"] == "pending" and row["until"] > now and row["ip"] == ctx["ip"]:
                     device, credential = row["id"], cookies[key]
@@ -206,7 +228,7 @@ class Identity:
                 "INSERT INTO authenticated VALUES(?,?,?)", (sid, stamp(record), needs)
             )
             if record.get('passkey_only'):
-                db.execute('UPDATE enrollments SET last=? WHERE id=?', (now,enrollment[0]))
+                db.execute('UPDATE enrollments SET last=? WHERE id=?', (now,enrollment['id']))
             self.log(db, ctx, "login", name, device)
             return dict(
                 result, credential=credential, key=key, age=age
@@ -231,6 +253,10 @@ class Identity:
                 or (required(p, admin) and not s["mfa"])
             ):
                 raise Denied("session_expired", 401)
+            if ctx.get('registered_device'):
+                from .enrollment import issued
+                if issued(db, ctx['certificate'])['state'] != 'active':
+                    raise Denied('device_invalid', 401)
             if record.get('passkey_only') or ctx.get('certificate'):
                 if (not record.get('passkey_only') or not s['mfa'] or record.get('disabled')
                         or not db.execute("SELECT 1 FROM enrollments WHERE uid=? AND cert=? AND state='active'",

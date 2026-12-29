@@ -149,7 +149,7 @@ def ingress(store, signer=None, local_delegation=None):
                                 raise Denied('invalid_audience')
                             if cfg.passkeys:
                                 cert = request.headers.get('X-AM-Device-ID')
-                                if cert not in cfg.devices:
+                                if not cert or (cert not in cfg.devices and not cfg.device_registration):
                                     raise Denied('device_unapproved')
                                 request['am_signed_device'] = cert
                             request['am_cookie'] = audience

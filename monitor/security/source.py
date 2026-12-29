@@ -57,7 +57,7 @@ def ingress_client(request, cfg, peer, local):
     return ip
 
 
-def approved_device(request, cfg):
+def device_fingerprint(request, cfg):
     """Call only after ingress_client. The lab proxy overwrites both headers."""
     from hashlib import sha256
     from secrets import compare_digest
@@ -74,6 +74,12 @@ def approved_device(request, cfg):
         fingerprint = sha256(PEM_cert_to_DER_cert(unquote(cert[0]))).hexdigest()
     except (ValueError, UnicodeError):
         raise Denied('device_required') from None
+    return fingerprint
+
+
+def approved_device(request, cfg):
+    from . import Denied
+    fingerprint = device_fingerprint(request, cfg)
     if fingerprint not in cfg.devices:
         raise Denied('device_unapproved')
     return fingerprint

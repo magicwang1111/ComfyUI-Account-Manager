@@ -96,7 +96,7 @@ class UsersDB:
             users[id] = user
             self._save_users_unlocked(users)
 
-    def add_passkey_user(self, uid, username):
+    def add_passkey_user(self, uid, username, *, version=None):
         """Only called after approval and registration. Never create a password fallback."""
         with self._lock:
             with open(self.database, encoding="utf-8") as handle:
@@ -109,7 +109,7 @@ class UsersDB:
                 raise ValueError('Conflicting identity')
             if any(u['username'].casefold() == username.casefold() for u in users.values()):
                 raise ValueError('Username already exists')
-            users[uid] = dict(username=username, passkey_only=True, token_version=uuid.uuid4().hex)
+            users[uid] = dict(username=username, passkey_only=True, token_version=version or uuid.uuid4().hex)
             self._save_users_unlocked(users)
 
     def update_account(self, user_id, password=None):
