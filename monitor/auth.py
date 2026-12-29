@@ -24,7 +24,8 @@ def read_accounts(path, passwords=False):
             records = json.load(handle)
         if not isinstance(records, dict) or any(
             not isinstance(v, dict) or not isinstance(v.get('username'), str)
-            or not isinstance(v.get('password'), str) for v in records.values()
+            or ((v.get('admin') or 'password' in v) if v.get('passkey_only') is True
+                else not isinstance(v.get('password'), str)) for v in records.values()
         ):
             raise ValueError('account schema')
         if any('admin' in record and not isinstance(record['admin'], bool) for record in records.values()):
@@ -75,7 +76,7 @@ class Auth:
             # Older Account Manager bcrypt versions accepted longer passwords
             # and hashed their first 72 bytes. Preserve verification of those
             # existing hashes with bcrypt 5, which otherwise raises ValueError.
-            valid = bcrypt.checkpw(password.encode()[:72], record['password'].encode() if record else self.dummy)
+            valid = bcrypt.checkpw(password.encode()[:72], record['password'].encode() if record and not record.get('passkey_only') else self.dummy)
         except (ValueError, TypeError):
             valid = False
         if not valid:

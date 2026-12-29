@@ -15,6 +15,22 @@ UsersDB = users_db_module.UsersDB
 
 
 class UsersDBTests(unittest.TestCase):
+    def test_passkey_employee_has_no_password_fallback(self):
+        from monitor.auth import read_accounts
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'users.json'
+            path.write_text('{}')
+            users = UsersDB(path)
+            users.add_passkey_user('u', 'employee')
+            users.add_passkey_user('u', 'employee')
+            self.assertNotIn('password', read_accounts(path, True)['u'])
+            self.assertFalse(read_accounts(path)['u']['admin'])
+            self.assertFalse(users.check_username_password('employee', 'anything'))
+            with self.assertRaises(ValueError):
+                users.update_account('u', 'password123')
+            with self.assertRaises(ValueError):
+                users.add_passkey_user('v', 'Employee')
+
     def test_login_snapshot_never_changes_shared_cache(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "users.json"

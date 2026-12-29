@@ -96,6 +96,22 @@ class UsersDB:
             users[id] = user
             self._save_users_unlocked(users)
 
+    def add_passkey_user(self, uid, username):
+        """Only called after approval and registration. Never create a password fallback."""
+        with self._lock:
+            with open(self.database, encoding="utf-8") as handle:
+                users = json.load(handle)
+            if uid in users:
+                current = users[uid]
+                if (current.get('passkey_only') is True and not current.get('admin')
+                        and current['username'] == username and 'password' not in current):
+                    return
+                raise ValueError('Conflicting identity')
+            if any(u['username'].casefold() == username.casefold() for u in users.values()):
+                raise ValueError('Username already exists')
+            users[uid] = dict(username=username, passkey_only=True, token_version=uuid.uuid4().hex)
+            self._save_users_unlocked(users)
+
     def update_account(self, user_id, password=None):
         """Reset a password or remove a non-administrator under the shared file lock."""
         hashed = self.hash_password(password) if password is not None else None
@@ -110,6 +126,8 @@ class UsersDB:
                     raise ValueError("Cannot delete administrator")
                 del users[user_id]
             else:
+                if record.get('passkey_only'):
+                    raise ValueError('Reset the Passkey in the security center')
                 record.update(password=hashed, token_version=uuid.uuid4().hex)
             self._save_users_unlocked(users)
 
@@ -132,7 +150,7 @@ class UsersDB:
     def check_username_password(self, username: str, password: str) -> bool:
         """Check if the username and password match."""
         user_id, user_data = self.get_user(username)
-        if not user_id:
+        if not user_id or user_data.get('passkey_only'):
             return False
 
         return bcrypt.checkpw(

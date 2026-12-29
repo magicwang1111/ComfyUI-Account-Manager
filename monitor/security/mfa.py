@@ -27,7 +27,7 @@ def stamp(record):
         str(
             (
                 record["username"],
-                record["password"],
+                record.get("password"),
                 record.get("token_version"),
                 bool(record.get("admin")),
             )
