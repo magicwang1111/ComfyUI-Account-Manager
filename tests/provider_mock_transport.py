@@ -65,7 +65,7 @@ def install():
             calls.append(request.method)
             resp = requests.Response()
             resp.status_code = 200
-            resp._content = json.dumps({'output':{'task_id':'synthetic','task_status':'SUCCEEDED',
+            resp._content = json.dumps({'output':{'task_id':'00000000-0000-4000-8000-000000000009','task_status':'SUCCEEDED',
                                                    'video_url':video_url}}).encode()
             return resp
         calls.append('synthesis')

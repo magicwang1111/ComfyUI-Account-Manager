@@ -159,6 +159,10 @@ TasksMax=150
 LimitCORE=0
 ExecStart=/runtime/bin/python -B -s /provider_service.py $key
 EOF
+    # Keep the private receipt directory out of derived readiness and trial units.
+    if [[ $key == wan ]]; then
+        printf 'StateDirectory=%s\nStateDirectoryMode=0700\n' "$unit" >>"$units/$unit.service"
+    fi
     sed -e '/^ExecStart=/,$d' -e '/^Environment=AM114_ACCEPTANCE=/d' "$units/$unit.service" >"$units/$unit-ready.service"
     cat >>"$units/$unit-ready.service" <<EOF
 PrivateNetwork=yes

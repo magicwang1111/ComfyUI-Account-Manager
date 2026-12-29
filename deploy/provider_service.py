@@ -1,10 +1,12 @@
 """One plugin per Unix socket. Each call executes once in a disposable process."""
+from contextlib import contextmanager
 import ipaddress
 import os
 from pathlib import Path
 import re
 import socket
 import secrets
+import stat
 import struct
 import subprocess
 import sys
@@ -21,6 +23,62 @@ else:
 require = rpc.wire.require
 TTL = 10800
 NODE = re.compile(r'[a-zA-Z0-9_-]{1,64}(?::[a-zA-Z0-9_-]{1,64}){0,12}')
+HAPPY = 'HappyWan Preview Reference To Video'
+WAN_ID = re.compile('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+
+
+def receipt_path(root, uid, prompt, node):
+    require(type(uid) is int and 0 < uid < 2**32)
+    require(type(prompt) is str and str(uuid.UUID(prompt, version=4)) == prompt)
+    require(type(node) is str and len(node) <= 160 and NODE.fullmatch(node))
+    # Dots are not valid in node IDs. Keep subgraph IDs distinct from top-level IDs.
+    return root / f"{uid}.{prompt}.{node.replace(':', '.')}.task"
+
+
+@contextmanager
+def reserve_receipt(uid, prompt, node):
+    root = Path(os.environ['STATE_DIRECTORY'])
+    expected = 'am114-check-wan' if os.getenv('AM114_ACCEPTANCE') == '1' else 'am114-providers-wan'
+    require(root == Path('/var/lib') / expected and root.resolve(strict=True) == root)
+    info = root.stat()
+    require(info.st_uid == os.geteuid() != 0 and stat.S_IMODE(info.st_mode) == 0o700)
+    path = receipt_path(root, uid, prompt, node)
+    # A zero-length marker means that acceptance is unknown. Never reuse it.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        parent = os.open(root, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def capture_submission(client, fd):
+    """Wrap just the native client in this single-call subprocess, before its first poll."""
+    submit = client.create_video
+    attempted = False
+
+    def create(self, *args, **kwargs):
+        nonlocal attempted
+        require(not attempted and os.fstat(fd).st_size == 0)
+        attempted = True
+        result = submit(self, *args, **kwargs)
+        task = result.task_id
+        if type(task) is str and WAN_ID.fullmatch(task):
+            try:
+                if os.write(fd, task.encode('ascii')) == 36:
+                    os.fsync(fd)
+                    os.write(fd, b'\n')
+                    os.fsync(fd)
+            except OSError:
+                # The provider already accepted it. Let the original call deliver its video.
+                pass
+        return result
+
+    client.create_video = create
 
 
 class Assets:
@@ -90,6 +148,10 @@ def child(plugin, name, directory):
         registry = rpc.faults.call('setup', 'Initialization failed', provider_runtime.load_registry,
                                    plugin, os.environ['CREDENTIALS_DIRECTORY'], work)
         params = rpc.faults.call('media', 'Invalid media', rpc.wire.load, sys.stdin.buffer, media_dir=work)
+        if name == HAPPY:
+            require(plugin == provider_runtime.WAN)
+            native = sys.modules[provider_runtime.PACKAGE + '.happywan_nodes']
+            capture_submission(native.HappyWanClient, int(os.environ['AM114_RECEIPT_FD']))
         if name == rpc.AGENT:
             import provider_drama
             result = provider_drama.invoke(provider_runtime.PACKAGE, params, Path(work))
@@ -101,7 +163,7 @@ def child(plugin, name, directory):
             rpc.wire.dump(result, output, roots=(work,))
 
 
-def execute(key, name, directory, source, target):
+def execute(key, name, directory, source, target, receipt_fd=None):
     env = {k:os.environ[k] for k in ('PATH','LANG','PYTHONPATH','SSL_CERT_FILE','CREDENTIALS_DIRECTORY','AM114_TTS_VOICES',
         'AM114_VIDEO_HOSTS','AM114_UPLOAD_HOSTS','OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS',
         'HF_HUB_OFFLINE','TRANSFORMERS_OFFLINE','IMAGEIO_FFMPEG_EXE') if k in os.environ}
@@ -109,10 +171,15 @@ def execute(key, name, directory, source, target):
     if testing:
         env['AM114_ACCEPTANCE'] = '1'
     env['AM114_RESULT_FD'] = str(target.fileno())
+    fds = (target.fileno(),)
+    if receipt_fd is not None:
+        require(key == 'wan' and name == HAPPY)
+        env['AM114_RECEIPT_FD'] = str(receipt_fd)
+        fds += (receipt_fd,)
     source.seek(0)
     subprocess.run([sys.executable, '-B', '-s', str(Path(__file__).resolve()), 'invoke', rpc.PLUGINS[key], name, directory],
                    stdin=source, stdout=subprocess.DEVNULL, stderr=None if testing else subprocess.DEVNULL, env=env,
-                   pass_fds=(target.fileno(),), check=True, timeout=rpc.TIMEOUT)
+                   pass_fds=fds, check=True, timeout=rpc.TIMEOUT)
 
 
 def serve(conn, jobs, capacity):
@@ -130,7 +197,15 @@ def serve(conn, jobs, capacity):
                 require(stream.read(1)==b'')
                 started = True
                 print('invoke', obj['prompt'], obj['node'], obj['name'], flush=True)
-                execute(jobs.key, obj['name'], directory, source, target)
+                if obj['name'] == HAPPY:
+                    with reserve_receipt(uid, obj['prompt'], obj['node']) as fd:
+                        try:
+                            execute(jobs.key, HAPPY, directory, source, target, fd)
+                        finally:
+                            state = 'saved' if os.fstat(fd).st_size == 37 else 'unconfirmed'
+                            print('receipt', obj['prompt'], obj['node'], state, flush=True)
+                else:
+                    execute(jobs.key, obj['name'], directory, source, target)
                 size = target.seek(0, 2)
                 require(0 < size <= rpc.wire.MAX_BYTES)
                 rpc.send(conn, dict(status='ok',size=size))
