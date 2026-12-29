@@ -17,6 +17,7 @@ else:
     from provider_wire import text, video_type
     from provider_fields import AGENT, CONCAT, GROUP, OMNI, UPLOAD, dynamic, slot
 
+MERGERS = frozenset({CONCAT, 'ComfyUI-LLM Concat Video Files'})
 PREVIEWS = frozenset({'ComfyUI-Seedance Preview Video', 'Comfyui-Kling-Wrapper Preview Video',
                       'Wan 3.0 API Preview Video', 'MiniMax H3 Preview Video'})
 METADATA = ('RETURN_TYPES', 'RETURN_NAMES', 'OUTPUT_IS_LIST', 'OUTPUT_NODE', 'CATEGORY', 'DESCRIPTION',
@@ -162,13 +163,17 @@ def adapter(original, name, jobs, deferred=None):
             output = Path(folder_paths.get_output_directory()).resolve(strict=True)
             refs = jobs.claim(context, output)
             params = parameters(self.INPUT_TYPES(), inputs, name)
-            if name == CONCAT:
-                return concatenate(refs, params['video_1'], params['video_2'])
-            if name in PREVIEWS:
-                ref = params['video_url']
+            if name in MERGERS or name in PREVIEWS:
+                if name in MERGERS:
+                    # Legacy filename_prefix never selects a filesystem location.
+                    outputs = concatenate(refs, params['video_1'], params['video_2'])
+                    ref = outputs[1]
+                else:
+                    ref = params['video_url']
+                    outputs = (ref,)
                 path = refs.resolve(ref)
                 url = '/api/view?' + urlencode(dict(type='output', subfolder=path.parent.name, filename=path.name))
-                return {'ui': {'video_url': [url]}, 'result': (ref,)}
+                return {'ui': {'video_url': [url]}, 'result': outputs}
             import provider_client
             roots = tuple(root for root in (folder_paths.get_input_directory(), folder_paths.get_temp_directory(),
                                              refs.root) if Path(root).is_dir())
@@ -185,7 +190,7 @@ def adapter(original, name, jobs, deferred=None):
                 result = (refs.register(result[0]), *result[1:])
             return result
 
-    if name in VIDEO_NAMES or name in PREVIEWS or name in (GROUP, UPLOAD, CONCAT):
+    if name in VIDEO_NAMES or name in PREVIEWS or name in MERGERS or name in (GROUP, UPLOAD):
         # A cached reference must never be reused by another job.
         Remote.IS_CHANGED = staticmethod(lambda **kwargs: float('nan'))
     for attr in METADATA:
@@ -196,6 +201,8 @@ def adapter(original, name, jobs, deferred=None):
 
 def install(registry, enabled, *, deferred=None):
     jobs = Jobs()
+    if CONCAT in enabled:
+        enabled = set(enabled) | MERGERS.intersection(registry)
     replacements = {name: adapter(registry[name], name, jobs, deferred) for name in enabled}
     registry.update(replacements)
     return jobs

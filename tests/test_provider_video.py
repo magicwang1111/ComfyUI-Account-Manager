@@ -166,3 +166,30 @@ def test_kling45_reference_route_and_ports(monkeypatch):
     assert provider_client.route(name) == 'kling' and name in provider_client.enabled()
     monkeypatch.setenv('AM114_PROVIDERS', 'wan')
     assert name not in provider_client.enabled()
+
+
+@pytest.mark.parametrize('name', ['ComfyUI-LLM Timestamp Concat', 'ComfyUI-LLM Concat Video Files'])
+def test_both_mergers_use_job_references_and_preview(monkeypatch, tmp_path, name):
+    import sys
+    from types import SimpleNamespace
+    from deploy import provider_worker as worker
+
+    class Node:
+        RETURN_TYPES = ('VIDEO', 'STRING')
+        OUTPUT_NODE = True
+
+        @staticmethod
+        def INPUT_TYPES():
+            return {'required': dict.fromkeys(('video_1', 'video_2', 'filename_prefix'), ('STRING',))}
+
+    registry = dict.fromkeys(worker.MERGERS, Node)
+    jobs = worker.install(registry, {worker.CONCAT})
+    monkeypatch.setitem(sys.modules, 'folder_paths', SimpleNamespace(get_output_directory=lambda: tmp_path))
+    monkeypatch.setitem(sys.modules, 'comfy_execution.utils', SimpleNamespace(get_executing_context=lambda: None))
+    refs = SimpleNamespace(resolve={'merged': tmp_path/'inside'/'joined.mp4'}.__getitem__)
+    monkeypatch.setattr(jobs, 'claim', lambda *_: refs)
+    monkeypatch.setattr(worker, 'concatenate', lambda r, a, b: {(id(refs), 'a', 'b'): ('video', 'merged')}[id(r), a, b])
+    result = registry[name]().call_provider(video_1='a', video_2='b', filename_prefix='unused')
+    assert result['result'] == ('video', 'merged')
+    assert result['ui']['video_url'] == ['/api/view?type=output&subfolder=inside&filename=joined.mp4']
+    assert registry[name].OUTPUT_NODE
