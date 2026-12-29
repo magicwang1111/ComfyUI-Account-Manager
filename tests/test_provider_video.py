@@ -1,0 +1,117 @@
+import asyncio
+from pathlib import Path
+import socket
+
+import pytest
+
+from deploy import provider_video as video
+from test_provider_wire import sample
+
+
+class Response:
+    status = 200
+    content_type = 'video/mp4'
+    headers = {}
+
+    def __init__(self, data):
+        self.data = data
+        self.content = self
+        self.content_length = len(data)
+
+    async def iter_chunked(self, limit):
+        yield self.data[:12]
+        yield self.data[12:]
+
+
+@pytest.mark.asyncio
+async def test_result_and_reference(tmp_path, monkeypatch):
+    src = tmp_path/'clip.mp4'
+    sample(src)
+    folder = tmp_path/'job'
+    folder.mkdir()
+    result = await video.store(Response(src.read_bytes()), folder)
+    assert Path(result).parent == folder
+    refs = video.VideoRefs(folder)
+    code = refs.register(result)
+    assert refs.resolve(code).read_bytes() == src.read_bytes()
+    with pytest.raises(ValueError):
+        refs.register(src)
+    with pytest.raises(ValueError):
+        video.VideoRefs(folder).resolve(code)
+    with pytest.raises(ValueError):
+        refs.resolve(result)
+    with monkeypatch.context() as patch:
+        patch.setattr(video, 'time', type('Clock', (), {'monotonic': lambda: float('inf')}))
+        with pytest.raises(ValueError):
+            refs.resolve(code)
+    refs.clear()
+    with pytest.raises(ValueError):
+        refs.resolve(code)
+
+
+@pytest.mark.asyncio
+async def test_invalid_media(tmp_path, monkeypatch):
+    response = Response(b'invalid media data')
+    for field, value in [('status', 302), ('content_type', 'text/html'), ('content_length', 0),
+                         ('headers', {'Content-Encoding': 'gzip'}), ('content_length', video.MAX_VIDEO+1),
+                         ('content_length', None)]:
+        with monkeypatch.context() as patch:
+            patch.setattr(response, field, value)
+            with pytest.raises(ValueError):
+                await video.store(response, tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_result_policy(monkeypatch):
+    monkeypatch.delenv('AM114_VIDEO_HOSTS', raising=False)
+    with pytest.raises(ValueError):
+        video.approved_hosts()
+    monkeypatch.setenv('AM114_VIDEO_HOSTS', 'cdn.example.org')
+    approved = video.approved_hosts()
+    assert video.result_host('https://cdn.example.org/v.mp4?sig=test', approved) == 'cdn.example.org'
+    for url in ['http://cdn.example.org/file', 'https://sub.cdn.example.org/v', 'https://user@cdn.example.org/v',
+                'https://cdn.example.org:8443/v', 'https://cdn.example.org/v#text', 'file:///tmp/a',
+                'https://cdn.example.org\\bad/v', 'https://127.0.0.1/v']:
+        with pytest.raises(ValueError):
+            video.result_host(url, approved)
+
+
+@pytest.mark.asyncio
+async def test_resolver_offline(monkeypatch):
+    resolver = video.PublicResolver('cdn.example.org')
+    async def simulated(*args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, 443))]
+    monkeypatch.setattr(asyncio.get_running_loop(), 'getaddrinfo', simulated)
+    for address in ['127.0.0.1', '10.0.0.1', '169.254.0.1', '192.168.0.1', '224.0.0.1', '::1']:
+        with pytest.raises(ValueError):
+            await resolver.resolve('cdn.example.org', 443)
+    address = '8.8.8.8'
+    assert (await resolver.resolve('cdn.example.org', 443))[0]['host'] == address
+
+
+@pytest.mark.parametrize('name', sorted(video.VIDEO_NAMES))
+def test_video_methods(name, tmp_path, monkeypatch):
+    from deploy import provider_methods as methods
+    from monitor.canvas_business import FIELDS
+    impl, fields, layout = video.VIDEO_METHODS[name]
+    assert set(fields.split()) <= set(FIELDS[name])
+    calls = []
+    def generate(self, prompt):
+        calls.append(prompt)
+        return {'ui': {'debug': 'no'}, 'result': ('https://cdn.example.org/result', *(['internal']*(len(layout)-1)))}
+    cls = type(impl, (), dict(FUNCTION='generate', INPUT_TYPES=staticmethod(lambda: {'required': {'prompt': ('STRING',)}}),
+                              generate=generate))
+    registry = {name: cls}
+    monkeypatch.delenv('AM114_VIDEO_HOSTS', raising=False)
+    with pytest.raises(ValueError):
+        methods.invoke(registry, name, {'prompt': 'test'}, tmp_path)
+    assert not calls
+    async def offline(url, root, hosts):
+        assert video.result_host(url, hosts) == 'cdn.example.org'
+        return str(root/'result.mp4')
+    monkeypatch.setattr(video, 'download_result', offline)
+    monkeypatch.setenv('AM114_VIDEO_HOSTS', 'cdn.example.org')
+    result = methods.invoke(registry, name, {'prompt': 'test'}, tmp_path)
+    assert calls == ['test']
+    assert result[0] == str(tmp_path/'result.mp4') and len(result) == len(layout)
+    assert all(v in ('', '{}') for v in result[1:])

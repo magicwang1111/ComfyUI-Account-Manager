@@ -11,8 +11,10 @@ import re
 from pathlib import Path
 
 if __package__:
+    from . import provider_video
     from .provider_wire import check_audio, require, tensor_size, text, video_source, video_type
 else:
+    import provider_video
     from provider_wire import check_audio, require, tensor_size, text, video_source, video_type
 
 
@@ -22,6 +24,7 @@ LLM = 'model thinking_level system_prompt user_prompt'
 DREAM = 'prompt size output_format image'
 BANANA = 'prompt seed aspect_ratio response_mode images system_prompt parallel_requests resolution thinking_level'
 METHODS = {
+    **provider_video.VIDEO_METHODS,
     'ComfyUI-GPT-image Edit': ('GPTImageEditNode',
         'prompt images model n size aspect_ratio quality background output_format input_fidelity', 'IX'),
     'ComfyUI-LLM Claude': ('ClaudeLLMNode', LLM+' image', 'TX'),
@@ -64,10 +67,12 @@ def clean_inputs(cls, allowed, params, directory):
     for key, value in params.items():
         spec = fields[key]
         kind = spec[0]
-        if key in ('image', 'images'):
-            require(kind == 'IMAGE')
+        if kind == 'IMAGE':
             image(value)
-        elif key == 'video':
+        elif kind == 'AUDIO':
+            require(type(value) is dict and set(value) == {'waveform', 'sample_rate'})
+            check_audio(value)
+        elif kind == 'VIDEO':
             require(kind == 'VIDEO' and type(value) is video_type())
             source = value.get_stream_source()
             require(type(source) is str)
@@ -80,15 +85,23 @@ def clean_inputs(cls, allowed, params, directory):
         elif key in ('speed', 'volume'):
             low, high = (0.5, 2) if key == 'speed' else (0, 10)
             require(kind == 'FLOAT' and type(value) in (int, float) and math.isfinite(value) and low <= value <= high)
-        elif key in ('prompt', 'system_prompt', 'user_prompt', 'text'):
+        elif key in ('camera_control_value', 'cfg_scale'):
+            require(kind == 'FLOAT' and type(value) in (int, float) and math.isfinite(value))
+            require(spec[1]['min'] <= value <= spec[1]['max'])
+        elif key in ('prompt', 'system_prompt', 'user_prompt', 'text', 'negative_prompt'):
             require(kind == 'STRING' and type(value) is str and len(value.encode('utf8')) <= 131072)
             text(value)
         elif key in LIMITS:
             low, high = LIMITS[key]
+            if key == 'seed' and cls.__name__ == 'WanReferenceToVideo':
+                low, high = -1, 2147483647
             require(kind == 'INT' and type(value) is int and low <= value <= high)
             if len(spec) > 1:
                 require(spec[1].get('min', low) <= value <= spec[1].get('max', high))
-        elif key in ('web_search', 'include_thoughts', 'timestamps', 'diarization'):
+        elif key == 'duration' and type(value) is int:
+            require(type(kind) in (tuple, list) and value in kind)
+        elif key in ('web_search', 'include_thoughts', 'timestamps', 'diarization',
+                     'watermark', 'audio', 'return_last_frame', 'generate_audio'):
             require(kind == 'BOOLEAN' and type(value) is bool)
             require(key != 'web_search' or not value)
         else:
@@ -128,11 +141,19 @@ async def invoke_async(registry, name, params, directory):
         method = FUNCTIONS.get(name, 'generate')
         require(cls.__name__ == expected and cls.FUNCTION == method)
         kwargs = clean_inputs(cls, fields, params, root)
+        if name in provider_video.VIDEO_NAMES:
+            hosts = provider_video.approved_hosts()
         generate = getattr(cls(), method)
         inspect.signature(generate).bind(**kwargs)
         result = generate(**kwargs)
         if inspect.isawaitable(result):
             result = await result
+        if name in provider_video.VIDEO_NAMES:
+            if type(result) is dict:
+                result = result['result']
+            require(type(result) in (list, tuple) and len(result) == len(layout))
+            path = await provider_video.download_result(result[0], root, hosts)
+            return (path, *('{}' if k == 'X' else '' for k in layout[1:]))
         return clean_output(result, layout)
     except Exception:
         # Do not attach provider diagnostics, request bodies or filesystem paths.
