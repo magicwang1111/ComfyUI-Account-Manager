@@ -7,4 +7,7 @@ if [[ ! "$limit" =~ ^[1-9][0-9]*$ ]] || ! ulimit -Sn "$limit"; then
   exit 1
 fi
 echo "[resource-limits] pid=$$ nofile_soft=$(ulimit -Sn) nofile_hard=$(ulimit -Hn)"
+if [[ -n "${ACCOUNT_MANAGER_INSTANCE_PORT:-}" && "${2:-}" == main.py ]]; then
+  exec "$1" "$(dirname "$0")/managed_worker.py" launch "$@"
+fi
 exec "$@"

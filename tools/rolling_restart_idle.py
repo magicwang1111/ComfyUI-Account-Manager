@@ -115,7 +115,11 @@ def stop_idle(database, port, expected_pid=None):
                     if 'main.py' not in args or '--port' not in args or args[args.index('--port') + 1] != str(port):
                         raise RuntimeError(f'Unexpected worker process on port {port}')
                     # Claims are blocked until the old process has exited.
-                    os.kill(pid, signal.SIGTERM)
+                    if __package__:
+                        from .managed_worker import stop
+                    else:
+                        from managed_worker import stop
+                    stop(port, '127.0.0.1', Path(__file__).resolve().parents[3], pid)
                     deadline = time.monotonic() + 10
                     while process.exists() and time.monotonic() < deadline:
                         time.sleep(0.1)
@@ -392,7 +396,10 @@ def http_health(port, timeout=5, opener=urllib.request.urlopen):
     never 5xx or a timeout, which is what users see as "service down".
     """
     started = time.monotonic()
-    for path, ok in (("/login", (200,)), ("/api/jobs?limit=1", (200, 401))):
+    checks = (("/login", (200,)), ("/api/jobs?limit=1", (200, 401)))
+    if os.getenv('AM_INGRESS'):
+        checks = (("/am/ready", (200,)),)
+    for path, ok in checks:
         try:
             with opener(f"http://127.0.0.1:{port}{path}", timeout=timeout) as response:
                 status = response.status

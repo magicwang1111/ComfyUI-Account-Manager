@@ -171,31 +171,9 @@ port_in_use() {
   return 1
 }
 
-# 强制结束占用指定端口的进程
-kill_port() {
-  local port="$1"
-
-  if command -v fuser >/dev/null 2>&1; then
-    fuser -k "${port}/tcp" 2>/dev/null || true
-    return 0
-  fi
-
-  if command -v lsof >/dev/null 2>&1; then
-    lsof -ti TCP:"${port}" -sTCP:LISTEN 2>/dev/null | xargs -r kill -9 2>/dev/null || true
-    return 0
-  fi
-
-  if command -v ss >/dev/null 2>&1; then
-    ss -tlnpH | awk -v p=":${port}" '
-      $4 ~ p"$" {
-        while (match($0, /pid=([0-9]+)/, a)) {
-          print a[1]
-          $0 = substr($0, RSTART + RLENGTH)
-        }
-      }
-    ' | xargs -r kill -9 2>/dev/null || true
-  fi
-}
+if [[ -n "${AM_INGRESS:-}" ]]; then
+  [[ "${HOST}" == 127.0.0.1 && -r "${AM_INGRESS}" ]] || die "invalid HTTPS worker configuration"
+fi
 
 build_launch_command() {
   local port="$1"
@@ -225,7 +203,7 @@ build_launch_command() {
 
   printf -v python_cmd '%q ' bash "${ACCOUNT_MANAGER_DIR}/tools/launch_with_limits.sh" "${COMFYUI_NOFILE_LIMIT}" "${command[@]}"
 
-  printf 'if [[ -f %q ]]; then set -a; source %q; set +a; fi; if [[ -f %q ]]; then source %q; fi && source %q && conda activate %q && cd %q && export CUDA_VISIBLE_DEVICES=%q && export ACCOUNT_MANAGER_WORKER_CLASS=%q && export ACCOUNT_MANAGER_INSTANCE_PORT=%q && export ACCOUNT_MANAGER_INSTANCE_LOG=%q && export ACCOUNT_MANAGER_FRONTEND_REVISION=%q && export PYTHONUNBUFFERED=1 && set -o pipefail && %s 2>&1 | tee -a %q' \
+  printf 'if [[ -f %q ]]; then set -a; source %q; set +a; fi; if [[ -f %q ]]; then source %q; fi && source %q && conda activate %q && cd %q && export AM_INGRESS=%q && export CUDA_VISIBLE_DEVICES=%q && export ACCOUNT_MANAGER_WORKER_CLASS=%q && export ACCOUNT_MANAGER_INSTANCE_PORT=%q && export ACCOUNT_MANAGER_INSTANCE_LOG=%q && export ACCOUNT_MANAGER_FRONTEND_REVISION=%q && export PYTHONUNBUFFERED=1 && set -o pipefail && %s 2>&1 | tee -a %q' \
     "${OPS_ENV_FILE}" \
     "${OPS_ENV_FILE}" \
     "${OSS_ENV_FILE}" \
@@ -233,6 +211,7 @@ build_launch_command() {
     "${CONDA_SH}" \
     "${CONDA_ENV}" \
     "${APP_DIR}" \
+    "${AM_INGRESS:-}" \
     "${cuda_device}" \
     "${worker_class}" \
     "${port}" \
@@ -334,8 +313,7 @@ start_one() {
   fi
 
   if port_in_use "${port}"; then
-    echo "[${session}] port ${port} is already in use, skipped"
-    return 0
+    die "[${session}] port ${port} is already in use"
   fi
 
   mkdir -p "${INSTANCE_LOG_DIR}/${port}"
@@ -361,54 +339,20 @@ stop_one() {
     return 0
   fi
 
-  tmux send-keys -t "${session}" C-c 2>/dev/null || true
-
+  python3 "${ACCOUNT_MANAGER_DIR}/tools/managed_worker.py" stop "${port}" "${HOST}" "${APP_DIR}" || die "cannot verify worker"
   for ((second = 0; second < STOP_TIMEOUT; second++)); do
-    if ! session_exists "${session}"; then
+    if ! session_exists "${session}" && ! port_in_use "${port}"; then
       echo "[${session}] stopped"
       return 0
     fi
     sleep 1
   done
-
-  tmux kill-session -t "${session}" 2>/dev/null || true
-  echo "[${session}] stopped after force kill"
-  return 0
+  die "[${session}] stop timed out; inspect worker"
 }
 
 restart_one() {
   local index="$1"
-  local session
-  local port
-  local second
-
-  session="$(session_name_for_index "${index}")"
-  port="$(port_for_index "${index}")"
-
-  # 第一步：强制结束 tmux session
-  if session_exists "${session}"; then
-    tmux kill-session -t "${session}" 2>/dev/null || true
-  fi
-
-  # 第二步：强制结束任何占用该端口的进程（无论是否由 tmux 管理）
-  if port_in_use "${port}"; then
-    kill_port "${port}"
-  fi
-
-  # 第三步：等待端口释放
-  for ((second = 0; second < STOP_TIMEOUT; second++)); do
-    if ! port_in_use "${port}"; then
-      break
-    fi
-    sleep 1
-  done
-
-  if port_in_use "${port}"; then
-    echo "[${session}] warning: port ${port} still in use after ${STOP_TIMEOUT}s, skipped"
-    return 0
-  fi
-
-  # 第四步：启动
+  stop_one "${index}"
   start_one "${index}"
 }
 
