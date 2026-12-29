@@ -172,13 +172,17 @@ ExecStart=/runtime/bin/python -B -s /provider_readiness.py $key
 EOF
 done
 systemctl daemon-reload
+if [[ $stage == live ]]; then
+    probes=()
+    for key; do probes+=("$ns-$key-ready.service"); done
+    systemctl start "${probes[@]}"
+fi
 for key; do
     unit=$ns-$key
     if [[ $stage == live ]]; then
-        rc=0; systemctl start "$unit-ready.service" || rc=$?
         echo "$unit configuration probe"
         journalctl --no-pager -o cat -u "$unit-ready.service" -n 8 | grep '^registry=' | tail -1 || true
-        [[ $rc == 0 ]]
+        [[ $(systemctl show "$unit-ready.service" -p Result --value) == success ]]
         systemctl enable --now "$unit.socket"
     else
         systemctl start "$unit.socket"
