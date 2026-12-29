@@ -175,7 +175,7 @@ async def invoke_async(registry, name, params, directory, *, assets=None):
         require(cls.__name__ == expected and cls.FUNCTION == method)
         kwargs = clean_inputs(cls, fields, params, root, name=name, assets=assets)
         if name in provider_video.VIDEO_NAMES:
-            hosts = provider_video.approved_hosts()
+            hosts = provider_video.approved_hosts(name)
         generate = getattr(cls(), method)
         inspect.signature(generate).bind(**kwargs)
         result = generate(**kwargs)

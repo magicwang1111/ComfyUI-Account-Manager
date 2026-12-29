@@ -115,3 +115,21 @@ def test_video_methods(name, tmp_path, monkeypatch):
     assert calls == ['test']
     assert result[0] == str(tmp_path/'result.mp4') and len(result) == len(layout)
     assert all(v in ('', '{}') for v in result[1:])
+
+
+def test_happywan_accelerator_is_specific_to_configured_bailian(monkeypatch):
+    known = 'dashscope-result-bj.oss-cn-beijing.aliyuncs.com'
+    accelerate = 'dashscope-a717.oss-accelerate.aliyuncs.com'
+    target = 'https://'+accelerate+'/video.mp4?sig=synthetic'
+    name = 'HappyWan Preview Reference To Video'
+    monkeypatch.setenv('AM114_VIDEO_HOSTS', known)
+    assert video.result_host(target, video.approved_hosts(name)) == accelerate
+    for other in [video.WAN, None, video.SEED+'First-Frame-to-Video']:
+        with pytest.raises(ValueError):
+            video.result_host(target, video.approved_hosts(other))
+    for bad in [target.replace('a717','other'), target.replace('.com/', '.com.example.org/'),
+                target.replace('https:', 'http:')]:
+        with pytest.raises(ValueError):
+            video.result_host(bad, video.approved_hosts(name))
+    monkeypatch.setenv('AM114_VIDEO_HOSTS', 'cdn.example.org')
+    assert accelerate not in video.approved_hosts(name)

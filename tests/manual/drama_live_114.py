@@ -124,7 +124,7 @@ def happy(registry, root, state, recover):
         return reply
 
     requests.Session.send = traced
-    hosts = video.approved_hosts()
+    hosts = video.approved_hosts(HAPPY)
     if recover:
         task = (state/'accepted.id').read_text('utf8')
         wire.require(re.fullmatch('[a-zA-Z0-9_-]{1,160}', task))

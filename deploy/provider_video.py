@@ -81,9 +81,12 @@ class VideoRefs:
         self.entries.clear()
 
 
-def approved_hosts():
+def approved_hosts(name=None):
     hosts = frozenset(x.strip().lower() for x in os.getenv('AM114_VIDEO_HOSTS', '').split(',') if x.strip())
     require(hosts and len(hosts) <= 64 and all(len(h) <= 253 and HOST.fullmatch(h) for h in hosts))
+    # Official accelerated result bucket observed on a completed HappyWan job.
+    if name == 'HappyWan Preview Reference To Video' and 'dashscope-result-bj.oss-cn-beijing.aliyuncs.com' in hosts:
+        return hosts | {'dashscope-a717.oss-accelerate.aliyuncs.com'}
     return hosts
 
 
