@@ -1,0 +1,37 @@
+server {
+    listen @authority@ ssl;
+    server_name @host@;
+    ssl_certificate /etc/comfy-https/server.crt;
+    ssl_certificate_key /etc/comfy-https/server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    if ($http_host != "@authority@") { return 400; }
+    if ($http_origin !~ "^(https://@escaped@)?$") { return 403; }
+    if ($am_bad_upgrade) { return 403; }
+    @allow@
+    deny all;
+    client_max_body_size @size@m;
+    client_body_timeout 120s;
+    send_timeout 300s;
+    add_header Cache-Control "private, no-store" always;
+    add_header Content-Security-Policy "block-all-mixed-content" always;
+    location / {
+        proxy_pass http://127.0.0.1:@port@;
+        proxy_bind 127.0.0.2;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $am_connection;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+        @clear@
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_hide_header Cache-Control;
+        proxy_next_upstream off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 3600s;
+    }
+}

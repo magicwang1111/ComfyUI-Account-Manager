@@ -4,6 +4,8 @@ import datetime as dt
 import ipaddress
 import os
 from pathlib import Path
+import socket
+import ssl
 import sqlite3
 import subprocess
 import tempfile
@@ -33,6 +35,13 @@ def write(path, data, replace=False, mode=0o600):
     else:
         os.link(f.name,path)
         os.unlink(f.name)
+
+
+def probe(port):
+    context = ssl.create_default_context(cafile=str(KEYS/'ca.crt'))
+    with socket.create_connection((HOST, port), timeout=5) as conn:
+        with context.wrap_socket(conn, server_hostname=HOST) as tls:
+            return int(tls.getpeercert()['serialNumber'], 16)
 
 
 def private(name):
