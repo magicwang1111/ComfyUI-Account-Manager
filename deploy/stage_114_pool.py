@@ -12,7 +12,7 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 FILES = [f'deploy/{n}.py' for n in ('business_nodes canvas_114 canvas_events canvas_media canvas_workspace '
          'pool_home pool_media pool_worker provider_client provider_faults provider_fields provider_methods '
-         'provider_video provider_wire provider_worker pool_dispatch install_114_pool').split()]
+         'provider_video provider_wire provider_worker pool_dispatch install_114_pool handover_114_pool').split()]
 FILES += ['utils/scheduler_store.py', 'monitor/pool_gateway.py', 'monitor/staff_114.py', 'monitor/source.py']
 
 REMOTE = r'''
@@ -55,7 +55,7 @@ def package(rev):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('host',help='SSH config alias for the managed 114 server')
-    parser.add_argument('action',choices=('stage','trial','stop-trial','status'))
+    parser.add_argument('action',choices=('stage','trial','stop-trial','status','preflight','activate'))
     parser.add_argument('--rev',default='HEAD')
     args=parser.parse_args()
     if args.host.startswith('-') or args.rev.startswith('-'):
