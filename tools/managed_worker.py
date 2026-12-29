@@ -16,7 +16,7 @@ def record(port):
     return Path(__file__).resolve().parents[1]/'logs'/'instances'/str(port)/'worker.json'
 
 
-def stop(port, host, app, expected_pid=None):
+def stop(port, host, app, expected_pid=None, *, check_only=False):
     import psutil
     saved = json.loads(record(port).read_text())
     pid = saved[0]
@@ -33,7 +33,8 @@ def stop(port, host, app, expected_pid=None):
                 or args[args.index('--port')+1] != str(port) or args[args.index('--listen')+1] != host
                 or sockets != [(pid, host)]):
             raise RuntimeError('worker identity or listener mismatch')
-        signal.pidfd_send_signal(fd, signal.SIGTERM)
+        if not check_only:
+            signal.pidfd_send_signal(fd, signal.SIGTERM)
     finally:
         os.close(fd)
 
@@ -46,5 +47,7 @@ if __name__ == '__main__':
         temp.write_text(json.dumps(identity(os.getpid())))
         temp.replace(path)
         os.execvp(sys.argv[2], sys.argv[2:])
-    elif sys.argv[1] == 'stop':
-        stop(*sys.argv[2:])
+    elif sys.argv[1] in ('stop', 'check'):
+        stop(*sys.argv[2:], check_only=sys.argv[1] == 'check')
+    else:
+        raise SystemExit('expected launch, check or stop')

@@ -66,3 +66,8 @@ def load(path):
 def current():
     path = os.environ.get('AM_INGRESS')
     return load(path) if path else None
+
+
+if __name__ == '__main__':
+    import sys
+    load(sys.argv[1])

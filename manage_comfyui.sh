@@ -17,6 +17,7 @@ STOP_TIMEOUT="${STOP_TIMEOUT:-10}"
 ACCOUNT_MANAGER_DIR="${ACCOUNT_MANAGER_DIR:-${APP_DIR}/custom_nodes/ComfyUI-Account-Manager}"
 INSTANCE_LOG_DIR="${INSTANCE_LOG_DIR:-${ACCOUNT_MANAGER_DIR}/logs/instances}"
 OSS_ENV_FILE="${OSS_ENV_FILE:-$(dirname -- "${APP_DIR}")/Comfyui-admin/oss.env}"
+readonly EXPECTED_INGRESS="${AM_INGRESS:-}"
 OPS_ENV_FILE="${OPS_ENV_FILE:-$(dirname -- "${APP_DIR}")/Comfyui-admin/resource-ops.env}"
 if [[ -f "${OPS_ENV_FILE}" ]]; then
   set -a
@@ -171,8 +172,8 @@ port_in_use() {
   return 1
 }
 
-if [[ -n "${AM_INGRESS:-}" ]]; then
-  [[ "${HOST}" == 127.0.0.1 && -r "${AM_INGRESS}" ]] || die "invalid HTTPS worker configuration"
+if [[ -n "${EXPECTED_INGRESS}" && "${AM_INGRESS:-}" != "${EXPECTED_INGRESS}" ]]; then
+  die "worker ingress changed in environment"
 fi
 
 build_launch_command() {
@@ -308,6 +309,7 @@ start_one() {
   port="$(port_for_index "${index}")"
 
   if session_exists "${session}"; then
+    python3 "${ACCOUNT_MANAGER_DIR}/tools/managed_worker.py" check "${port}" "${HOST}" "${APP_DIR}" || die "cannot verify existing worker"
     echo "[${session}] already running on port ${port}"
     return 0
   fi
@@ -448,6 +450,10 @@ main() {
       mapfile -t targets < <(expand_targets "$@")
 
       if [[ "${action}" == "start" || "${action}" == "restart" ]]; then
+        if [[ -n "${AM_INGRESS:-}" ]]; then
+          [[ "${HOST}" == 127.0.0.1 && -r "${AM_INGRESS}" ]] || die "invalid HTTPS worker configuration"
+          python3 "${ACCOUNT_MANAGER_DIR}/monitor/ingress.py" "${AM_INGRESS}" || die "invalid isolated profile"
+        fi
         ACCOUNT_MANAGER_FRONTEND_REVISION="${ACCOUNT_MANAGER_FRONTEND_REVISION:-$(frontend_revision)}"
         [[ "${ACCOUNT_MANAGER_FRONTEND_REVISION}" =~ ^[0-9]+$ ]] || die "ACCOUNT_MANAGER_FRONTEND_REVISION must be numeric"
       fi
@@ -459,9 +465,9 @@ main() {
       local index
       for index in "${targets[@]}"; do
         case "${action}" in
-          start)   start_one   "${index}" || true ;;
-          stop)    stop_one    "${index}" || true ;;
-          restart) restart_one "${index}" || true ;;
+          start)   start_one   "${index}" ;;
+          stop)    stop_one    "${index}" ;;
+          restart) restart_one "${index}" ;;
           status)  status_one  "${index}" ;;
         esac
       done

@@ -251,3 +251,45 @@ def test_external_rotation(tmp_path):
     finally:
         proc.terminate()
         proc.wait(timeout=5)
+
+
+def test_managed_process_identity(tmp_path):
+    """Only a test child launched inside this network namespace may be signalled."""
+    import shutil
+    import sys
+    script = tmp_path/'tools'/'managed_worker.py'
+    script.parent.mkdir()
+    shutil.copyfile(ROOT/'tools'/script.name,script)
+    (tmp_path/'main.py').write_text('''import socket,time
+from pathlib import Path
+with socket.socket() as s:
+    s.bind(('127.0.0.1',8187))
+    s.listen()
+    Path('ready').touch()
+    time.sleep(30)
+''')
+    cmd = [sys.executable,str(script)]
+    process = subprocess.Popen(cmd+['launch',sys.executable,'main.py','--listen','127.0.0.1','--port','8187'],
+                               cwd=tmp_path,env=dict(os.environ,ACCOUNT_MANAGER_INSTANCE_PORT='8187'))
+    try:
+        for _ in range(50):
+            if (tmp_path/'ready').exists():
+                break
+            time.sleep(.05)
+        assert process.poll() is None and (tmp_path/'ready').exists()
+        params = ['8187','127.0.0.1',str(tmp_path)]
+        subprocess.run(cmd+['check']+params,check=True)
+        record = tmp_path/'logs/instances/8187/worker.json'
+        saved = json.loads(record.read_text())
+        assert saved[0] == process.pid
+        record.write_text(json.dumps([process.pid,'0',saved[2]]))
+        rejected = subprocess.run(cmd+['stop']+params,capture_output=True)
+        assert rejected.returncode and b'identity or listener mismatch' in rejected.stderr
+        assert process.poll() is None
+        record.write_text(json.dumps(saved))
+        subprocess.run(cmd+['stop']+params,check=True)
+        assert process.wait(timeout=3) == -15
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=3)

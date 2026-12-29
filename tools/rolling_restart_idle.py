@@ -397,7 +397,7 @@ def http_health(port, timeout=5, opener=urllib.request.urlopen):
     """
     started = time.monotonic()
     checks = (("/login", (200,)), ("/api/jobs?limit=1", (200, 401)))
-    if os.getenv('AM_INGRESS'):
+    if os.getenv('AM_INGRESS') or Path('/etc/comfy-https/ingress.json').is_file():
         checks = (("/am/ready", (200,)),)
     for path, ok in checks:
         try:
