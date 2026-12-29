@@ -1,7 +1,7 @@
 import pytest
 
 from deploy import provider_methods as methods
-from monitor.canvas_business import FIELDS
+from deploy.business_nodes import PROVIDERS
 
 
 class FakeVideo:
@@ -58,7 +58,7 @@ def test_simulated_providers(name, tmp_path, monkeypatch):
     monkeypatch.setattr(methods, 'video_type', lambda: FakeVideo)
     monkeypatch.setenv('AM114_TTS_VOICES', 'demo')
     registry, values, called = fixture(name, tmp_path)
-    assert set(values) <= set(FIELDS[name])
+    assert name in PROVIDERS
     result = methods.invoke(registry, name, values, tmp_path)
     assert called == [values]
     assert type(result) is tuple

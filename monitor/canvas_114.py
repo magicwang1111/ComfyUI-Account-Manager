@@ -114,8 +114,6 @@ async def dispatch(request, sock, policy, validate, *, business=False):
                 return response
             if path.startswith('/api/object_info/'):
                 singled = path[len('/api/object_info/'):]
-                if singled not in canvas_business.FIELDS:
-                    raise web.HTTPNotFound()
                 path = '/api/object_info'
     if request.method == 'GET':
         response = static(path)
@@ -147,9 +145,7 @@ async def dispatch(request, sock, policy, validate, *, business=False):
             raise web.HTTPBadRequest()
         try:
             body = await request.json()
-            options['json'] = canvas_business.clean_prompt(body, preflight=path.endswith('/preflight'))
-        except canvas_business.GatewayRequired:
-            return problem('工作流包含尚未接通的外部服务节点，暂时无法生成。请联系管理员查看节点管理。', 503)
+            options['json'] = canvas_business.clean_prompt(body)
         except (ValueError, TypeError, OverflowError, RecursionError, KeyError, LookupError):
             return problem('请检查节点参数和连线，并在本机画布重新上传工作流引用的素材。')
     elif request.method == 'POST' and path == '/api/prompt' and policy['web_submit']:
@@ -193,7 +189,9 @@ async def dispatch(request, sock, policy, validate, *, business=False):
                     return web.Response(body=await result.read(), content_type='image/png')
                 data = await result.json()
                 if path == '/api/object_info':
-                    allowed = canvas_business.FIELDS if business else CLASSES
+                    if singled is not None and singled not in data:
+                        raise web.HTTPNotFound()
+                    allowed = data if business else CLASSES
                     data = {k:v for k,v in data.items() if k in allowed and (singled is None or singled == k)}
                 if path == '/api/magicwrapper/prompts':
                     data = {'items':[{'name':r['name']} for r in data.get('items',[]) if isinstance(r,dict)

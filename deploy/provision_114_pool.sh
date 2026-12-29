@@ -72,8 +72,8 @@ EOF
     ready=no
     for _ in {1..90}; do
         systemctl is-active --quiet "$unit" || break
-        if runuser -u am114mon -- curl -fs --max-time 4 --unix-socket "/run/am114-canvas-$slot/editor.sock" http://localhost/am114/nodes |
-            python3 -c 'import json,sys; j=sys.stdin.read(); sys.exit(0 if j and len(json.loads(j)["nodes"])==150 else 1)'; then
+        if runuser -u am114mon -- curl -fs --max-time 4 --unix-socket "/run/am114-canvas-$slot/editor.sock" http://localhost/api/object_info |
+            python3 -c 'import json,sys; j=sys.stdin.read(); sys.exit(0 if j and len(json.loads(j))==150 else 1)'; then
             ready=yes; break
         fi
         sleep 1

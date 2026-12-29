@@ -92,9 +92,9 @@ async def test_resolver_offline(monkeypatch):
 @pytest.mark.parametrize('name', sorted(video.VIDEO_NAMES))
 def test_video_methods(name, tmp_path, monkeypatch):
     from deploy import provider_methods as methods
-    from monitor.canvas_business import FIELDS
+    from deploy.business_nodes import PROVIDERS
     impl, fields, layout = video.VIDEO_METHODS[name]
-    assert set(fields.split()) <= set(FIELDS[name])
+    assert name in PROVIDERS and len(fields.split())==len(set(fields.split()))
     calls = []
     def generate(self, prompt):
         calls.append(prompt)

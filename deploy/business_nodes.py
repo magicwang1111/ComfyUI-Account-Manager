@@ -1,4 +1,4 @@
-"""Reviewed business node manifest. Network-backed classes require a separate gateway."""
+"""Load the installed business plugins. ComfyUI validates node schemas at submission."""
 import json
 from pathlib import Path
 import re
@@ -6,18 +6,18 @@ import re
 from aiohttp import web
 
 
-# (registered repository, execution mode, exact native class names)
+# (installed repository, native class names)
 TABLE = (
-    ('ComfyUI-GPT-image', 'gateway', (
+    ('ComfyUI-GPT-image', (
         'ComfyUI-GPT-image Edit',
     )),
-    ('ComfyUI-LLM', 'cpu', (
+    ('ComfyUI-LLM', (
         'ComfyUI-LLM Skill Prompt',
         'ComfyUI-LLM Split Segments',
         'ComfyUI-LLM Video Info',
         'ComfyUI-LLM Video Output',
     )),
-    ('ComfyUI-LLM', 'gateway', (
+    ('ComfyUI-LLM', (
         'ComfyUI-LLM Agent SDK',
         'ComfyUI-LLM Agent Task',
         'ComfyUI-LLM Bailian ASR',
@@ -32,11 +32,11 @@ TABLE = (
         'ComfyUI-LLM Qwen Bailian',
         'ComfyUI-LLM Timestamp Concat',
     )),
-    ('ComfyUI-MagicWrapper', 'cpu', (
+    ('ComfyUI-MagicWrapper', (
         'MagicAudioSpeed',
         'MagicPromptSelect',
     )),
-    ('ComfyUI-MediaInput', 'cpu', (
+    ('ComfyUI-MediaInput', (
         'MediaInput.Batch',
         'MediaInput.Bind',
         'MediaInput.Collect',
@@ -49,29 +49,29 @@ TABLE = (
         'MediaInput.Tensor',
         'MediaInput.Text',
     )),
-    ('ComfyUI-MiniMax-H3-API', 'cpu', (
+    ('ComfyUI-MiniMax-H3-API', (
         'MiniMax H3 Content Builder',
         'MiniMax H3 Context IR',
     )),
-    ('ComfyUI-MiniMax-H3-API', 'gateway', (
+    ('ComfyUI-MiniMax-H3-API', (
         'MiniMax H3 Fast Generate Video',
         'MiniMax H3 Generate Video',
         'MiniMax H3 Max Generate Video',
         'MiniMax H3 Max Turbo Generate Video',
         'MiniMax H3 Preview Video',
     )),
-    ('ComfyUI-Nanobanana', 'cpu', (
+    ('ComfyUI-Nanobanana', (
         'ComfyUI-Nanobanana Nano Banana 3 Save Image',
         'ComfyUI-Nanobanana Save Image',
     )),
-    ('ComfyUI-Nanobanana', 'gateway', (
+    ('ComfyUI-Nanobanana', (
         'ComfyUI-Nanobanana Nano Banana 2',
         'ComfyUI-Nanobanana Nano Banana 2.1',
         'ComfyUI-Nanobanana Nano Banana 3 Advanced',
         'ComfyUI-Nanobanana Nano Banana 3 Save SVG',
         'ComfyUI-Nanobanana Nano Banana Pro',
     )),
-    ('ComfyUI-Qwen-Image-Api', 'cpu', (
+    ('ComfyUI-Qwen-Image-Api', (
         'GoumeiAnalysisSheet',
         'GoumeiAutoDialogue',
         'GoumeiDialogue',
@@ -81,11 +81,11 @@ TABLE = (
         'GoumeiSelectLogoDetails',
         'GoumeiVideoPrompt',
     )),
-    ('ComfyUI-Qwen-Image-Api', 'gateway', (
+    ('ComfyUI-Qwen-Image-Api', (
         'QwenImageAPI',
         'Wan27ImageAPI',
     )),
-    ('ComfyUI-Seedance', 'gateway', (
+    ('ComfyUI-Seedance', (
         'ComfyUI-Seedance 2.5 Omni-to-Video',
         'ComfyUI-Seedance Asset Model-to-Video',
         'ComfyUI-Seedance Create Asset Group',
@@ -96,56 +96,56 @@ TABLE = (
         'ComfyUI-Seedance Voice Clone V3 TTS',
         'ComfyUI-Seedance Voice Clone V3 Train',
     )),
-    ('ComfyUI-Seedream', 'cpu', (
+    ('ComfyUI-Seedream', (
         'ComfyUI-Seedream Save Image',
     )),
-    ('ComfyUI-Seedream', 'gateway', (
+    ('ComfyUI-Seedream', (
         'ComfyUI-Seedream 5.0 Flash',
         'ComfyUI-Seedream 5.0 Lite',
         'ComfyUI-Seedream 5.0 Pro',
         'ComfyUI-Seedream 5.5',
     )),
-    ('ComfyUI-Subtitle', 'gateway', (
+    ('ComfyUI-Subtitle', (
         'TencentSubtitleBurn',
     )),
-    ('ComfyUI-Super-Resolution', 'gateway', (
+    ('ComfyUI-Super-Resolution', (
         'LASVideoSuperResolution',
         'TencentMPSVideoEnhance',
         'VolcengineVideoEnhance',
     )),
-    ('ComfyUI-TTS', 'gateway', (
+    ('ComfyUI-TTS', (
         'MiniMaxTextToSpeech',
         'MiniMaxVoiceClone',
     )),
-    ('ComfyUI-Video-Preprocess', 'cpu', (
+    ('ComfyUI-Video-Preprocess', (
         'Video Preprocess Mask Faces',
         'Video Preprocess Preview',
         'Video Preprocess Remove Audio',
         'Video Preprocess Validate',
     )),
-    ('ComfyUI-Video-Preprocess', 'gateway', (
+    ('ComfyUI-Video-Preprocess', (
         'Video Preprocess Detect Captions',
         'Video Preprocess Mask Faces (IMM)',
         'Video Preprocess Process Captions',
     )),
-    ('ComfyUI-VideoHelperSuite', 'cpu', (
+    ('ComfyUI-VideoHelperSuite', (
         'VHS_LoadVideo',
         'VHS_VideoCombine',
         'VHS_VideoInfo',
         'VHS_VideoInfoLoaded',
         'VHS_VideoInfoSource',
     )),
-    ('ComfyUI-Wan3.0-API', 'gateway', (
+    ('ComfyUI-Wan3.0-API', (
         'HappyWan Preview Reference To Video',
         'Wan 3.0 API Preview Video',
         'Wan 3.0 API Reference To Video',
     )),
-    ('Comfyui-Kling-Wrapper', 'cpu', (
+    ('Comfyui-Kling-Wrapper', (
         'Comfyui-Kling-Wrapper Custom Voice List Builder',
         'Comfyui-Kling-Wrapper Element List Builder',
         'Comfyui-Kling-Wrapper Lip Sync Audio Input',
     )),
-    ('Comfyui-Kling-Wrapper', 'gateway', (
+    ('Comfyui-Kling-Wrapper', (
         'Comfyui-Kling-Wrapper Advanced Element Create',
         'Comfyui-Kling-Wrapper Clothing Dupe',
         'Comfyui-Kling-Wrapper Custom Voice Create',
@@ -164,7 +164,7 @@ TABLE = (
         'Comfyui-Kling-Wrapper Preview Video',
         'Comfyui-Kling-Wrapper Text2Video',
     )),
-    ('am114-compat', 'cpu', (
+    ('am114-compat', (
         'Audio Cut (mtb)',
         'CR Text',
         'Get resolution [Crystools]',
@@ -172,7 +172,7 @@ TABLE = (
         'easy mathInt',
         'easy showAnything',
     )),
-    ('comfy_extras', 'cpu', (
+    ('comfy_extras', (
         'BatchImagesNode',
         'ConcatenateVideo',
         'ImageCrop',
@@ -192,7 +192,7 @@ TABLE = (
         'TrimAudioDuration',
         'Video Slice',
     )),
-    ('comfyui-kjnodes', 'cpu', (
+    ('comfyui-kjnodes', (
         'ImageBatchMulti',
         'ImageConcatMulti',
         'ImagePass',
@@ -200,7 +200,7 @@ TABLE = (
         'SimpleCalculatorKJ',
         'StringConstantMultiline',
     )),
-    ('nodes', 'cpu', (
+    ('nodes', (
         'EmptyImage',
         'ImageBatch',
         'ImageInvert',
@@ -209,16 +209,14 @@ TABLE = (
         'PreviewImage',
         'SaveImage',
     )),
-    ('was-node-suite-comfyui', 'cpu', (
+    ('was-node-suite-comfyui', (
         'Load Image Batch',
         'Text Concatenate',
         'Text Multiline',
     )),
 )
 
-PROVIDERS = {name: source for source, _, names in TABLE for name in names}
-CPU = frozenset(name for _, mode, names in TABLE if mode == 'cpu' for name in names)
-GATEWAY = frozenset(PROVIDERS) - CPU
+PROVIDERS = {name: source for source, names in TABLE for name in names}
 
 
 class Compatible:
@@ -362,27 +360,19 @@ def sanitize(info):
     return public
 
 
-def listing(registry, info):
-    return {'nodes':[dict(name=name,display=row.get('display_name') or name,source=origin(registry[name]),
-                         category=row.get('category') or '',mode='gateway' if name in GATEWAY else 'cpu',
-                         output=bool(row.get('output_node'))) for name,row in sorted(info.items()) if name in registry]}
-
-
 LOADERS = {'LoadImage':('image','png'), 'LoadAudio':('audio','wav'), 'LoadVideo':('file','mp4'),
            'VHS_LoadVideo':('video','mp4')}
 
 
-def check_prompt(graph,directory,*,preflight=False):
+def check_prompt(graph,directory):
     if not isinstance(graph,dict) or not 1 <= len(graph) <= 256:
         raise web.HTTPBadRequest()
     for node in graph.values():
         if not isinstance(node,dict) or not isinstance(node.get('inputs'),dict):
             raise web.HTTPBadRequest()
         name, fields = node.get('class_type'), node['inputs']
-        if not isinstance(name,str) or name not in PROVIDERS:
-            raise web.HTTPForbidden()
-        if name in GATEWAY and not preflight:
-            raise web.HTTPServiceUnavailable(text='Provider gateway required')
+        if not isinstance(name,str):
+            raise web.HTTPBadRequest()
         if name in LOADERS:
             key,ext=LOADERS[name]
             filename=fields.get(key)
@@ -420,22 +410,11 @@ def check_prompt(graph,directory,*,preflight=False):
 
 @web.middleware
 async def business(request, handler):
-    import nodes, folder_paths
+    import folder_paths
     path = request.path
-    if path == '/am114/nodes' or path in ('/object_info','/api/object_info'):
-        from comfy_api.internal import _ComfyNodeInternal
+    if path in ('/object_info','/api/object_info'):
         if request.method != 'GET':
             raise web.HTTPForbidden()
-        # Reuse native node schemas and exclude every unreviewed class.
-        if path == '/am114/nodes':
-            info={}
-            for name,cls in nodes.NODE_CLASS_MAPPINGS.items():
-                if issubclass(cls,_ComfyNodeInternal):
-                    info[name]=cls.GET_NODE_INFO_V1()
-                else:
-                    info[name]=dict(category=getattr(cls,'CATEGORY',''),display_name=nodes.NODE_DISPLAY_NAME_MAPPINGS.get(name,name),
-                                    output_node=getattr(cls,'OUTPUT_NODE',False))
-            return web.json_response(listing(nodes.NODE_CLASS_MAPPINGS, scrub(info)))
         response = await handler(request)
         return web.json_response(sanitize(json.loads(response.body)))
     if path.startswith(('/api/object_info/','/object_info/')):
@@ -444,6 +423,6 @@ async def business(request, handler):
         body=await request.json()
         if not isinstance(body,dict):
             raise web.HTTPBadRequest()
-        check_prompt(body.get('prompt'),Path(folder_paths.get_input_directory()),preflight=path.endswith('/preflight'))
+        check_prompt(body.get('prompt'),Path(folder_paths.get_input_directory()))
         request._read_bytes=json.dumps(body,ensure_ascii=False).encode()
     return await handler(request)

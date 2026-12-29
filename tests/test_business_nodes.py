@@ -9,19 +9,14 @@ def graph(name, **fields):
 
 
 def test_registry():
-    assert sum(len(classes) for _, _, classes in nodes.TABLE) == len(nodes.PROVIDERS)
-    assert not nodes.CPU & nodes.GATEWAY
-    assert set(nodes.COMPAT) <= nodes.CPU
-    assert all(name in nodes.GATEWAY for name in nodes.PROVIDERS if name.endswith(' Preview Video'))
+    assert sum(len(classes) for _, classes in nodes.TABLE)==len(nodes.PROVIDERS)==150
+    assert set(nodes.COMPAT) <= nodes.PROVIDERS.keys()
 
 
-def test_gateway_preflight(tmp_path):
-    for kind in nodes.GATEWAY:
-        nodes.check_prompt(graph(kind), tmp_path, preflight=True)
-        with pytest.raises(web.HTTPServiceUnavailable):
-            nodes.check_prompt(graph(kind), tmp_path)
-    with pytest.raises(web.HTTPForbidden):
-        nodes.check_prompt(graph('unlisted'), tmp_path, preflight=True)
+def test_all_deployed_nodes_go_to_native_validation(tmp_path):
+    for kind in nodes.PROVIDERS:
+        from business_inputs import sample
+        nodes.check_prompt(graph(kind, **sample(kind,tmp_path)), tmp_path)
 
 
 def test_media(tmp_path):

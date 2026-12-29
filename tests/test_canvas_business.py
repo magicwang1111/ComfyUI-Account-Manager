@@ -1,7 +1,8 @@
 import json
 
 import pytest
-from monitor.canvas_business import clean_prompt, GatewayRequired, FIELDS, CPU, GATEWAY
+from monitor.canvas_business import clean_prompt
+from deploy.business_nodes import PROVIDERS
 
 
 def node(kind,**inputs):
@@ -12,13 +13,24 @@ def graph(*nodes):
     return {'prompt':{str(index):value for index,value in enumerate(nodes,1)}}
 
 
-def test_manifest_matches_registry():
-    assert set(FIELDS)==CPU|GATEWAY
-    for kind in GATEWAY:
-        with pytest.raises(GatewayRequired):
-            clean_prompt(graph(node(kind)))
-        assert clean_prompt(graph(node(kind)),preflight=True)['prompt']['1']['class_type']==kind
-        assert clean_prompt(graph(node(kind)),enabled={kind})['prompt']['1']['class_type']==kind
+def test_no_per_node_gate(tmp_path):
+    from business_inputs import sample
+    for kind in PROVIDERS:
+        body = graph(node(kind, **sample(kind,tmp_path)))
+        assert clean_prompt(body)['prompt']['1']['class_type'] == kind
+
+
+def test_drama_dynamic_media_and_segments():
+    body = graph(node('LoadImage',image='1'*32+'.png'),
+                 node('ComfyUI-LLM Qwen Agent', skill_override='短剧原创剧本',output_dir='ComfyUI-LLM-Agent',
+                      max_agent_turns=20,**{'reference_images.image0':['1',0]}),
+                 node('HappyWan Preview Reference To Video',prompt=['2',1],image_01=['1',0]),
+                 node('Wan 3.0 API Preview Video',video_url=['3',0]),
+                 node('ComfyUI-Seedance Upload Asset',image=['1',0]),
+                 node('ComfyUI-Seedance 2.5 Omni-to-Video',asset_01=['5',0]),
+                 node('ComfyUI-Seedance Preview Video',video_url=['6',0]),
+                 node('ComfyUI-LLM Timestamp Concat',video_1=['4',0],video_2=['7',0]))
+    assert all(clean_prompt(body)['prompt'][key]['inputs']==row['inputs'] for key,row in body['prompt'].items())
 
 
 def test_browser_subgraph():
@@ -35,11 +47,8 @@ def test_media_preflight():
     raw=json.dumps({'version':1,'items':[{'file':'a'*32+'.png','kind':'image','other':'discard'}],'settings':{'quality':90}})
     body=graph(node('MediaInput.Files',manifest=raw), node('MediaInput.Bind',media=['1',0],prompt='图1',stage='both'),
                node('QwenImageAPI',prompt=['2',0],api_key='',base_url='',protocol='dashscope'))
-    clean=clean_prompt(body,preflight=True)
+    clean=clean_prompt(body)
     assert 'discard' not in json.dumps(clean) and 'api_key' not in clean['prompt']['3']['inputs']
-    with pytest.raises(GatewayRequired):
-        clean_prompt(body)
-    assert clean==clean_prompt(body,enabled={'QwenImageAPI'})
 
 
 @pytest.mark.parametrize('body',[
@@ -58,7 +67,7 @@ def test_cpu_graph(body):
 
 
 @pytest.mark.parametrize('body',[
-    {},graph(node('Unknown')), graph(node('CR Text',text='x',extra_pnginfo='hidden')),
+    {},graph(node('')), graph(node('CR Text',text='x',extra_pnginfo='hidden')),
     graph(node('QwenImageAPI',api_key='private')), graph(node('QwenImageAPI',base_url='https://example.org')),
     graph(node('CR Text',text='https://example.org/test')),
     graph(node('LoadImage',image='image.png')), graph(node('LoadImage',image='/test.png')),
@@ -71,4 +80,4 @@ def test_cpu_graph(body):
 ])
 def test_reject_outside_policy(body):
     with pytest.raises(ValueError):
-        clean_prompt(body,preflight=True)
+        clean_prompt(body)

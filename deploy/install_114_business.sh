@@ -31,7 +31,7 @@ EOF
 systemctl daemon-reload
 systemctl restart "$unit"
 for _ in {1..120}; do
-    if runuser -u am114mon -- curl -fs --max-time 5 --unix-socket "/run/am114-canvas-$slot/editor.sock" http://localhost/am114/nodes | python3 -c 'import json,sys; j=sys.stdin.read(); sys.exit(0 if j and len(json.loads(j)["nodes"])>=100 else 1)'; then
+    if runuser -u am114mon -- curl -fs --max-time 5 --unix-socket "/run/am114-canvas-$slot/editor.sock" http://localhost/api/object_info | python3 -c 'import json,sys; j=sys.stdin.read(); sys.exit(0 if j and len(json.loads(j))>=100 else 1)'; then
         echo "Business canvas $slot ready"
         exit 0
     fi

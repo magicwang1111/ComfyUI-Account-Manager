@@ -15,11 +15,9 @@ def node(kind,**inputs):
 async def check():
     connector=aiohttp.UnixConnector(path='/run/am114-canvas-9/editor.sock')
     async with aiohttp.ClientSession(base_url='http://localhost',connector=connector) as web:
-        roster=(await (await web.get('/am114/nodes')).json())['nodes']
         classes=await (await web.get('/api/object_info')).json()
-        assert {r['name'] for r in roster}==set(classes)
-        assert all(set(row)=={'name','display','source','category','mode','output'} for row in roster)
-        print('registry',len(roster))
+        assert len(classes)>=150 and 'ComfyUI-LLM Qwen Agent' in classes
+        print('available nodes',len(classes))
 
         async def job(label,graph):
             response=await web.post('/api/prompt',json={'prompt':graph})
