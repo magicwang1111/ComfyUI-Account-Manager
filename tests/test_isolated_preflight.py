@@ -45,3 +45,17 @@ def test_readonly_files(tmp_path, monkeypatch):
         m.setattr(Path, 'lstat', lambda p: SimpleNamespace(st_mode=0o100444, st_size=44))
         with pytest.raises(ValueError, match='permissions'):
             check.check_credentials(tmp_path, tmp_path / 'plugin')
+
+
+def test_isolated_example_matches_runtime():
+    root = Path(__file__).resolve().parents[1] / 'examples/isolated'
+    config = json.loads((root / 'config.json').read_text())
+    assert config['separate_users'] and config['manager_admin_only']
+    assert not config['distributed_queue_enabled'] and not config['cloud_archive_enabled']
+    unit = (root / 'comfy-image.service').read_text()
+    for key in ('secret_key.txt', 'totp.key', 'gateway.key', 'scheduler_secret.txt', 'admin_bridge.key'):
+        assert f'LoadCredential={key}:/etc/comfy-image/{key}' in unit
+    assert 'PrivateNetwork=yes' in unit and 'User=comfy-image' in unit
+    assert 'ProtectSystem=strict' in unit and 'NoNewPrivileges=yes' in unit
+    assert 'isolated_preflight.py' in unit and '--listen 127.0.0.1' in unit
+    assert '--disable-all-custom-nodes --whitelist-custom-nodes ComfyUI-Account-Manager ' in unit

@@ -1,0 +1,14 @@
+{
+  "separate_users": true,
+  "manager_admin_only": true,
+  "distributed_queue_enabled": false,
+  "cloud_archive_enabled": false,
+  "users_db": "/var/lib/comfy-image/users_db.json",
+  "history_db": "/var/lib/comfy-image/history.sqlite3",
+  "port_leases_db": "/var/lib/comfy-image/port_leases.sqlite3",
+  "whitelist": "/var/lib/comfy-image/whitelist.txt",
+  "blacklist": "/var/lib/comfy-image/blacklist.txt",
+  "log": "/var/lib/comfy-image/account_manager.log",
+  "access_token_expiration_hours": 8,
+  "max_access_token_expiration_hours": 8
+}

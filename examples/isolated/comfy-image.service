@@ -1,0 +1,45 @@
+[Unit]
+Description=Restricted ComfyUI image staging instance
+After=local-fs.target
+
+[Service]
+Type=simple
+User=comfy-image
+Group=comfy-image
+WorkingDirectory=/opt/ComfyUI
+StateDirectory=comfy-image
+StateDirectoryMode=0700
+UMask=0077
+Environment=AM_CREDENTIALS_DIRECTORY=%d
+Environment=AM_MONITOR_DIR=/var/lib/comfy-image/monitor
+Environment=AM_UPLOAD_MONITOR_DIR=/var/lib/comfy-image/upload-monitor
+Environment=HOME=/var/lib/comfy-image
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=secret_key.txt:/etc/comfy-image/secret_key.txt
+LoadCredential=totp.key:/etc/comfy-image/totp.key
+LoadCredential=gateway.key:/etc/comfy-image/gateway.key
+LoadCredential=scheduler_secret.txt:/etc/comfy-image/scheduler_secret.txt
+LoadCredential=admin_bridge.key:/etc/comfy-image/admin_bridge.key
+ExecStartPre=/opt/comfy-venv/bin/python /opt/ComfyUI/custom_nodes/ComfyUI-Account-Manager/tools/isolated_preflight.py
+ExecStartPre=/usr/bin/mkdir -p /var/lib/comfy-image/user /var/lib/comfy-image/input /var/lib/comfy-image/output /var/lib/comfy-image/temp /var/lib/comfy-image/previews
+ExecStart=/opt/comfy-venv/bin/python /opt/ComfyUI/main.py --listen 127.0.0.1 --port 8180 --offline --disable-auto-launch --disable-metadata --disable-all-custom-nodes --whitelist-custom-nodes ComfyUI-Account-Manager --user-directory /var/lib/comfy-image/user --input-directory /var/lib/comfy-image/input --output-directory /var/lib/comfy-image/output --temp-directory /var/lib/comfy-image/temp --previews-directory /var/lib/comfy-image/previews
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+InaccessiblePaths=-/etc/comfy-image -/run/docker.sock -/run/containerd -/run/systemd/private
+LimitCORE=0
+Restart=no
