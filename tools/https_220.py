@@ -9,6 +9,8 @@ import ssl
 import sqlite3
 import subprocess
 import tempfile
+import time
+import sys
 
 from cryptography import x509
 from cryptography.fernet import Fernet
@@ -53,7 +55,7 @@ def private(name):
     return serialization.load_pem_private_key(path.read_bytes(),password=None)
 
 
-def certificates(initial):
+def certificates(initial, destination=None):
     now = dt.datetime.now(dt.timezone.utc)
     if not initial and not all((KEYS/f).exists() for f in ('ca.key','ca.crt','server.key','server.crt')):
         raise RuntimeError('Restore existing TLS material')
@@ -63,6 +65,8 @@ def certificates(initial):
                 .serial_number(x509.random_serial_number()).not_valid_before(now-dt.timedelta(minutes=10))
                 .not_valid_after(now+dt.timedelta(days=days))
                 .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()),False))
+    if (KEYS/'ca.crt').exists() != (KEYS/'ca.key').exists():
+        raise RuntimeError('Restore original CA pair')
     ca_key=private('ca.key')
     if not (KEYS/'ca.crt').exists():
         name='ComfyUI 220 Internal CA'
@@ -88,7 +92,7 @@ def certificates(initial):
           .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),False)
           .add_extension(x509.KeyUsage(True,False,True,False,False,False,False,False,False),True)
           .sign(ca_key,hashes.SHA256()))
-    write(KEYS/'server.crt',leaf.public_bytes(serialization.Encoding.PEM),replace=True)
+    write(destination or KEYS/'server.crt',leaf.public_bytes(serialization.Encoding.PEM),replace=True)
     return True
 
 
@@ -102,7 +106,7 @@ def prepare():
     shared=ROOT/'security-keys/gateway.key'
     if not shared.exists():
         write(shared,Fernet.generate_key())
-    certificates(True)
+    renew()
     subprocess.run(['openssl','verify','-CAfile',str(KEYS/'ca.crt'),'-verify_ip',HOST,str(KEYS/'server.crt')],check=True)
     print('CA SHA256',x509.load_pem_x509_certificate((KEYS/'ca.crt').read_bytes()).fingerprint(hashes.SHA256()).hex())
 
@@ -112,7 +116,7 @@ def install():
     release=Path('/mnt/Comfyui-admin/https')/revision
     if not release.exists():
         release.mkdir(parents=True,mode=0o700)
-        archive=subprocess.check_output(['git','archive',revision,'monitor','web/js/apiApplication.js','tools/https_220.py'],cwd=ROOT)
+        archive=subprocess.check_output(['git','archive',revision,'monitor','web/js/apiApplication.js','tools/https_220.py','tools/deploy_https_proxy.py'],cwd=ROOT)
         subprocess.run(['tar','-xf','-','-C',str(release)],input=archive,check=True)
     subprocess.run([PYTHON,'-c','import monitor.https'],cwd=release,check=True)
     units={}
@@ -124,6 +128,7 @@ After=network-online.target
 Wants=network-online.target
 [Service]
 WorkingDirectory={release}
+Environment=AM_INGRESS=/etc/comfy-https/ingress.json
 ExecStart={PYTHON} -B -m monitor.https {role} --root {ROOT} --host {HOST}
 Restart=on-failure
 RestartSec=5
@@ -163,10 +168,69 @@ WantedBy=timers.target
         write(dest,text.encode(),replace=True,mode=0o644)
     subprocess.run(['systemd-analyze','verify',*[str(UNITS/f) for f in units]],check=True)
     subprocess.run(['systemctl','daemon-reload'],check=True)
-    services=['comfy-https-'+r+'.service' for r in ROLES]+['comfy-https-renew.timer']
-    subprocess.run(['systemctl','enable',*services],check=True)
-    subprocess.run(['systemctl','restart',*services],check=True)
-    print('release',release)
+    print('release staged, service states unchanged',release)
+
+
+def active_services(cfg):
+    services = {'comfy-ingress': list(cfg.ports.values()), 'comfy-https-admin': [cfg.admin],
+                'comfy-https-gateway': [cfg.gateway]}
+    result = {}
+    for name, ports in services.items():
+        state = subprocess.check_output(['systemctl','show','--property=ActiveState','--value',name], text=True).strip()
+        if state == 'active':
+            result[name] = ports
+        elif state not in ('inactive', 'failed'):
+            raise RuntimeError('Unstable service state: '+name)
+    return result
+
+
+def refresh(services, serial):
+    if 'comfy-ingress' in services:
+        subprocess.run(['nginx','-t','-c',KEYS/'ingress.conf'],check=True)
+    for name, ports in services.items():
+        action = 'reload' if name == 'comfy-ingress' else 'try-restart'
+        subprocess.run(['systemctl',action,name],check=True)
+        for port in ports:
+            for _ in range(20):
+                try:
+                    if probe(port) == serial:
+                        break
+                except OSError:
+                    pass
+                time.sleep(.5)
+            else:
+                raise RuntimeError(f'TLS serial mismatch on {port}')
+
+
+def renew():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from monitor.ingress import load
+    from tools.deploy_https_proxy import validate_tls, check_files
+    cfg = load(KEYS/'ingress.json')
+    check_files(KEYS/'ca.key', KEYS/'ingress.json')
+    path = KEYS/'server.crt'
+    old = path.read_bytes()
+    previous = x509.load_pem_x509_certificate(old)
+    remaining = (previous.not_valid_after_utc - dt.datetime.now(dt.timezone.utc)).days
+    print('TLS days remaining', remaining, 'alert', next((n for n in (7,14,30,45) if remaining <= n), '-'))
+    with tempfile.TemporaryDirectory(dir=KEYS) as folder:
+        candidate = Path(folder)/'server.crt'
+        if not certificates(False, candidate):
+            validate_tls(KEYS,HOST)
+            return False
+        validate_tls(KEYS,HOST,candidate)
+        serial = x509.load_pem_x509_certificate(candidate.read_bytes()).serial_number
+        services = active_services(cfg)
+        write(KEYS/'server.previous.crt',old,replace=True)
+        candidate.replace(path)
+        try:
+            refresh(services,serial)
+        except Exception:
+            validate_tls(KEYS,HOST,KEYS/'server.previous.crt')
+            write(path,old,replace=True)
+            refresh(services,previous.serial_number)
+            raise
+    return True
 
 
 if __name__=='__main__':
@@ -178,5 +242,5 @@ if __name__=='__main__':
         prepare()
     elif action=='install':
         install()
-    elif certificates(False):
-        subprocess.run(['systemctl','restart','comfy-https-admin','comfy-https-gateway'],check=True)
+    else:
+        renew()

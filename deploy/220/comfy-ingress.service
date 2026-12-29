@@ -1,0 +1,19 @@
+[Unit]
+Description=ComfyUI 220 HTTPS ingress
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+ExecStartPre=/usr/sbin/nginx -t -c /etc/comfy-https/ingress.conf
+ExecStart=/usr/sbin/nginx -c /etc/comfy-https/ingress.conf -g "daemon off;"
+ExecReload=/usr/sbin/nginx -t -c /etc/comfy-https/ingress.conf
+ExecReload=/bin/kill -HUP $MAINPID
+KillSignal=SIGQUIT
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+InaccessiblePaths=/etc/comfy-https/ca.key /etc/comfy-https/vault.key /mnt/ComfyUI/custom_nodes/ComfyUI-Account-Manager/security-keys
+[Install]
+WantedBy=multi-user.target

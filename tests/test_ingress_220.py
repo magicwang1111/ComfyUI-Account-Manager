@@ -62,3 +62,20 @@ def test_browser_context(tmp_path, monkeypatch, port):
     endpoints['peername'] = ('127.0.0.1',1234)
     with pytest.raises(Denied):
         store.context(request())
+
+
+def test_renew_inactive(monkeypatch):
+    from tools import https_220 as tls
+    cfg = load(EXAMPLE)
+    monkeypatch.setattr(tls.subprocess,'check_output',lambda *a,**k:'inactive')
+    calls = []
+    monkeypatch.setattr(tls.subprocess,'run',lambda cmd,**k:calls.append(cmd))
+    tls.refresh(tls.active_services(cfg),123)
+    assert not calls
+    monkeypatch.setattr(tls.subprocess,'check_output',lambda cmd,**k:'inactive' if cmd[-1].endswith('admin') else 'active')
+    ports = []
+    monkeypatch.setattr(tls,'probe',lambda p:ports.append(p) or 123)
+    tls.refresh(tls.active_services(cfg),123)
+    assert calls[0][:2] == ['nginx','-t']
+    assert calls[1:] == [['systemctl','reload','comfy-ingress'], ['systemctl','try-restart','comfy-https-gateway']]
+    assert ports == [9180,9181,9182,9183,9191,8443]
