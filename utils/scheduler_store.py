@@ -814,7 +814,7 @@ class SchedulerStore:
         pid: int,
         resource_class: str = "default",
         log_file: str = "",
-        *, worker_epoch=None, with_claim=False, respect_draining=False,
+        *, worker_epoch=None, with_claim=False, respect_draining=False, count_inflight=False,
     ) -> Optional[tuple]:
         """Claim the first eligible job and return its ComfyUI queue tuple."""
         now = time.time()
@@ -862,7 +862,9 @@ class SchedulerStore:
                                    SELECT COUNT(*)
                                    FROM scheduler_jobs AS active
                                    WHERE active.owner_id = job.owner_id
-                                     AND active.status = ?
+                                     AND (active.status = ? OR (? AND COALESCE(job.wait_round,0)=0
+                                          AND (active.status='waiting' OR
+                                               (active.status='queued' AND COALESCE(active.wait_round,0)>0))))
                                      AND (hot.owner_id IS NOT NULL OR limits.max_jobs IS NOT NULL
                                           OR active.resource_class = job.resource_class)
                                ) AS owner_active
@@ -888,7 +890,7 @@ class SchedulerStore:
                              candidate.sequence ASC
                     LIMIT 100
                     """,
-                    (dynamic, api_limit, RUNNING, now, QUEUED, bool(emergency), resource_class, resource_class),
+                    (dynamic, api_limit, RUNNING, bool(count_inflight), now, QUEUED, bool(emergency), resource_class, resource_class),
                 ).fetchall()
                 row = None
                 for candidate in candidates:
@@ -1275,18 +1277,19 @@ class SchedulerStore:
             ).fetchone()
         return dict(row) if row else None
 
-    def suspend(self, prompt_id: str, port: int, *, claim_id=None) -> None:
+    def suspend(self, prompt_id: str, port: int, *, claim_id=None, keep_last_port=False) -> None:
+        """Drop the execution lease. A reporting-only last port never owns a waiting job."""
         with closing(self._connect()) as connection:
             connection.execute('BEGIN IMMEDIATE')
             try:
                 changed = connection.execute(
-                    "UPDATE scheduler_jobs SET status=?,worker_port=NULL,heartbeat_at=NULL,"
+                    "UPDATE scheduler_jobs SET status=?,worker_port=?,heartbeat_at=NULL,"
                     "wait_round=COALESCE(wait_round,0)+1 "
                     "WHERE prompt_id=? AND status=? AND worker_port=? AND claim_id IS ? "
                     "AND EXISTS (SELECT 1 FROM scheduler_workers w WHERE w.port=scheduler_jobs.worker_port "
                     "AND w.active_prompt_id=scheduler_jobs.prompt_id AND w.claim_id IS scheduler_jobs.claim_id "
                     "AND w.worker_epoch IS scheduler_jobs.worker_epoch)",
-                    (WAITING, prompt_id, RUNNING, port, claim_id),
+                    (WAITING, port if keep_last_port else None, prompt_id, RUNNING, port, claim_id),
                 ).rowcount
                 if not changed:
                     row = connection.execute(

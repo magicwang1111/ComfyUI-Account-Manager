@@ -75,7 +75,7 @@ def next_job(store, ready, cursor):
             continue
         current = ready[port]
         result = store.claim(port, current['pid'], 'api', worker_epoch=current['epoch'],
-                             with_claim=True, respect_draining=True)
+                             with_claim=True, respect_draining=True, count_inflight=True)
         if result:
             (item, claim) = result
             return port, item[1], claim, 8179 + item[3]['home']

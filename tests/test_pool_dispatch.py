@@ -51,6 +51,25 @@ class PoolDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pool.next_job(self.store, self.ready, 0)[1], alice[-1])
         self.assertFalse(pool.snapshot(self.store)[1])
 
+    def test_waiting_frees_workers_without_bypassing_owner_limits(self):
+        a, b, c = [self.submit('alice', 1) for _ in range(3)]
+        for job in (a, b):
+            port, actual, claim, _ = pool.next_job(self.store, self.ready, 0)
+            self.assertEqual((port, actual), (8180, job))
+            self.store.suspend(job, port, claim_id=claim, keep_last_port=True)
+            self.assertEqual(self.store.get_job(job)['worker_port'], 8180)
+            self.assertEqual(pool.snapshot(self.store)[0], {})
+        self.assertIsNone(pool.next_job(self.store, self.ready, 0))
+        other = self.submit('bob', 1)
+        self.assertEqual(pool.next_job(self.store, self.ready, 0)[1], other)
+        self.assertTrue(self.store.resume(b, expected_round=1))
+        self.assertFalse(self.store.resume(b, expected_round=1))
+        port, actual, claim, _ = pool.next_job(self.store, self.ready, 1)
+        self.assertEqual((port, actual), (8181, b))
+        self.assertIsNone(pool.next_job(self.store, self.ready, 2))
+        self.assertTrue(self.store.complete(b, port, True, claim_id=claim))
+        self.assertEqual(pool.next_job(self.store, self.ready, 2)[1], c)
+
     def test_duplicate_admission_and_draining(self):
         job = self.submit('alice', 2)
         pool.admit(self.store, job, 'alice', 2, False)
