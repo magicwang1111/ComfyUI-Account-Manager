@@ -43,6 +43,11 @@ for plugin in runtime.PLUGINS:
         subprocess.run([sys.executable, '-B', '-s', '-c', script],
                        cwd=Path(runtime.__file__).parent, check=True)
 
+    def test_installed_probe_compatibility(self):
+        self.assertIs(runtime.provider_bailian, provider_bailian)
+        with self.assertRaises(AttributeError):
+            getattr(runtime, 'unknown_provider')
+
     def test_model_studio_config_is_provider_specific(self):
         llm = 'ws-llm.cn-beijing.maas.aliyuncs.com'
         wan = 'ws-wan.cn-beijing.maas.aliyuncs.com'

@@ -49,12 +49,20 @@ def model_studio_host(plugin, credential):
     key = {LLM: 'BAILIAN_BASE_URL', WAN: 'bailian_base_url'}.get(plugin)
     if key is None:
         return DASH
-    # Other provider processes can run without the Model Studio module installed.
+    return _bailian().configured(credential, key)
+
+
+def _bailian():
     if __package__:
-        from .provider_bailian import configured
-    else:
-        from provider_bailian import configured
-    return configured(credential, key)
+        return importlib.import_module('.provider_bailian', __package__)
+    return importlib.import_module('provider_bailian')
+
+
+def __getattr__(name):
+    # Previously installed operator probes still call runtime.provider_bailian.configured().
+    if name == 'provider_bailian':
+        return _bailian()
+    raise AttributeError(name)
 
 
 def oss_host(credential):
