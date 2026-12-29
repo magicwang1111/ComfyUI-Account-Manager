@@ -27,13 +27,18 @@ from tools.deploy_https_proxy import ROOT, load, render
 
 
 @pytest.mark.asyncio
-async def test_ingress(tmp_path, monkeypatch):
+async def test_ingress(tmp_path, monkeypatch, request):
     cfg = load(ROOT/'deploy/220/ingress.example.json')
-    cfg.host = '127.0.0.1'
+    config = tmp_path/'ingress.json'
+    settings = json.loads((ROOT/'deploy/220/ingress.example.json').read_text())
     for role in cfg.networks:
-        cfg.networks[role] = ('127.0.0.1/32',)
-    for mod in ('ingress','https','portal'):
-        monkeypatch.setattr('monitor.'+mod+'.current',lambda:cfg)
+        settings[role] = ['127.0.0.1/32']
+    config.write_text(json.dumps(settings))
+    cfg = load(config)
+    from monitor.ingress import current
+    monkeypatch.setenv('AM_INGRESS',str(config))
+    current.cache_clear()
+    request.addfinalizer(current.cache_clear)
     users,password,store,invite = prepare(tmp_path)
     (store.key_file.parent/'gateway.key').write_bytes(Fernet.generate_key())
     with store.db(True) as db:
@@ -46,6 +51,7 @@ async def test_ingress(tmp_path, monkeypatch):
     text = render(cfg).replace('/etc/comfy-https/server.crt','pair.pem').replace('/etc/comfy-https/server.key','pair.pem')
     text = text.replace('/run/comfy-ingress.pid','nginx.pid').replace('/var/log/nginx/comfy-ingress.log','access.log')
     temps = ''.join(f'{kind}_temp_path {kind};\n' for kind in ('proxy','client_body','uwsgi','fastcgi','scgi'))
+    assert os.geteuid() != 0, 'run as an unprivileged user'
     site.write_text(text.replace('http {','http {\n'+temps))
     cmd = [os.getenv('AM_NGINX','nginx'),'-e','stderr','-p',str(tmp_path)+'/', '-c',str(site)]
     subprocess.run(cmd+['-t'],check=True)
@@ -76,7 +82,8 @@ async def test_ingress(tmp_path, monkeypatch):
         args = (tmp_path/'scheduler.sqlite3',users)
         await serve(create_app(Config(*args,tmp_path/'monitor.db',public_origin=cfg.origin(8191)),background=False),8191)
         console = Config(*args,tmp_path/'console.db',port=8444,tls_cert='test',tls_key='test')
-        await serve(admin_app(console,AESGCM(secrets.token_bytes(32))),8444,tls)
+        console_app = admin_app(console,AESGCM(secrets.token_bytes(32)))
+        await serve(console_app,8444,tls)
         await serve(gateway_app(store,'127.0.0.1:8443'),8443,tls)
         proc = subprocess.Popen(cmd+['-g','daemon off;'])
         stack.callback(proc.wait,5)
@@ -105,10 +112,24 @@ async def test_ingress(tmp_path, monkeypatch):
         assert info['port'] == 8180 and info['application'] == cfg.application(8180)
         assert (await client.get(cfg.origin(8181)+'/api/jobs')).status == 401
         assert (await client.get('https://127.0.0.1:8444/apply/8184')).status == 404
-        request = await client.post(info['application']+'/request',headers={'Origin':console.origin},json={'action':'apply','otp':otp.now()})
-        assert request.status == 200, request.status
-        issued = await request.json()
-        headers = {'Authorization':'Bearer '+issued['secret']}
+        status = await client.get(info['application']+'/request')
+        assert status.status == 200 and (await status.json())['read_only']
+        submission = await client.post(info['application']+'/request',headers={'Origin':console.origin},json={'action':'apply','otp':otp.now()})
+        assert submission.status == 403 and (await submission.json())['error'] == 'issuance_disabled'
+        # Issue a synthetic, short-lived grant in the test fixture only.
+        from monitor.security import applications
+        from monitor.security.vault import reveal
+        from monitor.portal import STAFF_SCOPES
+        from monitor.api import STATE
+        vault = console_app[STATE].vault
+        with store.db(True) as db:
+            session = db.execute('SELECT id FROM sessions WHERE uid=?',('u',)).fetchone()[0]
+        ctx = dict(secure=True, gateway_application=True, ip=cfg.host, port=8180, peer=cfg.host)
+        reservation = applications.process(store,'u',session,ctx,'',dict(action='apply',otp=otp.now(),label='test',scopes=STAFF_SCOPES))
+        with store.db(True) as db:
+            result = applications.decide(store,db,'u',dict(action='api_approve_request',id=reservation['id'],
+                                         scopes=STAFF_SCOPES,expires=int(time.time())+3600),vault=vault)
+            headers = {'Authorization':'Bearer '+reveal(db,vault,'u',result['key_id'])}
         assert (await client.get('https://127.0.0.1:8443/api/jobs',headers=headers)).status == 200
         data = secrets.token_bytes(65536)
         (tmp_path/'sample.bin').write_bytes(data)

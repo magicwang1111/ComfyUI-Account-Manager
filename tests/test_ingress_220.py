@@ -12,13 +12,13 @@ def test_routes():
     assert text.count('deny all;') == 5 and 'allow ' not in text
     assert '8184' not in text and '8190' not in text
     for port in range(8180,8184):
-        assert cfg.application(port) == f'https://172.16.4.220:8444/apply/{port}'
-        assert f'listen 172.16.4.220:{port+1000} ssl;' in text
+        assert cfg.application(port) == f'https://127.0.0.1:8444/apply/{port}'
+        assert f'listen 127.0.0.1:{port+1000} ssl;' in text
         assert f'proxy_pass http://127.0.0.1:{port};' in text
     assert cfg.application(8184) is None
 
 
-@pytest.mark.parametrize('field,value', [('backend','0.0.0.0'),('proxy','127.0.0.1'),
+@pytest.mark.parametrize('field,value', [('profile','production'),('host','172.16.4.220'),('host','0.0.0.0'),('backend','0.0.0.0'),('proxy','127.0.0.1'),
     ('staff',['::/0']),('management',['172.0.0.0/8']),('clients',['10.0.0.0/8']),('admin',9181)])
 def test_invalid(field,value):
     with pytest.raises(ValueError):
@@ -41,7 +41,7 @@ def test_browser_context(tmp_path, monkeypatch, port):
     from unittest.mock import Mock
     from monitor.security import Store, Denied
     cfg = load(EXAMPLE)
-    cfg.networks['staff'] = ('10.9.8.0/24',)
+    cfg.networks['staff'] = ('192.0.2.0/24',)
     monkeypatch.setattr('monitor.ingress.current', lambda: cfg)
     store = Store(tmp_path/'users.json')
     store.initialize()
@@ -49,12 +49,12 @@ def test_browser_context(tmp_path, monkeypatch, port):
     endpoints = {'peername':(cfg.proxy,12345), 'sockname':('127.0.0.1',port)}
     transport.get_extra_info.side_effect = lambda key,*a: endpoints.get(key)
     headers = {'Host':cfg.origin(port)[8:], 'Origin':cfg.origin(port), 'X-Forwarded-Proto':'https',
-               'X-Forwarded-For':'10.9.8.7','X-Real-IP':'10.9.8.7'}
+               'X-Forwarded-For':'192.0.2.7','X-Real-IP':'192.0.2.7'}
     def request(extra=None):
         return make_mocked_request('GET','/login',headers={**headers, **(extra or {})},transport=transport)
     req = request()
     ctx = store.context(req)
-    assert (ctx['ip'],ctx['secure'],ctx['port']) == ('10.9.8.7', True,port)
+    assert (ctx['ip'],ctx['secure'],ctx['port']) == ('192.0.2.7', True,port)
     assert req['am_cookie'] == f'__Host-am_web_{port}'
     for change in ({'Host':'localhost'}, {'Origin':'http://'+headers['Host']}, {'X-Forwarded-Proto':'http'}):
         with pytest.raises(Denied):

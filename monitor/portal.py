@@ -53,6 +53,8 @@ async def portal(request, handler):
     config = request.app[api.STATE].config
     if request.host != f'{config.host}:{config.port}':
         raise web.HTTPBadRequest()
+    if cfg and request.method == 'POST':
+        return web.json_response({'error':'issuance_disabled'},status=403,headers={'Cache-Control':'no-store'})
     if request.method=='POST' and request.headers.getall('Origin',[]) != [config.origin]:
         raise web.HTTPForbidden()
     response = await handler(request)
@@ -106,6 +108,8 @@ def staff_routes(app,state):
                     if response.content_type!='application/json':
                         return web.json_response({'error':'session_expired'},status=401)
                     result = await response.json()
+                    if current() and response.status == 200:
+                        result['read_only'] = True
                     if applying and response.status == 200:
                         result = await state.work(issue, state, result['id'], request.remote, port)
                     return web.json_response(result, status=response.status)

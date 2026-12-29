@@ -131,8 +131,8 @@ def main():
     parser.add_argument('--keys',type=Path,default=Path('/etc/comfy-https'))
     args = parser.parse_args()
     cfg = current()
-    if args.host == '172.16.4.220' and not cfg or cfg and args.host != cfg.host:
-        parser.error('220 requires matching AM_INGRESS')
+    if not cfg or args.host != cfg.host:
+        parser.error('standalone HTTPS requires an isolated AM_INGRESS configuration')
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     cert, key = args.keys/'server.crt', args.keys/'server.key'

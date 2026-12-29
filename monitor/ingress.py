@@ -2,16 +2,22 @@
 import json
 import os
 from functools import lru_cache
-from ipaddress import ip_network
+from ipaddress import IPv4Address, ip_network
 from pathlib import Path
+
+
+# Only loopback and TEST-NET addresses are eligible in this development profile.
+LAB_NETWORKS = tuple(map(ip_network, ('127.0.0.0/8', '192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24')))
 
 
 class Ingress:
     def __init__(self, data):
         self.host = data['host']
         self.proxy = data['proxy']
-        if (self.host, data['backend'], self.proxy) != ('172.16.4.220', '127.0.0.1', '127.0.0.2'):
-            raise ValueError('unexpected 220 binding')
+        if (data.get('profile') != 'isolated' or not isinstance(self.host,str)
+                or not any(IPv4Address(self.host) in n for n in LAB_NETWORKS)
+                or (data['backend'], self.proxy) != ('127.0.0.1', '127.0.0.2') or self.host == self.proxy):
+            raise ValueError('expected isolated test bindings')
         self.ports = data['ports']
         if set(self.ports) != {'8180', '8181', '8182', '8183', '8191'}:
             raise ValueError('invalid logical ports')
@@ -31,9 +37,9 @@ class Ingress:
             nets = []
             for rule in rules:
                 net = ip_network(str(rule))
-                if (net.version != 4 or net.prefixlen < 24 or net.is_loopback or net.is_multicast
-                        or net.network_address.is_unspecified or net.is_reserved):
-                    raise ValueError('expected explicit office IPv4 subnet or host')
+                if (net.version != 4 or net.prefixlen < 24 or not any(net.subnet_of(n) for n in LAB_NETWORKS)
+                        or (net.is_loopback and (net.prefixlen != 32 or self.proxy == str(net.network_address)))):
+                    raise ValueError('expected explicit isolated test source')
                 nets.append(str(net))
             self.networks[role] = tuple(nets)
 

@@ -1,4 +1,4 @@
-﻿// Employee self-service. No credentials are kept in browser storage.
+// Employee self-service. No credentials are kept in browser storage.
 const permissions = {upload:'上传素材', submit:'提交任意工作流', jobs:'本人任务', history:'本人历史', download:'本人结果'};
 const messages = {
   key_already_issued:'该账号已有签发记录，请联系管理员查看、轮换或恢复密钥。', api_user_disabled:'账号的程序访问已被停用，请联系管理员。',
@@ -65,6 +65,10 @@ function openRequest() {
     add(card,'div',`${r.name}　${r.ip}　端口 ${r.port}`);
     if(r.certificate) add(card,'small',`已识别设备 · 证书尾号 ${r.certificate}`);
     else add(card,'small','程序统一使用 https://'+location.hostname+':8443。');
+    if(portal && r.read_only){
+      add(body,'p','隔离测试仅提供状态查询，自助发钥已停用。');
+      return;
+    }
     if(portal && r.state!=='claimed') {
       if(['pending','approved'].includes(r.state)) {
         add(body,'p','请刷新状态。如果仍未完成，可取消后用新的动态码重试。');
