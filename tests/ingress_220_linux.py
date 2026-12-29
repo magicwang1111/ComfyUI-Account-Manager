@@ -28,11 +28,11 @@ from tools.deploy_https_proxy import ROOT, load, render
 
 @pytest.mark.asyncio
 async def test_ingress(tmp_path, monkeypatch, request):
-    cfg = load(ROOT/'deploy/220/ingress.example.json')
+    import socket
+    assert {name for _,name in socket.if_nameindex()} == {'lo'}, 'use tools/validate_ingress.sh'
     config = tmp_path/'ingress.json'
     settings = json.loads((ROOT/'deploy/220/ingress.example.json').read_text())
-    for role in cfg.networks:
-        settings[role] = ['127.0.0.1/32']
+    settings.update(staff=['127.0.0.1/32'], management=['127.0.0.3/32'], clients=['127.0.0.1/32'])
     config.write_text(json.dumps(settings))
     cfg = load(config)
     from monitor.ingress import current
@@ -94,8 +94,14 @@ async def test_ingress(tmp_path, monkeypatch, request):
         for port in range(8180,8188):
             assert (await client.get(f'http://127.0.0.1:{port}/am/ready')).status == 200
             assert (await client.get(f'http://127.0.0.1:{port}/login')).status == 403
-        assert (await client.get(cfg.origin(8191)+'/login')).status == 200
-        assert (await client.get(cfg.origin(8191)+'/api/jobs')).status == 401
+        management = await stack.enter_async_context(ClientSession(
+            connector=TCPConnector(ssl=trusted,local_addr=('127.0.0.3',0))))
+        assert (await client.get(cfg.origin(8191)+'/login')).status == 403
+        assert (await client.get(console.origin+'/login')).status == 403
+        assert (await management.get(console.origin+'/login')).status == 200
+        assert (await management.get(cfg.origin(8191)+'/login')).status == 200
+        assert (await management.get(cfg.origin(8191)+'/api/jobs')).status == 401
+        assert (await management.get('https://127.0.0.1:8443/healthz')).status == 403
         for port in range(8180,8184):
             origin = cfg.origin(port)
             assert (await client.get(origin+'/login?private=sample')).status == 200
@@ -131,10 +137,15 @@ async def test_ingress(tmp_path, monkeypatch, request):
                                          scopes=STAFF_SCOPES,expires=int(time.time())+3600),vault=vault)
             headers = {'Authorization':'Bearer '+reveal(db,vault,'u',result['key_id'])}
         assert (await client.get('https://127.0.0.1:8443/api/jobs',headers=headers)).status == 200
+        from monitor.security.api_keys import manage
+        with store.db(True) as db:
+            manage(store,db,'u',dict(action='api_revoke',id=result['key_id']))
+        assert (await client.get('https://127.0.0.1:8443/api/jobs',headers=headers)).status in (401,403)
         data = secrets.token_bytes(65536)
         (tmp_path/'sample.bin').write_bytes(data)
         response = await client.get(origin+'/media',headers={'Range':'bytes=1024-2047'})
         assert response.status == 206 and await response.read() == data[1024:2048]
+        assert response.headers['Content-Range'] == 'bytes 1024-2047/65536'
         for _ in range(2):
             async with client.ws_connect(origin+'/binary',origin=origin) as ws:
                 await ws.send_bytes(data)
