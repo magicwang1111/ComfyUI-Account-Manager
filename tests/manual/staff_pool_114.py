@@ -94,3 +94,56 @@ def submit(page, source, output, *, paid=False):
     print(results,flush=True)
     check(len(results)==4 and len({r[2] for r in results})==4 and all(status==200 and job and str(uuid.UUID(job,version=4))==job and not errors
           for _,status,job,errors in results),'Check acceptance before any further action')
+
+
+def collect(page, output):
+    """Resume using only the accepted IDs and same-origin, per-job output locations."""
+    output = Path(output)
+    results = output/'results'
+    results.mkdir(exist_ok=True)
+    check(page.evaluate('location.origin+location.pathname')==ORIGIN+'/', 'Expected employee page')
+    status = {}
+    for name, http, job, errors in json.loads((output/'response.json').read_text()):
+        check(name in ('Seedance','Kling','Wan','HappyWan') and http==200 and not errors and
+              str(uuid.UUID(job,version=4))==job,'Invalid submission receipt')
+        dest = results/(name+'.mp4')
+        if dest.exists():
+            verified=json.loads((output/(name+'.json')).read_text())
+            check(verified['job']==job and hashlib.sha256(dest.read_bytes()).hexdigest()==verified['sha256'],'Saved file changed')
+            status[name]='saved'
+            continue
+        data = page.evaluate('''async job=>{
+          const opts={redirect:'error',mode:'same-origin',cache:'no-store'};
+          const r=await fetch('/api/history/'+job,opts);
+          if(!r.ok)return {state:'history HTTP '+r.status};
+          const h=(await r.json())[job];
+          if(!h)return {state:'pending'};
+          const status=h.status;
+          if(status.status_str!=='success')return {state:'failed',nodes:status.messages.filter(m=>m[0]==='execution_error').map(m=>m[1].node_id)};
+          const path=h.outputs?.['21']?.video_url?.[0];
+          if(!path?.startsWith('/api/view?'))return {state:'missing preview'};
+          const u=new URL(path,location.origin);
+          if(u.origin!==location.origin||u.searchParams.get('type')!=='output'||
+             !u.searchParams.get('subfolder')?.startsWith(job.replaceAll('-','')+'/'))return {state:'preview path mismatch'};
+          const res=await fetch(path,opts);
+          if(!res.ok||res.headers.get('content-type')!=='video/mp4')return {state:'preview HTTP '+res.status};
+          const bytes=Number(res.headers.get('content-length'));
+          if(!bytes||bytes>268435456)return {state:'unexpected size'};
+          const blob=await res.blob();
+          const base64=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result.split(',')[1]);f.onerror=no;f.readAsDataURL(blob)});
+          const links=h.prompt?.[2];
+          return {state:'downloaded',bytes,base64,qwen:links?.['16']?.class_type==='ComfyUI-LLM Qwen Agent'&&
+            JSON.stringify(links?.['20']?.inputs?.prompt)==='["16",1]',
+            events:status.messages.filter(m=>['execution_start','execution_success'].includes(m[0])).map(m=>[m[0],m[1].timestamp])};
+        }''',job)
+        if data['state']!='downloaded':
+            status[name]=data
+            continue
+        raw=base64.b64decode(data.pop('base64'),validate=True)
+        check(len(raw)==data['bytes'] and raw[4:8]==b'ftyp','Invalid video response')
+        data.update(job=job,sha256=hashlib.sha256(raw).hexdigest())
+        with dest.open('xb') as f:
+            f.write(raw)
+        record(output,name+'.json',data)
+        status[name]=data
+    return status
