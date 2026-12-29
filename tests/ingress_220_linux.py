@@ -256,7 +256,11 @@ async def test_passkey_ingress(tmp_path,monkeypatch):
     from monitor.ingress import current
     from monitor.security.enrollment import listing
     users, password, store, _ = prepare(tmp_path)
-    _,_,server_pem,_ = tls_pair(tmp_path)
+    import pyotp
+    entries = json.loads(users.read_text())
+    entries['reviewer'] = dict(username='reviewer',admin=True,password=entries['u']['password'])
+    users.write_text(json.dumps(entries))
+    tls,_,server_pem,_ = tls_pair(tmp_path)
     roots = []
     clients = []
     for directory in ('registered','unlisted'):
@@ -270,7 +274,7 @@ async def test_passkey_ingress(tmp_path,monkeypatch):
     secret = secrets.token_urlsafe(48)
     (tmp_path/'device-proxy.conf').write_text(f'proxy_set_header X-AM-Device-Proxy "{secret}";')
     settings = json.loads((ROOT/'deploy/220/ingress.example.json').read_text())
-    settings.update(staff=['127.0.0.1/32'],passkey_devices={clients[0][1]:'WIN-01'},
+    settings.update(staff=['127.0.0.1/32'],management=['127.0.0.3/32'],passkey_devices={clients[0][1]:'WIN-01'},
                     device_proxy_sha256=hashlib.sha256(secret.encode()).hexdigest())
     config = tmp_path/'ingress.json'
     config.write_text(json.dumps(settings))
@@ -285,6 +289,10 @@ async def test_passkey_ingress(tmp_path,monkeypatch):
     cmd = [os.getenv('AM_NGINX','nginx'),'-e','stderr','-p',str(tmp_path)+'/', '-c',str(site)]
     async with AsyncExitStack() as stack:
         stack.callback(current.cache_clear)
+        console = Config(tmp_path/'scheduler.sqlite3',users,tmp_path/'console.db',port=8444,tls_cert='test',tls_key='test')
+        manager = TestServer(admin_app(console,AESGCM(secrets.token_bytes(32))),host=cfg.host,port=8444)
+        await manager.start_server(ssl=tls)
+        stack.push_async_callback(manager.close)
         for port in range(8180,8184):
             app,_ = application(users,secrets.token_hex(32),port)
             server = TestServer(app,host=cfg.host,port=port)
@@ -312,6 +320,24 @@ async def test_passkey_ingress(tmp_path,monkeypatch):
             assert (await approved.post(url,json=body,headers={'Origin':origin})).status == 200
             assert (await (await approved.get(url)).json())['state'] == 'pending'
         assert len(listing(store)) == 1
+        trusted = ssl.create_default_context(cadata=server_pem.decode())
+        review = await stack.enter_async_context(ClientSession(cookie_jar=CookieJar(unsafe=True),
+            connector=TCPConnector(ssl=trusted,local_addr=('127.0.0.3',0))))
+        headers = {'Origin':console.origin}
+        async def post(path,**data):
+            return await review.post(console.origin+'/api/'+path,headers=headers,json=data)
+        login = await post('login',username='reviewer',password=password)
+        factor = await login.json()
+        assert factor['stage'] == 'bind'
+        otp = pyotp.TOTP(factor['secret'])
+        assert (await post('login',username='reviewer',challenge=factor['challenge'],code=otp.now())).status == 200
+        info = await (await review.get(console.origin+'/api/security')).json()
+        rid = info['enrollments'][0]['id']
+        assert (await post('security',action='passkey_approve',id=rid)).status == 403
+        assert (await post('security',action='passkey_approve',id=rid,otp=otp.at(time.time()+30))).status == 200
+        assert (await (await approved.get(url)).json())['state'] == 'approved'
+        options = await approved.post(url,json=dict(action='begin',purpose='register'),headers={'Origin':origin})
+        assert (await options.json())['options']['rp']['id'] == 'localhost'
         assert secret not in (tmp_path/'access.log').read_text()
 
 
