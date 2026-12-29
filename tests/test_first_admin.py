@@ -34,7 +34,10 @@ def test_console(tmp_path, monkeypatch):
         assert db.execute('SELECT count(*) FROM sessions').fetchone()[0] == 0
 
 def test_reprompt(monkeypatch, capsys):
-    from tools.first_admin import prompt_password
+    from tools.first_admin import prompt_password, check_password
+    check_password('Abcd5678')
+    with pytest.raises(ValueError):
+        check_password('Abcd567')
     good = '不同的词组合成一段自己能记住的独立口令'
     entries = iter(['tiny', '词'*25, good, 'mismatch', good, good])
     monkeypatch.setattr('getpass.getpass', lambda _: next(entries))

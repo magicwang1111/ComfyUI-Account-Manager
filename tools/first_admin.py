@@ -18,8 +18,8 @@ ctx = dict(ip='local', peer='console', port=0)
 
 
 def check_password(value):
-    if len(value) < 16:
-        raise ValueError('密码太短，请至少输入 16 个字符。可以使用多个不相关的词。')
+    if len(value) < 8:
+        raise ValueError('密码太短，请至少输入 8 个字符。可以使用多个不相关的词。')
     if len(value.encode()) > 72:
         raise ValueError('密码超过 72 字节。英文通常占 1 字节，中文通常占 3 字节。')
     if not value.isprintable() or value != value.strip():
@@ -31,7 +31,7 @@ def check_password(value):
 def prompt_password():
     print('请使用全新口令，不要复用旧系统密码。输入时不会显示字符。')
     while True:
-        value = getpass.getpass('新密码（至少 16 个字符，最多 72 字节）  ')
+        value = getpass.getpass('新密码（至少 8 个字符，最多 72 字节）  ')
         try:
             check_password(value)
         except ValueError as exc:
