@@ -430,7 +430,7 @@ function keyOverview() {
 }
 
 function apiPanel() {
-  if(location.port==='8444'){
+  if(data.managed_gateway){
     page.replaceChildren();btn(page,'返回全部密钥',render);
   }
   const pick = field(page, "所属账号", "", "select");
@@ -440,20 +440,20 @@ function apiPanel() {
   pick.onchange = () => { apiOwner = pick.value; render(); };
   if (!owner) return;
   const p = {...data.defaults, ...policy("").body, ...policy(owner).body};
-  if(location.port==='8444')el(page,'p','员工首次验证动态码后自动签发。轮换后请通过安全渠道交付新密钥。');
+  if(data.managed_gateway)el(page,'p','员工首次验证动态码后自动签发。轮换后请通过安全渠道交付新密钥。');
   el(page, "p", `全局程序访问${p.programmatic_api_enabled ? "已开启" : "已关闭"} · 账号授权${p.program ? "已开启" : "已关闭"} · ${p.disabled ? "账号已禁用" : "账号正常"}。仍须满足原有 API 管理设置。`);
   const devices = data.api_devices.filter(d => d.uid === owner && !d.revoked);
   const keys = data.api_keys.filter(k => k.uid === owner);
   const controls = el(page, "div");
   controls.className = "row";
   btn(controls, "账号策略", () => { uid = owner; tab = "安全策略"; render(); });
-  if(location.port!=='8444')btn(controls, "登记证书设备", () => {
+  if(!data.managed_gateway)btn(controls, "登记证书设备", () => {
     const label = prompt("设备名称");
     if (!label) return;
     const fingerprint = prompt("请核对客户端证书的 SHA-256 指纹（64 位十六进制，不要输入私钥）");
     if (fingerprint) return act("api_device", {uid: owner, label, fingerprint});
   });
-  if(location.port!=='8444')btn(controls, "创建 API Key", () => keyForm(devices.filter(d=>!d.fingerprint.startsWith("gateway:"))));
+  if(!data.managed_gateway)btn(controls, "创建 API Key", () => keyForm(devices.filter(d=>!d.fingerprint.startsWith("gateway:"))));
   btn(controls, "撤销该账号全部密钥", () => act("api_revoke_all", {uid: owner}, `永久撤销 ${data.accounts[owner].username} 的所有 API Key？`), true);
   el(page, "h3", "API 设备");
   table(devices.map(d=>({...d,fingerprint:d.fingerprint.startsWith("gateway:")?"网关 · 浏览器 "+d.fingerprint.slice(-8):d.fingerprint})), {label:"设备", fingerprint:"身份标识", created:"登记时间"}, (td, d) => {
@@ -494,7 +494,7 @@ function render() {
     "安全策略",
     ...(data.routes ? ["路由清单"] : []),
   ];
-  if(location.port==='8444') {
+  if(data.managed_gateway) {
     tabs.splice(0,tabs.length,'API 密钥','安全事件','安全策略');
     if(!tabs.includes(tab))tab=tabs.find(t=>'#'+encodeURIComponent(t)===location.hash)||tabs[0];
   }
@@ -509,7 +509,7 @@ function render() {
   }
   if (tab === "安全策略") return settings();
   if (tab === "API 申请") return applicationPanel();
-  if (tab === "API 密钥") return location.port==='8444'?keyOverview():apiPanel();
+  if (tab === "API 密钥") return data.managed_gateway?keyOverview():apiPanel();
   if (tab === "安全事件") {
     const query = field(page, "账号、设备、密钥或任务编号", eventQuery);
     btn(page, "查询", () => { eventQuery = query.value.trim(); return load(); });
@@ -699,7 +699,7 @@ async function load() {
       .reduce((a, r) => a + r.n, 0);
   const keys=data.api_keys;
   const recent=data.server_time-86400;
-  const metrics=location.port==='8444'?{
+  const metrics=data.managed_gateway?{
     '密钥总数':keys.length,
     '可查看完整密钥':keys.filter(k=>k.managed).length,
     '24 小时内签发':keys.filter(k=>k.issued>=recent).length,
@@ -720,14 +720,14 @@ async function load() {
     el(el(box, "div", k), "strong", v);
   const c = $("#controls");
   c.replaceChildren();
-  if(location.port==='8444'){
+  if(data.managed_gateway){
     el(c,'strong','安全中心 · API 入口 https://'+location.hostname+':8443');
     btn(c,'刷新',load);
     btn(c,'退出登录',async()=>{await fetch('/api/logout',{method:'POST'});location.replace('/login')});
   }
   btn(c, p.pause_api_submit ? "解除 API 提交暂停" : "暂停新增 API 提交",
       () => save("", {pause_api_submit: !p.pause_api_submit}), !p.pause_api_submit);
-  if(location.port==='8444')return render();
+  if(data.managed_gateway)return render();
   btn(c, "清退普通用户", () => act("logout_staff"));
   btn(c, "撤销全部会话", () => act("logout_all"), true);
   btn(c, "仅管理员访问", () => save("", { mode: "emergency" }), true);

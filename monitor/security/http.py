@@ -61,6 +61,17 @@ def services(app, store, port):
     from .traffic import inventory, category
     from .applications import endpoint
 
+    async def instance(request):
+        from ..ingress import current
+        cfg = current()
+        logical = request['security']['port']
+        if cfg and (not cfg.application(logical) or logical != int(port)):
+            raise Denied('mapping_unavailable', 503)
+        return web.json_response(dict(port=logical, origin=cfg.origin(logical) if cfg else None,
+                                      application=cfg.application(logical) if cfg else None,
+                                      mode='portal' if cfg else 'direct'), headers={'Cache-Control':'no-store'})
+
+    app.router.add_get('/am/instance', instance)
     handle = endpoint(store)
     app.router.add_get('/am/api-request', handle, allow_head=False)
     app.router.add_post('/am/api-request', handle)

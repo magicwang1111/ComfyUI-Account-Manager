@@ -286,4 +286,5 @@ async def center(request):
         result = await state.work(
             report, state.security, accounts, request.query.get("ip", ""), request.query.get("q", "")[:128]
         )
+        result['managed_gateway'] = bool(getattr(state, 'vault', None))
     return web.json_response(result, status=result.pop("status", 200), headers={"Cache-Control": "no-store"})

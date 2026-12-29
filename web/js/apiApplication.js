@@ -64,7 +64,7 @@ function openRequest() {
     add(card,'strong',state[r.state]);
     add(card,'div',`${r.name}　${r.ip}　端口 ${r.port}`);
     if(r.certificate) add(card,'small',`已识别设备 · 证书尾号 ${r.certificate}`);
-    else add(card,'small','程序统一使用 https://172.16.4.220:8443。');
+    else add(card,'small','程序统一使用 https://'+location.hostname+':8443。');
     if(portal && r.state!=='claimed') {
       if(['pending','approved'].includes(r.state)) {
         add(body,'p','请刷新状态。如果仍未完成，可取消后用新的动态码重试。');
@@ -145,18 +145,32 @@ function mount() {
     boxShadow:'0 2px 10px #0004',fontSize:'14px'
   });
   button.onclick=()=>{
-    if(location.hostname==='172.16.4.220' && /^818[0-7]$/.test(location.port)){
-      window.open(`https://172.16.4.220:8444/apply/${location.port}`,'_blank','noopener,noreferrer');
-    }else if(location.protocol==='https:')openRequest();
-    else alert(messages.https_required);
+    if(!entry)return alert('未能获取当前实例的 API 申请地址，请刷新或联系管理员。');
+    if(entry.mode==='direct'){
+      if(location.protocol==='https:')openRequest();
+      else alert(messages.https_required);
+      return;
+    }
+    window.open(entry.application,'_blank','noopener,noreferrer');
   };
 }
-const port=location.pathname.match(/^\/apply\/(818[0-7])$/)?.[1];
-const portal=port && location.protocol==='https:' && location.port==='8444';
+let entry=null;
+async function loadInstance(){
+  const response=await fetch('/am/instance',{credentials:'same-origin',cache:'no-store',redirect:'error'});
+  if(!response.ok)return;
+  const info=await response.json();
+  if(info.mode==='direct'){entry=info;return;}
+  if(info.mode!=='portal'||info.origin!==location.origin||!info.application)return;
+  const link=new URL(info.application);
+  if(link.protocol==='https:' && link.hostname===location.hostname && link.pathname===`/apply/${info.port}`)entry=info;
+}
+const portal=document.body.dataset.amPortal==='true' && location.protocol==='https:';
+const port=portal ? location.pathname.split('/').at(-1) : null;
 if(portal){
   document.querySelector('#open').onclick=openRequest;
   openRequest();
 }else{
+  loadInstance().catch(()=>{});
   mount();
   new MutationObserver(mount).observe(document.body,{childList:true,subtree:true});
 }

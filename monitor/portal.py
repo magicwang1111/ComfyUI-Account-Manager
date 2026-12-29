@@ -7,6 +7,7 @@ import aiohttp
 from aiohttp import web
 
 from . import api
+from .ingress import current
 from .security.relay import cipher
 from .security import Denied, applications, vault
 
@@ -45,6 +46,10 @@ def issue(state, rid, ip, port):
 async def portal(request, handler):
     if not request.path.startswith('/apply/'):
         return await handler(request)
+    cfg = current()
+    port = request.match_info.get('port')
+    if cfg and port and not cfg.application(port):
+        raise web.HTTPNotFound()
     config = request.app[api.STATE].config
     if request.host != f'{config.host}:{config.port}':
         raise web.HTTPBadRequest()
@@ -75,8 +80,10 @@ def staff_routes(app,state):
         payload = [request.remote,port,request.method,target,None,None]
         ticket = (await state.work(cipher,state.security)).encrypt(json.dumps(payload).encode()).decode()
         headers = {'Origin':'https://'+origin,'X-AM-Gateway':ticket,'Content-Type':'application/json'}
-        cookies = {k:v for k,v in request.cookies.items() if k=='jwt_token' or re.fullmatch('am_device_[a-f0-9]{16}',k)}
-        if not cookies.get('jwt_token'):
+        name = f'__Host-am_web_{port}' if current() else 'jwt_token'
+        prefix = '__Host-editor-' if current() else ''
+        cookies = {k:v for k,v in request.cookies.items() if k == name or re.fullmatch(prefix+'am_device_[a-f0-9]{16}',k)}
+        if not cookies.get(name):
             return web.json_response({'error':'session_expired'},status=401)
         body = None
         applying = False
