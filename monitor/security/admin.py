@@ -286,6 +286,7 @@ async def center(request):
             if not can_review:
                 raise Denied('passkey_review_disabled')
             request['security']['inventory'] = cfg.devices
+            request['security']['device_registration'] = cfg.device_registration
         result = await state.work(
             action,
             state.security,

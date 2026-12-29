@@ -260,7 +260,7 @@ function table(rows, fields, actions, target=page) {
           return load();
         });
       else
-        td.textContent = ["last", "at", "until", "created"].includes(key)
+        td.textContent = ["last", "at", "until", "created", "expires"].includes(key)
           ? time(v)
           : key === "uid"
             ? data.accounts[v]?.username || v
@@ -515,21 +515,21 @@ function render() {
     const list = data.enrollments;
     const labels = {pending:'待审批',approved:'待绑定',active:'已绑定',expired:'已过期',rejected:'已拒绝',reset:'已重置'};
     el(page,'h3',`员工注册 · ${list.filter(r=>r.state==='pending').length} 份待审批`);
-    el(page,'p','请通过独立渠道核实姓名、用户名和公司设备编号。审批后员工须在 10 分钟内完成绑定。');
+    el(page,'p','电脑名和系统由客户端报告。请独立核实员工、实物、申请编号和设备编号。审批后员工须在 10 分钟内完成绑定。');
     if (data.single_admin) el(page,'p','单管理员模式 · 你可以审批自己重置的员工申请。员工还需使用原 Google 验证器确认。');
     btn(page,'刷新申请',load);
     return table(list.map(r=>({...r,status:labels[r.state]})),
-      {employee:'申请人',username:'用户名',asset:'设备编号',ip:'来源',created:'申请时间',last:'最近登录',status:'状态'},
+      {employee:'申请人',username:'用户名',asset:'设备编号',host:'电脑名',platform:'系统',version:'版本',expires:'证书到期',ip:'来源',created:'申请时间',last:'最近登录',status:'状态'},
       (box,r)=>{
         const info = `${r.employee} · ${r.username} · ${r.asset}\n申请编号 ${r.id}`;
         if(r.state==='pending') {
-          btn(box,'批准',()=>act('passkey_approve',{id:r.id},`${info}\n已核实员工及设备归属，批准绑定？`));
+          btn(box,'批准',()=>act('passkey_approve',{id:r.id},`${info}\n已核实员工和设备归属及完整申请编号，批准${r.platform ? "签发设备证书并绑定账号" : "绑定通行密钥"}？`));
           btn(box,'拒绝',()=>act('passkey_reject',{id:r.id},`${info}\n拒绝此申请？`),true);
         }
         if(r.state==='approved') btn(box,'撤回批准',()=>act('passkey_reject',{id:r.id},
           `${info}\n撤回批准并作废尚未完成的注册请求？`),true);
         if(r.state==='active') btn(box,'重置登录凭据',()=>act('passkey_reset',{id:r.id},
-          `${info}\n立即撤销通行密钥并清退会话，保留 Google 验证器。${data.single_admin ? "你可再次审批，员工须使用原 Google 验证器确认。" : "重新绑定需另一名管理员复核。"}`),true);
+          `${info}\n立即撤销此设备的登录授权并清退会话，保留 Google 验证器。${data.single_admin ? "你可再次审批，员工须使用原 Google 验证器确认。" : "重新绑定需另一名管理员复核。"}`),true);
       });
   }
   if (tab === "安全策略") return settings();

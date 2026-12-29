@@ -21,6 +21,9 @@ class Ingress:
             raise ValueError('expected isolated test bindings')
         # WebAuthn requires a DNS RP ID. Keep this test profile on loopback only.
         self.passkeys = 'passkey_devices' in data
+        self.device_registration = data.get('device_registration', False)
+        if type(self.device_registration) is not bool or (self.device_registration and not self.passkeys):
+            raise ValueError('device registration requires isolated mTLS')
         self.devices = data.get('passkey_devices', {})
         self.proxy_digest = data.get('device_proxy_sha256', '')
         if self.passkeys:

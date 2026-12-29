@@ -16,6 +16,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS enrolled_device ON enrollments(cert)
     WHERE state IN ('pending','approved','active');
 CREATE UNIQUE INDEX IF NOT EXISTS enrolled_name ON enrollments(username)
     WHERE state IN ('pending','approved','active');
+CREATE TABLE IF NOT EXISTS device_requests(
+    id TEXT PRIMARY KEY, proof TEXT UNIQUE, public BLOB UNIQUE, host TEXT, platform TEXT,
+    version TEXT, pem TEXT, expires REAL);
 CREATE TABLE IF NOT EXISTS ceremonies(
     id TEXT PRIMARY KEY, enrollment TEXT, origin TEXT, purpose TEXT, expires REAL, body TEXT);
 '''
@@ -30,44 +33,49 @@ def listing(store):
     with store.db(True) as db:
         expire(db)
         return [dict(r) for r in db.execute('''SELECT id, username, employee, asset, ip, created, until,
-                state, last FROM enrollments ORDER BY created DESC''')]
+                state, last, host, platform, version, expires FROM enrollments
+                LEFT JOIN device_requests USING(id) ORDER BY created DESC''')]
 
 
 def apply(store, users, ctx, username, employee):
+    with store.db(True) as db:
+        return submit(store, users.load_users(), ctx, username, employee, db)
+
+
+def submit(store, accounts, ctx, username, employee, db):
     if (not isinstance(username,str) or not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_]{2,31}',username)
             or not isinstance(employee,str) or not re.fullmatch(r'[\w· .-]{1,48}', employee)
             or not employee.strip()):
         raise Denied('invalid_employee',400)
-    with store.db(True) as db:
-        expire(db)
-        now = time.time()
-        old = db.execute("SELECT * FROM enrollments WHERE cert=? AND state IN ('pending','approved','active')",
-                         (ctx['certificate'],)).fetchone()
-        if old and old['username'] == username and old['employee'] == employee:
-            return old['id']
-        if old or db.execute("SELECT 1 FROM enrollments WHERE username=? AND state IN ('pending','approved','active')",
-                             (username,)).fetchone():
+    expire(db)
+    now = time.time()
+    old = db.execute("SELECT * FROM enrollments WHERE cert=? AND state IN ('pending','approved','active')",
+                     (ctx['certificate'],)).fetchone()
+    if old and old['username'] == username and old['employee'] == employee:
+        return old['id']
+    if old or db.execute("SELECT 1 FROM enrollments WHERE username=? AND state IN ('pending','approved','active')",
+                         (username,)).fetchone():
+        raise Denied('registration_unavailable',409)
+    if db.execute('SELECT count(*) FROM enrollments WHERE cert=? AND created>?',
+                  (ctx['certificate'],now-3600)).fetchone()[0] >= 5:
+        raise Denied('request_limit',429)
+    uid = str(uuid.uuid4())
+    for existing, account in accounts.items():
+        if account['username'].casefold() != username.casefold():
+            continue
+        if (account.get('admin') or not account.get('passkey_only') or account['username'] != username
+                or not db.execute("SELECT 1 FROM enrollments WHERE uid=? AND state='reset'",(existing,)).fetchone()):
             raise Denied('registration_unavailable',409)
-        if db.execute('SELECT count(*) FROM enrollments WHERE cert=? AND created>?',
-                      (ctx['certificate'],now-3600)).fetchone()[0] >= 5:
-            raise Denied('request_limit',429)
-        uid = str(uuid.uuid4())
-        for existing, account in users.load_users().items():
-            if account['username'].casefold() != username.casefold():
-                continue
-            if (account.get('admin') or not account.get('passkey_only') or account['username'] != username
-                    or not db.execute("SELECT 1 FROM enrollments WHERE uid=? AND state='reset'",(existing,)).fetchone()):
-                raise Denied('registration_unavailable',409)
-            uid = existing
-        policy = store.check_user(db,ctx,uid,False)
-        if policy['pause_logins']:
-            raise Denied('logins_paused')
-        rid = secrets.token_hex(16)
-        db.execute('''INSERT INTO enrollments(id,uid,username,employee,asset,cert,ip,created,until,state)
-                      VALUES(?,?,?,?,?,?,?,?,?,'pending')''',
-                   (rid,uid,username,employee,ctx['asset'],ctx['certificate'],ctx['ip'],now,now+86400))
-        store.log(db,ctx,'passkey_requested',username,rid)
-        return rid
+        uid = existing
+    policy = store.check_user(db,ctx,uid,False)
+    if policy['pause_logins']:
+        raise Denied('logins_paused')
+    rid = secrets.token_hex(16)
+    db.execute('''INSERT INTO enrollments(id,uid,username,employee,asset,cert,ip,created,until,state)
+                  VALUES(?,?,?,?,?,?,?,?,?,'pending')''',
+               (rid,uid,username,employee,ctx['asset'],ctx['certificate'],ctx['ip'],now,now+86400))
+    store.log(db,ctx,'passkey_requested',username,rid)
+    return rid
 
 
 def sole_admin(accounts, actor):
@@ -114,7 +122,10 @@ def decide(store, db, ctx, actor, rid, op, *, single_admin=False):
                     raise Denied('second_reviewer_required')
                 original_factor(db,uid,previous)
                 store.log(db,ctx,'passkey_single_admin_review',row['username'],rid+' '+actor)
-            if ctx['inventory'].get(row['cert']) != row['asset']:
+            if db.execute('SELECT 1 FROM device_requests WHERE id=?', (rid,)).fetchone():
+                if not ctx.get('device_registration') or row['asset'] in ctx['inventory'].values():
+                    raise Denied('device_unapproved')
+            elif ctx['inventory'].get(row['cert']) != row['asset']:
                 raise Denied('device_unapproved')
         db.execute('UPDATE enrollments SET state=?, actor=?, until=? WHERE id=?',
                    ('approved' if approved else 'rejected', actor, now+600 if approved else now,rid))
