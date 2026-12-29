@@ -34,6 +34,7 @@ basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
 subjectAltName=IP:172.16.4.114
+crlDistributionPoints=URI:http://172.16.4.114/114.crl
 subjectKeyIdentifier=hash
 authorityKeyIdentifier=keyid:always
 EOF
