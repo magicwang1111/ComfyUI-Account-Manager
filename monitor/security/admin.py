@@ -266,6 +266,7 @@ def report(store, accounts, ip="", query=""):
 
 async def center(request):
     from ..api import STATE, ADMIN, session_cookie
+    from ..ingress import current
 
     state = request.app[STATE]
     accounts = await state.work(read_accounts, state.config.users)
@@ -273,6 +274,8 @@ async def center(request):
         data = await request.json()
         if not isinstance(data, dict) or not data.get("action"):
             raise ValueError("action")
+        if current() and data['action'] in ('api_approve_request', 'api_create', 'api_reveal', 'api_rotate'):
+            raise Denied('issuance_disabled')
         result = await state.work(
             action,
             state.security,
@@ -286,5 +289,6 @@ async def center(request):
         result = await state.work(
             report, state.security, accounts, request.query.get("ip", ""), request.query.get("q", "")[:128]
         )
+        result['issuance_disabled'] = bool(current())
         result['managed_gateway'] = bool(getattr(state, 'vault', None))
     return web.json_response(result, status=result.pop("status", 200), headers={"Cache-Control": "no-store"})

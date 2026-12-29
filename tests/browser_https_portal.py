@@ -9,13 +9,13 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--out', type=Path, required=True)
 out = parser.parse_args().out
 out.mkdir(exist_ok=True, parents=True)
-base = 'https://172.16.4.220:8444'
-state = dict(state='none', ip='192.0.2.18', name='test01', port=8180, certificate='', enabled=True,
+base = 'https://127.0.0.1:8444'
+state = dict(read_only=True, state='none', ip='192.0.2.18', name='test01', port=8180, certificate='', enabled=True,
              key_id='', scopes=[])
 now = time.time()
 key = dict(id='0123456789abcdef01234567', uid='u', managed=True, state='active', networks=[state['ip']],
            ports=[8180], created=now, issued=now, label='ComfyUI 8180', scopes=['jobs'])
-admin = dict(server_time=now, accounts={'u': {'username':'test01'}}, defaults={}, policies={}, counts=[],
+admin = dict(issuance_disabled=True,managed_gateway=True,server_time=now, accounts={'u': {'username':'test01'}}, defaults={}, policies={}, counts=[],
              api_keys=[key], api_devices=[], devices=[], factors=[], sessions=[], bans=[],
              api_requests=[dict(ip=state['ip'], key_id=key['id'], browser_id='1234abcd', platform='Windows / Edge')])
 
@@ -23,10 +23,7 @@ admin = dict(server_time=now, accounts={'u': {'username':'test01'}}, defaults={}
 def local(route):
     url = route.request.url.split('?')[0]
     if url == base+'/apply/8180/request':
-        if route.request.method == 'POST':
-            assert route.request.post_data_json == {'action':'apply', 'otp':'000000'}
-            state.update(state='claimed', key_id=key['id'], label=key['label'], scopes=['upload','submit','jobs','history','download'])
-            return route.fulfill(json={'secret':'示例密钥（仅用于教程，无法调用）'})
+        assert route.request.method == 'GET'
         return route.fulfill(json=state)
     if url == base+'/api/security':
         return route.fulfill(json=admin)
@@ -35,6 +32,14 @@ def local(route):
              '/static/security.css':'monitor/static/security.css'}
     if url.startswith(base) and url[len(base):] in paths:
         return route.fulfill(path=root/paths[url[len(base):]])
+    for logical in range(8180,8184):
+        origin = f'https://127.0.0.1:{logical+1000}'
+        if url == origin+'/':
+            return route.fulfill(content_type='text/html',body='<body><script type="module" src="/apiApplication.js"></script>')
+        if url == origin+'/apiApplication.js':
+            return route.fulfill(path=root/'web/js/apiApplication.js')
+        if url == origin+'/am/instance':
+            return route.fulfill(json=dict(mode='portal',port=logical,origin=origin,application=base+f'/apply/{logical}'))
     route.abort()
 
 
@@ -47,24 +52,22 @@ with sync_playwright() as pw:
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.set_default_timeout(4000)
     page.add_init_script("const orig=Element.prototype.attachShadow;Element.prototype.attachShadow=function(){return orig.call(this,{mode:'open'})}")
+    page.add_init_script('window.open = url => window.opened = url')
+    for logical in range(8180,8184):
+        page.goto(f'https://127.0.0.1:{logical+1000}/',wait_until='networkidle')
+        page.locator('#am-api-apply').click()
+        assert page.evaluate('window.opened') == base+f'/apply/{logical}'
     page.goto(base+'/apply/8180')
-    box = page.locator('dialog input')
-    box.wait_for()
-    assert box.count() == 1
-    page.locator('dialog').screenshot(path=out/'01-输入动态码.png')
-    box.fill('000000')
-    page.get_by_text('提交申请', exact=True).click()
-    page.get_by_text('复制密钥', exact=True).wait_for()
-    page.locator('dialog').screenshot(path=out/'02-自动签发.png')
-    page.reload()
-    page.get_by_text('已签发', exact=True).wait_for()
-    assert not page.get_by_text('示例密钥').count()
-    page.locator('dialog').screenshot(path=out/'03-再次查看.png')
+    page.get_by_text('隔离测试仅提供状态查询，自助发钥已停用。').wait_for()
+    assert not page.locator('dialog input').count()
+    page.locator('dialog').screenshot(path=out/'01-只读状态.png')
     page.goto(base+'/#API%20%E7%94%B3%E8%AF%B7')
-    page.get_by_text('查看完整密钥',exact=True).wait_for()
+    page.get_by_text('管理',exact=True).wait_for()
+    assert not page.get_by_text('查看完整密钥',exact=True).count()
     assert not page.get_by_text('API 申请',exact=True).count()
     page.locator('article input').fill('1234abcd')
     page.get_by_text('管理',exact=True).click()
+    page.get_by_text('隔离测试已停用发钥、轮换和密钥查看。').wait_for()
     page.get_by_text('返回全部密钥').click()
     page.screenshot(path=out/'04-管理员密钥列表.png')
     assert not errors, errors

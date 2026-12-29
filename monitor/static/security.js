@@ -422,7 +422,7 @@ function keyOverview() {
     const q=query.value.trim().toLowerCase();
     const visible=rows.filter(k=>[k.username,k.source,k.browser,k.id,...k.networks].some(x=>x.toLowerCase().includes(q)));
     table(visible,{username:'账号',source:'申请 IP',browser:'系统 / 浏览器 · 编号',short:'标识尾号',ports:'端口',created:'签发时间',used:'最近使用',status:'状态'},(td,k)=>{
-      if(k.managed && k.state!=='revoked')btn(td,'查看完整密钥',()=>act('api_reveal',{uid:k.uid,id:k.id},`查看 ${k.username} 的密钥并记录本次操作？`));
+      if(!data.issuance_disabled && k.managed && k.state!=='revoked')btn(td,'查看完整密钥',()=>act('api_reveal',{uid:k.uid,id:k.id},`查看 ${k.username} 的密钥并记录本次操作？`));
       btn(td,'管理',()=>{apiOwner=k.uid;apiPanel()});
     },list);
   }
@@ -440,7 +440,8 @@ function apiPanel() {
   pick.onchange = () => { apiOwner = pick.value; render(); };
   if (!owner) return;
   const p = {...data.defaults, ...policy("").body, ...policy(owner).body};
-  if(data.managed_gateway)el(page,'p','员工首次验证动态码后自动签发。轮换后请通过安全渠道交付新密钥。');
+  if(data.issuance_disabled)el(page,'p','隔离测试已停用发钥、轮换和密钥查看。');
+  else if(data.managed_gateway)el(page,'p','员工首次验证动态码后自动签发。轮换后请通过安全渠道交付新密钥。');
   el(page, "p", `全局程序访问${p.programmatic_api_enabled ? "已开启" : "已关闭"} · 账号授权${p.program ? "已开启" : "已关闭"} · ${p.disabled ? "账号已禁用" : "账号正常"}。仍须满足原有 API 管理设置。`);
   const devices = data.api_devices.filter(d => d.uid === owner && !d.revoked);
   const keys = data.api_keys.filter(k => k.uid === owner);
@@ -453,7 +454,7 @@ function apiPanel() {
     const fingerprint = prompt("请核对客户端证书的 SHA-256 指纹（64 位十六进制，不要输入私钥）");
     if (fingerprint) return act("api_device", {uid: owner, label, fingerprint});
   });
-  if(!data.managed_gateway)btn(controls, "创建 API Key", () => keyForm(devices.filter(d=>!d.fingerprint.startsWith("gateway:"))));
+  if(!data.issuance_disabled && !data.managed_gateway)btn(controls, "创建 API Key", () => keyForm(devices.filter(d=>!d.fingerprint.startsWith("gateway:"))));
   btn(controls, "撤销该账号全部密钥", () => act("api_revoke_all", {uid: owner}, `永久撤销 ${data.accounts[owner].username} 的所有 API Key？`), true);
   el(page, "h3", "API 设备");
   table(devices.map(d=>({...d,fingerprint:d.fingerprint.startsWith("gateway:")?"网关 · 浏览器 "+d.fingerprint.slice(-8):d.fingerprint})), {label:"设备", fingerprint:"身份标识", created:"登记时间"}, (td, d) => {
@@ -471,11 +472,11 @@ function apiPanel() {
       const params = {uid: owner, id:k.id};
       btn(td, "记录", () => showEvents(k.id));
       if (k.state === "revoked") return;
-      if(k.managed) btn(td,'查看完整密钥',()=>act('api_reveal',params,'查看完整密钥并记录本次操作？'));
+      if(!data.issuance_disabled && k.managed) btn(td,'查看完整密钥',()=>act('api_reveal',params,'查看完整密钥并记录本次操作？'));
       btn(td, "修改", () => keyForm(devices.filter(d=>d.fingerprint.startsWith("gateway:")===!!k.managed), k));
       const paused = k.state === "paused";
       btn(td, paused ? "恢复" : "暂停", () => act(paused ? "api_resume" : "api_pause", params));
-      btn(td, "轮换", () => act("api_rotate", params, "原密钥将立即失效，确认轮换？"));
+      if(!data.issuance_disabled)btn(td, "轮换", () => act("api_rotate", params, "原密钥将立即失效，确认轮换？"));
       btn(td, "撤销", () => act("api_revoke", params), true);
     });
 }
