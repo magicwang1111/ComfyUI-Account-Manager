@@ -66,6 +66,21 @@ def test_passkey_requires_google_even_with_remembered_browser(tmp_path):
         assert db.execute('SELECT secret FROM factors WHERE uid=?',(uid,)).fetchone()[0]
 
 
+def test_cancel_before_binding(tmp_path):
+    from monitor.security import passkeys
+    store, users, ctx = lab(tmp_path)
+    rid = enrollment.apply(store,users,ctx,'worker','Staff')
+    with store.db(True) as db:
+        enrollment.decide(store,db,ctx,'admin',rid,'passkey_approve')
+    ticket = passkeys.begin(store,ctx,'register')['ticket']
+    with store.db(True) as db:
+        enrollment.decide(store,db,ctx,'admin',rid,'passkey_reject')
+        assert not db.execute('SELECT 1 FROM ceremonies WHERE id=?',(ticket,)).fetchone()
+    with pytest.raises(Denied,match='approval_required'):
+        passkeys.complete(store,users,ctx,'register',ticket,{})
+    assert not users.get_user('worker')[0]
+
+
 def test_approval(tmp_path,monkeypatch):
     store, users, ctx = lab(tmp_path)
     with pytest.raises(Denied):

@@ -84,8 +84,11 @@ def decide(store, db, ctx, actor, rid, op):
                    (actor,now,rid))
         db.execute('DELETE FROM ceremonies WHERE enrollment=?',(rid,))
     else:
-        if row['state'] != 'pending' or row['until'] <= now:
+        cancelling = op == 'passkey_reject' and row['state'] == 'approved'
+        if (not cancelling and row['state'] != 'pending') or row['until'] <= now:
             raise Denied('request_unavailable',409)
+        if cancelling:
+            db.execute('DELETE FROM ceremonies WHERE enrollment=?',(rid,))
         approved = op == 'passkey_approve'
         if approved:
             previous = db.execute("SELECT actor FROM enrollments WHERE uid=? AND state='reset' ORDER BY until DESC LIMIT 1",

@@ -18,7 +18,10 @@ async def handle(request,store,auth,minutes):
     if (request.headers.getall('Origin',[]) != [ctx['origin']] or request.content_type != 'application/json'
             or not request.content_length or request.content_length > 65536):
         raise Denied('invalid_request',400)
-    body = await request.json()
+    try:
+        body = await request.json()
+    except (ValueError, LookupError, RecursionError):
+        raise Denied('invalid_request',400) from None
     if not isinstance(body,dict):
         raise Denied('invalid_request',400)
     operation = body.get('action')

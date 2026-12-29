@@ -525,6 +525,8 @@ function render() {
           btn(box,'批准',()=>act('passkey_approve',{id:r.id},`${info}\n已核实员工及设备归属，批准绑定？`));
           btn(box,'拒绝',()=>act('passkey_reject',{id:r.id},`${info}\n拒绝此申请？`),true);
         }
+        if(r.state==='approved') btn(box,'撤回批准',()=>act('passkey_reject',{id:r.id},
+          `${info}\n撤回批准并作废尚未完成的注册请求？`),true);
         if(r.state==='active') btn(box,'重置登录凭据',()=>act('passkey_reset',{id:r.id},
           `${info}\n立即撤销通行密钥并清退会话，保留 Google 验证器。重新绑定需另一名管理员复核。`),true);
       });
