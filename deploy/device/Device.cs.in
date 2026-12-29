@@ -1,0 +1,169 @@
+// Windows 10/11, .NET Framework 4.8. All operations use the current user's profile.
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+internal sealed class RequestBody {
+    public string token, platform, host, version, employee, username, csr;
+}
+internal sealed class Registration {
+    public string keyName, provider;
+    public RequestBody body;
+}
+internal sealed class Reply {
+    public string id {get; set;}
+    public string asset {get; set;}
+    public string state {get; set;}
+    public string certificate {get; set;}
+}
+internal sealed class Notice : Exception {
+    public Notice(string text) : base(text) {}
+}
+
+internal static class Device {
+    internal const string Pin = "@PIN@", Login = "@LOGIN@", Service = "https://@HOST@:9445/";
+    const string Root = "@ROOT@";
+    const string Tpm = "Microsoft Platform Crypto Provider";
+    static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength = 32768, RecursionLimit = 6 }; }
+    static string Hex(byte[] bytes) { return BitConverter.ToString(bytes).Replace("-", ""); }
+    internal static string Computer { get { return Environment.MachineName; } }
+    internal static string Version {
+        get {
+            const string path = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+            string build = Microsoft.Win32.Registry.GetValue(path, "CurrentBuildNumber", "") as string;
+            return String.IsNullOrEmpty(build) ? Environment.OSVersion.Version.ToString() : "10.0." + build;
+        }
+    }
+    internal static X509Certificate2 RootCertificate() {
+        byte[] der = Convert.FromBase64String(Root);
+        using (var sha = SHA256.Create()) {
+            if (Hex(sha.ComputeHash(der)) != Pin) throw new Notice("安装包不完整，请向管理员重新领取。");
+        }
+        var root = new X509Certificate2(der);
+        if (DateTime.Now < root.NotBefore || DateTime.Now >= root.NotAfter)
+            throw new Notice("请检查电脑的日期和时间，再联系管理员。");
+        return root;
+    }
+    internal static void Trust() {
+        using (var root = RootCertificate())
+        using (var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser)) {
+            store.Open(OpenFlags.ReadOnly);
+            if (store.Certificates.Contains(root)) return;
+            store.Close();
+            if (MessageBox.Show("@TRUST@", "ComfyUI · 确认安装", MessageBoxButtons.YesNo,
+                                MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                throw new Notice("已取消安装，未提交注册申请。");
+            store.Open(OpenFlags.ReadWrite);
+            store.Add(root);
+        }
+    }
+    internal static string Csr(RSA key) {
+        var request = new CertificateRequest("CN=ComfyUI Device", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        return "-----BEGIN CERTIFICATE REQUEST-----\r\n" +
+               Convert.ToBase64String(request.CreateSigningRequest(), Base64FormattingOptions.InsertLineBreaks) +
+               "\r\n-----END CERTIFICATE REQUEST-----";
+    }
+    static CngKey NewKey(string name) {
+        var options = new CngKeyCreationParameters { KeyUsage = CngKeyUsages.Signing,
+            ExportPolicy = CngExportPolicies.None, Provider = new CngProvider(Tpm) };
+        options.Parameters.Add(new CngProperty("Length", BitConverter.GetBytes(2048), CngPropertyOptions.None));
+        try { return CngKey.Create(CngAlgorithm.Rsa, name, options); }
+        catch (CryptographicException) {
+            options.Provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;
+            return CngKey.Create(CngAlgorithm.Rsa, name, options);
+        }
+    }
+    internal static Registration Create(string path, string employee, string username) {
+        string name = "ComfyUI-" + Guid.NewGuid().ToString("N");
+        using (var key = NewKey(name)) {
+            try {
+                var bytes = new byte[32];
+                using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
+                var data = new Registration { keyName = name, provider = key.Provider.Provider,
+                    body = new RequestBody { token = Hex(bytes).ToLowerInvariant(), platform = "Windows",
+                        host = Computer, version = Version, employee = employee, username = username } };
+                using (var rsa = new RSACng(key)) data.body.csr = Csr(rsa);
+                Save(path, data);
+                return data;
+            } catch { key.Delete(); throw; }
+        }
+    }
+    internal static void Save(string path, Registration data) {
+        byte[] plain = Encoding.UTF8.GetBytes(Json().Serialize(data));
+        byte[] protectedBytes = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
+        string tmp = path + "." + Guid.NewGuid().ToString("N");
+        try { File.WriteAllBytes(tmp, protectedBytes); File.Move(tmp, path); }
+        finally { if (File.Exists(tmp)) File.Delete(tmp); }
+    }
+    internal static Registration Restore(string path) {
+        byte[] bytes = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
+        var data = Json().Deserialize<Registration>(Encoding.UTF8.GetString(bytes));
+        if (data == null || data.body == null || data.body.platform != "Windows" ||
+            !Regex.IsMatch(data.keyName ?? "", @"\AComfyUI-[0-9a-f]{32}\z") ||
+            !Regex.IsMatch(data.body.token ?? "", @"\A[0-9a-f]{64}\z") ||
+            (data.provider != Tpm && data.provider != CngProvider.MicrosoftSoftwareKeyStorageProvider.Provider))
+            throw new Notice("无法读取上次的申请，请联系管理员核对设备。");
+        using (var key = CngKey.Open(data.keyName, new CngProvider(data.provider))) {
+            if (key.KeySize != 2048 || key.ExportPolicy != CngExportPolicies.None)
+                throw new Notice("无法确认本机身份，请联系管理员。");
+        }
+        return data;
+    }
+    internal static Reply Post(string route, object payload) {
+        var request = (HttpWebRequest)WebRequest.Create(Service + route);
+        request.Proxy = null;
+        request.AllowAutoRedirect = false;
+        request.Timeout = request.ReadWriteTimeout = 15000;
+        request.ContentType = "application/json";
+        request.Method = "POST";
+        // Require both normal Windows server-name/chain validation and the expected company root.
+        request.ServerCertificateValidationCallback = (sender, cert, chain, errors) => {
+            if (errors != System.Net.Security.SslPolicyErrors.None || chain == null || chain.ChainElements.Count == 0) return false;
+            using (var sha = SHA256.Create())
+                return Hex(sha.ComputeHash(chain.ChainElements[chain.ChainElements.Count - 1].Certificate.RawData)) == Pin;
+        };
+        byte[] body = Encoding.UTF8.GetBytes(Json().Serialize(payload));
+        request.ContentLength = body.Length;
+        using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+        using (var response = (HttpWebResponse)request.GetResponse()) {
+            if (response.StatusCode != HttpStatusCode.OK || response.ContentLength < 1 || response.ContentLength > 32768 ||
+                !response.ContentType.StartsWith("application/json", StringComparison.OrdinalIgnoreCase))
+                throw new Notice("注册服务没有返回有效结果，请联系管理员。");
+            using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                return Json().Deserialize<Reply>(reader.ReadToEnd());
+        }
+    }
+    internal static X509Certificate2 WithKey(Registration data, string asset, string pem) {
+        using (var leaf = new X509Certificate2(Encoding.ASCII.GetBytes(pem)))
+        using (var key = CngKey.Open(data.keyName, new CngProvider(data.provider)))
+        using (var rsa = new RSACng(key)) {
+            if (leaf.Subject != "CN=" + asset || leaf.NotBefore > DateTime.Now || leaf.NotAfter <= DateTime.Now)
+                throw new Notice("设备信息或有效期有误，请联系管理员。");
+            return leaf.CopyWithPrivateKey(rsa);
+        }
+    }
+    internal static void Install(Registration data, string asset, Reply result) {
+        using (var store = new X509Store(StoreName.My, StoreLocation.CurrentUser)) {
+            if (result.state == "approved") {
+                using (var cert = WithKey(data, asset, result.certificate)) {
+                    store.Open(OpenFlags.ReadWrite);
+                    if (!store.Certificates.Contains(cert)) store.Add(cert);
+                    store.Close();
+                }
+            }
+            store.Open(OpenFlags.ReadOnly);
+            foreach (var cert in store.Certificates.Find(X509FindType.FindBySubjectDistinguishedName, "CN="+asset, false))
+                if (cert.HasPrivateKey && cert.NotAfter > DateTime.Now) return;
+            throw new Notice("此账户已经注册，但本机未找到可用的登录信息。请联系管理员，无需重复注册。");
+        }
+    }
+}
