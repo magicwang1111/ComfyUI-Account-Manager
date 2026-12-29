@@ -1,0 +1,140 @@
+"""Run explicitly in an isolated Linux network with nginx, never against 220."""
+import asyncio
+from contextlib import AsyncExitStack
+import contextvars
+import json
+import os
+import secrets
+import ssl
+import subprocess
+import time
+
+from aiohttp import ClientSession, CookieJar, TCPConnector, web
+from aiohttp.test_utils import TestServer
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+import pyotp
+import pytest
+
+from monitor.api import create_app
+from monitor.config import Config
+from monitor.https import admin_app, gateway_app
+from monitor.security.admin import write_policy
+from monitor.security.http import api_guard
+from test_api_keys import tls_pair
+from test_security_http import application, prepare
+from tools.deploy_https_proxy import ROOT, load, render
+
+
+@pytest.mark.asyncio
+async def test_ingress(tmp_path, monkeypatch):
+    cfg = load(ROOT/'deploy/220/ingress.example.json')
+    cfg.host = '127.0.0.1'
+    for role in cfg.networks:
+        cfg.networks[role] = ('127.0.0.1/32',)
+    for mod in ('ingress','https','portal'):
+        monkeypatch.setattr('monitor.'+mod+'.current',lambda:cfg)
+    users,password,store,invite = prepare(tmp_path)
+    (store.key_file.parent/'gateway.key').write_bytes(Fernet.generate_key())
+    with store.db(True) as db:
+        write_policy(db,'',dict(programmatic_api_enabled=True,max_sessions=4))
+    _,_,pem,_ = tls_pair(tmp_path)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(tmp_path/'pair.pem')
+    trusted = ssl.create_default_context(cadata=pem.decode())
+    site = tmp_path/'nginx.conf'
+    text = render(cfg).replace('/etc/comfy-https/server.crt','pair.pem').replace('/etc/comfy-https/server.key','pair.pem')
+    text = text.replace('/run/comfy-ingress.pid','nginx.pid').replace('/var/log/nginx/comfy-ingress.log','access.log')
+    temps = ''.join(f'{kind}_temp_path {kind};\n' for kind in ('proxy','client_body','uwsgi','fastcgi','scgi'))
+    site.write_text(text.replace('http {','http {\n'+temps))
+    cmd = [os.getenv('AM_NGINX','nginx'),'-e','stderr','-p',str(tmp_path)+'/', '-c',str(site)]
+    subprocess.run(cmd+['-t'],check=True)
+    async with AsyncExitStack() as stack:
+        async def serve(app,port,context=None):
+            server = TestServer(app,host=cfg.host,port=port)
+            await server.start_server(ssl=context)
+            stack.push_async_callback(server.close)
+
+        async def media(request):
+            return web.FileResponse(tmp_path/'sample.bin')
+
+        async def binary(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for message in ws:
+                await ws.send_bytes(message.data)
+            return ws
+
+        key = secrets.token_hex(32)
+        for port in range(8180,8188):
+            app,auth = application(users,key,port)
+            auth.access_control.api_identity = contextvars.ContextVar('identity')
+            auth.api_guard = api_guard(store,auth.users_db,auth.access_control)
+            app.router.add_get('/media',media)
+            app.router.add_get('/binary',binary)
+            await serve(app,port)
+        args = (tmp_path/'scheduler.sqlite3',users)
+        await serve(create_app(Config(*args,tmp_path/'monitor.db',public_origin=cfg.origin(8191)),background=False),8191)
+        console = Config(*args,tmp_path/'console.db',port=8444,tls_cert='test',tls_key='test')
+        await serve(admin_app(console,AESGCM(secrets.token_bytes(32))),8444,tls)
+        await serve(gateway_app(store,'127.0.0.1:8443'),8443,tls)
+        proc = subprocess.Popen(cmd+['-g','daemon off;'])
+        stack.callback(proc.wait,5)
+        stack.callback(proc.terminate)
+        await asyncio.sleep(.3)
+        assert proc.poll() is None
+        client = await stack.enter_async_context(ClientSession(cookie_jar=CookieJar(unsafe=True),connector=TCPConnector(ssl=trusted)))
+        for port in range(8180,8188):
+            assert (await client.get(f'http://127.0.0.1:{port}/am/ready')).status == 200
+            assert (await client.get(f'http://127.0.0.1:{port}/login')).status == 403
+        assert (await client.get(cfg.origin(8191)+'/login')).status == 200
+        assert (await client.get(cfg.origin(8191)+'/api/jobs')).status == 401
+        for port in range(8180,8184):
+            origin = cfg.origin(port)
+            assert (await client.get(origin+'/login?private=sample')).status == 200
+        origin = cfg.origin(8180)
+        async def login(**data):
+            r = await client.post(origin+'/login',data=dict(username='alice',**data),headers={'Origin':origin})
+            assert r.status in (200,202), r.status
+            return await r.json()
+        first = await login(password=password)
+        binding = await login(challenge=first['challenge'],code=invite)
+        otp = pyotp.TOTP(binding['secret'])
+        assert (await login(challenge=binding['challenge'],code=otp.at(time.time()-30),remember="1"))['authenticated']
+        info = await (await client.get(origin+'/am/instance')).json()
+        assert info['port'] == 8180 and info['application'] == cfg.application(8180)
+        assert (await client.get(cfg.origin(8181)+'/api/jobs')).status == 401
+        assert (await client.get('https://127.0.0.1:8444/apply/8184')).status == 404
+        request = await client.post(info['application']+'/request',headers={'Origin':console.origin},json={'action':'apply','otp':otp.now()})
+        assert request.status == 200, request.status
+        issued = await request.json()
+        headers = {'Authorization':'Bearer '+issued['secret']}
+        assert (await client.get('https://127.0.0.1:8443/api/jobs',headers=headers)).status == 200
+        data = secrets.token_bytes(65536)
+        (tmp_path/'sample.bin').write_bytes(data)
+        response = await client.get(origin+'/media',headers={'Range':'bytes=1024-2047'})
+        assert response.status == 206 and await response.read() == data[1024:2048]
+        for _ in range(2):
+            async with client.ws_connect(origin+'/binary',origin=origin) as ws:
+                await ws.send_bytes(data)
+                assert await ws.receive_bytes(timeout=5) == data
+        sockets = []
+        for port in range(8180,8184):
+            origin = cfg.origin(port)
+            if port != 8180:
+                assert (await login(password=password))['authenticated']
+            info = await (await client.get(origin+'/am/instance')).json()
+            assert info['port'] == port and info['application'] == cfg.application(port)
+            sockets.append(await stack.enter_async_context(client.ws_connect(origin+'/binary',origin=origin,heartbeat=10)))
+        duration = int(os.getenv('AM_SOAK_SECONDS') or 0)
+        deadline = time.monotonic()+duration
+        async def observe(ws):
+            while True:
+                await ws.send_bytes(data)
+                assert await ws.receive_bytes(timeout=10) == data
+                if time.monotonic() >= deadline:
+                    return
+                await asyncio.sleep(5)
+        await asyncio.gather(*(observe(ws) for ws in sockets))
+        log = (tmp_path/'access.log').read_text()
+        assert log and 'private' not in log and 'sample' not in log
