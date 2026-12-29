@@ -104,6 +104,30 @@ class PoolDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get_job(job)['worker_port'], 8184)
         self.assertEqual(dispatch.call.await_args.args, (port, 'worker/release/'+job))
 
+    async def test_park_release_resume_after_dispatch_restart(self):
+        job = self.submit('alice', 3)
+        port, _, claim, home = args = pool.next_job(self.store, self.ready, 1)
+        dispatch = pool.Dispatch(self.store, {})
+        dispatch.progress = AsyncMock()
+        dispatch.state = AsyncMock(return_value=dict(phase='parked', current=dict(job=job,claim=claim)))
+        dispatch.relay = AsyncMock(return_value={'round':1})
+        dispatch.call = AsyncMock(side_effect=asyncio.TimeoutError())
+        with self.assertRaises(asyncio.TimeoutError):
+            await dispatch.settle(*args, fresh=False)
+        self.assertEqual(self.store.get_job(job)['status'], 'waiting')
+        dispatch.relay.assert_awaited_once_with(port,home,'worker/stage/'+job,'home/stage/'+job,claim)
+        dispatch.call = AsyncMock(return_value={})
+        await dispatch.inspect(port,{})
+        dispatch.call.assert_awaited_once_with(port,'worker/release/'+job,post=True,claim=claim)
+        row, = pool.suspended(self.store)
+        new = pool.Dispatch(self.store, {})
+        new.call = AsyncMock(side_effect=[dict(round=1,ready=False),dict(round=1,ready=True)])
+        await new.advance(row)
+        self.assertIsNone(pool.next_job(self.store,self.ready,0))
+        await new.advance(row)
+        self.assertEqual(pool.next_job(self.store,self.ready,7)[:2], (8187,job))
+        self.assertEqual(pool.suspended(self.store), [])
+
     async def test_restart_before_delivery_fails_closed(self):
         job = self.submit('alice', 2)
         args = pool.next_job(self.store, self.ready, 3)

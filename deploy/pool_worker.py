@@ -10,7 +10,6 @@ import shutil
 import socket
 import struct
 import subprocess
-import tempfile
 import threading
 import time
 import uuid
@@ -20,28 +19,15 @@ from PIL import Image
 
 if __package__:
     from . import business_nodes, canvas_114, canvas_events, canvas_media, canvas_workspace as workspace
-    from . import pool_home, pool_media as media, provider_client, provider_worker
+    from . import pool_calls, pool_checkpoint, pool_home, pool_media as media, provider_client, provider_worker
     from .pool_home import require, check_id
 else:
     import business_nodes, canvas_114, canvas_events, canvas_media, canvas_workspace as workspace
-    import pool_home, pool_media as media, provider_client, provider_worker
+    import pool_calls, pool_checkpoint, pool_home, pool_media as media, provider_client, provider_worker
     from pool_home import require, check_id
 
 
-def persist(path, data):
-    raw = json.dumps(data, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
-    require(len(raw) <= media.MAX_RECORD - (1 << 20))
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        stream.write(raw)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(stream.name, path)
-    if os.name == 'posix':
-        fd = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+persist = pool_calls.persist
 
 
 class Worker:
@@ -59,6 +45,7 @@ class Worker:
         self.events = deque(maxlen=256)
         self.event_bytes = 0
         self.thread = None
+        self.plan = self.handles = None
         get, done = queue.get, queue.task_done
 
         def take(timeout=None):
@@ -73,6 +60,12 @@ class Worker:
                 job = queue.currently_running[item_id][1]
             result = dict(job=job, outputs=history_result.get('outputs', {}), meta=history_result.get('meta', {}),
                           status=status._asdict())
+            paused = bool(self.plan and self.plan.pending and status.status_str == 'success')
+            if paused:
+                persist(self.folder(job)/'parked.json', self.plan.stage(self.current['claim']))
+                done(item_id, history_result, status, process_item)
+                print('pool_parked', self.port, os.getpid(), job, self.plan.prior['round']+1, flush=True)
+                return
             # Never transfer raw node inputs, plugin tracebacks or absolute paths on error.
             for event, data in result['status']['messages']:
                 if event == 'execution_error':
@@ -90,6 +83,15 @@ class Worker:
         queue.get = take
         queue.task_done = complete
 
+    def checkpoint(self, job, graph):
+        require(self.plan and self.plan.job == job)
+        if any(n.get('class_type') in provider_client.REMOTE for n in graph.values()):
+            return pool_checkpoint.Checkpoint(self.plan)
+
+    def invoke(self, *args, **kwargs):
+        require(self.plan is not None)
+        return self.plan.invoke(*args, **kwargs)
+
     def folder(self, job):
         root = self.root / check_id(job)
         require(root.resolve() == root)
@@ -106,6 +108,8 @@ class Worker:
             if active or pending:
                 require(len(running) + len(pending) == 1 and (active or pending[0][1]) == job)
                 result['phase'] = 'running' if active else 'submitted'
+            elif (self.folder(job) / 'parked.json').is_file():
+                result['phase'] = 'parked'
             elif (self.folder(job) / 'result.json').is_file():
                 result['phase'] = 'finished'
             else:
@@ -118,6 +122,10 @@ class Worker:
 
     def event(self, sid, event, data):
         if not self.current or sid != 'pool.' + self.current['job']:
+            return
+        # The main loop emits node=None after *each* local slice. Only Home.finish
+        # may clear the employee's progress indicator for the logical prompt.
+        if event == 'executing' and isinstance(data, dict) and 'node' in data and data['node'] is None:
             return
         if event != 'preview':
             if (event not in pool_home.PROGRESS or not isinstance(data, dict)
@@ -135,14 +143,18 @@ class Worker:
         require(self.current is None and not self.queue.get_tasks_remaining())
         root = self.folder(job)
         root.mkdir(mode=0o700, exist_ok=True)
-        for name in ('input', 'output', 'temp'):
+        for name in ('input', 'output', 'temp', 'private'):
             path = root / name
             path.mkdir(mode=0o700, exist_ok=True)
             require(path.resolve(strict=True) == path)
         require(not (root / 'started').exists() and not (root / 'result.json').exists())
-        record = await media.receive(request.content, root, ('input',))
+        record = await media.receive(request.content, root, ('input','output','temp'), private=('ret','memo'))
+        previous = record.get('replay')
+        require(int(request.headers.get('X-Round', '0') if hasattr(request, 'headers') else 0)
+                == (previous['round'] if previous else 0))
         require(record.get('job') == job and type(record.get('outputs')) is list)
         business_nodes.check_prompt(record['graph'], root / 'input')
+        self.plan = pool_calls.Plan(job, root, record['graph'], previous)
         item = (0, job, record['graph'], dict(client_id='pool.' + job, create_time=record['created']),
                 record['outputs'], workspace.run_binding(check_id(job)))
         # An uncertain handoff is reconciled using this marker, never a second queue.put.
@@ -167,16 +179,27 @@ class Worker:
                 return web.Response(body=raw, content_type='application/json')
             root = self.folder(job)
             phase = self.status()['phase']
+            if op == 'stage' and request.method == 'GET' and phase == 'parked':
+                data = json.loads((root/'parked.json').read_bytes())
+                files = [('private', pool_calls.key(node)+'.req') for node in data['calls']]
+                files.extend(('private', pool_calls.key(node)+'.memo') for node in data['cache'])
+                # Provider videos are recreated from the original bounded reply, not
+                # from a path or a handle issued by a previous process.
+                files.extend((k,n) for k,n in media.outputs(root) if not n.startswith('video_'))
+                return await media.send(request, root, files, data, continuation=root)
             if op == 'result' and request.method == 'GET' and phase == 'finished':
                 return await media.send(request, root, media.outputs(root), json.loads((root / 'result.json').read_bytes()))
-            if op == 'release' and request.method == 'POST' and phase in ('finished', 'lost'):
+            if op == 'release' and request.method == 'POST' and phase in ('finished', 'lost', 'parked'):
                 with self.queue.mutex:
                     self.queue.history.pop(job, None)
+                if self.handles:
+                    self.handles.drop(job)
+                self.plan = None
                 self.marker.unlink()
                 self.current = None
                 self.events.clear()
                 self.event_bytes = 0
-                if phase == 'finished':
+                if phase in ('finished','parked'):
                     require(root.parent == self.root and root.resolve(strict=True) == root)
                     await asyncio.to_thread(shutil.rmtree, root)
                 return web.json_response({})
@@ -250,8 +273,10 @@ def install(server, args):
     require(args.cache_none and args.listen == '127.0.0.1' and 8180 <= args.port <= 8187
             and args.max_concurrent_workflows == 1 and gateway_uid != dispatcher_uid)
     business_nodes.install(nodes)
-    provider_worker.install(nodes.NODE_CLASS_MAPPINGS, provider_client.enabled())
+    from am_pool import checkpoint
     worker = Worker(server.prompt_queue, state, args.port)
+    checkpoint.register_checkpoint_factory(worker.checkpoint)
+    worker.handles = provider_worker.install(nodes.NODE_CLASS_MAPPINGS, provider_client.enabled(), deferred=worker.invoke)
     worker.thread, = (t for t in threading.enumerate() if t.name.endswith(' (prompt_worker)'))
     server.prompt_queue = execution.PromptQueue(server)
     workspace.install(server, state)

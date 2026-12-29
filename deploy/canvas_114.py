@@ -117,6 +117,9 @@ def job_status(queue, prompt_id):
         return dict(id=prompt_id, **terminal)
     for state, items in (('running',running),('queued',queued)):
         if any(item[1]==prompt_id for item in items):
+            generation = getattr(queue, 'waiting_rounds', {}).get(prompt_id)
+            if generation:
+                return dict(id=prompt_id, status='waiting', wait_round=generation)
             return dict(id=prompt_id,status=state)
     return dict(id=prompt_id,status='missing')
 

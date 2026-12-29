@@ -19,7 +19,7 @@ ETC = Path('/etc/systemd/system')
 RUN = Path('/run/systemd/system')
 PORTS = tuple(range(8180, 8188))
 PROVIDERS = 'llm wan seedance kling gpt banana dream'.split()
-MODULES = ('business_nodes canvas_114 canvas_events canvas_media canvas_workspace pool_home pool_media pool_worker '
+MODULES = ('business_nodes canvas_114 canvas_events canvas_media canvas_workspace pool_home pool_media pool_worker pool_calls pool_checkpoint '
            'provider_client provider_faults provider_fields provider_methods provider_video provider_wire provider_worker').split()
 PIN = 'cba888018d4538e87f7bd5ba6884ae8740f1fc1624550f27ef49a3dcb6072336'
 
@@ -49,7 +49,8 @@ def write(path, data, mode=0o644):
 def entry(source):
     marker = '    event_loop, prompt_server, start_all_func = start_comfyui()\n'
     require(source.count(marker) == 1, 'Unknown ComfyUI bootstrap')
-    return source.replace(marker, marker + '    import pool_worker\n    pool_worker.install(prompt_server, args)\n')
+    before = '    from am_pool import executor_compat\n    executor_compat.install()\n'
+    return source.replace(marker, before + marker + '    import pool_worker\n    pool_worker.install(prompt_server, args)\n')
 
 
 def prepare(release):
@@ -58,6 +59,11 @@ def prepare(release):
     require(hashlib.sha256(source).hexdigest() == PIN, 'Review updated core before deploying')
     for group in ('worker','dispatcher'):
         (release/group).mkdir(exist_ok=True)
+    bridge = release/'worker/am_pool'
+    bridge.mkdir(exist_ok=True)
+    write(bridge/'__init__.py', b'')
+    for name in ('checkpoint.py','executor_compat.py'):
+        write(bridge/name, (release/'utils'/name).read_bytes())
     for name in MODULES:
         write(release/'worker'/(name+'.py'), (release/'deploy'/(name+'.py')).read_bytes())
     for name in ('deploy/pool_dispatch.py','utils/scheduler_store.py'):

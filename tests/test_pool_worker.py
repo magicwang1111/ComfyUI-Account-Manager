@@ -67,6 +67,7 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             worker.event('pool.foreign', 'executing', dict(prompt_id=job))
             worker.event('pool.'+job, 'executing', dict(prompt_id='foreign'))
             worker.event('pool.'+job, 'executed', dict(prompt_id=job))
+            worker.event('pool.'+job, 'executing', dict(prompt_id=job, node=None))
             self.assertFalse(worker.events)
             worker.event('pool.'+job, 'executing', dict(prompt_id=job))
             self.assertEqual(len(worker.events), 1)

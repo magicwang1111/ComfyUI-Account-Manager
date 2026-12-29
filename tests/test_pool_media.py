@@ -10,6 +10,14 @@ from deploy import pool_media as media
 
 
 class PoolMedia(unittest.IsolatedAsyncioTestCase):
+    def test_never_publish_continuation_files(self):
+        name = 'e' * 64 + '.ret'
+        self.assertEqual(media.parts(name, private=('ret','memo')), [name])
+        with self.assertRaises(ValueError): media.parts(name)
+        with self.assertRaises(ValueError): media.parts(name, private=('req',))
+        with self.assertRaises(ValueError): media.parts('../'+name, private=('ret',))
+        with self.assertRaises(ValueError): media.parts('a.png', private=('ret',))
+
     def test_only_referenced_inputs(self):
         graph = {'1': dict(class_type='LoadImage', inputs={'image': 'first.png'}),
                  '2': dict(class_type='LoadVideo', inputs={'file': 'refs/a.mp4'}),

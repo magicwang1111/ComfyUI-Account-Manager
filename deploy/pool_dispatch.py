@@ -90,6 +90,13 @@ def snapshot(store):
     return active, pending
 
 
+def suspended(store):
+    with closing(store._connect()) as db:
+        return [dict(row) for row in db.execute(
+            "SELECT prompt_id,claim_id,payload,wait_round,worker_port FROM scheduler_jobs "
+            "WHERE status='waiting' AND ingress_port=443 ORDER BY sequence")]
+
+
 def peer(sock):
     return struct.unpack('3i', sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[:2]
 
@@ -123,6 +130,7 @@ class Dispatch:
         self.endpoints = endpoints
         self.clients = {}
         self.busy = {}
+        self.advancing = {}
         self.kick = asyncio.Event()
         self.cursor = 0
         self.heartbeats = {}
@@ -139,13 +147,13 @@ class Dispatch:
     async def state(self, port):
         state = await self.call(port, 'state')
         check(state['port'] == port and state['pid'] == self.clients[port].connector.pid
-              and state['phase'] in ('idle', 'submitted', 'running', 'transferring', 'finished', 'lost')
+              and state['phase'] in ('idle', 'submitted', 'running', 'transferring', 'finished', 'lost', 'parked')
               and re.fullmatch('[0-9a-f]{32}', state['epoch']))
         return state
 
-    async def relay(self, src, dest, first, last, claim):
+    async def relay(self, src, dest, first, last, claim, generation=0):
         timeout = aiohttp.ClientTimeout(total=600, connect=6, sock_read=90)
-        headers = {'X-Claim': claim}
+        headers = {'X-Claim': claim, 'X-Round': str(generation)}
         async with self.clients[src].get(LOCAL+'/pool/'+first, headers=headers,
                 allow_redirects=False, timeout=timeout) as incoming:
             incoming.raise_for_status()
@@ -169,7 +177,10 @@ class Dispatch:
         if fresh:
             # Only the process that won the SQLite transaction can enter this branch.
             # On any ambiguous response, subsequent attempts only inspect existing work.
-            await self.relay(home, port, 'home/export/'+job, 'worker/execute/'+job, claim)
+            current = await asyncio.to_thread(self.store.get_job, job)
+            check(current['claim_id'] == claim and current['status'] == 'running')
+            await self.relay(home, port, 'home/export/'+job, 'worker/execute/'+job, claim,
+                             generation=current['wait_round'] or 0)
         while True:
             state = await self.state(port)
             if state['phase'] == 'transferring':
@@ -182,6 +193,16 @@ class Dispatch:
             if state['phase'] in ('submitted', 'running'):
                 await asyncio.sleep(.35)
                 continue
+            if state['phase'] == 'parked':
+                # Stage is idempotent. No external request can start until the durable
+                # journal and SQLite suspension both succeed, in that order.
+                staged = await self.relay(port, home, 'worker/stage/'+job, 'home/stage/'+job, claim)
+                current = await asyncio.to_thread(self.store.get_job, job)
+                check(staged['round'] == (current['wait_round'] or 0)+1)
+                await asyncio.to_thread(self.store.suspend, job, port, claim_id=claim, keep_last_port=True)
+                await self.call(port, 'worker/release/'+job, post=True, claim=claim)
+                LOG.info('waiting %s %d round %d', job, port, staged['round'])
+                return
             receipt = (await self.call(home, 'home/receipt/'+job))['receipt']
             if not receipt:
                 if state['phase'] == 'finished':
@@ -231,7 +252,9 @@ class Dispatch:
                 # A crash after DB commit but before release leaves a harmless delivery receipt.
                 job, claim = state['current']['job'], state['current']['claim']
                 terminal = await asyncio.to_thread(self.store.get_job, job)
-                check(terminal and terminal['status'] in TERMINAL and terminal['claim_id'] == claim
+                released = (terminal and state['phase'] == 'parked' and terminal['wait_round']
+                            and (terminal['status'] in ('waiting','queued') or terminal['claim_id'] != claim))
+                check(released or terminal and terminal['status'] in TERMINAL and terminal['claim_id'] == claim
                       and terminal['worker_port'] == port and state['phase'] in ('finished', 'lost'))
                 await self.call(port, 'worker/release/'+job, post=True, claim=claim)
                 return
@@ -248,10 +271,27 @@ class Dispatch:
         except RETRY as exc:
             self.warning(port, exc)
 
+    async def advance(self, row):
+        job, generation = row['prompt_id'], row['wait_round']
+        try:
+            status = await self.call(home_port(row), 'home/advance/'+job, post=True, claim=row['claim_id'])
+            check(status['round'] == generation and type(status['ready']) is bool)
+            if status['ready'] and await asyncio.to_thread(self.store.resume, job, expected_round=generation):
+                LOG.info('resume %s round %d', job, generation)
+                self.kick.set()
+        except (KeyError, TypeError, *RETRY) as exc:
+            self.warning('waiting '+job, exc)
+        finally:
+            self.advancing.pop(job, None)
+
     async def tick(self):
         active, pending = await asyncio.to_thread(snapshot, self.store)
         observed = await asyncio.gather(*(self.inspect(p, active) for p in PORTS))
         ready = {p: s for p, s in zip(PORTS, observed) if s and p not in self.busy}
+        for row in await asyncio.to_thread(suspended, self.store):
+            job = row['prompt_id']
+            if job not in self.advancing:
+                self.advancing[job] = asyncio.create_task(self.advance(row))
         while ready and pending:
             job = await asyncio.to_thread(next_job, self.store, ready, self.cursor)
             if not job:
@@ -281,7 +321,7 @@ class Dispatch:
         finally:
             main.cancel()
             await asyncio.gather(main, return_exceptions=True)
-            tasks = list(self.busy.values())
+            tasks = [*self.busy.values(), *self.advancing.values()]
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

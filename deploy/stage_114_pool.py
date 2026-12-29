@@ -11,9 +11,9 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = [f'deploy/{n}.py' for n in ('business_nodes canvas_114 canvas_events canvas_media canvas_workspace '
-         'pool_home pool_media pool_worker provider_client provider_faults provider_fields provider_methods '
+         'pool_home pool_media pool_worker pool_calls pool_checkpoint provider_client provider_faults provider_fields provider_methods '
          'provider_video provider_wire provider_worker pool_dispatch install_114_pool handover_114_pool').split()]
-FILES += ['utils/scheduler_store.py', 'monitor/pool_gateway.py', 'monitor/staff_114.py', 'monitor/source.py']
+FILES += ['utils/checkpoint.py','utils/executor_compat.py','utils/scheduler_store.py', 'monitor/pool_gateway.py', 'monitor/staff_114.py', 'monitor/source.py']
 
 REMOTE = r'''
 import os, json, base64, zlib, subprocess as sp, sys, re

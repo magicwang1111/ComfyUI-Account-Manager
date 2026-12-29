@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import stat
 import struct
@@ -28,7 +29,11 @@ def check(ok):
         raise ValueError('Invalid job transfer')
 
 
-def parts(name):
+def parts(name, *, private=()):
+    if private:
+        check(type(name) is str and re.fullmatch(r'[a-f0-9]{64}\.(req|ret|memo)', name)
+              and name.rsplit('.', 1)[1] in private)
+        return [name]
     check(type(name) is str and 0 < len(name) <= 512)
     path = name.split('/')
     check(len(path) <= 6 and all(media.safe(part) and len(part.encode()) <= 255 for part in path))
@@ -69,29 +74,34 @@ def outputs(root):
 
 
 @contextmanager
-def source(root, name):
-    path = parts(name)
+def source(root, name, *, private=()):
+    path = parts(name, private=private)
     with media.directory(root, path[:-1]) as fd:
         handle = os.open(path[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     with os.fdopen(handle, 'rb') as stream:
         info = os.fstat(handle)
-        check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= media.MAX_FILE)
+        check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= ((512 << 20) if private else media.MAX_FILE))
         yield stream, info.st_size
 
 
-def manifest(root, files):
+def location(root, kind, continuation):
+    return root / kind if kind == 'input' or continuation is None else continuation / kind
+
+
+def manifest(root, files, continuation=None):
     rows, total = [], 0
     for kind, name in files:
-        check(kind in ('input', 'output', 'temp'))
-        with source(root / kind, name) as (_, size):
+        private = ('req', 'ret', 'memo') if kind == 'private' else ()
+        check(kind in ('input', 'output', 'temp') or private and continuation is not None)
+        with source(location(root, kind, continuation), name, private=private) as (_, size):
             total += size
             check(len(rows) < MAX_FILES and total <= MAX_TOTAL)
             rows.append([kind, name, size])
     return rows
 
 
-async def send(request, root, files, record):
-    rows = await asyncio.to_thread(manifest, root, files)
+async def send(request, root, files, record, *, continuation=None):
+    rows = await asyncio.to_thread(manifest, root, files, continuation)
     payload = json.dumps([record, rows], ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()
     check(0 < len(payload) <= MAX_RECORD)
     reply = web.StreamResponse(headers={'Content-Type': 'application/octet-stream'})
@@ -99,7 +109,8 @@ async def send(request, root, files, record):
     await reply.prepare(request)
     await reply.write(struct.pack('!I', len(payload)) + payload)
     for kind, name, length in rows:
-        with source(root / kind, name) as (stream, size):
+        private = ('req', 'ret', 'memo') if kind == 'private' else ()
+        with source(location(root, kind, continuation), name, private=private) as (stream, size):
             check(size == length)
             while size:
                 block = await asyncio.to_thread(stream.read, min(BLOCK, size))
@@ -110,15 +121,17 @@ async def send(request, root, files, record):
     return reply
 
 
-async def receive(stream, root, allowed, *, prefix=()):
+async def receive(stream, root, allowed, *, prefix=(), private=(), durable=False):
     length, = struct.unpack('!I', await stream.readexactly(4))
     check(0 < length <= MAX_RECORD)
     record, rows = json.loads(await stream.readexactly(length))
     check(type(record) is dict and type(rows) is list and len(rows) <= MAX_FILES)
     seen, total = set(), 0
     for kind, name, size in rows:
-        path = parts(name)
-        check(kind in allowed and type(size) is int and 0 < size <= media.MAX_FILE)
+        internal = kind == 'private'
+        check((not internal and kind in allowed or internal and private and not prefix)
+              and type(size) is int and 0 < size <= ((512 << 20) if internal else media.MAX_FILE))
+        path = parts(name, private=private if internal else ())
         total += size
         check(total <= MAX_TOTAL and (kind, name) not in seen)
         seen.add((kind, name))
@@ -131,9 +144,14 @@ async def receive(stream, root, allowed, *, prefix=()):
                         block = await stream.readexactly(min(BLOCK, size))
                         await asyncio.to_thread(dst.write, block)
                         size -= len(block)
+                    if durable:
+                        await asyncio.to_thread(dst.flush)
+                        await asyncio.to_thread(os.fsync, dst.fileno())
                 # Destination is always inside this specific job's private tree. A retry of
                 # delivery may replace its own partial bundle, never another job's output.
                 os.replace(tmp, path[-1], src_dir_fd=fd, dst_dir_fd=fd)
+                if durable:
+                    await asyncio.to_thread(os.fsync, fd)
             finally:
                 try:
                     os.unlink(tmp, dir_fd=fd)

@@ -11,9 +11,10 @@ import uuid
 from aiohttp import web
 
 if __package__:
-    from . import canvas_114, canvas_workspace as workspace, pool_media as media
+    from . import canvas_114, pool_calls, canvas_workspace as workspace, pool_media as media
 else:
     import canvas_114
+    import pool_calls
     import canvas_workspace as workspace
     import pool_media as media
 
@@ -48,6 +49,8 @@ class Home:
         self.server = server
         self.state = state
         self.queue = server.prompt_queue
+        self.ledger = pool_calls.Ledger(state)
+        self.queue.waiting_rounds = {}
         self.path = state / 'pending.sqlite3'
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('CREATE TABLE IF NOT EXISTS pending (job TEXT PRIMARY KEY, token TEXT, item TEXT, receipt TEXT, at REAL)')
@@ -106,9 +109,17 @@ class Home:
         _, item = self.start(job)
         root = self.root(job)
         files = await asyncio.to_thread(media.inputs, item[2], root / 'input')
+        generation = int(request.headers.get('X-Round', '0'))
+        previous, extra = self.ledger.export(job, generation)
+        continuation = self.ledger.path(job) if previous else None
+        if previous:
+            files.extend(extra)
+            files.extend(media.outputs(continuation))
+            self.queue.waiting_rounds.pop(job, None)
         # Never pass the real websocket ID, workspace identifier or browser metadata.
         payload = dict(job=job, graph=item[2], outputs=item[4], created=item[3]['create_time'])
-        return await media.send(request, root, files, payload)
+        payload['replay'] = previous
+        return await media.send(request, root, files, payload, continuation=continuation)
 
     async def progress(self, request, job):
         _, item = self.start(job)
@@ -152,6 +163,7 @@ class Home:
                 if event in TERMINAL:
                     self.server.send_sync(event, message, sid)
             self.server.send_sync('executing', {'node': None, 'prompt_id': job}, sid)
+        self.queue.waiting_rounds.pop(job, None)
         return receipt
 
     async def handle(self, request, op, job):
@@ -166,6 +178,21 @@ class Home:
         if receipt:
             await request.release()
             return web.json_response(receipt)
+        if op in ('stage','advance'):
+            claim = request.headers.get('X-Claim', '')
+            _, item = self.start(job)
+            if op == 'stage':
+                root = self.ledger.create(job)
+                data = await media.receive(request.content, root, ('output','temp'), private=('req','memo'), durable=True)
+                generation = self.ledger.stage(job, claim, item[2], data)
+                return web.json_response({'round': generation})
+            status = self.ledger.advance(job, claim)
+            if self.queue.waiting_rounds.get(job) != status['round']:
+                self.queue.waiting_rounds[job] = status['round']
+                sid = item[5].get('client_id')
+                if sid and sid.startswith(workspace.owner(job) + '_'):
+                    self.server.send_sync('execution_waiting', dict(prompt_id=job, wait_round=status['round']), sid)
+            return web.json_response(status)
         if op == 'deliver':
             data = await media.receive(request.content, self.root(job), ('temp', 'output'), prefix=[check_id(job)])
             require(data.get('job') == job)
@@ -173,4 +200,6 @@ class Home:
             data = error(job, 'unknown')
         else:
             raise web.HTTPNotFound()
-        return web.json_response(self.finish(job, data))
+        receipt = self.finish(job, data)
+        await asyncio.to_thread(self.ledger.discard, job)
+        return web.json_response(receipt)
