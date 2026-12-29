@@ -43,7 +43,7 @@ def denial():
 
 
 def session(request):
-    token = request.cookies.get('jwt_token')
+    token = request.cookies.get(request.get('am_cookie', 'jwt_token'))
     bearer = request.headers.get('Authorization', '')
     if not token or (bearer.startswith('Bearer ') and bearer[7:] != token):
         return None
@@ -136,7 +136,7 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
         pending[ticket] = (now + TTL, owner, method, path, sid, ws['am_connection'])
         response = web.json_response({'ticket': ticket}, headers={'Cache-Control': 'no-store'})
         if admin and not editor(request):
-            response.set_cookie(cookie, page_value(owner[0]), httponly=True, samesite='Strict', secure=request.secure)
+            response.set_cookie(cookie, page_value(owner[0]), httponly=True, samesite='Strict', secure=request.get('security', {}).get('secure', request.secure))
         return response
 
     @web.middleware
@@ -234,7 +234,7 @@ def install_web_grants(app, server, port, is_admin, clock=time.monotonic, *, upl
             response = await handler(request)
             identity = session(request)
             if identity and response.status == 200 and not response.prepared:
-                response.set_cookie(cookie, page_value(identity), httponly=True, samesite='Strict', secure=request.secure)
+                response.set_cookie(cookie, page_value(identity), httponly=True, samesite='Strict', secure=request.get('security', {}).get('secure', request.secure))
             return response
         if (direct and request.method == 'POST' and request.get('user_id')
                 and request.get('am_trusted_service') not in TRUSTED

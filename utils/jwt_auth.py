@@ -39,7 +39,7 @@ class JWTAuth:
         auth_header = request.headers.get("Authorization", "")
         if auth_header.startswith("Bearer "):
             return auth_header[len("Bearer ") :]
-        return request.cookies.get("jwt_token")
+        return request.cookies.get(request.get("am_cookie", "jwt_token"))
 
     def create_access_token(self, data: dict, expire_minutes=None) -> str:
         """Create a JWT access token."""

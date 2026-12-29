@@ -89,7 +89,11 @@ def ingress(store, signer=None, local_delegation=None):
                 from .source import address
 
                 peer = request.transport.get_extra_info("peername")
-                if peer and address(peer[0]).is_loopback:
+                from ..ingress import current
+                cfg = current()
+                if peer and (str(address(peer[0])) == '127.0.0.1' if cfg else address(peer[0]).is_loopback):
+                    if cfg and request.path == '/am/ready' and request.method == 'GET':
+                        return web.json_response({'ready': True})
                     if request.path in (
                         "/account-manager/internal/event",
                         "/account-manager/agent-internal",
@@ -119,6 +123,8 @@ def ingress(store, signer=None, local_delegation=None):
                         request["am_verified_peer"] = str(
                             address(request.headers["X-AM-Peer"])
                         )
+                elif cfg and request.path in ('/account-manager/internal/event', '/account-manager/agent-internal', '/am/admin/bridge'):
+                    raise Denied('internal_only')
                 request["security"] = await asyncio.to_thread(store.context, request)
             except ValueError:
                 raise Denied("invalid_source")
@@ -169,7 +175,7 @@ def ingress(store, signer=None, local_delegation=None):
             response = web.Response(
                 status=302, headers={"Location": "/login", "Cache-Control": "no-store"}
             )
-            response.del_cookie("jwt_token", path="/")
+            response.del_cookie(request.get("am_cookie", "jwt_token"), path="/", secure="am_cookie" in request)
         return response
 
     return middleware
@@ -225,7 +231,7 @@ async def authenticate(
     if "credential" not in result:
         return intermediate(result, username)
     token = auth.create_access_token(
-        {"id": uid, "username": username, "sid": sid}, expire_minutes=minutes
+        {"id": uid, "username": username, "sid": sid, "am_audience": request.get("am_cookie")}, expire_minutes=minutes
     )
     body = {
         "message": "Login successful",
@@ -236,7 +242,7 @@ async def authenticate(
         body["recovery"] = result["recovery"]
     response = web.json_response(body)
     response.set_cookie(
-        "jwt_token",
+        request.get("am_cookie", "jwt_token"),
         token,
         max_age=int(minutes * 60),
         httponly=True,
@@ -282,6 +288,9 @@ def authenticated(store, users):
     async def guard(request, claims, handler):
         uid = claims["id"]
         ctx = request["security"]
+
+        if request.get('am_cookie') and not request.get('am_internal_transport') and claims.get('am_audience') != request['am_cookie']:
+            raise Denied('session_expired', 401)
 
         def check():
             current, record = users.get_user(user_id=uid)

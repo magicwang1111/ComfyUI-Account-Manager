@@ -34,3 +34,24 @@ def source(request, proxies=()):
                     break
                 client = address(item.strip())
     return str(actual), str(client), trusted
+
+
+def ingress_client(request, cfg, peer, local):
+    """Only the dedicated web proxy may supply a single browser address."""
+    port = local[1]
+    if peer != cfg.proxy or local[0] != '127.0.0.1' or str(port) not in cfg.ports:
+        raise ValueError('unexpected proxy')
+    origin = cfg.origin(port)
+    headers = request.headers
+    forwarded = headers.getall('X-Forwarded-For', [])
+    origins = headers.getall('Origin', [])
+    if (headers.getall('Host', []) != [origin[8:]] or headers.getall('X-Forwarded-Proto', []) != ['https']
+            or len(forwarded) != 1 or headers.getall('X-Real-IP', []) != forwarded
+            or (origins or 'Upgrade' in headers) and origins != [origin]
+            or any(h in headers for h in ('X-AM-Gateway', 'X-AM-Client-Cert', 'X-AM-Client-Verify',
+                                          'X-Account-Manager-Signature', 'X-AM-Peer'))):
+        raise ValueError('invalid proxy headers')
+    ip = str(ip_address(forwarded[0]))
+    if not matches(ip, cfg.networks['management' if port == 8191 else 'staff']):
+        raise ValueError('unapproved source')
+    return ip

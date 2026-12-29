@@ -34,3 +34,31 @@ def test_install(tmp_path, monkeypatch):
     install('second', 'apply', site)
     install('', 'rollback', site)
     assert site.read_text() == 'first'
+
+@pytest.mark.parametrize('port', range(8180,8184))
+def test_browser_context(tmp_path, monkeypatch, port):
+    from aiohttp.test_utils import make_mocked_request
+    from unittest.mock import Mock
+    from monitor.security import Store, Denied
+    cfg = load(EXAMPLE)
+    cfg.networks['staff'] = ('10.9.8.0/24',)
+    monkeypatch.setattr('monitor.ingress.current', lambda: cfg)
+    store = Store(tmp_path/'users.json')
+    store.initialize()
+    transport = Mock()
+    endpoints = {'peername':(cfg.proxy,12345), 'sockname':('127.0.0.1',port)}
+    transport.get_extra_info.side_effect = lambda key,*a: endpoints.get(key)
+    headers = {'Host':cfg.origin(port)[8:], 'Origin':cfg.origin(port), 'X-Forwarded-Proto':'https',
+               'X-Forwarded-For':'10.9.8.7','X-Real-IP':'10.9.8.7'}
+    def request(extra=None):
+        return make_mocked_request('GET','/login',headers={**headers, **(extra or {})},transport=transport)
+    req = request()
+    ctx = store.context(req)
+    assert (ctx['ip'],ctx['secure'],ctx['port']) == ('10.9.8.7', True,port)
+    assert req['am_cookie'] == f'__Host-am_web_{port}'
+    for change in ({'Host':'localhost'}, {'Origin':'http://'+headers['Host']}, {'X-Forwarded-Proto':'http'}):
+        with pytest.raises(Denied):
+            store.context(request(change))
+    endpoints['peername'] = ('127.0.0.1',1234)
+    with pytest.raises(Denied):
+        store.context(request())

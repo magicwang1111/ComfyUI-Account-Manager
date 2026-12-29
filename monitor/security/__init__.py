@@ -141,7 +141,10 @@ class Store(Identity, MFA):
     def context(self, request):
         with self.db() as db:
             p = self.policy(db)
-            peer, ip, trusted = source(request, p["proxies"])
+            from ..ingress import current
+            from .source import ingress_client
+            cfg = current()
+            peer, ip, trusted = source(request, () if cfg else p["proxies"])
             if request.get("am_verified_peer"):
                 ip = request["am_verified_peer"]
             local = request.transport.get_extra_info("sockname")
@@ -156,6 +159,27 @@ class Store(Identity, MFA):
                 secure=request.secure
                 or (trusted and request.headers.getall("X-Forwarded-Proto", []) == ["https"]),
             )
+            if cfg:
+                port = local[1]
+                if peer == cfg.proxy:
+                    try:
+                        ip = ingress_client(request, cfg, peer, local)
+                    except ValueError:
+                        raise Denied('invalid_ingress') from None
+                    ctx.update(ip=ip, trusted=True, secure=True)
+                    if request.headers.get('Authorization', '').startswith('Bearer am_live_'):
+                        raise Denied('gateway_required')
+                    if request.path == '/am/api-request':
+                        raise Denied('application_portal_required')
+                elif port in (cfg.admin, cfg.gateway):
+                    if not request.secure:
+                        raise Denied('https_required')
+                elif peer != '127.0.0.1' or not (request.get('am_gateway') or request.get('am_gateway_application')
+                                                  or request.get('am_internal_transport')):
+                    raise Denied('https_required')
+                if port in range(8180, 8188):
+                    ctx['device_prefix'] = '__Host-editor-'
+                    request['am_cookie'] = f'__Host-am_web_{port}'
             if request.get('am_gateway_application'):
                 ctx.update(secure=True, gateway_application=True)
             request["security"] = ctx

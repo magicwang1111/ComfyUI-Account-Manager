@@ -411,7 +411,7 @@ async def get_logout(request: web.Request) -> web.Response:
         except (jwt.InvalidTokenError, sqlite3.Error, OSError):
             pass
     response = web.HTTPFound("/login")
-    response.del_cookie("jwt_token", path="/")
+    response.del_cookie(request.get("am_cookie", "jwt_token"), path="/", secure="am_cookie" in request)
 
     return response
 
@@ -424,7 +424,8 @@ app.add_routes(
     ]
 )
 
-if FORCE_HTTPS:
+from .monitor.ingress import current as ingress_config
+if FORCE_HTTPS and not ingress_config():
     app.middlewares.append(create_https_middleware(MATCH_HEADERS))
 
 jwt_auth.api_guard = api_guard(security_store, users_db, access_control, isolated=SEPERATE_USERS and scheduler is not None)
