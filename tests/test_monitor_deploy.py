@@ -24,3 +24,14 @@ def test_reject_missing_or_empty_management_assets(tmp_path, asset, empty):
         (target / asset).unlink()
     with pytest.raises(ValueError, match=asset):
         validate_release_assets(tmp_path)
+
+
+def test_effective_database():
+    from tools.deploy_monitor import effective_database
+    origin = 'https://172.16.4.220:9191'
+    cmd = ('{ path=/bin/python ; argv[]=/bin/python -m monitor --host 127.0.0.1 --port 8191 '
+           '--database=/data/current.sqlite3 --public-origin '+origin+' ; ignore_errors=no ; }')
+    assert effective_database(cmd, origin) == Path('/data/current.sqlite3')
+    for bad in (cmd+cmd,cmd.replace('127.0.0.1','0.0.0.0'),cmd.replace('--database','--allow-insecure-http --database')):
+        with pytest.raises(ValueError):
+            effective_database(bad,origin)

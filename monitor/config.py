@@ -73,6 +73,12 @@ class Config:
             ZoneInfo(self.timezone)
         except ZoneInfoNotFoundError as exc:
             raise ValueError('时区数据不可用，请安装 tzdata') from exc
+        from .ingress import current
+        cfg = current()
+        if cfg and not (self.port == cfg.admin and self.host == cfg.host and self.tls_cert and not self.public_origin):
+            if (self.port != 8191 or self.host != '127.0.0.1' or self.public_origin != cfg.origin(8191)
+                    or self.allow_insecure_http or self.tls_cert):
+                raise ValueError('220 requires a loopback monitor and its configured HTTPS origin')
         local = self.host in ('127.0.0.1', 'localhost', '::1')
         if bool(self.tls_cert) != bool(self.tls_key):
             raise ValueError('TLS 证书与私钥须同时配置')

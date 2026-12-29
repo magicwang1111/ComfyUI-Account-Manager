@@ -11,6 +11,7 @@ from yarl import URL
 
 from . import api
 from .config import Config
+from .ingress import current
 from .security import Store, Denied
 from .security.api_keys import scope
 from .security.http import failure
@@ -26,7 +27,20 @@ OFFICE_NETWORKS = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.1',
 
 @web.middleware
 async def internal_only(request, handler):
-    if not request.secure or not request.remote or not matches(request.remote, OFFICE_NETWORKS):
+    cfg = current()
+    networks = OFFICE_NETWORKS
+    if cfg:
+        local = request.transport.get_extra_info('sockname')
+        if local[1] == cfg.gateway:
+            role = 'clients'
+        elif local[1] == cfg.admin:
+            role = 'staff' if request.path.startswith('/apply/') else 'management'
+        else:
+            raise web.HTTPForbidden()
+        if request.headers.getall('Host', []) != [f'{cfg.host}:{local[1]}']:
+            raise web.HTTPBadRequest()
+        networks = cfg.networks[role]
+    if not request.secure or not request.remote or not matches(request.remote, networks):
         raise web.HTTPForbidden()
     return await handler(request)
 
@@ -116,18 +130,21 @@ def main():
     parser.add_argument('--host',required=True)
     parser.add_argument('--keys',type=Path,default=Path('/etc/comfy-https'))
     args = parser.parse_args()
+    cfg = current()
+    if args.host == '172.16.4.220' and not cfg or cfg and args.host != cfg.host:
+        parser.error('220 requires matching AM_INGRESS')
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     cert, key = args.keys/'server.crt', args.keys/'server.key'
     tls.load_cert_chain(cert,key)
     users = args.root/'users_db.json'
     if args.role=='admin':
-        port=8444
+        port=cfg.admin if cfg else 8444
         config=Config(args.root/'scheduler.sqlite3', users, Path('/var/lib/comfy-security/console.sqlite3'),
                       host=args.host,port=port,tls_cert=str(cert),tls_key=str(key),session_hours=2)
         app=admin_app(config,AESGCM((args.keys/'vault.key').read_bytes()))
     else:
-        port=8443
+        port=cfg.gateway if cfg else 8443
         store=Store(users)
         store.initialize()
         app=gateway_app(store,f'{args.host}:{port}')

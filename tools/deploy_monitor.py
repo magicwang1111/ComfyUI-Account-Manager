@@ -4,7 +4,9 @@ import ast
 import hashlib
 import json
 import re
+import shlex
 import shutil
+import ssl
 import sqlite3
 import subprocess
 import tarfile
@@ -18,7 +20,7 @@ import psutil
 
 ROOT = Path('/mnt/Comfyui-admin/monitor')
 UNIT = Path('/etc/systemd/system/comfy-monitor.service')
-DATABASE = Path('/var/lib/comfy-monitor/monitor.sqlite3')
+INGRESS = Path('/etc/comfy-https/ingress.json')
 SCHEDULER = Path('/mnt/ComfyUI/custom_nodes/ComfyUI-Account-Manager/scheduler.sqlite3')
 PYTHON = ROOT / 'venv/bin/python'
 
@@ -63,6 +65,27 @@ def validate_release_assets(destination):
         raise ValueError('Release page assets missing or empty: ' + ', '.join(missing))
 
 
+def effective_database(command, origin):
+    # systemctl show resolves ExecStart overrides. Reject unresolved expansions.
+    entries = re.findall(r'argv\[\]=([^;]+)', command)
+    if len(entries) != 1:
+        raise ValueError('Expected one effective ExecStart')
+    args = shlex.split(entries[0])
+    def option(name):
+        values = [arg.split('=', 1)[1] if '=' in arg else args[i+1]
+                  for i,arg in enumerate(args) if arg == name or arg.startswith(name+'=')]
+        if len(values) != 1:
+            raise ValueError('Expected one explicit '+name)
+        return values[0]
+    if ('--allow-insecure-http' in args or option('--host') != '127.0.0.1'
+            or option('--port') != '8191' or option('--public-origin') != origin):
+        raise ValueError('Install the loopback HTTPS override before deployment')
+    database = option('--database')
+    if not database.startswith('/') or '$' in database or '%' in database:
+        raise ValueError('Expected absolute database path')
+    return Path(database)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--revision', required=True)
@@ -74,6 +97,15 @@ def main():
         raise ValueError('Invalid revision')
     if hashlib.sha256(args.archive.read_bytes()).hexdigest() != args.sha256.lower():
         raise ValueError('Archive checksum mismatch')
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from monitor.ingress import load
+    origin = load(INGRESS).origin(8191)
+    def effective():
+        return subprocess.check_output(['systemctl','show','comfy-monitor','-p','ExecStart','--value'],text=True)
+    database = effective_database(effective(), origin)
+    tls = ssl.create_default_context(cafile=str(INGRESS.parent/'ca.crt'))
+    run('systemctl', 'is-active', '--quiet', 'comfy-monitor')
     original = UNIT.read_bytes()
     previous = f'WorkingDirectory={ROOT}/releases/{args.previous}'.encode()
     if original.count(previous + b'\n') != 1:
@@ -95,7 +127,7 @@ def main():
     before = workers()
     (backup / 'workers.before.json').write_text(json.dumps(before, indent=2))
     started = time.monotonic()
-    with closing(read_database(DATABASE)) as source, closing(sqlite3.connect(backup / 'monitor.sqlite3')) as target:
+    with closing(read_database(database)) as source, closing(sqlite3.connect(backup / 'monitor.sqlite3')) as target:
         source.backup(target, pages=512)
     backup_seconds = time.monotonic() - started
     candidate = backup / 'comfy-monitor.service'
@@ -112,13 +144,15 @@ def main():
     try:
         shutil.copy2(candidate, UNIT)
         run('systemctl', 'daemon-reload')
-        run('systemctl', 'restart', 'comfy-monitor')
+        if effective_database(effective(), origin) != database:
+            raise RuntimeError('Effective monitor database changed')
+        run('systemctl', 'try-restart', 'comfy-monitor')
         activated_at = time.time()
         for attempt in range(25):
             try:
-                with urllib.request.urlopen('http://172.16.4.220:8191/login', timeout=2) as response:
+                with urllib.request.urlopen(origin+'/login', context=tls, timeout=2) as response:
                     assert response.status == 200
-                with closing(read_database(DATABASE)) as db:
+                with closing(read_database(database)) as db:
                     state = json.loads(db.execute('SELECT data FROM sync_state WHERE id=1').fetchone()[0])
                 if state.get('last_success_at', 0) >= activated_at and not state.get('error_code'):
                     break
@@ -129,7 +163,7 @@ def main():
             raise RuntimeError('New monitor did not become ready and synchronize')
         run('systemctl', 'is-active', '--quiet', 'comfy-monitor')
         try:
-            urllib.request.urlopen('http://172.16.4.220:8191/api/jobs', timeout=3)
+            urllib.request.urlopen(origin+'/api/jobs', context=tls, timeout=3)
         except urllib.error.HTTPError as exc:
             if exc.code != 401:
                 raise RuntimeError('Unexpected anonymous API status') from None
@@ -141,7 +175,7 @@ def main():
     except Exception:
         shutil.copy2(backup / 'comfy-monitor.service.before', UNIT)
         run('systemctl', 'daemon-reload')
-        run('systemctl', 'restart', 'comfy-monitor')
+        run('systemctl', 'try-restart', 'comfy-monitor')
         raise
     finally:
         keepers.close()

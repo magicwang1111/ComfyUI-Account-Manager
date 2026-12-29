@@ -197,7 +197,10 @@ class Runtime:
 
 
 def session_cookie(request):
-    return '__Host-am_security' if getattr(request.app[STATE], 'vault', None) else COOKIE
+    if getattr(request.app[STATE], 'vault', None):
+        return '__Host-am_security'
+    from .ingress import current
+    return '__Host-am_monitor' if current() else COOKIE
 
 
 @web.middleware
@@ -205,12 +208,17 @@ async def security(request, handler):
     state = request.app[STATE]
     config = state.config
     try:
+        if (request.path == '/am/ready' and request.method == 'GET' and config.host == '127.0.0.1'
+                and request.remote == '127.0.0.1' and not config.tls_cert):
+            return web.json_response({'ready': True})
         if request.host.lower() != urlsplit(config.origin).netloc.lower():
             raise AuthError(400, 'invalid_host')
         if request.method not in ('GET', 'HEAD'):
             if request.headers.get('Origin') != config.origin:
                 raise AuthError(403, 'invalid_origin')
         request['security'] = await state.work(state.security.context,request)
+        if session_cookie(request) == '__Host-am_monitor':
+            request['security']['device_prefix'] = '__Host-monitor-'
         public = request.path in ('/login', '/static/login.css', '/static/login.js', '/api/login')
         if getattr(state, 'vault', None):
             request['security']['device_prefix'] = '__Host-tls-'
