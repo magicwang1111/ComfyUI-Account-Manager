@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,18 +18,52 @@ import httpx
 if __name__ == '__main__':
     import provider_runtime as runtime
 else:
-    from deploy import provider_runtime as runtime
+    from deploy import provider_bailian, provider_runtime as runtime
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_standalone_services_without_bailian(self):
+        # Production starts a new interpreter per call, with deploy files at its root.
+        script = """
+import sys
+sys.modules['provider_bailian'] = None
+import provider_runtime as runtime
+import provider_readiness
+for plugin in runtime.PLUGINS:
+    if plugin in (runtime.LLM, runtime.WAN):
+        try:
+            runtime.model_studio_host(plugin, None)
+        except ModuleNotFoundError as exc:
+            assert exc.name == 'provider_bailian'
+        else:
+            raise AssertionError('Missing Model Studio module was ignored')
+    else:
+        assert runtime.model_studio_host(plugin, None) == runtime.DASH
+"""
+        subprocess.run([sys.executable, '-B', '-s', '-c', script],
+                       cwd=Path(runtime.__file__).parent, check=True)
+
+    def test_model_studio_config_is_provider_specific(self):
+        llm = 'ws-llm.cn-beijing.maas.aliyuncs.com'
+        wan = 'ws-wan.cn-beijing.maas.aliyuncs.com'
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / 'config.json'
+            config.write_text(json.dumps({'BAILIAN_BASE_URL': llm, 'bailian_base_url': wan}))
+            self.assertEqual(runtime.model_studio_host(runtime.LLM, config), llm)
+            self.assertEqual(runtime.model_studio_host(runtime.WAN, config), wan)
+            config.write_text('{"bailian_base_url":"https://example.invalid"}')
+            with self.assertRaises(ValueError):
+                runtime.model_studio_host(runtime.WAN, config)
+            self.assertEqual(runtime.model_studio_host(runtime.SEED, config), runtime.DASH)
+
     def test_workspace_origin(self):
         name = 'ws-synthetic.cn-beijing.maas.aliyuncs.com'
         base = 'https://' + name
         for path in ('', '/api/v1', '/compatible-mode/v1/'):
-            self.assertEqual(runtime.provider_bailian.host(base+path), name)
+            self.assertEqual(provider_bailian.host(base+path), name)
         for url in (base+'/another', base+'.invalid', 'http://'+name, base+':8443', 'x.'+name):
             with self.assertRaises(ValueError):
-                runtime.provider_bailian.host(url)
+                provider_bailian.host(url)
         for plugin, method, path in [(runtime.LLM,'POST','/compatible-mode/v1/responses'),
                 (runtime.LLM,'GET','/api/v1/uploads?action=getPolicy'),
                 (runtime.WAN,'POST','/api/v1/services/aigc/video-generation/video-synthesis'),

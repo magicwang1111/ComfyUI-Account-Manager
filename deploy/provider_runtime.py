@@ -18,10 +18,8 @@ from types import ModuleType
 
 if __package__:
     from .provider_methods import METHODS, FUNCTIONS
-    from . import provider_bailian
 else:
     from provider_methods import METHODS, FUNCTIONS
-    import provider_bailian
 
 SOURCE = Path('/provider/plugin')
 PACKAGE = '_am114_provider'
@@ -45,6 +43,18 @@ RESULT = {'dashscope-result-bj.oss-cn-beijing.aliyuncs.com', 'dashscope-result.o
 def check(ok):
     if not ok:
         raise ValueError('Provider policy denied')
+
+
+def model_studio_host(plugin, credential):
+    key = {LLM: 'BAILIAN_BASE_URL', WAN: 'bailian_base_url'}.get(plugin)
+    if key is None:
+        return DASH
+    # Other provider processes can run without the Model Studio module installed.
+    if __package__:
+        from .provider_bailian import configured
+    else:
+        from provider_bailian import configured
+    return configured(credential, key)
 
 
 def oss_host(credential):
@@ -350,8 +360,7 @@ def load_registry(plugin, credential_dir, task_dir):
         os.environ.update(TMPDIR=str(task), HOME=str(task))
         for key in ('VAPEUR_API_KEY', 'BAILIAN_API_KEY', 'DASHSCOPE_API_KEY', 'BAILIAN_BASE_URL'):
             os.environ.pop(key, None)
-        key = {LLM: 'BAILIAN_BASE_URL', WAN: 'bailian_base_url'}.get(plugin)
-        dash = provider_bailian.configured(credential, key) if key else DASH
+        dash = model_studio_host(plugin, credential)
         guard_http(plugin, oss_host(credential) if plugin in VIDEO else None, dash)
         names = {name: entry[0] for name, entry in METHODS.items() if
                  (plugin == LLM and name in {LLM+' '+suffix for suffix in (

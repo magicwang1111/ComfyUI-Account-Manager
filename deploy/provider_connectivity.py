@@ -65,8 +65,7 @@ def happywan_window(source, name, since):
 def probe(key):
     assert key in ('llm', 'wan') and os.geteuid() and not os.getenv('AM114_ACCEPTANCE')
     source=Path(os.environ['CREDENTIALS_DIRECTORY'])/'config.local.json'
-    field='BAILIAN_BASE_URL' if key=='llm' else 'bailian_base_url'
-    name=runtime.provider_bailian.configured(source,field)
+    name = runtime.model_studio_host(runtime.LLM if key == 'llm' else runtime.WAN, source)
     sys.addaudithook(service.network_policy)
     if key == 'wan' and len(sys.argv) == 4 and sys.argv[2] == '--happywan-window':
         return happywan_window(source, name, sys.argv[3])
