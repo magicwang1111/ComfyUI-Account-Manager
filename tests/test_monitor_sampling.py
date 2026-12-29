@@ -388,6 +388,24 @@ def test_process_exit_stale_drain_identity_and_pid_reuse(tmp_path):
     assert collector.sample()['instances'][4]['identity_verified'] is False
 
 
+def test_waiting_with_retained_port_does_not_occupy_an_instance(tmp_path):
+    collector, source, system, now = make_collector(tmp_path)
+    waiting = dict(prompt_id='old', owner_id='A', status='waiting', worker_port=8180,
+                   submitted_at=50, started_at=80, wait_round=1)
+    source.data['jobs'] = [waiting]
+    sample = collector.sample()
+    assert sample['instance_counts']['busy'] == 0
+    assert sample['active_jobs'][0]['worker_port'] == 8180
+    assert sample['active_jobs'][0]['wait_round'] == 1
+    source.data['workers'][0]['active_prompt_id'] = 'new'
+    source.data['jobs'].append(dict(waiting, prompt_id='new', owner_id='B', status='running', wait_round=0))
+    now[0] += 5
+    sample = collector.sample()
+    assert sample['instance_counts']['busy'] == 1
+    assert sample['instances'][0]['work_state'] == 'busy'
+    assert len(sample['active_jobs']) == 2
+
+
 def test_suspend_resume_cross_port_observation_and_queue_threshold(tmp_path):
     collector, source, system, now = make_collector(tmp_path)
     job = dict(prompt_id='J', owner_id='A', status='running', worker_port=8180,

@@ -137,12 +137,16 @@
     }
     return details;
   }
+  function releasedPort(job) {
+    return job.worker_port != null && job.wait_round > 0 && ['waiting', 'queued'].includes(job.status);
+  }
   function jobsTable(target, jobs, active = false) {
     if (!jobs || !jobs.length) return empty(target, active ? "当前没有活动任务" : "暂无符合条件的运行记录", active ? "新提交的任务会在下一次采集后显示。" : "仅显示已同步记录，或调整筛选条件查看更多。");
     const rows = jobs.map(job => {
       const time = el("div", "nowrap mono", date(active ? job.submitted_at : job.finished_at));
       if (!active && !job.finished_at) time.append(el("span", "table-sub", "未记录结束时间"));
       const ports = el("div", "nowrap mono", `${safeValue(job.ingress_port)} → ${safeValue(job.worker_port)}`);
+      if (releasedPort(job)) ports.append(el("span", "table-sub", `上次执行端口已释放 · 第 ${job.wait_round} 轮`));
       const summary = el("div", "summary-cell"); summary.append(el("span", null, job.summary || (job.status === "completed" ? "执行完成" : active ? "当前调度状态" : "未记录明确原因")));
       if (job.error_preview || job.message_note) summary.append(el("span", "error-preview table-sub", job.error_preview || job.message_note));
       const more = button("查看详情 →", () => openDetail(job.prompt_id)); more.style.marginTop = "3px"; summary.append(more);
@@ -549,7 +553,7 @@
         } else error.append(el("p", null, job.message_note || "未找到可展示的错误消息。"));
         content.append(error);
       }
-      content.append(detailSection("任务归属与执行", [["归属账号", ownerLink(job)], ["用户 ID", job.owner_id], ["提交端口", job.ingress_port], ["可确认执行端口", job.worker_port], ["挂起 / 恢复轮次", job.wait_round], ["最终执行结果", labels[job.status] || "未知"]]));
+      content.append(detailSection("任务归属与执行", [["归属账号", ownerLink(job)], ["用户 ID", job.owner_id], ["提交端口", job.ingress_port], [releasedPort(job) ? "上次执行端口（已释放）" : "可确认执行端口", job.worker_port], ["挂起 / 恢复轮次", job.wait_round], ["最终执行结果", labels[job.status] || "未知"]]));
       content.append(el("p", "evidence-note", job.attribution_note || "归属账号可核实，实际操作者未记录。执行端口仅为最新已知记录，不代表多轮执行的完整分布。"));
       if (job.cancel_requests?.length) {
         const rows = job.cancel_requests.map(r => [date(r.requested_at, true),
