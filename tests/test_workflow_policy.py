@@ -311,3 +311,34 @@ def test_seedance(worker, tmp_path, monkeypatch):
     for field in ('model', 'watermark', 'duration'):
         with pytest.raises(policy.Denied):
             worker.check_workflow(graph(kind, **{**data['1']['inputs'], field: 1}), 'u')
+
+def test_api_http_before_dispatch(worker, api_graph, caplog, monkeypatch):
+    async def run():
+        calls = []
+
+        @web.middleware
+        async def identify(request, handler):
+            request['user_id'] = 'u'
+            return await handler(request)
+
+        async def native(request):
+            calls.append(request.path)
+            return web.json_response({'accepted': True})
+
+        app = web.Application(middlewares=[identify, policy.admission(worker.check_workflow, True)])
+        app.router.add_post('/{route:.*}', native)
+        async with TestClient(TestServer(app)) as client:
+            for path in sorted(policy.ROUTES):
+                fields = api_graph['2']['inputs']
+                fields['api_source'] = 'private-demo'
+                response = await client.post(path, json={'prompt': api_graph})
+                assert response.status == 403 and 'private-demo' not in await response.text()
+                del fields['api_source']
+                monkeypatch.setenv('AM_API_NODE_PROFILES', 'llm,nano,unknown')
+                assert (await client.post(path, json={'prompt': api_graph})).status == 403
+                monkeypatch.setenv('AM_API_NODE_PROFILES', 'llm,nano')
+                assert (await client.post(path, json={'prompt': api_graph})).status == 200
+        assert calls == sorted(policy.ROUTES)
+
+    asyncio.run(run())
+    assert 'private-demo' not in caplog.text
