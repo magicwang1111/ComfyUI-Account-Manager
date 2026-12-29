@@ -21,20 +21,36 @@ def load_config(file_path: str) -> Dict[str, Any]:
 
 config = load_config(CONFIG_FILE)
 
-SECRET_KEY = os.getenv(config.get("secret_key_env", "SECRET_KEY"))
-SECRET_KEY_FILE = os.path.join(EXT_PATH, config.get("secret_key_file", "secret_key.txt"))
+def _load_signing_key():
+    directory = os.environ.get('AM_CREDENTIALS_DIRECTORY')
+    if directory is not None:
+        if not os.path.isabs(directory):
+            raise ValueError('AM_CREDENTIALS_DIRECTORY must be absolute')
+        path = os.path.join(directory, 'secret_key.txt')
+        with open(path, encoding='utf-8') as f:
+            value = f.read().strip()
+        if len(value.encode()) < 32:
+            raise ValueError('Invalid signing credential')
+        return value, path
 
-if not SECRET_KEY:
-    if os.path.exists(SECRET_KEY_FILE):
-        with open(SECRET_KEY_FILE, "r", encoding="utf-8") as f:
-            SECRET_KEY = f.read().strip()
-    else:
-        warnings.warn(
-            "The SECRET_KEY environment variable is not set. A persistent key will be created in secret_key.txt."
-        )
-        SECRET_KEY = "".join([str(uuid.uuid4().hex) for _ in range(128)])
-        with open(SECRET_KEY_FILE, "w", encoding="utf-8") as f:
-            f.write(SECRET_KEY)
+    path = os.path.join(EXT_PATH, config.get('secret_key_file', 'secret_key.txt'))
+    value = os.getenv(config.get('secret_key_env', 'SECRET_KEY'))
+    if value:
+        return value, path
+    if not os.path.exists(path):
+        warnings.warn('Creating local signing credential. Use AM_CREDENTIALS_DIRECTORY in production.')
+        value = ''.join(uuid.uuid4().hex for _ in range(128))
+        with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w') as f:
+            f.write(value)
+        return value, path
+    with open(path, encoding='utf-8') as f:
+        value = f.read().strip()
+    if not value:
+        raise ValueError('Empty signing credential')
+    return value, path
+
+
+SECRET_KEY, SECRET_KEY_FILE = _load_signing_key()
 
 MATCH_HEADERS = {"X-Forwarded-Proto": "https"}
 

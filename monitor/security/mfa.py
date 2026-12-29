@@ -1,6 +1,7 @@
 """Offline TOTP. All state transitions run under the shared SQLite writer lock."""
 
 import os
+from pathlib import Path
 import secrets
 import time
 import re
@@ -47,10 +48,18 @@ def required(p, admin):
 class MFA:
     @property
     def key_file(self):
+        directory = os.environ.get('AM_CREDENTIALS_DIRECTORY')
+        if directory is not None:
+            if not Path(directory).is_absolute():
+                raise ValueError('AM_CREDENTIALS_DIRECTORY must be absolute')
+            return Path(directory) / 'totp.key'
         return self.root.parent / "security-keys" / "totp.key"
 
     def provision(self):
         # Local console only. Never silently replace a lost encryption key.
+        if 'AM_CREDENTIALS_DIRECTORY' in os.environ:
+            Fernet(self.key_file.read_bytes())
+            return
         self.key_file.parent.mkdir(mode=0o700, exist_ok=True)
         with self.db(True) as db:
             if not self.key_file.exists():
