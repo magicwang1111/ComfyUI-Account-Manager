@@ -35,6 +35,21 @@ class SchedulerStoreTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_drain_and_concurrent_claims_share_the_same_writer_lock(self):
+        self.store.register_worker(8180, 100, worker_epoch='one')
+        self.store.register_worker(8181, 101, worker_epoch='two')
+        self.store.enqueue(queue_item(1, 'job'), 'alice', 443, request_source='web')
+        with closing(self.store._connect()) as db:
+            db.execute('INSERT INTO scheduler_draining_workers VALUES(8180)')
+        self.assertIsNone(self.store.claim(8180, 100, worker_epoch='one', with_claim=True, respect_draining=True))
+        self.assertIsNone(self.store.get_job('job')['worker_port'])
+        item, claim = self.store.claim(8181, 101, worker_epoch='two', with_claim=True, respect_draining=True)
+        self.assertEqual(item[1], 'job')
+        self.assertEqual(self.store.get_job('job')['worker_port'], 8181)
+        with closing(self.store._connect()) as db:
+            db.execute('INSERT INTO scheduler_draining_workers VALUES(8181)')
+        self.assertTrue(self.store.complete('job', 8181, True, claim_id=claim))
+
     def test_source_retained_independent_of_payload_and_resource_class(self):
         for channel in ('web','api','internal',None):
             pid=str(channel)

@@ -814,7 +814,7 @@ class SchedulerStore:
         pid: int,
         resource_class: str = "default",
         log_file: str = "",
-        *, worker_epoch=None, with_claim=False,
+        *, worker_epoch=None, with_claim=False, respect_draining=False,
     ) -> Optional[tuple]:
         """Claim the first eligible job and return its ComfyUI queue tuple."""
         now = time.time()
@@ -834,6 +834,10 @@ class SchedulerStore:
             try:
                 now = time.time()
                 worker = self._worker(connection, port, pid, worker_epoch)
+                if respect_draining and connection.execute(
+                        "SELECT 1 FROM scheduler_draining_workers WHERE port=?", (int(port),)).fetchone():
+                    connection.execute("COMMIT")
+                    return None
                 if worker and worker["quarantine_reason"]:
                     connection.execute("COMMIT")
                     return None
