@@ -24,6 +24,7 @@ from .security.identity import digest
 from .security.http import attach, intermediate, failure
 from .auth import Auth, AuthError, COOKIE, read_accounts
 from .connection_storage import MonitorStorage
+from .reports import account_display
 from .admin_bridge import AdminBridge
 from . import local_policy
 from .upload_storage import merge_archive, read_uploads, report as upload_report
@@ -345,9 +346,9 @@ async def overview(request):
     users = await accounts(state)
     recent = await state.work(state.reports.jobs, {'status': 'terminal', 'time_basis': 'finished', 'limit': '20'}, users)
     data['recent'] = recent['items']
-    data['instances'] = [dict(i, username=users.get(i.get('owner_id'), {}).get('username'))
+    data['instances'] = [dict(i, username=account_display(i.get('owner_id'), users))
                          for i in data.get('instances', [])]
-    data['active_jobs'] = [dict(j, username=users.get(j.get('owner_id'), {}).get('username'))
+    data['active_jobs'] = [dict(j, username=account_display(j.get('owner_id'), users))
                            for j in data.get('active_jobs', [])]
     meta = await state.metadata()
     data['resource_last_success_at'] = data.get('last_success_at')

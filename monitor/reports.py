@@ -67,12 +67,26 @@ def _duration(row, end):
     return delta if math.isfinite(delta) and delta >= 0 else None
 
 
+def account_display(uid, accounts):
+    """Resolve a report label only. Never alias the owner used by queries or auth."""
+    account = accounts.get(uid)
+    if account:
+        return account.get('username', uid)
+    if isinstance(uid, str) and uid.startswith('editor:'):
+        owner = uid.removeprefix('editor:')
+        admin = accounts.get(owner)
+        if (owner and not owner.startswith('editor:') and admin and admin.get('admin') is True
+                and admin.get('username')):
+            return f"{admin['username']}（画布）"
+    return None
+
+
 def owner_label(uid, accounts):
     if uid.startswith('legacy-'):
         name, _, tag = uid[7:].rpartition('-')
         return '历史 · ' + (name if name and name != '匿名' else tag[:8]), False
-    account = accounts.get(uid)
-    return (account.get('username', uid), False) if account else (f'已删除 · {uid}', True)
+    name = account_display(uid, accounts)
+    return (name, False) if name is not None else (f'已删除 · {uid}', True)
 
 
 def present(row, accounts, detail=False):

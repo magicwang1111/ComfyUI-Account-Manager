@@ -113,6 +113,27 @@ class MonitorReportTests(unittest.TestCase):
         self.assertFalse(lookup["C"]["deleted_user"])
         self.assertEqual(1, self.reports.users({"search": "改名"}, renamed)["total"])
 
+    def test_editor_label_preserves_exact_owner_filters(self):
+        owner = 'editor:A'
+        accounts = {**self.accounts, 'A': {'username': 'admin1', 'admin': True}}
+        for uid in (owner, 'A', 'editor:B', 'editor:missing', 'missing'):
+            insert_job(self.source, 'job-' + uid, uid, 'failed', self.start, self.start, self.start + 1)
+        self.engine.tick()
+        query = dict(self.params, owner_id=owner)
+        jobs = self.reports.jobs(query, accounts)
+        self.assertEqual(jobs['total'], 1)
+        users = self.reports.users(dict(self.params, search='ADMIN1（画布）'), accounts)
+        self.assertEqual(users['total'], 1)
+        user = users['items'][0]
+        for row in (user, user['last_abnormal'], jobs['items'][0], self.reports.job('job-' + owner, accounts)):
+            self.assertEqual((row['owner_id'], row['username'], row['deleted_user']), (owner, 'admin1（画布）', False))
+        self.assertEqual(self.reports.users(query, accounts)['items'][0]['submitted'], 1)
+        self.assertEqual(self.reports.series(query)['summary']['submitted'], 1)
+        self.assertEqual(self.reports.job('job-A', accounts)['username'], 'admin1')
+        for uid in ('editor:B', 'editor:missing', 'missing'):
+            self.assertTrue(self.reports.job('job-' + uid, accounts)['deleted_user'])
+        self.assertTrue(self.reports.job('job-' + owner, self.accounts)['deleted_user'])
+
     def test_keyset_pagination_is_stable_with_same_timestamps_and_null_finish(self):
         for pid in ("a", "b", "c", "d", "e"):
             insert_job(self.source, pid)
