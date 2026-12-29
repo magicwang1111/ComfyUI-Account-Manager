@@ -547,8 +547,13 @@ class AccessControl:
                 if timeout is not None and len(user_queue) == 0:
                     return None
 
-            item = heapq.heappop(user_queue)
-            if not self._admit_claim(item):
+            # One notification can cover several jobs. Discard revoked entries
+            # without leaving the next runnable job asleep in the local heap.
+            while user_queue:
+                item = heapq.heappop(user_queue)
+                if self._admit_claim(item):
+                    break
+            else:
                 return None
             user_id = self._queue_item_user_id(item)
             self.set_current_user_id(user_id, True)

@@ -342,3 +342,15 @@ def test_api_http_before_dispatch(worker, api_graph, caplog, monkeypatch):
 
     asyncio.run(run())
     assert 'private-demo' not in caplog.text
+
+def test_local_queue_skips_revoked_owner_in_same_poll(worker):
+    worker.scheduler = None
+    worker.user_queue_put(item('first', graph()))
+    worker.set_current_user_id('a')
+    worker.user_queue_put(item('second', graph()))
+    with worker.security_store.db(True) as db:
+        db.execute('INSERT INTO policy VALUES (?,?,1)', ('u', '{"disabled":true}'))
+    entry, _ = worker.user_queue_get(timeout=0)
+    assert entry[1] == 'second'
+    assert len(worker.server.prompt_queue.currently_running) == 1
+    assert not worker.server.prompt_queue.queue
