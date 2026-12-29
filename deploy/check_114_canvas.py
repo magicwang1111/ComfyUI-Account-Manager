@@ -23,16 +23,17 @@ SOCKET = Path('/run/am114-canvas-9/editor.sock')
 async def check():
     if not sys.argv[1:]:
         return await exercise('http://localhost', aiohttp.UnixConnector(path=str(SOCKET)))
-    if sys.argv[1:] != ['--dispatch']:
+    if sys.argv[1:] not in (['--dispatch'],['--business']):
         raise SystemExit('Use no arguments for the worker or --dispatch for the isolated gateway test')
     from aiohttp import web as aw
     from aiohttp.test_utils import TestServer
     from monitor.canvas_114 import dispatch
+    business = sys.argv[1:] == ['--business']
 
     async def handler(request):
         request['security'] = {'origin':'https://example.invalid'}
         policy = dict(web_submit=True, web_upload=True, web_view=True, web_history=True)
-        return await dispatch(request, SOCKET, policy, lambda: True)
+        return await dispatch(request, SOCKET, policy, lambda: True, business=business)
     app = aw.Application(client_max_size=(4<<20)+16384)
     app.router.add_route('*','/{path:.*}',handler)
     server = TestServer(app)
@@ -60,8 +61,21 @@ async def exercise(url, connector=None):
             assert r.status == 200
             await r.read()
         info = await (await web.get('/api/object_info')).json()
-        print('available nodes',sorted(info))
-        assert len(info)==10
+        print('available nodes',len(info))
+        if sys.argv[1:] == ['--business']:
+            assert len(info) >= 150 and 'LoadVideo' in info
+            assert list(await (await web.get('/api/object_info/LoadImage')).json()) == ['LoadImage']
+            for path in await (await web.get('/api/extensions')).json():
+                js = await web.get(path)
+                assert js.status == 200 and await js.read(), path
+            for path in ('/api/magicwrapper/prompts',):
+                assert (await web.get(path)).status == 200
+            r = await web.post('/api/media-input/preflight',json={'prompt':{
+                '1':{'class_type':'CR Text','inputs':{'text':'test'}}}})
+            assert r.status == 200 and 'items' in await r.json(), r.status
+            assert (await web.get('/am114/nodes')).status == 404
+        else:
+            assert len(info)==10
 
         for raw, status in [(b'not an image',400),(image(2049),400),(image(12),200)]:
             form = aiohttp.FormData()

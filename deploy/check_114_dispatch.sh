@@ -5,7 +5,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ -f monitor/canvas_114.py && -f monitor/canvas_policy.py && -f deploy/check_114_canvas.py ]]
 # Send a minimal source snapshot through stdin. No checkout access inside the sandbox.
-tar -cf - monitor/{canvas_114,canvas_policy}.py deploy/check_114_canvas.py |
+mode=${1:---dispatch}
+[[ $mode == --dispatch || $mode == --business ]]
+tar -cf - monitor/{canvas_114,canvas_policy,canvas_media,canvas_business,canvas_extensions}.py \
+    monitor/static/business/migrate.js deploy/{business_nodes,check_114_canvas}.py |
     sudo -n systemd-run --wait --collect --pipe --uid=am114mon --gid=am114mon \
         -p PrivateTmp=yes -p PrivateNetwork=yes -p ProtectSystem=strict -p ProtectHome=yes \
         -p NoNewPrivileges=yes -p RuntimeMaxSec=90 -p UMask=0077 \
@@ -19,4 +22,4 @@ with tempfile.TemporaryDirectory() as root:
         files.extractall(filter="data")
     pathlib.Path("monitor/__init__.py").touch()
     runpy.run_path("deploy/check_114_canvas.py", run_name="__main__")
-' --dispatch
+' "$mode"

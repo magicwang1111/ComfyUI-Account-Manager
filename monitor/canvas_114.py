@@ -88,8 +88,35 @@ async def websocket(request, session, validate):
         return browser
 
 
-async def dispatch(request, sock, policy, validate):
+def problem(message, status=400):
+    return web.json_response({'error':{'type':'policy','message':message,'details':''},'node_errors':{}},status=status)
+
+
+def worker_session(sock):
+    return aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=str(sock)),
+                timeout=aiohttp.ClientTimeout(total=45),cookie_jar=aiohttp.DummyCookieJar())
+
+
+async def dispatch(request, sock, policy, validate, *, business=False):
     path = request.path
+    singled = None
+    if business:
+        from . import canvas_business, canvas_extensions, canvas_media
+        if canvas_media.supports(request):
+            try:
+                async with worker_session(sock) as session:
+                    return await canvas_media.forward(request, session, policy)
+            except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
+                raise web.HTTPServiceUnavailable() from None
+        if request.method == 'GET':
+            response = canvas_extensions.static(path)
+            if response is not None:
+                return response
+            if path.startswith('/api/object_info/'):
+                singled = path[len('/api/object_info/'):]
+                if singled not in canvas_business.FIELDS:
+                    raise web.HTTPNotFound()
+                path = '/api/object_info'
     if request.method == 'GET':
         response = static(path)
         if response is not None:
@@ -109,9 +136,22 @@ async def dispatch(request, sock, policy, validate):
             if not policy['web_history']:
                 raise web.HTTPForbidden()
             params = {k:v for k,v in request.query.items() if k in ('status','limit','offset','sort_order','sort_by','max_items','workflow_id')}
+        elif business and path == '/api/magicwrapper/prompts':
+            pass
         elif path not in ('/api/features','/api/i18n','/api/object_info','/api/system_stats','/api/queue',
                           '/api/prompt','/internal/files/input'):
             raise web.HTTPNotFound()
+    elif business and request.method == 'POST' and path in ('/api/prompt', '/api/media-input/preflight') and policy['web_submit']:
+        if (request.content_type != 'application/json' or not request.content_length
+                or request.content_length > 4 << 20 or 'Content-Encoding' in request.headers):
+            raise web.HTTPBadRequest()
+        try:
+            body = await request.json()
+            options['json'] = canvas_business.clean_prompt(body, preflight=path.endswith('/preflight'))
+        except canvas_business.GatewayRequired:
+            return problem('工作流包含尚未接通的外部服务节点，暂时无法生成。请联系管理员查看节点管理。', 503)
+        except (ValueError, TypeError, OverflowError, RecursionError, KeyError, LookupError):
+            return problem('请检查节点参数和连线，并在本机画布重新上传工作流引用的素材。')
     elif request.method == 'POST' and path == '/api/prompt' and policy['web_submit']:
         if request.content_type != 'application/json':
             raise web.HTTPBadRequest()
@@ -132,12 +172,17 @@ async def dispatch(request, sock, policy, validate):
     else:
         raise web.HTTPForbidden()
     try:
-        async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=str(sock)),
-                timeout=aiohttp.ClientTimeout(total=45),cookie_jar=aiohttp.DummyCookieJar()) as session:
+        async with worker_session(sock) as session:
             if path == '/ws':
                 return await websocket(request,session,validate)
             async with session.request(request.method, 'http://localhost'+path, params=params,
                                        allow_redirects=False, **options) as result:
+                if business and path in ('/api/prompt', '/api/media-input/preflight') and result.status != 200:
+                    if result.status == 429:
+                        return problem('任务队列已满，请稍后再提交。', 429)
+                    if result.status >= 500:
+                        return problem('当前服务未就绪，请检查任务状态后再试。', 503)
+                    return problem('校验失败。请重新选择素材，确认节点输入和参数完整。')
                 if result.status != 200:
                     raise web.HTTPBadRequest() if result.status < 500 else web.HTTPBadGateway()
                 if path == '/api/view':
@@ -146,7 +191,11 @@ async def dispatch(request, sock, policy, validate):
                     return web.Response(body=await result.read(), content_type='image/png')
                 data = await result.json()
                 if path == '/api/object_info':
-                    data = {k:v for k,v in data.items() if k in CLASSES}
+                    allowed = canvas_business.FIELDS if business else CLASSES
+                    data = {k:v for k,v in data.items() if k in allowed and (singled is None or singled == k)}
+                if path == '/api/magicwrapper/prompts':
+                    data = {'items':[{'name':r['name']} for r in data.get('items',[]) if isinstance(r,dict)
+                                     and isinstance(r.get('name'),str) and re.fullmatch(r'[\w .()（）-]{1,100}',r['name'])]}
                 if path == '/api/system_stats':
                     data = dict(system={k:v for k,v in data['system'].items() if k in ('comfyui_version','required_frontend_version')},devices=[])
                     data['system']['argv'] = []

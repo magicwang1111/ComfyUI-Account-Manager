@@ -54,7 +54,14 @@ class Staff:
         return sid, uid, policy
 
 
-def application(auth, host=HOST, sources=SOURCES, canvas=False):
+def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,)):
+    business = canvas == 'business'
+    if not slots or len(set(slots)) != len(slots) or any(type(i) is not int or not 1 <= i <= 8 for i in slots):
+        raise ValueError('Expected dedicated employee slots 1 to 8')
+    limit = (4<<20)+16384
+    if business:
+        from .canvas_media import MAX_REQUEST
+        limit = MAX_REQUEST
     networks = tuple(map(ipaddress.ip_network, sources))
     origin = 'https://' + host
 
@@ -82,10 +89,10 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False):
         if response.prepared:
             return response
         response.headers.update({'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff',
-            'Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' wss://172.16.4.114 blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+            'Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' wss://172.16.4.114 blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
         return response
 
-    app = web.Application(middlewares=[guard], client_max_size=(4<<20)+16384)
+    app = web.Application(middlewares=[guard], client_max_size=limit)
     pages = {'/login': 'account-manager-web/passkey.html', '/am/security/login.js':'monitor/static/login.js',
              '/account-manager/css/styles.css':'account-manager-web/css/styles.css',
              '/account-manager/assets/1.png':'account-manager-web/assets/1.png'}
@@ -110,10 +117,10 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False):
             return response
         if canvas:
             from .canvas_114 import assign, dispatch
-            slot = await asyncio.to_thread(assign, uid)
+            slot = await asyncio.to_thread(assign, uid, slots=slots)
             if slot:
                 return await dispatch(request, f'/run/am114-canvas-{slot}/editor.sock', policy,
-                                      lambda: auth.validate(request['security'], request.cookies))
+                                      lambda: auth.validate(request['security'], request.cookies), business=business)
             if request.path != '/':
                 raise web.HTTPForbidden()
         return web.FileResponse(ROOT / 'monitor/static/staff.html')
@@ -138,4 +145,7 @@ if __name__ == '__main__':
     # A certificate-less browser receives only a static 403 with installation instructions.
     tls.verify_mode = ssl.CERT_OPTIONAL
     auth = Staff(Path('/var/lib/am114-monitor/users_db.json'))
-    web.run_app(application(auth, canvas=os.environ.get('AM_CANVAS') == 'pilot'), host=HOST, port=443, ssl_context=tls, access_log=None)
+    mode = os.environ.get('AM_CANVAS')
+    slots = tuple(range(1, 9)) if mode == 'business' else (1,)
+    web.run_app(application(auth, canvas=mode if mode in ('pilot', 'business') else False, slots=slots),
+                host=HOST, port=443, ssl_context=tls, access_log=None)

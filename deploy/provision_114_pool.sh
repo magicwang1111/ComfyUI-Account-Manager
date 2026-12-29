@@ -8,7 +8,7 @@ lab=$(pwd -P)
 [[ $lab =~ ^/home/ubuntu/work/am-acceptance\.[[:alnum:]]+$ && $EUID == 0 && $# -ge 2 ]]
 mode=$1; shift
 [[ $mode == prepare || $mode == start || $mode == verify ]]
-for slot; do [[ $slot =~ ^[2-8]$ ]]; done
+for slot; do [[ $slot =~ ^[1-8]$ ]]; done
 base=/opt/am114-business
 canvas=/opt/am114-canvas
 deps=$base/deps

@@ -18,11 +18,11 @@ MIME = {'image/png','image/jpeg','image/webp','image/gif','image/bmp','video/mp4
 
 
 def supports(request):
-    return request.path in PATHS
+    return request.path == '/view' or request.path in PATHS
 
 
 async def forward(request, session, policy):
-    path = request.path
+    path = '/api/view' if request.path == '/view' else request.path
     headers = {}
     opts = {}
     if path in UPLOADS and request.method == 'POST' and policy.get('web_upload'):
