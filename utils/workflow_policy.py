@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import math
+import sys
 from pathlib import Path, PureWindowsPath
 
 from aiohttp import web
@@ -110,6 +111,29 @@ def check_graph(graph, core, slug, input_dir, output_dir, temp_dir, prefix):
                 raise Denied('model_format')
 
 
+def submission_graph(payload, path):
+    if not isinstance(payload, dict) or not isinstance(payload.get('prompt'), dict):
+        raise Denied('invalid_graph')
+    allowed = {'prompt'}
+    if path != '/am/api/prompt':
+        allowed.update(('front', 'number', 'client_id', 'prompt_id', 'extra_data',
+                        'workflow_metadata', 'partial_execution_targets'))
+    extra = payload.get('extra_data', {})
+    targets = payload.get('partial_execution_targets')
+    number = payload.get('number', 0)
+    if (payload.keys() - allowed or type(payload.get('front', False)) is not bool
+            or type(number) not in (int, float) or abs(number) > sys.float_info.max
+            or not isinstance(payload.get('client_id', ''), str)
+            or (payload.get('prompt_id') is not None and not isinstance(payload['prompt_id'], str))
+            or not isinstance(payload.get('workflow_metadata', {}), dict)
+            or not isinstance(extra, dict) or extra.keys() - {'extra_pnginfo'}
+            or not isinstance(extra.get('extra_pnginfo', {}), dict)
+            or (targets is not None and (not isinstance(targets, list) or any(
+                not isinstance(t, str) or t not in payload['prompt'] for t in targets)))):
+        raise Denied('invalid_envelope')
+    return payload['prompt']
+
+
 def admission(check, isolated):
     @web.middleware
     async def guard(request, handler):
@@ -124,15 +148,14 @@ def admission(check, isolated):
                 payload = await asyncio.to_thread(parse_submission, await request.text())
             except (ValueError, RecursionError, LookupError):
                 raise Denied('invalid_graph') from None
-            if not isinstance(payload, dict):
-                raise Denied('invalid_graph')
-            await asyncio.to_thread(check, payload.get('prompt'), request.get('user_id'))
+            graph = submission_graph(payload, request.path)
+            await asyncio.to_thread(check, graph, request.get('user_id'))
             return await handler(request)
         except Denied as exc:
             code = str(exc)
             request["am_workflow_denial"] = code
             LOG.warning('Workflow denied stage=http reason=%s', code)
-            status = 400 if code in ('invalid_graph', 'ambiguous_json', 'invalid_number', 'invalid_encoding') else 403
+            status = 400 if code in ('invalid_graph', 'invalid_envelope', 'ambiguous_json', 'invalid_number', 'invalid_encoding') else 403
             if code in ('isolation_required', 'policy_unavailable'):
                 status = 503
             return web.json_response({'error': {'type': 'workflow_policy', 'details': code,

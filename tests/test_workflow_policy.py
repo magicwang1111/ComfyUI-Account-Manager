@@ -133,7 +133,7 @@ def test_http(worker, caplog):
 
         async def native(request):
             body = await request.json()
-            if body.get('changed'):
+            if body.get('prompt') == graph(color=42):
                 worker.user_queue_put(item('changed', graph('Unreviewed')))
             return web.json_response({'accepted': True})
 
@@ -144,7 +144,8 @@ def test_http(worker, caplog):
                 r = await client.post(path, json={'prompt': graph('Unreviewed', text='private-demo')})
                 assert r.status == 403 and 'private-demo' not in await r.text()
                 assert (await client.post(path, json={'prompt': graph()})).status == 200
-                assert (await client.post(path, json={'prompt': graph(), 'changed': True})).status == 403
+                assert (await client.post(path, json={'prompt': graph(color=42)})).status == 403
+                assert (await client.post(path, json={'prompt': graph(), 'changed': True})).status == 400
                 assert (await client.post(path, data='{')).status == 400
             assert (await client.post('/other', json={})).status == 200
     asyncio.run(run())
@@ -192,3 +193,20 @@ def test_unambiguous_json(body, reason):
 def test_prompt_text_kept_verbatim():
     data = {'prompt': graph('CLIPTextEncode', text='"studio"\n{scene} % 100 & <light> \u4e2d\u6587'), 'number': 0.01}
     assert policy.parse_submission(json.dumps(data)) == data
+
+@pytest.mark.parametrize('extra', [
+    {'extra_data': {'provider': 'demo'}}, {'extra_data': {'extra_pnginfo': []}},
+    {'partial_execution_targets': ['2']}, {'number': True}, {'front': 'false'},
+    {'client_id': {}}, {'workflow_metadata': []}, {'prompt_id': 42},
+])
+def test_submission_fields(extra):
+    with pytest.raises(policy.Denied, match='invalid_envelope'):
+        policy.submission_graph({'prompt': graph(), **extra}, '/api/prompt')
+
+
+def test_editor_metadata_only_on_native_routes():
+    payload = {'prompt': graph(), 'client_id': 'editor', 'partial_execution_targets': ['1'],
+               'extra_data': {'extra_pnginfo': {'workflow': {'nodes': []}}}}
+    assert policy.submission_graph(payload, '/prompt') == graph()
+    with pytest.raises(policy.Denied, match='invalid_envelope'):
+        policy.submission_graph(payload, '/am/api/prompt')
