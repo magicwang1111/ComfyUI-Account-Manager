@@ -119,6 +119,79 @@ async def test_refusal_timeout_and_late_correction(index):
         assert not db.execute('SELECT 1 FROM canvas_pending').fetchall()
 
 
+@pytest.mark.parametrize('code,reason', [
+    ('dns','connection_failed'), ('tls','connection_failed'), ('network','connection_failed'),
+    ('timeout','network_timeout'), ('auth','api_auth'), ('permission','api_auth'),
+    ('quota','api_quota'), ('rate','api_rate_limit'), ('request','workflow_parameters'),
+    ('media','workflow_parameters'), ('response','service_error'), ('result','service_error'),
+    ('upload','service_error'), ('setup','service_error'), ('unknown','unknown'),
+])
+def test_failure_report_keeps_only_fixed_fields(index,code,reason):
+    key=str(uuid.uuid4())
+    tracker=Tracker(index.path)
+    tracker.reserve(key,'employee',1)
+    kind='ComfyUI-LLM Qwen Agent' if code!='media' else 'HappyWan Preview Reference To Video'
+    event=dict(node_id='31:4',node_type=kind,exception_message=f'private [AM114:{code}] private',
+               traceback=['private'],current_inputs={'secret':'private'},timestamp=int(time.time()*1000))
+    item={'status':{'status_str':'error','messages':[['execution_error',event]]},'outputs':['private']}
+    queue=SimpleNamespace(get_current_queue_volatile=lambda:([],[]),
+        get_history=lambda prompt_id,map_function:{prompt_id:map_function(item)})
+    status=job_status(queue,key)
+    assert 'private' not in json.dumps(status) and status['error_code']==code
+    assert status['node_id']=='31:4' and status['node_type']==kind
+    tracker.update(key,status,time.time())
+    job=Reports(index).job(key,{})
+    assert job['status']=='failed' and job['reason_code']==reason
+    assert job['error_code']==(None if code=='unknown' else code)
+    assert '31:4' in job['summary'] and kind in job['summary'] and job['suggestion']
+    assert not job['error_message'] and not job['message_state']
+    assert Reports(index).jobs({'reason_code':reason},{})['total']==1
+    with closing(index.connect()) as db:
+        assert 'private' not in '\n'.join(db.iterdump())
+
+
+def test_unclassified_failure_and_cancelled_do_not_relay_text():
+    from deploy.canvas_114 import history_status
+    event=dict(node_id=7,node_type='HappyWan Preview Reference To Video',exception_message='private')
+    messages=[['execution_error',event]]
+    item={'status':{'status_str':'error','messages':messages}}
+    assert history_status(item)==dict(status='failed',start_ms=None,end_ms=None,
+                                      node_id='7',node_type=event['node_type'])
+    for node,text in [('１','[AM114:private]'), ('7/private','[AM114:auth] [AM114:tls]'),
+                      (True,{'private':1}), ('123456789','')]:
+        event.update(node_id=node,node_type='ComfyUI-LLM private',exception_message=text)
+        assert history_status(item)==dict(status='failed',start_ms=None,end_ms=None)
+    event.update(node_id='7',node_type='LoadImage',exception_message='[AM114:network]')
+    messages.append(['execution_interrupted',{'timestamp':500}])
+    assert history_status(item)==dict(status='cancelled',start_ms=None,end_ms=500)
+
+
+@pytest.mark.asyncio
+async def test_monitor_revalidates_worker_reply(monkeypatch,index):
+    from contextlib import nullcontext
+    from monitor import canvas_tracking as tracking
+    key=str(uuid.uuid4())
+    payload=dict(id=key,status='failed',node_type='ComfyUI-LLM private',node_id='7:private',
+                 error_code=['private'],summary='private',exception_message='private')
+    async def body():
+        return payload
+    response=SimpleNamespace(status=200,content_type='application/json',content_length=200,json=body)
+    client=SimpleNamespace(get=lambda *a,**k:nullcontext(response))
+    monkeypatch.setattr(tracking.aiohttp,'UnixConnector',lambda **k:None)
+    monkeypatch.setattr(tracking.aiohttp,'ClientSession',lambda **k:nullcontext(client))
+    result=await tracking.observe(1,key)
+    assert 'private' not in json.dumps(result)
+    tracker=Tracker(index.path)
+    tracker.reserve(key,'employee',1)
+    tracker.update(key,payload,time.time())
+    job=Reports(index).job(key,{})
+    assert job['reason_code']=='unknown' and not job['node_type'] and not job['node_id']
+    assert 'private' not in json.dumps(job)
+    payload.update(node_id='27',node_type='ComfyUI-LLM Qwen Agent',error_code='dns')
+    result=await tracking.observe(1,key)
+    assert result['node_id']=='27' and result['node_type']==payload['node_type'] and result['error_code']=='dns'
+
+
 def test_backup_preserves_wal(tmp_path):
     store=Store(tmp_path/'monitor.db')
     store.keep_open()

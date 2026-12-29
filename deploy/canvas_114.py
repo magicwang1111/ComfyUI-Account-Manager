@@ -62,7 +62,7 @@ def history_status(item):
     # outputs, arbitrary node results, exception text or client metadata.
     info = item.get('status') or {}
     status = {'success':'completed','error':'failed'}.get(info.get('status_str'))
-    start = end = None
+    start = end = error = None
     for message in info.get('messages', ()):
         if not isinstance(message,(tuple,list)) or len(message)!=2 or not isinstance(message[1],dict):
             continue
@@ -70,12 +70,39 @@ def history_status(item):
         at = data.get('timestamp')
         if event=='execution_interrupted':
             status='cancelled'
+        elif event=='execution_error':
+            error=data
         if type(at) is int and 0 < at < 253402128000000:
             if event=='execution_start':
                 start=at
             elif event in ('execution_success','execution_error','execution_interrupted'):
                 end=at
-    return dict(status=status, start_ms=start, end_ms=end)
+    result = dict(status=status, start_ms=start, end_ms=end)
+    if status == 'failed' and error is not None:
+        import re
+        node = error.get('node_id')
+        if type(node) is int and 0 <= node <= 99999999:
+            node = str(node)
+        if type(node) is str and re.fullmatch(r'[0-9]{1,8}(?::[0-9]{1,8}){0,5}', node):
+            result['node_id'] = node
+        kind = error.get('node_type')
+        if type(kind) is str and len(kind) <= 96:
+            # Isolated pilot workers may not have the business plugin table.
+            if __package__:
+                from .business_nodes import PROVIDERS
+            else:
+                import sys
+                PROVIDERS = getattr(sys.modules.get('business_nodes'), 'PROVIDERS', {})
+            if kind in ALLOWED or kind in PROVIDERS:
+                result['node_type'] = kind
+        text = error.get('exception_message')
+        if type(text) is str:
+            codes = re.findall(r'\[AM114:([a-z]{1,16})\]', text[:512])
+            if len(codes) == 1 and codes[0] in (
+                    'dns', 'tls', 'network', 'timeout', 'auth', 'permission', 'quota', 'rate',
+                    'request', 'media', 'response', 'result', 'upload', 'setup', 'unknown'):
+                result['error_code'] = codes[0]
+    return result
 
 
 def job_status(queue, prompt_id):

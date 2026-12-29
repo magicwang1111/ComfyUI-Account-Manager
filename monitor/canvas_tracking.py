@@ -20,12 +20,62 @@ import uuid
 import aiohttp
 from aiohttp import web
 
-from .diagnostics import diagnose
+from .diagnostics import NODE_TYPES, diagnose, safe_node
 from .store import Store, monitor_connection
 
 LOG = logging.getLogger(__name__)
 TERMINAL = ('completed','cancelled','failed')
 BATCH = 64
+
+# The monitor never imports employee plugins. Validate the worker's projection
+# independently before admitting diagnostic fields to the persistent index.
+CANVAS_NODES = NODE_TYPES | {
+    'LoadVideo', 'SaveVideo', 'LoadAudio', 'SaveAudio', 'PreviewAudio', 'PreviewImage',
+    'ImagePass', 'EmptyImage', 'ImageBatch', 'ImageScale', 'ImageInvert', 'ImageFlip',
+    'ImageCrop', 'ImageRotate', 'VHS_LoadVideo', 'Load Image Batch', 'MediaInput.Files',
+    'MediaInput.PickImage', 'MediaInput.PickAudio', 'MediaInput.PickVideo', 'MediaInput.Merge',
+    'ComfyUI-GPT-image Edit', 'MiniMaxTextToSpeech', 'Wan 3.0 API Preview Video',
+    'ComfyUI-LLM Qwen Agent', 'ComfyUI-LLM Qwen Bailian', 'ComfyUI-LLM Bailian ASR',
+    'ComfyUI-LLM Qwen', 'ComfyUI-LLM Claude', 'ComfyUI-LLM Gemini', 'ComfyUI-LLM DeepSeek',
+    'ComfyUI-LLM GPT', 'ComfyUI-LLM Timestamp Concat', 'ComfyUI-LLM Split Segments',
+    'ComfyUI-LLM Video Info', 'ComfyUI-LLM Video Output', 'ComfyUI-LLM Concat Video Files',
+    'ComfyUI-Nanobanana Nano Banana 2', 'ComfyUI-Nanobanana Nano Banana 2.1',
+    'ComfyUI-Nanobanana Nano Banana Pro', 'ComfyUI-Seedream 5.0 Flash',
+    'ComfyUI-Seedream 5.0 Lite', 'ComfyUI-Seedream 5.0 Pro', 'ComfyUI-Seedream 5.5',
+    'ComfyUI-Seedance Create Asset Group', 'ComfyUI-Seedance Upload Asset',
+    'ComfyUI-Seedance First-Frame-to-Video', 'ComfyUI-Seedance Multimodal-to-Video',
+    'ComfyUI-Seedance Preview Video', 'Comfyui-Kling-Wrapper Preview Video',
+    'Comfyui-Kling-Wrapper Image2Video', 'Comfyui-Kling-Wrapper Text2Video',
+    'Comfyui-Kling-Wrapper Kling 4.5 Image2Video', 'Comfyui-Kling-Wrapper Kling 4.5 Text2Video',
+}
+FAILURES = {
+    'dns': ('connection_failed', '服务域名解析失败', '请管理员检查服务域名及服务器的 DNS 解析。'),
+    'tls': ('connection_failed', '无法建立安全连接', '请管理员核对服务端证书链和系统时间。'),
+    'network': ('connection_failed', '服务连接失败', '请管理员核对服务可用性和网络出口。'),
+    'timeout': ('network_timeout', '服务请求超时', '请先核对服务端是否已受理任务，避免重复提交。'),
+    'auth': ('api_auth', '服务接口认证失败', '请管理员核对接口凭据是否有效。'),
+    'permission': ('api_auth', '服务拒绝访问', '请管理员核对接口及模型访问权限。'),
+    'quota': ('api_quota', '服务额度不足', '请管理员核对服务可用额度。'),
+    'rate': ('api_rate_limit', '请求频率受限', '请降低并发，等待限流解除。'),
+    'request': ('workflow_parameters', '请求未通过校验', '请检查节点参数、输入格式和模型要求。'),
+    'media': ('workflow_parameters', '素材处理失败', '请检查输入素材的格式、大小、时长及节点连接。'),
+    'response': ('service_error', '服务响应异常', '请先核对服务端任务状态，避免重复提交。'),
+    'result': ('service_error', '未能获取生成结果', '请核对服务端的任务结果和下载状态，避免重复提交。'),
+    'upload': ('service_error', '素材上传失败', '请核对素材限制、上传服务及存储权限。'),
+    'setup': ('service_error', '生成服务初始化失败', '请管理员检查对应服务的插件加载和配置。'),
+    'unknown': ('unknown', '执行失败，原因待核实', '请凭任务 ID 核对节点配置与服务状态，避免重复提交。'),
+}
+
+
+def failure_fields(data):
+    node, kind, code = (data.get(k) for k in ('node_id', 'node_type', 'error_code'))
+    node = safe_node(node) if type(node) is str and node.isascii() else None
+    kind = kind if type(kind) is str and kind in CANVAS_NODES else None
+    code = code if type(code) is str and code in FAILURES else 'unknown'
+    reason, summary, suggestion = FAILURES[code]
+    location = ' '.join(part for part in ('节点' if node or kind else '画布', node, kind) if part)
+    return dict(node_id=node, node_type=kind, error_code=code if code != 'unknown' else None,
+                reason_code=reason, summary=f'{location} · {summary}', suggestion=suggestion, message_state=None)
 
 
 def include_canvas(source,path):
@@ -112,7 +162,11 @@ async def observe(slot,prompt_id):
             data=await response.json()
             if (isinstance(data,dict) and data.get('id')==prompt_id and
                     data.get('status') in (*TERMINAL,'queued','running','missing')):
-                return {k:data.get(k) for k in ('status','start_ms','end_ms')}
+                result = {k:data.get(k) for k in ('status','start_ms','end_ms')}
+                if result['status'] == 'failed':
+                    fields = failure_fields(data)
+                    result.update({k:fields[k] for k in ('node_id', 'node_type', 'error_code')})
+                return result
 
 
 class Tracker:
@@ -173,7 +227,7 @@ class Tracker:
             details=diagnose(state)
             details['diagnostic_source']=f"canvas.{item['slot']}.status"
             if state=='failed':
-                details.update(message_state=None,summary='画布执行失败，未采集执行内容或报错原文。')
+                details.update(failure_fields(data))
             elif state=='worker_lost':
                 details.update(summary='画布实例连续三分钟未能确认任务状态，结果可能更新。')
             Store.upsert(db,[dict(prompt_id=prompt_id,owner_id=item['owner_id'],sequence=0,status=state,diagnostic=details,

@@ -11,11 +11,11 @@ import re
 from pathlib import Path
 
 if __package__:
-    from . import provider_video
+    from . import provider_video, provider_faults as faults
     from .provider_fields import GROUP, UPLOAD, OMNI, dynamic, slot
     from .provider_wire import check_audio, require, tensor_size, text, video_source, video_type
 else:
-    import provider_video
+    import provider_video, provider_faults as faults
     from provider_fields import GROUP, UPLOAD, OMNI, dynamic, slot
     from provider_wire import check_audio, require, tensor_size, text, video_source, video_type
 
@@ -165,6 +165,7 @@ def clean_output(result, layout):
 
 
 async def invoke_async(registry, name, params, directory, *, assets=None):
+    phase = 'request'
     try:
         require(type(name) is str and name in SUPPORTED)
         root = Path(directory)
@@ -178,9 +179,11 @@ async def invoke_async(registry, name, params, directory, *, assets=None):
             hosts = provider_video.approved_hosts(name)
         generate = getattr(cls(), method)
         inspect.signature(generate).bind(**kwargs)
+        phase = 'unknown'
         result = generate(**kwargs)
         if inspect.isawaitable(result):
             result = await result
+        phase = 'response'
         if name in (GROUP, UPLOAD):
             if type(result) is dict:
                 result = result['result']
@@ -195,13 +198,13 @@ async def invoke_async(registry, name, params, directory, *, assets=None):
             if type(result) is dict:
                 result = result['result']
             require(type(result) in (list, tuple) and len(result) == len(layout))
+            phase = 'result'
             path = await provider_video.download_result(result[0], root, hosts)
             return (path, *('{}' if k == 'X' else '' for k in layout[1:]))
         return clean_output(result, layout)
-    except Exception:
-        # Do not attach provider diagnostics, request bodies or filesystem paths.
-        pass
-    raise ValueError('Provider request or response unavailable')
+    except Exception as exc:
+        code = faults.classify(exc, phase)
+    raise faults.Failure('Provider request or response unavailable', code)
 
 
 def invoke(registry, name, params, directory, *, assets=None):

@@ -21,7 +21,7 @@ MAX_ITEMS = 8192
 MAGIC = b'AMW1'
 SECRET = re.compile(r'api[ _-]?key|credential|password|passwd|secret|private[ _-]?key|'
                     r'access[ _-]?key|authorization|cookie|(?:^|[_-])token$|base_url|endpoint', re.I)
-UNSAFE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]|://|\\|(?:^|[\s"\'=:,(])(?:/|[a-z]:/|\.\.?/|~/)|'
+UNSAFE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]|://|\\|(?:^|[\s"\'=:,(])(?:/(?![ \t])|[a-z]:/|\.\.?/|~/)|'
                     r'/(?:home|root|etc|usr|runtime|core|tmp|opt|srv|var|mnt|proc|dev|run)/|[a-z]:/|'
                     r'(?:^|/)\.\.(?:/|$)|-----BEGIN|\bBearer\s+|\bsk-[\w-]{12,}|'
                     r'\b(?:api[ _-]?key|authorization|access[ _-]?key|password|secret|token|cookie)\s*["\']?\s*[:=]',

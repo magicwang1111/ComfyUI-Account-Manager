@@ -26,7 +26,7 @@ if ! getent group "$clients" >/dev/null; then groupadd --system "$clients"; fi
 workers=$(for n in "${slots[@]}"; do id -u amcanvas"$n"; done | paste -sd,)
 declare -A plugins=([llm]=ComfyUI-LLM [wan]=ComfyUI-Wan3.0-API [seedance]=ComfyUI-Seedance
     [kling]=Comfyui-Kling-Wrapper [gpt]=ComfyUI-GPT-image [banana]=ComfyUI-Nanobanana [dream]=ComfyUI-Seedream)
-client_files=(release/deploy/provider_{client,wire,video,methods,fields}.py)
+client_files=(release/deploy/provider_{client,wire,video,methods,fields,faults}.py)
 if [[ $mode == canvas ]]; then
     keys=()
     for key in llm wan seedance kling gpt banana dream; do

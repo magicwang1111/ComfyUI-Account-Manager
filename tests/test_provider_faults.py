@@ -1,0 +1,84 @@
+import io
+import socket
+import ssl
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import httpx
+import pytest
+from deploy import provider_client as client, provider_faults as faults, provider_service as service
+from monitor import canvas_tracking
+
+
+@pytest.mark.parametrize('status,code', [(400, 'request'), (401, 'auth'), (402, 'quota'),
+    (403, 'permission'), (408, 'timeout'), (413, 'media'), (422, 'request'), (429, 'rate'), (502, 'response')])
+def test_status_never_retains_private_response(status, code):
+    response = httpx.Response(status, request=httpx.Request('POST','https://example.invalid/private'))
+    with pytest.raises(faults.Failure) as raised:
+        faults.call('unknown', 'safe', response.raise_for_status)
+    assert raised.value.code == code and str(raised.value) == 'safe'
+    assert raised.value.__context__ is None and raised.value.__cause__ is None
+    native = type('OpcError', (Exception,), {'__module__':'_am114_provider.opc'})
+    assert faults.classify(native(f'HappyWan HTTP {status}: private')) == code
+    assert faults.classify(RuntimeError(f'HappyWan HTTP {status}: private')) == 'unknown'
+
+
+def test_nested_network_and_safe_exit_codes():
+    assert set(faults.CODES) == set(canvas_tracking.FAILURES)
+    for cause, code in [(socket.gaierror(), 'dns'), (ssl.SSLError(), 'tls'),
+                        (ConnectionRefusedError(), 'network'), (httpx.ReadTimeout('private'), 'timeout')]:
+        outer = httpx.ConnectError('private')
+        outer.__cause__ = cause
+        assert faults.classify(outer) == code
+    exc = ValueError('private')
+    exc.__cause__ = exc
+    assert faults.classify(exc) == 'unknown'
+    assert faults.classify(subprocess.CalledProcessError(1, 'private')) == 'unknown'
+    for code, (rc, _) in faults.CODES.items():
+        assert faults.classify(subprocess.CalledProcessError(rc, 'private')) == code
+    assert 'private' not in faults.public_message('private')
+
+
+@pytest.mark.parametrize('code', [*faults.CODES, None, [], 'private'])
+def test_rpc_emits_only_a_public_message(code, tmp_path, monkeypatch):
+    sock = MagicMock()
+    sock.__enter__.return_value = sock
+    monkeypatch.setattr(client.socket, 'AF_UNIX', 1, raising=False)
+    monkeypatch.setattr(client.socket, 'socket', lambda *a: sock)
+    replies = iter([dict(status='send'), dict(status='failed',code=code,trace='private')])
+    monkeypatch.setattr(client,'receive',lambda stream: next(replies))
+    with pytest.raises(RuntimeError) as raised:
+        client.invoke('job', '16', client.AGENT, {'prompt':'synthetic'}, roots=(tmp_path,), media_dir=tmp_path)
+    assert str(raised.value).startswith('[AM114:'+faults.checked(code)+']')
+    assert 'private' not in str(raised.value) and raised.value.__context__ is None
+    assert sock.sendfile.call_count == 1
+
+
+def test_child_failure_redacted_through_service(monkeypatch, capsys):
+    from contextlib import nullcontext
+    import struct
+    import threading
+    sock = MagicMock()
+    sock.getsockopt.return_value = struct.pack('3i',123,111,111)
+    sock.makefile.return_value = nullcontext(io.BytesIO(b'123'))
+    jobs = SimpleNamespace(workers={111}, reserve=lambda uid,obj: 'task', key='llm')
+    monkeypatch.setattr(service.socket, 'SO_PEERCRED', 17, raising=False)
+    monkeypatch.setattr(client,'receive',lambda stream: dict(prompt='job',node='16',name=client.AGENT,size=3))
+    sent = []
+    monkeypatch.setattr(client,'send',lambda conn,data:sent.append(data))
+    def fail(*args):
+        raise subprocess.CalledProcessError(faults.CODES['auth'][0], 'private')
+    monkeypatch.setattr(service, 'execute', fail)
+    service.serve(sock, jobs, threading.BoundedSemaphore(1))
+    assert sent == [{'status':'send'}, {'status':'failed','code':'auth'}]
+    assert 'unconfirmed job 16 auth' in capsys.readouterr().out
+    sock.close.assert_called_once()
+
+
+def test_slash_is_allowed_between_words_only():
+    for item in ['画面 / 声音', '风格 / lighting', '前景/背景', '分镜 / 节奏 / 对白']:
+        assert client.wire.text(item) == item
+    for item in ['/home/other', '画面 /etc/config', 'path=/private/data', 'x ../test', 'x https://invalid']:
+        with pytest.raises(ValueError):
+            client.wire.text(item)

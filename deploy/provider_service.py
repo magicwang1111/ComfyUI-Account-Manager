@@ -87,8 +87,9 @@ def child(plugin, name, directory):
     import provider_runtime
     sys.addaudithook(network_policy)
     with tempfile.TemporaryDirectory(dir='/tmp') as work:
-        registry = provider_runtime.load_registry(plugin, os.environ['CREDENTIALS_DIRECTORY'], work)
-        params = rpc.wire.load(sys.stdin.buffer, media_dir=work)
+        registry = rpc.faults.call('setup', 'Initialization failed', provider_runtime.load_registry,
+                                   plugin, os.environ['CREDENTIALS_DIRECTORY'], work)
+        params = rpc.faults.call('media', 'Invalid media', rpc.wire.load, sys.stdin.buffer, media_dir=work)
         if name == rpc.AGENT:
             import provider_drama
             result = provider_drama.invoke(provider_runtime.PACKAGE, params, Path(work))
@@ -136,11 +137,12 @@ def serve(conn, jobs, capacity):
                 target.seek(0)
                 conn.sendfile(target)
                 print('delivered', obj['prompt'], obj['node'], flush=True)
-    except Exception:
+    except Exception as exc:
+        code = rpc.faults.classify(exc)
         if started:
-            print('unconfirmed', obj['prompt'], obj['node'], flush=True)
+            print('unconfirmed', obj['prompt'], obj['node'], code, flush=True)
         try:
-            rpc.send(conn, {'status':'failed'})
+            rpc.send(conn, {'status':'failed', 'code':code})
         except OSError:
             pass
     finally:
@@ -171,6 +173,11 @@ def main(key):
 
 if __name__ == '__main__':
     if sys.argv[1] == 'invoke':
-        child(sys.argv[2],sys.argv[3],sys.argv[4])
+        try:
+            child(sys.argv[2],sys.argv[3],sys.argv[4])
+        except Exception as exc:
+            if os.getenv('AM114_ACCEPTANCE') == '1':
+                raise
+            sys.exit(rpc.faults.CODES[rpc.faults.classify(exc)][0])
     else:
         main(sys.argv[1])
