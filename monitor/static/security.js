@@ -46,7 +46,7 @@ async function api(body) {
   }
   const j = await r.json();
   if (!r.ok) {
-    const reasons = {existing_keys_suspended:'该账号尚有暂停使用的旧密钥，请先核对旧授权。',
+    const reasons = {second_reviewer_required:'请由另一名管理员复核换机或重置申请。',device_unapproved:'设备授权已变化，请重新核实。',existing_keys_suspended:'该账号尚有暂停使用的旧密钥，请先核对旧授权。',
       certificate_already_registered:'该证书已登记给其他账号。', device_invalid:'申请设备已失效，请重新申请。',
       request_unavailable:'该申请已处理或过期，请刷新。',secure_account_required:'请使用加密管理入口审批。'};
     throw Error(reasons[j.error] || j.error || '请求失败');
@@ -67,7 +67,7 @@ function showSecret(value) {
 }
 async function act(action, params = {}, message = "确认执行此操作？") {
   if (!confirm(message)) return;
-  const sensitive = action.startsWith("api_") ||
+  const sensitive = action.startsWith("api_") || action.startsWith("passkey_") ||
     ["approve", "invite", "reset", "cancel_invite", "regenerate"].includes(action) ||
     Object.keys(params.changes || {}).some((k) =>
       [
@@ -496,8 +496,10 @@ function render() {
     "安全策略",
     ...(data.routes ? ["路由清单"] : []),
   ];
+  if(data.enrollments && !data.managed_gateway) tabs.push('员工注册');
   if(data.managed_gateway) {
     tabs.splice(0,tabs.length,'API 密钥','安全事件','安全策略');
+    if(data.enrollments) tabs.unshift('员工注册');
     if(!tabs.includes(tab))tab=tabs.find(t=>'#'+encodeURIComponent(t)===location.hash)||tabs[0];
   }
   tab ||= tabs.find((t) => `#${encodeURIComponent(t)}` === location.hash) || tabs[0];
@@ -508,6 +510,24 @@ function render() {
       render();
     });
     if (t === tab) b.className = "selected";
+  }
+  if (tab === '员工注册') {
+    const list = data.enrollments;
+    const labels = {pending:'待审批',approved:'待绑定',active:'已绑定',expired:'已过期',rejected:'已拒绝',reset:'已重置'};
+    el(page,'h3',`员工注册 · ${list.filter(r=>r.state==='pending').length} 份待审批`);
+    el(page,'p','请通过独立渠道核实姓名、用户名和公司设备编号。审批后员工须在 10 分钟内完成绑定。');
+    btn(page,'刷新申请',load);
+    return table(list.map(r=>({...r,status:labels[r.state]})),
+      {employee:'申请人',username:'用户名',asset:'设备编号',ip:'来源',created:'申请时间',last:'最近登录',status:'状态'},
+      (box,r)=>{
+        const info = `${r.employee} · ${r.username} · ${r.asset}\n申请编号 ${r.id}`;
+        if(r.state==='pending') {
+          btn(box,'批准',()=>act('passkey_approve',{id:r.id},`${info}\n已核实员工及设备归属，批准绑定？`));
+          btn(box,'拒绝',()=>act('passkey_reject',{id:r.id},`${info}\n拒绝此申请？`),true);
+        }
+        if(r.state==='active') btn(box,'重置登录凭据',()=>act('passkey_reset',{id:r.id},
+          `${info}\n立即撤销通行密钥并清退会话，保留 Google 验证器。重新绑定需另一名管理员复核。`),true);
+      });
   }
   if (tab === "安全策略") return settings();
   if (tab === "API 申请") return applicationPanel();

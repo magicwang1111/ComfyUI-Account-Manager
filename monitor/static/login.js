@@ -64,6 +64,7 @@
     button("我已保存，继续", next);
   }
   function promptFactor(data) {
+    form.onsubmit = submitFactor;
     stage = data.stage;
     challenge = data.challenge;
     form.replaceChildren();
@@ -113,7 +114,7 @@
         code.value = "";
         code.focus();
       });
-    if (!monitor && !invite) {
+    if (!monitor && !invite && !passkey) {
       const l = el("label");
       remember = el("input", "", l);
       remember.type = "checkbox";
@@ -146,7 +147,96 @@
         form.requestSubmit();
     };
   }
-  form.onsubmit = async (e) => {
+  const passkey = form.hasAttribute('data-passkey');
+  const reasons = {
+    registration_unavailable:'账号或电脑已有登记。换机请联系管理员重置登录凭据。',
+    approval_required:'审批状态已变化，请刷新后重试。',
+    device_bound_required:'此凭据支持云端同步，请联系管理员确认本机认证器。',
+    invalid_employee:'请检查姓名和用户名格式。',
+    challenge_expired:'验证已过期，请刷新页面重新开始。',
+    invalid_passkey:'无法验证本机凭据，请重新登录。',
+    request_limit:'申请次数较多，请稍后再试。',
+  };
+  async function passkeyApi(body) {
+    const response = await fetch('/am/passkey', {cache:'no-store', ...(body ? {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+    } : {})});
+    const data = await response.json();
+    if (!response.ok) throw Error(reasons[data.error] || data.error || '请求失败');
+    return data;
+  }
+  async function ceremony(purpose) {
+    const create = purpose === 'register';
+    const parse = create ? 'parseCreationOptionsFromJSON' : 'parseRequestOptionsFromJSON';
+    if (!window.PublicKeyCredential?.[parse] || !PublicKeyCredential.prototype.toJSON)
+      throw Error('当前浏览器不支持所需的通行密钥接口，请使用新版浏览器。');
+    const {ticket,options} = await passkeyApi({action:'begin',purpose});
+    const publicKey = PublicKeyCredential[parse](options);
+    const credential = await navigator.credentials[create ? 'create' : 'get']({publicKey});
+    const data = await passkeyApi({action:'complete',purpose,ticket,credential:credential.toJSON()});
+    if (create) return deviceScreen();
+    promptFactor(data);
+  }
+  function deviceError(error) {
+    notice.textContent = error.name === 'NotAllowedError' ? '本机验证已取消或超时，请重试。' : error.message;
+    notice.hidden = false;
+  }
+  async function deviceScreen() {
+    const info = await passkeyApi();
+    username = info.username || '';
+    form.replaceChildren();
+    const action = (text, fn) => {
+      submit = el('button', text);
+      submit.className = 'btn';
+      submit.type = 'submit';
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (busy) return;
+        busy = submit.disabled = true;
+        notice.hidden = true;
+        try { await fn(); } catch(e) { deviceError(e); }
+        finally { busy = submit.disabled = false; }
+      };
+    };
+    el('p', `公司设备 · ${info.asset}`);
+    if (info.state === 'active') {
+      title.textContent = '员工登录';
+      el('p', `${username} · 请先完成本机验证，再输入 Google 动态码。`);
+      action('使用本机身份登录', () => ceremony('login'));
+    } else if (info.state === 'approved') {
+      title.textContent = '申请已通过';
+      el('p', `请确认账号 ${username} 属于本人，并在 ${new Date(info.until*1000).toLocaleTimeString()} 前完成绑定。`);
+      action('创建本机通行密钥', () => ceremony('register'));
+    } else if (info.state === 'pending') {
+      title.textContent = '等待管理员审批';
+      el('p', `${username} · 请与管理员核对设备和申请编号 ${info.id}。审批后在这台电脑上继续。`);
+      action('刷新审批状态', deviceScreen);
+    } else {
+      title.textContent = '申请员工账户';
+      if (info.state !== 'new') el('p', ({expired:'上一次申请已过期。',rejected:'上一次申请未获批准。',reset:'登录凭据已重置，请填写原用户名。'})[info.state]);
+      const field = (id, label, length) => {
+        const box = el('div'); box.className = 'form-field';
+        el('label',label,box).htmlFor = id;
+        const input = el('input','',box);
+        input.id = id; input.type = 'text'; input.required = true; input.maxLength = length;
+        return input;
+      };
+      const employee = field('employee','员工姓名',48);
+      const account = field('username','用户名',32);
+      account.pattern = '[A-Za-z][A-Za-z0-9_]{2,31}';
+      el('p','用户名以英文字母开头，支持字母、数字和下划线，共 3 至 32 位。');
+      action('提交注册申请',async () => {
+        await passkeyApi({action:'apply',username:account.value.trim(),employee:employee.value.trim()});
+        await deviceScreen();
+      });
+    }
+    notice = el('p'); notice.setAttribute('role','alert');
+  }
+  if (passkey) {
+    form.onsubmit = e => e.preventDefault();
+    deviceScreen().catch(deviceError);
+  } else form.onsubmit = submitFactor;
+  async function submitFactor(e) {
     e.preventDefault();
     if (busy) return;
     busy = true;
@@ -166,6 +256,20 @@
           }
         : { username, password: form.password.value };
       if (renew) body.renew = "1";
+      if (passkey) {
+        const data = await passkeyApi({action:'mfa',challenge,code:body.code});
+        if (data.stage === 'pending') {
+          form.replaceChildren();
+          title.textContent = '等待浏览器审批';
+          el('p',`请与管理员核对浏览器编号 ${data.device}。`);
+          button('重新登录', () => location.reload());
+          if (data.recovery) recover(data.recovery, () => location.reload());
+          return;
+        }
+        localStorage.setItem('Comfy.userId',data.user_settings_id);
+        if (data.recovery) recover(data.recovery); else finish();
+        return;
+      }
       const r = await fetch(monitor ? "/api/login" : "/login", {
         method: "POST",
         credentials: "same-origin",

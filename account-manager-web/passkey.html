@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>员工登录 · ComfyUI</title>
+  <link rel="stylesheet" href="/account-manager/css/styles.css">
+  <style>
+    #login-form p {font-size:14px; line-height:1.65; color:var(--text-muted); overflow-wrap:anywhere}
+    #login-form p[role=alert] {color:var(--danger)}
+    #login-form p:empty {display:none}
+    #login-form canvas {max-width:100%; align-self:center}
+    #login-form pre {overflow:auto; line-height:1.45}
+  </style>
+  <script defer src="/am/security/login.js"></script>
+</head>
+<body>
+  <main class="container">
+    <img class="logo" src="/account-manager/assets/1.png" alt="ComfyUI">
+    <h1 class="title login">员工登录</h1>
+    <form id="login-form" data-passkey method="post"><p>正在核对办公设备…</p></form>
+  </main>
+</body>
+</html>

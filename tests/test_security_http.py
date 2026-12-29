@@ -65,7 +65,8 @@ def application(users_file, key, port, signer=None, editor=None):
         return ws
 
     async def page(request):
-        return web.FileResponse(ROOT / "account-manager-web/login.html")
+        name = 'passkey.html' if request['security'].get('certificate') else 'login.html'
+        return web.FileResponse(ROOT / 'account-manager-web' / name)
 
     async def script(request):
         return web.FileResponse(ROOT / "monitor/static/login.js")

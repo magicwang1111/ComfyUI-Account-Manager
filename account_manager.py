@@ -376,7 +376,8 @@ async def get_login(request: web.Request) -> web.Response:
     token = jwt_auth.get_token_from_request(request)
     if token:
         return web.HTTPFound("/logout")
-    return web.FileResponse(os.path.join(HTML_DIR, "login.html"))
+    page = 'passkey.html' if request['security'].get('certificate') else 'login.html'
+    return web.FileResponse(os.path.join(HTML_DIR, page))
 
 
 @routes.post("/login")
