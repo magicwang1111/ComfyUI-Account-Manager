@@ -1,0 +1,134 @@
+"""CPU-only ComfyUI in a per-employee filesystem. Transport is a private Unix socket."""
+import asyncio
+import io
+import os
+from pathlib import Path
+import secrets
+import socket
+import struct
+import subprocess
+import warnings
+
+from aiohttp import web
+from PIL import Image, ImageOps
+
+ALLOWED = frozenset(('EmptyImage','ImagePass','PreviewImage','SaveImage','LoadImage',
+                     'ImageScale','ImageInvert','ImageCrop','ImageFlip','ImageRotate'))
+LIMIT = 4 * 1024 * 1024
+PIXELS = 2048 * 2048
+
+
+class ImagePass:
+    """Compatible pass-through without importing unrelated third-party nodes."""
+    CATEGORY = 'image'
+    FUNCTION = 'run'
+    RETURN_TYPES = ('IMAGE',)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {'image': ('IMAGE',)}}
+
+    def run(self, image):
+        return (image,)
+
+
+def normalize(data, directory):
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(data), formats=['PNG','JPEG','WEBP']) as src:
+                if (max(src.size) > 2048 or src.width * src.height > PIXELS or
+                        getattr(src, 'n_frames', 1) != 1):
+                    raise ValueError
+                src.load()
+                image = ImageOps.exif_transpose(src).convert('RGBA')
+                image.info.clear()
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        raise web.HTTPBadRequest(text='Invalid or oversized image') from None
+    name = secrets.token_hex(16) + '.png'
+    target = directory / name
+    with target.open('xb') as stream:
+        try:
+            image.save(stream, 'PNG')
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+    return name
+
+
+def guard(uid, directory, queue):
+    submissions = asyncio.Lock()
+    uploads = asyncio.Semaphore(2)
+
+    @web.middleware
+    async def check(request, handler):
+        sock = request.transport.get_extra_info('socket')
+        if (sock.family != socket.AF_UNIX or
+                struct.unpack('3i', sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] != uid
+                or 'Authorization' in request.headers or 'Cookie' in request.headers):
+            raise web.HTTPForbidden()
+        if request.method == 'POST' and request.path.removeprefix('/api').startswith('/upload/'):
+            if (request.path != '/api/upload/image' or request.content_type != 'multipart/form-data'
+                    or 'Content-Encoding' in request.headers):
+                raise web.HTTPForbidden()
+            if not request.content_length or request.content_length > LIMIT + 16384:
+                raise web.HTTPRequestEntityTooLarge(max_size=LIMIT, actual_size=request.content_length or 0)
+            async with uploads:
+                try:
+                    form = await request.multipart()
+                    part = await form.next()
+                    if part is None or part.name != 'image' or not part.filename:
+                        raise web.HTTPBadRequest()
+                    data = await part.read(decode=False)
+                    if await form.next() is not None:
+                        raise web.HTTPBadRequest()
+                except (ValueError, AssertionError, AttributeError):
+                    raise web.HTTPBadRequest() from None
+                if len(data) > LIMIT:
+                    raise web.HTTPRequestEntityTooLarge(max_size=LIMIT, actual_size=len(data))
+                name = await asyncio.to_thread(normalize, data, directory)
+                return web.json_response(dict(name=name, type='input', subfolder=''))
+        if request.method == 'POST' and request.path in ('/api/prompt','/prompt'):
+            async with submissions:
+                if queue.get_tasks_remaining() >= 8:
+                    raise web.HTTPTooManyRequests(text='Queue full')
+                return await handler(request)
+        return await handler(request)
+
+    return check
+
+
+def main():
+    state = Path(os.environ['STATE_DIRECTORY'])
+    for label in ('user','input','output'):
+        (state/label).mkdir(mode=0o700, exist_ok=True)
+    import main as comfy
+    import nodes
+    import folder_paths
+    loop, server, _ = comfy.start_comfyui()
+    nodes.NODE_CLASS_MAPPINGS['ImagePass'] = ImagePass
+    for key in set(nodes.NODE_CLASS_MAPPINGS) - ALLOWED:
+        del nodes.NODE_CLASS_MAPPINGS[key]
+    missing = ALLOWED.difference(nodes.NODE_CLASS_MAPPINGS)
+    if missing:
+        raise RuntimeError(f'Expected CPU nodes missing: {missing}')
+    uid = int(os.environ['CANVAS_GATEWAY_UID'])
+    runtime = Path(os.environ['RUNTIME_DIRECTORY'])
+    endpoint = runtime/'editor.sock'
+    server.app.middlewares.insert(0, guard(uid, Path(folder_paths.get_input_directory()), server.prompt_queue))
+    Image.MAX_IMAGE_PIXELS = PIXELS
+
+    async def serve():
+        await server.setup()
+        runner = web.AppRunner(server.app, access_log=None)
+        await runner.setup()
+        await web.UnixSite(runner, str(endpoint)).start()
+        for path, perms in ((runtime, '--x'), (endpoint, 'rw-')):
+            subprocess.run(['/usr/bin/setfacl', '-m', f'u:{uid}:{perms}', str(path)], check=True)
+        await server.publish_loop()
+
+    loop.run_until_complete(serve())
+
+
+if __name__ == '__main__':
+    main()
