@@ -1,4 +1,4 @@
-"""One persistent private editor per approved pilot user. Never proxy a browser credential."""
+"""Shared employee canvas with per-account data and queue visibility. Never proxy a browser credential."""
 import asyncio
 from contextlib import closing
 import json
@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sqlite3
 import time
+import uuid
 
 import aiohttp
 from aiohttp import web, WSMsgType
@@ -49,10 +50,12 @@ def static(path):
         return web.FileResponse(file)
 
 
-async def websocket(request, session, validate):
+async def websocket(request, session, validate, workspace=None):
     client = request.query.get('clientId', '')
     if not re.fullmatch('[a-zA-Z0-9_-]{0,128}', client):
         raise web.HTTPBadRequest()
+    if workspace:
+        client = workspace + '_' + (client or uuid.uuid4().hex)
     async with session.ws_connect('http://localhost/ws', params={'clientId':client},
                                   max_msg_size=16<<20, heartbeat=25) as worker:
         browser = web.WebSocketResponse(max_msg_size=16384, heartbeat=25)
@@ -121,19 +124,26 @@ async def worker_media_problem(response,graph):
     return None
 
 
-def worker_session(sock):
+def worker_session(sock, workspace=None):
     return aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=str(sock)),
+                headers={'X-AM-Workspace':workspace} if workspace else {},
                 timeout=aiohttp.ClientTimeout(total=45),cookie_jar=aiohttp.DummyCookieJar())
 
 
-async def dispatch(request, sock, policy, validate, *, business=False):
+async def dispatch(request, sock, policy, validate, *, business=False, workspace=None):
+    if workspace is not None and not (business and re.fullmatch('[0-9a-f]{32}',workspace)):
+        raise web.HTTPForbidden()
+
+    def connect():
+        return worker_session(sock,workspace) if workspace else worker_session(sock)
+
     path = request.path
     singled = None
     if business:
         from . import canvas_business, canvas_extensions, canvas_media
         if canvas_media.supports(request):
             try:
-                async with worker_session(sock) as session:
+                async with connect() as session:
                     return await canvas_media.forward(request, session, policy)
             except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
                 raise web.HTTPServiceUnavailable() from None
@@ -175,6 +185,8 @@ async def dispatch(request, sock, policy, validate, *, business=False):
         try:
             body = await request.json()
             options['json'] = canvas_business.clean_prompt(body)
+            if workspace and 'client_id' in options['json']:
+                options['json']['client_id'] = workspace + '_' + options['json']['client_id']
         except canvas_business.MediaError as exc:
             return media_problem(exc.node_id,exc.field,exc.missing)
         except (ValueError, TypeError, OverflowError, RecursionError, KeyError, LookupError):
@@ -201,9 +213,9 @@ async def dispatch(request, sock, policy, validate, *, business=False):
     if request.method == 'POST' and path == '/api/prompt' and 'canvas_prompt_id' in request:
         options['json']['prompt_id'] = request['canvas_prompt_id']
     try:
-        async with worker_session(sock) as session:
+        async with connect() as session:
             if path == '/ws':
-                return await websocket(request,session,validate)
+                return await websocket(request,session,validate,workspace)
             async with session.request(request.method, 'http://localhost'+path, params=params,
                                        allow_redirects=False, **options) as result:
                 if business and path in ('/api/prompt', '/api/media-input/preflight') and result.status != 200:

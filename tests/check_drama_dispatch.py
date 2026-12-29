@@ -109,7 +109,7 @@ async def call(path,body=None,*,kind=None,prompt_id=None):
     request=make_mocked_request('POST' if body is not None else 'GET',path,headers=headers,payload=reader)
     if prompt_id:
         request['canvas_prompt_id']=prompt_id
-    response=await dispatch(request,SOCK,POLICY,None,business=True)
+    response=await dispatch(request,SOCK,POLICY,None,business=True,workspace='9'*32)
     require(response.status==200,f'{path.split("?")[0]} status={response.status}')
     if response.content_type=='video/mp4':
         parts=request._payload_writer.write.call_args_list

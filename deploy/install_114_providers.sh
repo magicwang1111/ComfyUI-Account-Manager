@@ -48,7 +48,7 @@ if [[ $mode == canvas ]]; then
             runuser -u am114mon -- curl -fsS --max-time 8 --unix-socket /run/am114-canvas-$n/editor.sock http://localhost/api/prompt |
                 python3 -c 'import sys,json; sys.exit(json.load(sys.stdin)["exec_info"]["queue_remaining"] != 0)'
         fi
-        install -m 644 "${client_files[@]}" release/deploy/{provider_worker,canvas_114,business_nodes,canvas_media}.py "$jail/"
+        install -m 644 "${client_files[@]}" release/deploy/{provider_worker,canvas_114,business_nodes,canvas_media,canvas_workspace,canvas_events}.py "$jail/"
         cat >"$units/$unit.d/95-providers.conf" <<EOF
 [Unit]
 Wants=$sockets
@@ -56,6 +56,9 @@ After=$sockets
 [Service]
 BindReadOnlyPaths=/run/$ns
 SupplementaryGroups=$clients
+Environment=AM114_SHARED=1
+ExecStart=
+ExecStart=/runtime/bin/python -B -s /canvas_114.py --cpu --cache-none --disable-assets --disable-partner-nodes --disable-auto-launch --disable-metadata --offline --input-directory /var/lib/am114-canvas-%i/input --output-directory /var/lib/am114-canvas-%i/output --user-directory /var/lib/am114-canvas-%i/user --temp-directory /tmp --database-url sqlite:////var/lib/am114-canvas-%i/canvas.db --max-upload-size 257
 Environment=AM114_PROVIDERS=$enabled AM114_ACCEPTANCE=$([[ $stage == check ]] && echo 1 || echo 0)
 EOF
     done

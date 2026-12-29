@@ -94,7 +94,7 @@ def job_status(queue, prompt_id):
     return dict(id=prompt_id,status='missing')
 
 
-def guard(uid, directory, queue, media=None):
+def guard(uid, directory, queue, media=None, workspace=None):
     submissions = asyncio.Lock()
     uploads = asyncio.Semaphore(2)
 
@@ -107,6 +107,22 @@ def guard(uid, directory, queue, media=None):
             raise web.HTTPForbidden()
         if request.method=='GET' and request.path.startswith('/am114/job/'):
             return web.json_response(job_status(queue,request.path.removeprefix('/am114/job/')))
+        if workspace is not None:
+            keys = request.headers.getall('X-AM-Workspace', [])
+            if not keys and request.method == 'GET' and request.path == '/api/prompt':
+                return await handler(request)  # local drain/health query
+            if len(keys) != 1:
+                raise web.HTTPForbidden()
+            try:
+                scope = workspace.context(keys[0])
+                with scope:
+                    import folder_paths
+                    return await handle(request, handler, Path(folder_paths.get_input_directory()))
+            except PermissionError:
+                raise web.HTTPForbidden() from None
+        return await handle(request, handler, directory)
+
+    async def handle(request, handler, directory):
         if media and request.method in ('GET','HEAD') and request.path in (
                 '/api/view','/api/vhs/viewaudio','/api/vhs/viewvideo','/api/vhs/queryvideo','/api/viewvideo','/internal/files/input'):
             import folder_paths
@@ -138,7 +154,7 @@ def guard(uid, directory, queue, media=None):
                 return web.json_response(dict(name=name, type='input', subfolder=''))
         if request.method == 'POST' and request.path in ('/api/prompt','/prompt'):
             async with submissions:
-                if queue.get_tasks_remaining() >= 8:
+                if queue.get_tasks_remaining() >= 8 or (workspace and queue.global_tasks_remaining() >= 32):
                     raise web.HTTPTooManyRequests(text='Queue full')
                 return await handler(request)
         return await handler(request)
@@ -174,7 +190,17 @@ def main():
     uid = int(os.environ['CANVAS_GATEWAY_UID'])
     runtime = Path(os.environ['RUNTIME_DIRECTORY'])
     endpoint = runtime/'editor.sock'
-    server.app.middlewares.insert(0, guard(uid, Path(folder_paths.get_input_directory()), server.prompt_queue, media))
+    inputs = Path(folder_paths.get_input_directory())
+    workspace = None
+    if os.getenv('AM114_SHARED') == '1':
+        import canvas_workspace as workspace
+        import canvas_events
+        from comfy.cli_args import args
+        if not args.cache_none or not media:
+            raise RuntimeError('Shared canvas requires private media and no cross-job cache')
+        workspace.install(server, state)
+        canvas_events.install(server)
+    server.app.middlewares.insert(0, guard(uid, inputs, server.prompt_queue, media, workspace))
     Image.MAX_IMAGE_PIXELS = PIXELS
 
     async def serve():

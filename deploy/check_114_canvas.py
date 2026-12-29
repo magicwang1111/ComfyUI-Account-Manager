@@ -33,7 +33,7 @@ async def check():
     async def handler(request):
         request['security'] = {'origin':'https://example.invalid'}
         policy = dict(web_submit=True, web_upload=True, web_view=True, web_history=True)
-        return await dispatch(request, SOCKET, policy, lambda: True, business=business)
+        return await dispatch(request, SOCKET, policy, lambda: True, business=business, workspace='8'*32 if business else None)
     app = aw.Application(client_max_size=(4<<20)+16384)
     app.router.add_route('*','/{path:.*}',handler)
     server = TestServer(app)
