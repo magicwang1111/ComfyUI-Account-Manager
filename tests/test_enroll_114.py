@@ -16,20 +16,20 @@ from test_device_registration import device, issuer
 from test_passkey import lab
 
 
-def test_office_deployments():
+def test_employee_deployments():
     deploy = Path(__file__).resolve().parents[1] / 'deploy'
     for name in ('enrollment', 'staff', 'crl'):
         script = (deploy / f'install_114_{name}.sh').read_text(encoding='utf-8')
         assert 'IPAddressAllow=' + ' '.join(SOURCES) + '\n' in script
         assert ' in ' + ' '.join(SOURCES) + '; do' in script
-    assert '172.100.61.' not in (deploy/'install_114_monitor.sh').read_text(encoding='utf-8')
+    assert 'IPAddressAllow=0.0.0.0/0' not in (deploy/'install_114_monitor.sh').read_text(encoding='utf-8')
 
 
-def test_office_networks():
-    for ip in ('172.100.19.36', '172.100.61.252', '172.16.4.114', '10.81.7.1', '192.168.55.2'):
+def test_employee_sources_are_not_limited_to_known_subnets():
+    assert SOURCES == ('0.0.0.0/0',)
+    for ip in ('172.100.19.36', '172.100.61.252', '10.81.7.1', '192.168.55.2', '192.0.2.1'):
         assert matches(ip, SOURCES)
-    for ip in ('172.100.20.1', '172.100.60.252', '172.100.62.1', '172.32.0.1', '192.0.2.1', '127.0.0.1'):
-        assert not matches(ip, SOURCES)
+    assert not matches('::1', SOURCES)
 
 
 @pytest.mark.asyncio

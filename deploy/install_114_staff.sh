@@ -49,7 +49,7 @@ ReadWritePaths=$data /var/lib/am114-slots
 InaccessiblePaths=/etc/comfy114-tls /etc/am114-enroll -/run/am114-policy.sock -/run/am114-issuer.sock
 RestrictAddressFamilies=AF_INET AF_UNIX
 IPAddressDeny=any
-IPAddressAllow=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 172.100.19.0/24 172.100.61.0/24
+IPAddressAllow=0.0.0.0/0
 UMask=0077
 MemoryMax=1G
 [Install]
@@ -60,6 +60,6 @@ systemctl enable am114-staff
 systemctl restart am114-staff
 code=$(curl --noproxy '*' --cacert "$tls/root.crt" -sS --retry 15 --retry-connrefused --retry-delay 1 --max-time 4 -o /dev/null -w '%{http_code}' https://172.16.4.114/)
 [[ $code == 403 ]]
-for network in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 172.100.19.0/24 172.100.61.0/24; do
+for network in 0.0.0.0/0; do
     ufw allow in on eth0 from "$network" to 172.16.4.114 port 443 proto tcp comment '114 staff mTLS'
 done

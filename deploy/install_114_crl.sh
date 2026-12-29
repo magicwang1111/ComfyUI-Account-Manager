@@ -31,7 +31,7 @@ ProtectHome=true
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 IPAddressDeny=any
-IPAddressAllow=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 172.100.19.0/24 172.100.61.0/24
+IPAddressAllow=0.0.0.0/0
 TasksMax=80
 MemoryMax=96M
 Restart=on-failure
@@ -48,6 +48,6 @@ systemctl enable --now am114-refresh-crl.timer
 systemctl enable am114-crl.service
 systemctl restart am114-crl.service
 curl --noproxy '*' -fsS --retry-connrefused --retry-delay 1 --retry 3 http://172.16.4.114/114.crl | cmp - /var/lib/am114-crl/114.crl
-for network in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 172.100.19.0/24 172.100.61.0/24; do
+for network in 0.0.0.0/0; do
     ufw allow in on eth0 from "$network" to 172.16.4.114 port 80 proto tcp comment '114 signed CRL only'
 done
