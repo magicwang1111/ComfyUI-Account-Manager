@@ -153,3 +153,16 @@ def test_authenticated_result_aliases_have_exact_node_and_origin_scope(monkeypat
             video.result_host(other,video.approved_hosts(name))
     monkeypatch.setenv('AM114_VIDEO_HOSTS','cdn.example.org')
     assert host not in video.approved_hosts(name)
+
+
+def test_kling45_reference_route_and_ports(monkeypatch):
+    from deploy import provider_client
+    name = video.KLING + 'Kling 4.5 Reference2Video'
+    cls, fields, outputs = video.VIDEO_METHODS[name]
+    assert cls == 'Kling45Reference2Video' and outputs == 'V----X'
+    assert set(fields.split()) == {'prompt', 'resolution', 'duration', 'prompt_mode', 'aspect_ratio',
+                                    'watermark', *(f'image_{i}' for i in range(1, 10))}
+    monkeypatch.setenv('AM114_PROVIDERS', 'kling')
+    assert provider_client.route(name) == 'kling' and name in provider_client.enabled()
+    monkeypatch.setenv('AM114_PROVIDERS', 'wan')
+    assert name not in provider_client.enabled()

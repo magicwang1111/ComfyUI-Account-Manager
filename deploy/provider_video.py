@@ -44,6 +44,9 @@ VIDEO_METHODS = {
     KLING+'Text2Video': ('Text2VideoNode', COMMON+' aspect_ratio', 'V-'),
     KLING+'Kling 4.5 Image2Video': ('Kling45Image2Video',
           'prompt resolution duration prompt_mode first_frame last_frame watermark', 'V----X'),
+    KLING+'Kling 4.5 Reference2Video': ('Kling45Reference2Video',
+          'prompt resolution duration prompt_mode aspect_ratio watermark ' +
+          ' '.join(f'image_{i}' for i in range(1, 10)), 'V----X'),
     KLING+'Kling 4.5 Text2Video': ('Kling45Text2Video',
           'prompt resolution duration prompt_mode aspect_ratio watermark', 'V----X'),
 }
