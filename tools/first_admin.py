@@ -14,16 +14,38 @@ from monitor.security import Store
 # Loading utils.__init__ would start the worker configuration and create keys.
 utils = Path(__file__).resolve().parents[1] / 'utils'
 UsersDB = run_path(str(utils / 'users_db.py'))['UsersDB']
-validate = run_path(str(utils / 'validate.py'))
 ctx = dict(ip='local', peer='console', port=0)
+
+
+def check_password(value):
+    if len(value) < 16:
+        raise ValueError('密码太短，请至少输入 16 个字符。可以使用多个不相关的词。')
+    if len(value.encode()) > 72:
+        raise ValueError('密码超过 72 字节。英文通常占 1 字节，中文通常占 3 字节。')
+    if not value.isprintable() or value != value.strip():
+        raise ValueError('请去掉开头、结尾的空格或不可见字符。')
+    if len(set(value)) < 4:
+        raise ValueError('重复字符过多，请换一条不容易猜到的新口令。')
+
+
+def prompt_password():
+    print('请使用全新口令，不要复用旧系统密码。输入时不会显示字符。')
+    while True:
+        value = getpass.getpass('新密码（至少 16 个字符，最多 72 字节）  ')
+        try:
+            check_password(value)
+        except ValueError as exc:
+            print(exc)
+            continue
+        if value == getpass.getpass('再次输入新密码  '):
+            return value
+        print('两次输入不一致，请重新输入。')
 
 
 def create(path, username, password):
     if not re.fullmatch(r'[A-Za-z0-9_]{3,48}', username):
         raise ValueError('用户名为 3 到 48 位英文字母、数字或下划线')
-    if (not 16 <= len(password.encode()) <= 72 or not validate['validate_password'](password)[0]
-            or not password.isascii() or not password.isprintable()):
-        raise ValueError('使用 16 到 72 位可打印英文字符，包含数字和特殊符号，不含空格')
+    check_password(password)
     users = UsersDB(path)
     store = Store(path)
     store.provision()
@@ -55,11 +77,12 @@ def main():
         raise SystemExit('账户库权限不正确')
     accounts = read_accounts(path)
     if not accounts:
-        username = input('请创建全新的管理员用户名（英文、数字或下划线）  ')
-        password = getpass.getpass('新密码（16 到 72 位，含数字及特殊符号，不含空格）  ')
-        if password != getpass.getpass('再次输入新密码  '):
-            raise SystemExit('两次输入不一致，未创建账号')
-        code = create(path, username, password)
+        while True:
+            username = input('新管理员用户名（3 到 48 位英文、数字或下划线）  ').strip()
+            if re.fullmatch(r'[A-Za-z0-9_]{3,48}', username):
+                break
+            print('用户名格式不正确，请重新输入。')
+        code = create(path, username, prompt_password())
     else:
         name = input('已有账户。输入管理员用户名核对身份  ')
         ids = [uid for uid,r in accounts.items() if r['admin'] and r['username'] == name]
@@ -92,3 +115,5 @@ if __name__ == '__main__':
         main()
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
+    except (KeyboardInterrupt, EOFError):
+        raise SystemExit('已取消操作') from None

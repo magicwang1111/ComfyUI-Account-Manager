@@ -32,3 +32,12 @@ def test_console(tmp_path, monkeypatch):
     with store.db() as db:
         assert db.execute('SELECT count(*) FROM invites').fetchone()[0] == 1
         assert db.execute('SELECT count(*) FROM sessions').fetchone()[0] == 0
+
+def test_reprompt(monkeypatch, capsys):
+    from tools.first_admin import prompt_password
+    good = '不同的词组合成一段自己能记住的独立口令'
+    entries = iter(['tiny', '词'*25, good, 'mismatch', good, good])
+    monkeypatch.setattr('getpass.getpass', lambda _: next(entries))
+    assert prompt_password() == good
+    output = capsys.readouterr().out
+    assert good not in output and '太短' in output and '超过' in output and '不一致' in output
