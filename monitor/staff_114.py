@@ -46,7 +46,8 @@ class Staff:
             raise Denied('login_required', 401) from None
         with self.store.db() as db:
             row = enrollment.issued(db, ctx['certificate'])
-        uid, record = self.users_db.get_user(user_id=row['uid'])
+        from .editor_identity import editor_record
+        uid, record = editor_record(self.store, self.users_db, row['uid'])
         if not uid or record.get('admin') or not record.get('passkey_only'):
             raise Denied('account_changed')
         policy = self.store.validate(ctx, uid, False, cookies, sid, record=record)

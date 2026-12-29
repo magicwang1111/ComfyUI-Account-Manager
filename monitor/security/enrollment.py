@@ -80,14 +80,24 @@ def submit(store, accounts, ctx, username, employee, db):
     if db.execute('SELECT count(*) FROM enrollments WHERE cert=? AND created>?',
                   (ctx['certificate'],now-3600)).fetchone()[0] >= 5:
         raise Denied('request_limit',429)
+    from ..editor_identity import PREFIX, enabled, factor_owner
     uid = str(uuid.uuid4())
     for existing, account in accounts.items():
         if account['username'].casefold() != username.casefold():
+            continue
+        if (account.get('admin') is True and enabled(username) and account['username'] == username
+                and not account.get('disabled') and ctx.get('port') == 9445 and ctx.get('secure')
+                and ctx['certificate'].startswith('pending:')):
+            uid = PREFIX + existing
+            factor_owner(db, uid, username, now)
+            store.check_user(db, ctx, existing, False)
             continue
         if (account.get('admin') or not account.get('passkey_only') or account['username'] != username
                 or not db.execute("SELECT 1 FROM enrollments WHERE uid=? AND state='reset'",(existing,)).fetchone()):
             raise Denied('registration_unavailable',409)
         uid = existing
+    if enabled(username) and not uid.startswith(PREFIX):
+        raise Denied('registration_unavailable',409)
     policy = store.check_user(db,ctx,uid,False)
     if policy['pause_logins']:
         raise Denied('logins_paused')
@@ -109,6 +119,7 @@ def previous_reset(db, uid):
 
 
 def original_factor(db, uid, reset):
+    uid = uid.removeprefix('editor:')
     factor = db.execute('SELECT bound FROM factors WHERE uid=? AND secret IS NOT NULL AND bound<=?',
                         (uid,reset['until'])).fetchone()
     if not factor:
@@ -122,6 +133,13 @@ def decide(store, db, ctx, actor, rid, op, *, single_admin=False):
     if not ctx['secure'] or not row or row['uid'] == actor:
         raise Denied('request_unavailable',409)
     uid = row['uid']
+    if uid.startswith('editor:'):
+        from ..editor_identity import factor_owner
+        if (ctx.get('editor_review') != actor or ctx.get('port') != 8191 or uid != 'editor:' + actor
+                or not db.execute('SELECT 1 FROM device_requests WHERE id=?', (rid,)).fetchone()):
+            raise Denied('original_admin_required')
+        if op == 'passkey_approve':
+            factor_owner(db, uid, row['username'], row['created'])
     if op == 'passkey_reset':
         if row['state'] != 'active':
             raise Denied('request_unavailable',409)

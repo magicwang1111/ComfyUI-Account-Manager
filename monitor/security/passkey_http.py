@@ -67,7 +67,8 @@ async def handle(request,store,auth,minutes):
                 passkeys.check(store,db,ctx,row,'login')
         if rid is not None and rid != row['id']:
             raise Denied('registration_changed',409)
-        uid,record = users.get_user(user_id=row['uid'])
+        from ..editor_identity import editor_record
+        uid,record = editor_record(store, users, row['uid'])
         if managed and not uid and row['state'] == 'approved':
             uid = row['uid']
             record = dict(username=row['username'], passkey_only=True, token_version=row['id'])

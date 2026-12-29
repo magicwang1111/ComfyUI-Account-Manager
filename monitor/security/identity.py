@@ -140,12 +140,20 @@ class Identity:
                 known = False
                 needs = True
             if token or (needs and not known):
-                result = self.challenge(db, ctx, uid, record, purpose, p, token, code)
+                editor = uid.startswith('editor:')
+                if editor:
+                    from ..editor_identity import challenge
+                    if not managed:
+                        raise Denied('device_unapproved')
+                    result = challenge(self, db, ctx, uid, record, purpose, p, token, code, enrollment)
+                else:
+                    result = self.challenge(db, ctx, uid, record, purpose, p, token, code)
                 if "stage" in result or "error" in result:
                     return result
                 if managed and enrollment['state'] == 'approved':
                     try:
-                        device_users.add_passkey_user(uid, name, version=record['token_version'])
+                        if not editor:
+                            device_users.add_passkey_user(uid, name, version=record['token_version'])
                     except (KeyError, ValueError):
                         raise Denied('account_changed', 409) from None
                     db.execute("UPDATE enrollments SET state='active',until=NULL WHERE id=?", (enrollment['id'],))
@@ -255,6 +263,10 @@ class Identity:
                 or (required(p, admin) and not s["mfa"])
             ):
                 raise Denied("session_expired", 401)
+            if uid.startswith('editor:'):
+                if not ctx.get('registered_device') or ctx.get('port') != 443 or admin:
+                    raise Denied('device_invalid', 401)
+                self.check_user(db, ctx, uid[7:], False)
             if ctx.get('registered_device'):
                 from .enrollment import issued
                 if issued(db, ctx['certificate'])['state'] != 'active':

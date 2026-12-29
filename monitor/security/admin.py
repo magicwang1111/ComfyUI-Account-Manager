@@ -109,6 +109,9 @@ def action(store, accounts, ctx, actor, sid, data):
             if not store.verify(db, actor, data.get("otp", ""), ctx):
                 return store.wrong(db, actor, ctx, store.policy(db, actor))
         if op in enrollment.ACTIONS:
+            from ..editor_identity import enabled
+            if accounts.get(actor, {}).get('admin') and enabled(accounts[actor].get('username')):
+                ctx = dict(ctx, editor_review=actor)
             enrollment.decide(store, db, ctx, actor, key, op,
                               single_admin=enrollment.sole_admin(accounts, actor))
             return result
