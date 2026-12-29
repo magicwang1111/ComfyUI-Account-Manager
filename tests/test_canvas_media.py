@@ -11,17 +11,16 @@ import aiohttp
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image, PngImagePlugin
-import pytest
 
 from deploy import canvas_media as worker
 from monitor import canvas_media as proxy
 
 
-def sample_image(width=12):
+def sample_image(width=12, height=5):
     data = io.BytesIO()
     info = PngImagePlugin.PngInfo()
     info.add_text('comment','synthetic-marker')
-    Image.new('RGB',(width,5),'red').save(data,format='PNG',pnginfo=info)
+    Image.new('RGB',(width,height),'red').save(data,format='PNG',pnginfo=info)
     return data.getvalue()
 
 
@@ -49,8 +48,14 @@ async def send(client, data, name, folder='', kind='input', route='image'):
 
 
 async def exercise(client, ffmpeg):
-    for data in (b'bad',sample_image(2049)):
+    for data in (b'bad',sample_image(5761),sample_image(4097,4096)):
         assert (await send(client,data,'sample.png')).status==400
+    resized=await send(client,sample_image(5760,256),'wide.png')
+    assert resized.status==200
+    name=(await resized.json())['name']
+    image=await client.get('/api/view',params=dict(filename=name,type='input'))
+    with Image.open(io.BytesIO(await image.read())) as decoded:
+        assert decoded.size==(5760,256)
     for data, name, canonical, mime, route in (
             (sample_image(),'sample.png','png','image/png','/api/view'),
             (sample_audio(),'audio.wav','wav','audio/wav','/api/vhs/viewaudio'),
@@ -65,10 +70,13 @@ async def exercise(client, ffmpeg):
         original=await client.get(route,params=params)
         raw=await original.read()
         assert original.status==200 and original.content_type==mime and b'synthetic-marker' not in raw
+        tag=original.headers['ETag']
+        assert re.fullmatch('"[0-9a-f]{64}"',tag)
         metadata=await client.head('/api/view',params=params)
         assert metadata.content_length==len(raw) and not await metadata.read()
         for byte_range,expected in [('bytes=0-12',raw[:13]),('bytes=-7',raw[-7:]),('bytes=17-',raw[17:])]:
             part=await client.get('/api/view',params=params,headers={'Range':byte_range})
+            assert part.headers['ETag']==tag
             assert part.status==206 and part.headers['Content-Range'].endswith('/'+str(len(raw)))
             assert await part.read()==expected
         large=await client.get('/api/view',params=params,headers={'Range':'bytes=999999999-'})
@@ -85,13 +93,7 @@ async def exercise(client, ffmpeg):
         filename='batch/pack/'+item['name'],type='input'))).read()
 
 
-@pytest.mark.skipif(sys.platform!='linux',reason='114 worker relies on Linux dir_fd and AF_UNIX')
-@pytest.mark.asyncio
-async def test_media_flow(tmp_path, monkeypatch):
-    for tool in ('ffmpeg','ffprobe'):
-        binary=shutil.which(tool)
-        assert binary,tool
-        monkeypatch.setattr(worker,tool.upper(),binary)
+async def media_flow(tmp_path):
     roots={k:tmp_path/k for k in ('input','output','temp')}
     for root in roots.values():root.mkdir()
     async def handle(request):
@@ -134,6 +136,30 @@ async def test_media_flow(tmp_path, monkeypatch):
                 assert (await send(client,sample_image(),'sample.png')).status==403
     finally:
         await runner.cleanup()
+
+
+if __name__=='__main__':
+    import asyncio
+    import tempfile
+    with tempfile.TemporaryDirectory() as test_root:
+        worker.FFMPEG,worker.FFPROBE=shutil.which('ffmpeg'),shutil.which('ffprobe')
+        assert worker.FFMPEG and worker.FFPROBE
+        asyncio.run(media_flow(Path(test_root)))
+    print('media_flow passed')
+    sys.exit(0)
+
+
+import pytest
+
+
+@pytest.mark.skipif(sys.platform!='linux',reason='114 worker relies on Linux dir_fd and AF_UNIX')
+@pytest.mark.asyncio
+async def test_media_flow(tmp_path, monkeypatch):
+    for tool in ('ffmpeg','ffprobe'):
+        binary=shutil.which(tool)
+        assert binary,tool
+        monkeypatch.setattr(worker,tool.upper(),binary)
+    await media_flow(tmp_path)
 
 
 def test_range_and_relative_directory():
