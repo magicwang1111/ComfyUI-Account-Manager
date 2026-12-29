@@ -36,8 +36,13 @@ def build(root, approved, out, port=None, *, production_114=False):
     ca.verify_directly_issued_by(ca)
 
     def render(filename):
+        if production_114:
+            trust = ('请确认安装包来自公司管理员。安装后本账号将信任公司证书，也会影响其他网站的信任。是否继续？'
+                     if filename.endswith('ps1.in') else '请确认安装包来自公司管理员。是否为公司网站安装登录所需的证书？')
+        else:
+            trust = f'仅限隔离测试。安装前请核对根证书 SHA-256 指纹 {pin}。这会影响网站信任设置。'
         return ((TEMPLATES/filename).read_text(encoding='utf-8-sig').replace('@PIN@', pin)
-                .replace('@HOST@', host).replace('@LOGIN@', login)
+                .replace('@HOST@', host).replace('@LOGIN@', login).replace('@TRUST@', trust)
                 .replace('@NOT_BEFORE@', ca.not_valid_before_utc.strftime('%Y%m%d%H%M%S')))
 
     windows = {'ComfyUI-Device.bat': b'@echo off\r\n"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -STA -File "%~dp0register.ps1"\r\nif errorlevel 1 pause\r\n',
@@ -46,15 +51,15 @@ def build(root, approved, out, port=None, *, production_114=False):
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     for platform, files in [('Windows', windows), ('macOS', mac)]:
         archive = out / f'ComfyUI-Device-{platform}-{label}-{pin[:12]}.zip'
-        usage = (f'仅供公司授权办公电脑使用。员工入口 {login}，请在管理员通知后操作。'
-                 if production_114 else '仅供 localhost 隔离验收。使用独立测试账户，禁止分发给正式员工。')
+        usage = (f'ComfyUI 生成入口  {login}  请收藏。收到开放通知后使用。'
+                 if production_114 else f'仅供 localhost 隔离验收，禁止分发给正式员工。请核对 SHA-256 {pin}')
         guide = f'''{usage}
-从可信渠道获取，先独立核对压缩包及根证书指纹。完整解压后双击 {next(iter(files))}。
-安装根证书会改变信任设置，Windows 信任范围可能超过本网站。
-请核对电脑名和系统，填写姓名及用户名。只向管理员提供姓名、用户名、设备编号和申请编号。
-获批后请在 10 分钟内完成 Google 验证器绑定。请勿发送二维码、密钥或动态码。
-若被系统拦截，停止并联系管理员，不要关闭系统保护。请保留窗口等待审批。
-SHA-256  {pin}
+1. 在办公电脑上完整解压管理员发的压缩包，双击 {next(iter(files))}。
+2. 填写姓名和用户名，提交申请。如提示安装，请确认是自己刚发起的操作。
+3. 把姓名、设备编号和申请编号发给管理员，保持窗口打开。
+4. 获批后 10 分钟内，用手机上的 Google 身份验证器扫码，再将 6 位动态码填回电脑。
+以后直接打开上方网址，输入新的动态码。不要向任何人发送二维码或动态码。
+若被系统拦截，请停止并联系管理员。
 '''
         with ZipFile(archive,'x') as z:
             for name, data in dict(files, **{'root.cer':der, 'README.txt':guide.encode('utf-8-sig')}).items():

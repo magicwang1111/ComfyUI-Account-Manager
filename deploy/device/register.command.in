@@ -18,18 +18,16 @@ trap 'exit 1' INT TERM HUP
 trap 'echo "注册未完成。请联系管理员核对申请状态，勿发送密钥或验证码。" >&2' ERR
 cp "$(dirname "$0")/root.cer" "$work/root.cer"
 cd "$work"
-[[ $(shasum -a 256 root.cer | awk '{print toupper($1)}') == "$pin" ]] || { echo '根证书指纹不匹配'; exit 1; }
+[[ $(shasum -a 256 root.cer | awk '{print toupper($1)}') == "$pin" ]] || { echo '安装包不完整，请向管理员重新领取。'; exit 1; }
 openssl x509 -inform DER -in root.cer -checkend 0 -noout >/dev/null
 openssl x509 -inform DER -in root.cer -out root.pem
-[[ $(date -u +%Y%m%d%H%M%S) < '@NOT_BEFORE@' ]] && { echo '根证书未生效'; exit 1; }
+[[ $(date -u +%Y%m%d%H%M%S) < '@NOT_BEFORE@' ]] && { echo '请检查电脑时间并联系管理员。'; exit 1; }
 computer=$(scutil --get LocalHostName)
 version=$(sw_vers -productVersion)
 echo "ComfyUI  ·  公司设备注册    $computer / macOS $version"
 if [[ $(security find-certificate -a -Z "$chain" /Library/Keychains/System.keychain) != *"$pin"* ]]; then
-    osascript - "$pin" <<'APPLESCRIPT'
-on run argv
-    display dialog "请向管理员核对根证书指纹。确认后仅为@HOST@添加信任。" & return & (item 1 of argv) buttons {"取消", "确认安装"} default button 1 cancel button 1 with title "ComfyUI"
-end run
+    osascript - <<'APPLESCRIPT'
+    display dialog "@TRUST@" buttons {"取消", "确认安装"} default button 1 cancel button 1 with title "ComfyUI"
 APPLESCRIPT
     security add-trusted-cert -r trustRoot -p ssl -s @HOST@ -k "$chain" root.cer
 fi

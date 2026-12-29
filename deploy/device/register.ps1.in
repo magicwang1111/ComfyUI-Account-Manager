@@ -48,7 +48,7 @@ function New-DeviceDialog($Computer, $Version, $Pending) {
         $title.Text = '等待管理员审批'
         $null = Add-Field $form Label "设备编号    $($Pending.asset)" 124 36
         $null = Add-Field $form Label "申请编号`n$($Pending.id)" 169 61
-        $null = Add-Field $form Label "请联系管理员核对姓名、设备和完整申请编号。`n保留此窗口，批准后将自动安装证书并打开登录页。" 245 66
+        $null = Add-Field $form Label "请将姓名、设备编号和申请编号发给管理员。`n请保留此窗口，获批后自动打开登录页。" 245 66
         $button.Text = '稍后继续'
         $button.DialogResult = 'Cancel'
     } else {
@@ -99,12 +99,12 @@ function Invoke-Registration($Route, $Payload) {
 }
 function Set-DeviceTrust {
     $bytes = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'root.cer'))
-    if ([BitConverter]::ToString([SHA256]::Create().ComputeHash($bytes)).Replace('-','') -cne $pin) { throw 'CA 文件不匹配，请联系管理员。' }
+    if ([BitConverter]::ToString([SHA256]::Create().ComputeHash($bytes)).Replace('-','') -cne $pin) { throw '安装包不完整，请向管理员重新领取。' }
     $ca = [X509Certificate2]::new($bytes)
-    if ($ca.NotAfter -le (Get-Date) -or $ca.NotBefore -gt (Get-Date)) { throw 'CA 不在有效期内。' }
+    if ($ca.NotAfter -le (Get-Date) -or $ca.NotBefore -gt (Get-Date)) { throw '请检查电脑时间并联系管理员。' }
     if (!(Test-Path "Cert:\CurrentUser\Root\$($ca.Thumbprint)")) {
-        $message = "请先向管理员核对以下指纹。确认后将为当前用户安装根证书，影响其他网站的信任。`n`nSHA-256`n$pin"
-        if ([MessageBox]::Show($message,'确认公司根证书','YesNo','Warning','Button2') -ne 'Yes') { throw '已取消安装。' }
+        $message = "@TRUST@"
+        if ([MessageBox]::Show($message,'ComfyUI · 确认安装','YesNo','Warning','Button2') -ne 'Yes') { throw '已取消安装。' }
         $roots = [X509Store]::new('Root','CurrentUser')
         try { $roots.Open('ReadWrite'); $roots.Add($ca) } finally { $roots.Close() }
     }

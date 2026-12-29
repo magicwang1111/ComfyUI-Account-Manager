@@ -68,6 +68,9 @@ def test_114_packages(tmp_path, monkeypatch):
             for name in z.namelist():
                 data = z.read(name)
                 assert b'PRIVATE KEY' not in data and b'localhost' not in data
+                assert b'@TRUST@' not in data
+                if name.endswith('README.txt'):
+                    assert b'SHA-256' not in data and b'https://172.16.4.114/' in data
                 if name.endswith(('.ps1', '.command')):
                     assert pin.encode() in data and b'https://172.16.4.114:9445' in data
                     assert b"'https://172.16.4.114/'" in data and b'@HOST@' not in data
