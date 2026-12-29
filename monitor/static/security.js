@@ -384,7 +384,7 @@ function applicationPanel() {
       el(card,'div',`${r.ip}　端口 ${r.port}　${r.fingerprint ? '设备证书尾号 '+r.fingerprint.slice(-12) : 'HTTPS 网页申请'}`);
       if(!r.fingerprint){
         el(card,'div',`${r.platform || '未知系统'} · 浏览器编号尾号 ${r.browser_id || '未知'}`);
-        if(key?.managed && key.state!=='revoked')btn(card,'查看完整密钥',()=>act('api_reveal',{uid:r.uid,id:r.key_id},`查看 ${owner} 的密钥？`));
+        if(!data.issuance_disabled && key?.managed && key.state!=='revoked')btn(card,'查看完整密钥',()=>act('api_reveal',{uid:r.uid,id:r.key_id},`查看 ${owner} 的密钥？`));
       }
       el(card,'div',r.scopes.map(s=>scopeNames[s]).join(' · '));
       const more=el(card,'details');el(more,'summary','设备和申请详情');
@@ -393,7 +393,7 @@ function applicationPanel() {
       if(r.state==='pending'||r.state==='approved')el(more,'div','截止时间　'+time(r.until));
       if(key)el(more,'div',`最近签发 ${time(key.issued)}　最近使用 ${key.last?time(key.last):'暂无'}　到期 ${key.expires?time(key.expires):'长期'}`);
       const actions=el(card,'div');actions.className='row';
-      if(r.state==='pending')btn(actions,'审核',()=>reviewApplication(r));
+      if(!data.issuance_disabled && r.state==='pending')btn(actions,'审核',()=>reviewApplication(r));
       if(['pending','approved'].includes(r.state))btn(actions,r.state==='pending'?'拒绝':'撤回批准',()=>
         act('api_reject_request',{uid:r.uid,id:r.id},`终止 ${owner} 的 ${r.label} 申请？`),true);
       if(key)btn(actions,'管理密钥',()=>{apiOwner=r.uid;tab='API 密钥';render()});
@@ -406,7 +406,8 @@ function applicationPanel() {
 
 function keyOverview() {
   el(page,'h2','员工 API 密钥');
-  el(page,'p','员工验证动态码后自动签发。来源 IP 和浏览器为申请时的登记信息，查看完整密钥需要管理员动态码。');
+  if(data.issuance_disabled)el(page,'p','仅显示测试授权的状态和标识。自助发钥、轮换与完整密钥查看已停用。');
+  else el(page,'p','员工验证动态码后自动签发。来源 IP 和浏览器为申请时的登记信息，查看完整密钥需要管理员动态码。');
   const query=field(page,'搜索账号、IP、浏览器或密钥标识','');
   const records=new Map(data.api_requests.map(r=>[r.key_id,r]));
   const rows=data.api_keys.map(k=>{
