@@ -1,9 +1,7 @@
 """Render a dedicated nginx configuration. Never start, stop or reload services."""
 import argparse
-import hashlib
 import os
 from pathlib import Path
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -11,6 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from monitor.ingress import load
+from monitor.isolated_tls import check_files, validate_tls
 
 SITE = Path('/etc/comfy-https/ingress.conf')
 CLEAR = ('Forwarded X-Forwarded-Host X-Forwarded-Port X-Forwarded-Server X-Forwarded-Ssl '
@@ -41,31 +40,6 @@ def render(cfg):
             block = block.replace('@'+key+'@', str(value))
         out += block
     return out + '}\n'
-
-
-def check_files(*paths):
-    for p in paths:
-        if (not p.is_absolute() or p.resolve() != p or not p.is_file() or p.stat().st_uid != 0
-                or p.stat().st_mode & (0o077 if p.suffix == '.key' else 0o022)
-                or p.parent.stat().st_mode & 0o022 or p.parent.stat().st_uid != 0):
-            raise ValueError(f'unsafe file: {p}')
-
-
-def validate_tls(folder, host, cert=None):
-    cert = cert or folder/'server.crt'
-    key, ca = folder/'server.key', folder/'ca.crt'
-    check_files(cert, key, ca)
-    if (folder/'ca.key').exists():
-        raise ValueError('keep CA signing material outside the service environment')
-    pem = ca.read_text(encoding='ascii').strip()
-    if pem.count('-----BEGIN CERTIFICATE-----') != 1:
-        raise ValueError('expected one test root')
-    fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
-    if fingerprint == '36386b035a8bdddd6443d0026229ad71d8edd7f550e80dccb0d47df2dcf449f7':
-        raise ValueError('retired root')
-    ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(cert, key)
-    subprocess.run(['openssl', 'verify', '-purpose', 'sslserver', '-CAfile', ca,
-                    '-verify_ip', host, cert], check=True)
 
 
 def install(text, action, site=SITE):

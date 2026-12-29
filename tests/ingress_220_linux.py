@@ -26,10 +26,15 @@ from test_security_http import application, prepare
 from tools.deploy_https_proxy import ROOT, load, render
 
 
-@pytest.mark.asyncio
-async def test_ingress(tmp_path, monkeypatch, request):
+@pytest.fixture(autouse=True)
+def isolated_network():
     import socket
     assert {name for _,name in socket.if_nameindex()} == {'lo'}, 'use tools/validate_ingress.sh'
+    assert os.geteuid() != 0, 'run as an unprivileged user'
+
+
+@pytest.mark.asyncio
+async def test_ingress(tmp_path, monkeypatch, request):
     config = tmp_path/'ingress.json'
     settings = json.loads((ROOT/'deploy/220/ingress.example.json').read_text())
     settings.update(staff=['127.0.0.1/32'], management=['127.0.0.3/32'], clients=['127.0.0.1/32'])
@@ -51,7 +56,6 @@ async def test_ingress(tmp_path, monkeypatch, request):
     text = render(cfg).replace('/etc/comfy-https/server.crt','pair.pem').replace('/etc/comfy-https/server.key','pair.pem')
     text = text.replace('/run/comfy-ingress.pid','nginx.pid').replace('/var/log/nginx/comfy-ingress.log','access.log')
     temps = ''.join(f'{kind}_temp_path {kind};\n' for kind in ('proxy','client_body','uwsgi','fastcgi','scgi'))
-    assert os.geteuid() != 0, 'run as an unprivileged user'
     site.write_text(text.replace('http {','http {\n'+temps))
     cmd = [os.getenv('AM_NGINX','nginx'),'-e','stderr','-p',str(tmp_path)+'/', '-c',str(site)]
     subprocess.run(cmd+['-t'],check=True)
@@ -170,3 +174,80 @@ async def test_ingress(tmp_path, monkeypatch, request):
         await asyncio.gather(*(observe(ws) for ws in sockets))
         log = (tmp_path/'access.log').read_text()
         assert log and 'private' not in log and 'sample' not in log
+
+
+def test_external_rotation(tmp_path):
+    """No CA key on the listener. Verify the IP chain and reload a temporary nginx only."""
+    import signal
+    from tools.https_220 import rotate, probe, inspect_leaf
+    from monitor.isolated_tls import validate_tls
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from datetime import datetime, timedelta, timezone
+    from ipaddress import ip_address
+
+    cfg = load(ROOT/'deploy/220/ingress.example.json')
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    server_key = ec.generate_private_key(ec.SECP256R1())
+    ca = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME,'Temporary test root')])
+    now = datetime.now(timezone.utc)
+    pem = serialization.Encoding.PEM
+    def issue(key, days, root=False):
+        name = ca if root else x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME,'test.invalid')])
+        builder = (x509.CertificateBuilder().subject_name(name).issuer_name(ca).public_key(key.public_key())
+                   .serial_number(x509.random_serial_number()).not_valid_before(now-timedelta(minutes=5))
+                   .not_valid_after(now+timedelta(days=days))
+                   .add_extension(x509.BasicConstraints(ca=root,path_length=None),True))
+        if not root:
+            builder = builder.add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip_address(cfg.host))]),False)
+        return builder.sign(ca_key,hashes.SHA256()).public_bytes(pem)
+
+    (tmp_path/'ca.crt').write_bytes(issue(ca_key,90,True))
+    leaf = tmp_path/'server.crt'
+    leaf.write_bytes(issue(server_key,2))
+    key = tmp_path/'server.key'
+    key.write_bytes(server_key.private_bytes(pem,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+    key.chmod(0o600)
+    validate_tls(tmp_path,cfg.host)
+    with pytest.raises(subprocess.CalledProcessError):
+        validate_tls(tmp_path,'192.0.2.1')
+    candidate = tmp_path/'replacement.crt'
+    candidate.write_bytes(issue(server_key,60))
+    config = tmp_path/'nginx.conf'
+    config.write_text('pid nginx.pid; error_log stderr; events {} http { access_log off; '
+                      'client_body_temp_path body; proxy_temp_path proxy; fastcgi_temp_path fastcgi; '
+                      'scgi_temp_path scgi; uwsgi_temp_path uwsgi; server { listen 127.0.0.1:9180 ssl; '
+                      'ssl_certificate server.crt; ssl_certificate_key server.key; return 204; } }')
+    cmd = [os.getenv('AM_NGINX','nginx'),'-e','stderr','-p',str(tmp_path)+'/', '-c',str(config)]
+    proc = subprocess.Popen(cmd+['-g','daemon off;'])
+    def verify(serial):
+        for _ in range(50):
+            assert proc.poll() is None
+            try:
+                if probe(cfg.host,9180,tmp_path) == serial:
+                    return
+            except ConnectionRefusedError:
+                pass
+            time.sleep(.05)
+        raise AssertionError('test certificate did not become active')
+    def activate(serial):
+        subprocess.run(cmd+['-t'],check=True)
+        proc.send_signal(signal.SIGHUP)
+        verify(serial)
+    try:
+        verify(inspect_leaf(leaf).serial_number)
+        assert rotate(cfg,tmp_path,candidate,activate)
+        current = leaf.read_bytes()
+        candidate.write_bytes(issue(server_key,61))
+        def fail(serial):
+            activate(serial)
+            if serial == inspect_leaf(candidate).serial_number:
+                raise RuntimeError('simulated validation failure')
+        with pytest.raises(RuntimeError,match='simulated validation failure'):
+            rotate(cfg,tmp_path,candidate,fail)
+        assert leaf.read_bytes() == current
+        verify(inspect_leaf(leaf).serial_number)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)

@@ -14,7 +14,8 @@ from cryptography import x509
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from monitor.ingress import load
-from tools.deploy_https_proxy import SITE, check_files, validate_tls
+from tools.deploy_https_proxy import SITE
+from monitor.isolated_tls import check_files, validate_tls
 
 KEYS = SITE.parent
 

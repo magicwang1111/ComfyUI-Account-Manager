@@ -2,7 +2,6 @@
 import argparse
 import asyncio
 from pathlib import Path
-import ssl
 
 import aiohttp
 from aiohttp import web
@@ -133,18 +132,17 @@ def main():
     cfg = current()
     if not cfg or args.host != cfg.host:
         parser.error('standalone HTTPS requires an isolated AM_INGRESS configuration')
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.minimum_version = ssl.TLSVersion.TLSv1_2
+    from .isolated_tls import validate_tls
+    tls = validate_tls(args.keys, cfg.host)
     cert, key = args.keys/'server.crt', args.keys/'server.key'
-    tls.load_cert_chain(cert,key)
     users = args.root/'users_db.json'
     if args.role=='admin':
-        port=cfg.admin if cfg else 8444
+        port=cfg.admin
         config=Config(args.root/'scheduler.sqlite3', users, Path('/var/lib/comfy-security/console.sqlite3'),
                       host=args.host,port=port,tls_cert=str(cert),tls_key=str(key),session_hours=2)
         app=admin_app(config,AESGCM((args.keys/'vault.key').read_bytes()))
     else:
-        port=cfg.gateway if cfg else 8443
+        port=cfg.gateway
         store=Store(users)
         store.initialize()
         app=gateway_app(store,f'{args.host}:{port}')
