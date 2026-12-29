@@ -5,8 +5,8 @@ using namespace System.Drawing
 param([string]$PreviewDirectory, [switch]$TestRequest)
 $ErrorActionPreference = 'Stop'
 $pin = '@PIN@'
-$base = 'https://localhost:9445'
-$login = 'https://localhost:@PORT@/login'
+$base = 'https://@HOST@:9445'
+$login = '@LOGIN@'
 
 function New-DeviceRequest([RSA]$Key) {
     $request = [CertificateRequest]::new('CN=ComfyUI Device', $Key, [HashAlgorithmName]::SHA256, [RSASignaturePadding]::Pkcs1)

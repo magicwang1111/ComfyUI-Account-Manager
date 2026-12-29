@@ -45,3 +45,33 @@ def test_packages(tmp_path):
                     subprocess.run(command+['-PreviewDirectory',str(tmp_path)],check=True,timeout=25)
                     for step in ('register','pending'):
                         assert (tmp_path/f'{step}.png').stat().st_size > 4000
+
+
+def test_114_packages(tmp_path, monkeypatch):
+    ca, _ = issuer()
+    root = tmp_path/'root.cer'
+    root.write_bytes(ca.public_bytes(serialization.Encoding.DER))
+    pin = ca.fingerprint(hashes.SHA256()).hex().upper()
+    with pytest.raises(ValueError, match='remain separate'):
+        build(root, pin, tmp_path, production_114=True)
+    monkeypatch.setattr('tools.package_device.ROOT_114', pin)
+    with pytest.raises(ValueError, match='remain separate'):
+        build(root, pin, tmp_path)
+    with pytest.raises(ValueError, match='fixed'):
+        build(root, pin, tmp_path, 9181, production_114=True)
+    build(root, pin, tmp_path, production_114=True)
+    archives = list(tmp_path.glob('ComfyUI-Device-*-114-*.zip'))
+    assert len(archives) == 2
+    for archive in archives:
+        with ZipFile(archive) as z:
+            assert z.read('ComfyUI-Device/root.cer') == root.read_bytes()
+            for name in z.namelist():
+                data = z.read(name)
+                assert b'PRIVATE KEY' not in data and b'localhost' not in data
+                if name.endswith(('.ps1', '.command')):
+                    assert pin.encode() in data and b'https://172.16.4.114:9445' in data
+                    assert b"'https://172.16.4.114/'" in data and b'@HOST@' not in data
+                if name.endswith('.command'):
+                    assert b'-s 172.16.4.114' in data
+                    if sys.platform != 'win32' and shutil.which('bash'):
+                        subprocess.run(['bash', '-n'], input=data, check=True)

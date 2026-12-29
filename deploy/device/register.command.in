@@ -4,12 +4,12 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 077
 [[ $(uname -s) == Darwin && $EUID -ne 0 ]] || exit 1
 pin='@PIN@'
-base='https://localhost:9445'
-login='https://localhost:@PORT@/login'
+base='https://@HOST@:9445'
+login='@LOGIN@'
 chain="$HOME/Library/Keychains/login.keychain-db"
 work=$(mktemp -d)
 cleanup() {
-    rm -f "$work/root.cer" "$work/key.pem" "$work/request.csr" "$work/body.json" "$work/poll.json" \
+    rm -f "$work/root.cer" "$work/root.pem" "$work/key.pem" "$work/request.csr" "$work/body.json" "$work/poll.json" \
           "$work/response.json" "$work/leaf.pem" "$work/identity.p12"
     rmdir "$work"
 }
@@ -20,6 +20,7 @@ cp "$(dirname "$0")/root.cer" "$work/root.cer"
 cd "$work"
 [[ $(shasum -a 256 root.cer | awk '{print toupper($1)}') == "$pin" ]] || { echo '根证书指纹不匹配'; exit 1; }
 openssl x509 -inform DER -in root.cer -checkend 0 -noout >/dev/null
+openssl x509 -inform DER -in root.cer -out root.pem
 [[ $(date -u +%Y%m%d%H%M%S) < '@NOT_BEFORE@' ]] && { echo '根证书未生效'; exit 1; }
 computer=$(scutil --get LocalHostName)
 version=$(sw_vers -productVersion)
@@ -27,10 +28,10 @@ echo "ComfyUI  ·  公司设备注册    $computer / macOS $version"
 if [[ $(security find-certificate -a -Z "$chain" /Library/Keychains/System.keychain) != *"$pin"* ]]; then
     osascript - "$pin" <<'APPLESCRIPT'
 on run argv
-    display dialog "请向管理员核对根证书指纹。确认后仅为本机测试站点添加信任。" & return & (item 1 of argv) buttons {"取消", "确认安装"} default button 1 cancel button 1 with title "ComfyUI"
+    display dialog "请向管理员核对根证书指纹。确认后仅为@HOST@添加信任。" & return & (item 1 of argv) buttons {"取消", "确认安装"} default button 1 cancel button 1 with title "ComfyUI"
 end run
 APPLESCRIPT
-    security add-trusted-cert -r trustRoot -p ssl -s localhost -k "$chain" root.cer
+    security add-trusted-cert -r trustRoot -p ssl -s @HOST@ -k "$chain" root.cer
 fi
 employee=$(osascript -e 'text returned of (display dialog "员工姓名" default answer "" with title "ComfyUI · 申请员工账户")')
 username=$(osascript -e 'text returned of (display dialog "用户名（英文字母开头，可用字母、数字和下划线，共 3 至 32 位）" default answer "" with title "ComfyUI")')
@@ -50,7 +51,7 @@ for field in platform host version employee username csr; do
 done
 plutil -convert json body.json
 post() {
-    curl -q --silent --show-error --fail --max-time 15 --noproxy '*' --proto '=https' \
+    curl -q --cacert root.pem --silent --show-error --fail --max-time 15 --noproxy '*' --proto '=https' \
         -H 'Content-Type: application/json' --data-binary "@$2" -o response.json "$base/$1"
 }
 field() { plutil -extract "$1" raw -o - response.json; }
