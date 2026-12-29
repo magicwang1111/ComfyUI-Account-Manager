@@ -26,6 +26,13 @@ def contains_blocker(value):
     return False
 
 
+def source_options(video):
+    # Public trim/crop getters normalize against the decoded video. Persist
+    # original values, including negative starts, without opening the source.
+    return {'start_time': video._VideoFromFile__start_time,
+            'duration': video._VideoFromFile__duration, 'crop': video._VideoFromFile__crop}
+
+
 def encode(value, tensors):
     if value is None or type(value) in (str, int, float, bool):
         return value
@@ -43,7 +50,7 @@ def encode(value, tensors):
         return {'type': 'path', 'value': str(value)}
     if isinstance(value, InputImpl.VideoFromFile):
         source = value.get_stream_source()
-        options = value.get_source_options()
+        options = source_options(value)
         if isinstance(source, io.BytesIO):
             return {'type': 'video_bytes', 'value': encode(source.getvalue(), tensors), 'options': options}
         return {'type': 'video', 'value': str(Path(source).resolve()), 'options': options}

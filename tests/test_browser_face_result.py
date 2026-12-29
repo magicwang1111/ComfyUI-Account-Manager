@@ -58,8 +58,8 @@ class TestBrowserFaceResult(unittest.TestCase):
             self.assertTrue(valid[0], valid[1:])
             engine = execution.PromptExecutor(instance, cache_type=execution.CacheType.CLASSIC,
                                                cache_args={'ram': 0, 'ram_inactive': 0})
-            engine.execute(prompt, 'offline', {'client_id': 'test'}, ['3'])
-            self.assertTrue(engine.success, engine.status_messages)
+            result_run = engine.execute(prompt, 'offline', {'client_id': 'test'}, ['3'])
+            self.assertTrue(result_run.success, result_run.status_messages)
             self.assertEqual('blurred', Sink.result['video'])
             self.assertTrue(Sink.result['ok'])
             self.assertIn('target', Sink.result['hint'])

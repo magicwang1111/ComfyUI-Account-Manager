@@ -1,5 +1,6 @@
 import os
 import sys
+import asyncio
 import heapq
 import copy
 import contextvars
@@ -467,8 +468,23 @@ class AccessControl:
             heapq.heappush(self.__prompt_queue.queue, wrapped_item)
             self.server.queue_updated()
             self.__prompt_queue.not_empty.notify()
+            getattr(self.__prompt_queue, "on_change", lambda: None)()
 
     def user_queue_get(self, timeout=None):
+        item = self._claim_queue_item(timeout)
+        # The async worker only polls once per notification. Other workers write
+        # directly to SQLite, so an idle worker must also wake up periodically.
+        if item is None and timeout == 0 and self.scheduler:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return None
+            if hasattr(self, '_claim_timer'):
+                self._claim_timer.cancel()
+            self._claim_timer = loop.call_later(0.2, self.__prompt_queue.on_change)
+        return item
+
+    def _claim_queue_item(self, timeout=None):
         """Get an item from the user-specific queue."""
         if self.scheduler:
             if not self._claim_blocked:
@@ -1046,6 +1062,9 @@ class AccessControl:
         """Patch the prompt queue with user-specific methods."""
         if not self.scheduler:
             self._load_persisted_history()
+        # Each worker owns a single claim and a single user context.
+        from comfy.cli_args import args
+        args.max_concurrent_workflows = 1
         self.__prompt_queue.put = self.user_queue_put
         self.__prompt_queue.get = self.user_queue_get
         self.__prompt_queue.task_done = self.user_queue_task_done

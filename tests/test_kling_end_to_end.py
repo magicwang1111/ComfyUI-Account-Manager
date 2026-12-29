@@ -18,11 +18,12 @@ import execution
 import nodes
 import server
 import torch
-from comfy_execution import checkpoint
 
 am = types.ModuleType('kling_am')
 am.__path__ = [str(ROOT / 'utils')]
 sys.modules[am.__name__] = am
+from kling_am import checkpoint, executor_compat
+executor_compat.install()
 from kling_am import async_video, cloud_poller, scheduler_store, wan_workflow, checkpoint_registry
 
 PLUGIN = ROOT.parent / 'Comfyui-Kling-Wrapper' / 'py'
@@ -92,11 +93,11 @@ class TestKling(unittest.TestCase):
         item = self.scheduler.claim(port, port)
         engine = execution.PromptExecutor(self.server, cache_type=execution.CacheType.CLASSIC,
                                            cache_args={'ram': 0, 'ram_inactive': 0})
-        engine.execute(copy.deepcopy(item[2]), item[1], item[3], item[4])
-        if any(key == 'execution_waiting' for key, _ in engine.status_messages):
+        result_run = engine.execute(copy.deepcopy(item[2]), item[1], item[3], item[4])
+        if any(key == 'execution_waiting' for key, _ in result_run.status_messages):
             self.assertTrue(self.dispatcher.suspend('p', port))
         else:
-            self.scheduler.complete('p', port, engine.success)
+            self.scheduler.complete('p', port, result_run.success)
         return self.scheduler.get_job('p')['status']
 
     def enqueue(self):

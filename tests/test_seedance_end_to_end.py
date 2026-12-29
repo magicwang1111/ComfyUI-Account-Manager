@@ -55,7 +55,6 @@ import folder_paths  # noqa: E402
 import nodes as core_nodes  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
-from comfy_execution import checkpoint as checkpoint_api  # noqa: E402
 
 from fake_ark import FakeArk  # noqa: E402
 
@@ -67,6 +66,8 @@ def package(name, path):
 
 
 package("sd_am", AM_ROOT / "utils")
+from sd_am import checkpoint as checkpoint_api, executor_compat
+executor_compat.install()
 package("sd_llm", COMFY_ROOT / "custom_nodes" / "ComfyUI-LLM")
 Scheduler = importlib.import_module("sd_am.scheduler_store").SchedulerStore
 AgentStore = importlib.import_module("sd_am.agent_tasks").AgentTaskStore
@@ -386,13 +387,13 @@ class SeedanceEndToEndTests(unittest.TestCase):
         self.assertEqual(prompt_id, item[1])
         executor = execution.PromptExecutor(self.server, cache_type=execution.CacheType.CLASSIC,
                                             cache_args={"ram": 0, "ram_inactive": 0})
-        executor.execute(copy.deepcopy(item[2]), item[1], item[3], item[4])
-        waiting = any(event == "execution_waiting" for event, _ in executor.status_messages)
-        if executor.success and waiting:
+        result_run = executor.execute(copy.deepcopy(item[2]), item[1], item[3], item[4])
+        waiting = any(event == "execution_waiting" for event, _ in result_run.status_messages)
+        if result_run.success and waiting:
             self.assertTrue(self.dispatcher.suspend(prompt_id, port))
         else:
-            self.scheduler.complete(prompt_id, port, executor.success)
-        return executor, waiting
+            self.scheduler.complete(prompt_id, port, result_run.success)
+        return result_run, waiting
 
     def complete_agent(self, text=SEGMENT_TEXT):
         task = self.agents.claim()

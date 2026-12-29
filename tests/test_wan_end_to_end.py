@@ -46,7 +46,6 @@ import folder_paths  # noqa: E402
 import nodes as core_nodes  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
-from comfy_execution import checkpoint as checkpoint_api  # noqa: E402
 
 from fault_provider import FakeProvider  # noqa: E402
 
@@ -58,6 +57,8 @@ def package(name, path):
 
 
 package("e2e_am", AM_ROOT / "utils")
+from e2e_am import checkpoint as checkpoint_api, executor_compat
+executor_compat.install()
 package("e2e_llm", COMFY_ROOT / "custom_nodes" / "ComfyUI-LLM")
 Scheduler = importlib.import_module("e2e_am.scheduler_store").SchedulerStore
 AgentStore = importlib.import_module("e2e_am.agent_tasks").AgentTaskStore
@@ -239,13 +240,13 @@ class WanFixture(unittest.TestCase):
         self.assertEqual(prompt_id, item[1])
         executor = execution.PromptExecutor(self.server, cache_type=execution.CacheType.CLASSIC,
                                             cache_args={"ram": 0, "ram_inactive": 0})
-        executor.execute(copy.deepcopy(item[2]), item[1], item[3], item[4])
-        waiting = any(event == "execution_waiting" for event, _ in executor.status_messages)
-        if executor.success and waiting:
+        result_run = executor.execute(copy.deepcopy(item[2]), item[1], item[3], item[4])
+        waiting = any(event == "execution_waiting" for event, _ in result_run.status_messages)
+        if result_run.success and waiting:
             self.assertTrue(self.dispatcher.suspend(prompt_id, port))
         else:
-            self.scheduler.complete(prompt_id, port, executor.success)
-        return executor, waiting
+            self.scheduler.complete(prompt_id, port, result_run.success)
+        return result_run, waiting
 
     def complete_agent(self, text="a cat on the moon"):
         task = self.agents.claim()
@@ -288,6 +289,13 @@ class WanEndToEndTests(WanFixture):
         self.server.prompt_queue = queue
         self.server.queue_updated = lambda: None
         access = access_module.AccessControl.__new__(access_module.AccessControl)
+        # This scheduler fixture uses synthetic nodes and an empty probe.
+        # Admit only the exact graph and owner submitted by this fixture.
+        def check_fixture(graph, owner):
+            self.assertEqual(owner, 'alice')
+            self.assertEqual(graph, self.prompt)
+
+        access.check_workflow = check_fixture
         access._AccessControl__prompt_queue = queue
         access._current_user = contextvars.ContextVar("test_user", default=None)
         access._claim_blocked = False
@@ -325,15 +333,15 @@ class WanEndToEndTests(WanFixture):
                 self.assertEqual(item[1], key)
                 executor = execution.PromptExecutor(self.server, cache_type=execution.CacheType.CLASSIC,
                                                     cache_args={"ram": 0, "ram_inactive": 0})
-                executor.execute(copy.deepcopy(item[2]), key, item[3], item[4])
-                self.assertTrue(executor.success)
-                self.assertIn("execution_waiting", [event for event, _ in executor.status_messages])
+                result_run = executor.execute(copy.deepcopy(item[2]), key, item[3], item[4])
+                self.assertTrue(result_run.success)
+                self.assertIn("execution_waiting", [event for event, _ in result_run.status_messages])
                 self.assertEqual(self.provider.posts, before + int(kind == "wan"))
                 with patch("time.time", return_value=10**10):
                     self.assertEqual(self.scheduler.heartbeat(8181, 101, 60), [key])
-                status = execution.PromptQueue.ExecutionStatus("success", True, executor.status_messages)
+                status = execution.PromptQueue.ExecutionStatus("success", True, result_run.status_messages)
                 with self.assertLogs("ComfyUI-Account-Manager", "WARNING"):
-                    access.user_queue_task_done(token, executor.history_result, status)
+                    access.user_queue_task_done(token, result_run.history_result, status)
                 self.assertNotIn(key, queue.history)
                 self.assertFalse(queue.currently_running)
                 self.assertEqual(self.scheduler.get_job(key)["status"], "worker_lost")

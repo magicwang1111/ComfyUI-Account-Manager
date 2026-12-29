@@ -22,7 +22,6 @@ import execution
 import nodes as core_nodes
 import torch
 from PIL import Image
-from comfy_execution import checkpoint as checkpoint_api
 from comfy_execution.graph_utils import ExecutionBlocker
 
 
@@ -34,6 +33,8 @@ def package(name, path):
 
 package('workflow_am_tests', Path(__file__).resolve().parents[1] / 'utils')
 package('workflow_llm_tests', ROOT / 'custom_nodes' / 'ComfyUI-LLM')
+checkpoint_api = importlib.import_module('workflow_am_tests.checkpoint')
+importlib.import_module('workflow_am_tests.executor_compat').install()
 Store = importlib.import_module('workflow_am_tests.agent_tasks').AgentTaskStore
 Scheduler = importlib.import_module('workflow_am_tests.scheduler_store').SchedulerStore
 Routes = importlib.import_module('workflow_am_tests.agent_task_routes').AgentTaskRoutes
@@ -153,8 +154,8 @@ class WorkflowTests(unittest.TestCase):
         if executor is None:
             executor = execution.PromptExecutor(self.server, cache_type=cache_type,
                                                  cache_args={'ram': 0, 'ram_inactive': 0})
-        executor.execute(copy.deepcopy(item[2]), item[1], item[3], item[4])
-        return executor
+        self.last_executor = executor
+        return executor.execute(copy.deepcopy(item[2]), item[1], item[3], item[4])
 
     def complete_agent(self):
         task = self.store.claim()
@@ -255,7 +256,7 @@ class WorkflowTests(unittest.TestCase):
         self.workflow.suspend('parent', 8180)
         self.complete_agent()
         first.success = False  # An intervening workflow may have failed on this executor.
-        second = self.execute(executor=first)
+        second = self.execute(executor=self.last_executor)
         self.assertTrue(second.success, second.status_messages)
         self.assertEqual(Source.calls, 1)
         self.assertEqual(len(Sink.values), 1)
@@ -302,6 +303,40 @@ class WorkflowTests(unittest.TestCase):
         access._persist_history_assets = Mock()
         access._index_history_assets = Mock()
         return access, queue
+
+    def test_idle_worker_polls_again_without_a_local_submission(self):
+        access, queue = self.queue_fixture()
+        access._claim_queue_item = Mock(return_value=None)
+
+        async def poll():
+            wake = asyncio.Event()
+            queue.on_change = wake.set
+            self.assertIsNone(access.user_queue_get(timeout=0))
+            await asyncio.wait_for(wake.wait(), timeout=2)
+            access._claim_queue_item.assert_called_once_with(0)
+
+        asyncio.run(poll())
+
+    def test_checkpoint_init_failure_does_not_poison_next_prompt(self):
+        for cache_type in (execution.CacheType.CLASSIC, execution.CacheType.RAM_PRESSURE):
+            engine = execution.PromptExecutor(self.server, cache_type=cache_type,
+                                              cache_args={'ram': 0, 'ram_inactive': 0})
+            cache = engine.caches.outputs
+            prompt = {'source': self.prompt['source'],
+                      'side': {'class_type': 'WorkflowTestSideEffect', 'inputs': {'image': ['source', 0]}}}
+            with patch.object(checkpoint_api, '_factory', side_effect=OSError('checkpoint unavailable')):
+                failed = engine.execute(prompt, 'failed', {'client_id': 'test'}, ['side'])
+            self.assertFalse(failed.success)
+            self.assertEqual(failed.history_result, {'outputs': {}, 'meta': {}})
+            errors = [data for event, data in failed.status_messages if event == 'execution_error']
+            self.assertEqual(len(errors), 1)
+            self.assertEqual(errors[0]['exception_message'], 'checkpoint unavailable')
+            self.assertIs(engine.caches.outputs, cache)
+            self.assertIsNone(checkpoint_api.current_checkpoint())
+            with patch.object(checkpoint_api, '_factory', None):
+                result = engine.execute(prompt, 'next', {'client_id': 'test'}, ['side'])
+            self.assertTrue(result.success, result.status_messages)
+            self.assertEqual(result.history_result['outputs']['side']['text'], ['saved once'])
 
     def test_queue_completion_suspends_without_publishing_false_success_history(self):
         access_module = importlib.import_module('workflow_am_tests.access_control')
@@ -555,7 +590,7 @@ class WorkflowTests(unittest.TestCase):
         view = llm.InputImpl.VideoFromFile(str(video), start_time=2, duration=3, crop=(1, 2, 3, 4))
         checkpoint.save('video', execution.CacheEntry(None, [[view]]))
         restored = checkpoint.load('video').outputs[0][0]
-        options = restored.get_source_options()
+        options = importlib.import_module('workflow_am_tests.workflow_checkpoint').source_options(restored)
         self.assertEqual(options['start_time'], 2)
         self.assertEqual(options['duration'], 3)
         self.assertEqual(tuple(options['crop']), (1, 2, 3, 4))

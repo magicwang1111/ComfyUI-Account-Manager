@@ -2,7 +2,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from comfy_execution.checkpoint import current_checkpoint
+from .checkpoint import current_checkpoint
 from comfy_execution.utils import get_executing_context
 
 from .agent_tasks import TERMINAL

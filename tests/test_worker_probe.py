@@ -43,10 +43,10 @@ class ProbeTests(unittest.TestCase):
         self.assertIsNone(probe.poll(self.worker, core_nodes.NODE_CLASS_MAPPINGS))
         executor = execution.PromptExecutor(Server(), cache_type=execution.CacheType.CLASSIC,
                                             cache_args={"ram": 0, "ram_inactive": 0})
-        executor.execute(item[2], item[1], item[3], item[4])
-        self.assertTrue(executor.success)
+        result_run = executor.execute(item[2], item[1], item[3], item[4])
+        self.assertTrue(result_run.success)
         status = execution.PromptQueue.ExecutionStatus("success", True, [])
-        self.access.user_queue_task_done(key, executor.history_result, status)
+        self.access.user_queue_task_done(key, result_run.history_result, status)
         self.assertEqual(self.worker.store.quarantine_reason(8182), "dead")
         self.db.execute("BEGIN IMMEDIATE")
         probe.release(self.db, self.identity, self.nonce)

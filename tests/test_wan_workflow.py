@@ -110,6 +110,7 @@ pkg.__path__ = [str(ROOT / "utils")]
 sys.modules["wan_pkg"] = pkg
 sys.modules["wan_pkg.workflow_checkpoint"] = workflow_checkpoint
 try:
+    sys.modules["wan_pkg.checkpoint"] = sys.modules["comfy_execution.checkpoint"]
     wan_workflow = importlib.import_module("wan_pkg.wan_workflow")
 finally:
     for _name, _module in _saved.items():
