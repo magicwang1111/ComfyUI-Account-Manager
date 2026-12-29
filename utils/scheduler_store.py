@@ -145,6 +145,7 @@ class SchedulerStore:
         busy_timeout_ms: int = 15000,
         dynamic_concurrency: dict = None,
         worker_stale_seconds: int = 60,
+        *, attach_existing: bool = False,
     ):
         self.database = os.fspath(database)
         self.max_concurrent_jobs_per_user = max(1, int(max_concurrent_jobs_per_user))
@@ -166,6 +167,12 @@ class SchedulerStore:
         self.live_pulse = None
         self._log_line_cache: dict[str, tuple[tuple[int, int], int, int]] = {}
         self._log_line_cache_lock = threading.Lock()
+        if attach_existing:
+            # A separate policy service must not migrate a live DB or reset reader ACLs.
+            if not os.path.isfile(self.database):
+                raise FileNotFoundError(self.database)
+            self.user_limits()
+            return
         os.makedirs(os.path.dirname(os.path.abspath(self.database)), exist_ok=True)
         self._initialize()
         try:
