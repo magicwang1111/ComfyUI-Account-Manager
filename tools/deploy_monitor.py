@@ -53,6 +53,16 @@ def run(*args):
     subprocess.run(args, check=True, timeout=40)
 
 
+def validate_release_assets(destination):
+    required = ('monitor/static/index.html', 'monitor/static/app.js',
+                'monitor/static/app.css', 'account-manager-web/administration.html',
+                'account-manager-web/administration.js', 'account-manager-web/administration.css')
+    missing = [name for name in required
+               if not (destination / name).is_file() or not (destination / name).stat().st_size]
+    if missing:
+        raise ValueError('Release page assets missing or empty: ' + ', '.join(missing))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--revision', required=True)
@@ -76,6 +86,7 @@ def main():
             if not target.is_relative_to(destination) or not (member.isfile() or member.isdir()):
                 raise ValueError('Unsafe archive member')
         archive.extractall(destination)
+    validate_release_assets(destination)
     for path in (destination / 'monitor').rglob('*.py'):
         ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
     backup = ROOT / 'deployments' / (args.revision + '-' + time.strftime('%Y%m%d-%H%M%S'))
