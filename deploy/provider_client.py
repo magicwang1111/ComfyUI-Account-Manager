@@ -75,29 +75,37 @@ def transfer(source, target, size):
         size -= len(data)
 
 
+def exchange(prompt_id, node_id, name, source, target):
+    """One exchange only, with private seekable files. The owner decides how to persist it."""
+    wire.require(name in REMOTE)
+    size = source.seek(0, 2)
+    wire.require(0 < size <= wire.MAX_BYTES)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(TIMEOUT+90)
+        sock.connect(endpoint(route(name)))
+        send(sock, dict(op='run', prompt=prompt_id, node=node_id, name=name, size=size))
+        with sock.makefile('rb') as stream:
+            wire.require(receive(stream) == {'status':'send'})
+            source.seek(0)
+            sock.sendfile(source)
+            sock.shutdown(socket.SHUT_WR)
+            reply = receive(stream)
+            if reply.get('status') == 'failed':
+                raise faults.Failure('Provider call failed', reply.get('code'))
+            wire.require(reply.get('status') == 'ok')
+            transfer(stream, target, reply['size'])
+
+
 def invoke(prompt_id, node_id, name, params, *, roots, media_dir):
     try:
         wire.require(name in REMOTE)
         with tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as target:
             faults.call('media', 'Cannot encode input', wire.dump, params, source, roots=roots)
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                sock.settimeout(TIMEOUT+90)
-                sock.connect(endpoint(route(name)))
-                send(sock, dict(op='run', prompt=prompt_id, node=node_id, name=name, size=source.tell()))
-                with sock.makefile('rb') as stream:
-                    wire.require(receive(stream) == {'status':'send'})
-                    source.seek(0)
-                    sock.sendfile(source)
-                    sock.shutdown(socket.SHUT_WR)
-                    reply = receive(stream)
-                    if reply.get('status') == 'failed':
-                        raise faults.Failure('Provider call failed', reply.get('code'))
-                    wire.require(reply.get('status') == 'ok')
-                    transfer(stream, target, reply['size'])
-                    target.seek(0)
-                    result = wire.load(target, media_dir=media_dir)
-                    wire.require(type(result) is tuple and len(result)==(3 if name==AGENT else len(methods.METHODS[name][2])))
-                    return result
+            exchange(prompt_id, node_id, name, source, target)
+            target.seek(0)
+            result = wire.load(target, media_dir=media_dir)
+            wire.require(type(result) is tuple and len(result)==(3 if name==AGENT else len(methods.METHODS[name][2])))
+            return result
     except Exception as exc:
         code = faults.classify(exc)
     raise RuntimeError(faults.public_message(code))

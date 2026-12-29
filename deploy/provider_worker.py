@@ -33,6 +33,10 @@ class Jobs:
         self.lock = threading.Lock()
         self.pending = OrderedDict()
 
+    def drop(self, job):
+        with self.lock:
+            self.pending.pop(job, None)
+
     def claim(self, context, output):
         require(context is not None and context.list_index in (None, 0))
         job, node = context.prompt_id, context.node_id
@@ -143,7 +147,7 @@ def parameters(schema, inputs, name):
     return clean
 
 
-def adapter(original, name, jobs):
+def adapter(original, name, jobs, deferred=None):
     class Remote:
         FUNCTION = 'call_provider'
 
@@ -168,8 +172,14 @@ def adapter(original, name, jobs):
             import provider_client
             roots = tuple(root for root in (folder_paths.get_input_directory(), folder_paths.get_temp_directory(),
                                              refs.root) if Path(root).is_dir())
-            result = provider_client.invoke(context.prompt_id, context.node_id, name, params,
-                                            roots=roots, media_dir=refs.root)
+            if deferred is None:
+                result = provider_client.invoke(context.prompt_id, context.node_id, name, params,
+                                                roots=roots, media_dir=refs.root)
+            else:
+                result = deferred(context.prompt_id, context.node_id, name, params, roots=roots, media_dir=refs.root)
+                if result is None:
+                    from comfy_execution.graph import ExecutionBlocker
+                    return tuple(ExecutionBlocker(None) for _ in self.RETURN_TYPES)
             require(type(result) is tuple and len(result) == len(self.RETURN_TYPES))
             if name in VIDEO_NAMES:
                 result = (refs.register(result[0]), *result[1:])
@@ -184,7 +194,8 @@ def adapter(original, name, jobs):
     return Remote
 
 
-def install(registry, enabled):
+def install(registry, enabled, *, deferred=None):
     jobs = Jobs()
-    replacements = {name: adapter(registry[name], name, jobs) for name in enabled}
+    replacements = {name: adapter(registry[name], name, jobs, deferred) for name in enabled}
     registry.update(replacements)
+    return jobs
