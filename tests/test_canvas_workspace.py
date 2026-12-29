@@ -252,3 +252,16 @@ def test_real_websocket_routing_and_reconnect(shared, monkeypatch):
                 await ws.close()
 
     asyncio.run(asyncio.wait_for(run(), 8))
+
+
+def test_pool_execution_never_uses_an_account_directory(shared, tmp_path):
+    _, _, _, executor = shared
+    binding = workspace.run_binding(A)
+    extra = dict(client_id=A+'_'+A, sensitive=1, **binding)
+    result = executor.execute({}, A, deepcopy(extra))
+    assert result == tmp_path.resolve()/'executions'/A/'output'/'same.mp4'
+    assert not (tmp_path/'workspaces'/A).exists()
+    with pytest.raises(PermissionError):
+        executor.execute({}, A, {'_am_workspace': str(binding['_am_workspace'])})
+    with pytest.raises(ValueError):
+        workspace.run_binding('../'+A)

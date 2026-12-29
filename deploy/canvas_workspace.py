@@ -15,9 +15,19 @@ class _Binding(str):
     """Only the queue creates this value. JSON extra_data cannot supply one."""
 
 
+class _Run(str):
+    """Private job directory. Only a kernel-authenticated dispatcher can issue one."""
+
+
+def run_binding(token):
+    if type(token) is not str or not re.fullmatch('[0-9a-f]{32}', token):
+        raise ValueError('Invalid job directory')
+    return {_KEY: _Run(token)}
+
+
 @contextmanager
 def context(token):
-    if type(token) is not str or not re.fullmatch('[0-9a-f]{32}', token):
+    if type(token) not in (str, _Run) or not re.fullmatch('[0-9a-f]{32}', token):
         raise ValueError('Invalid workspace')
     previous = _workspace.set(token)
     try:
@@ -43,6 +53,8 @@ def _execution(extra_data):
     if binding is None:
         # PromptExecutor.execute calls execute_async inside its context.
         return current(), data
+    if type(binding) is _Run:
+        return binding, data
     if type(binding) is not _Binding:
         raise PermissionError('Untrusted workspace')
     return str(binding), data
@@ -57,7 +69,8 @@ def install(server, state: Path):
     def directory(kind):
         token = current()
         path = root
-        for part in ('workspaces', token, kind):
+        area = 'executions' if type(token) is _Run else 'workspaces'
+        for part in (area, token, kind):
             path /= part
             if not path.exists():
                 path.mkdir(mode=0o700, exist_ok=True)
