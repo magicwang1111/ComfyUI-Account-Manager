@@ -37,7 +37,8 @@ VIDEO = (SEED, WAN, KLING)
 PLUGINS = (GPT, LLM, BANANA, DREAM, TTS, *VIDEO)
 VAPEUR = 'api.vapeur.ai'
 DASH = 'dashscope.aliyuncs.com'
-UPLOAD = {'dashscope-instant.oss-cn-beijing.aliyuncs.com', 'dashscope-instant.oss-cn-hangzhou.aliyuncs.com'}
+UPLOAD = {'dashscope-file-mgr.oss-cn-beijing.aliyuncs.com', 'dashscope-instant.oss-cn-beijing.aliyuncs.com',
+          'dashscope-instant.oss-cn-hangzhou.aliyuncs.com'}
 RESULT = {'dashscope-result-bj.oss-cn-beijing.aliyuncs.com', 'dashscope-result.oss-cn-beijing.aliyuncs.com'}
 
 

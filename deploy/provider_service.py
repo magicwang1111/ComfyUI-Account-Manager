@@ -101,7 +101,7 @@ def child(plugin, name, directory):
 
 
 def execute(key, name, directory, source, target):
-    env = {k:os.environ[k] for k in ('PATH','LANG','PYTHONPATH','CREDENTIALS_DIRECTORY','AM114_TTS_VOICES',
+    env = {k:os.environ[k] for k in ('PATH','LANG','PYTHONPATH','SSL_CERT_FILE','CREDENTIALS_DIRECTORY','AM114_TTS_VOICES',
         'AM114_VIDEO_HOSTS','AM114_UPLOAD_HOSTS','OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS',
         'HF_HUB_OFFLINE','TRANSFORMERS_OFFLINE','IMAGEIO_FFMPEG_EXE') if k in os.environ}
     testing = os.environ.get('AM114_ACCEPTANCE') == '1'

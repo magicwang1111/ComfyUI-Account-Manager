@@ -135,7 +135,7 @@ BindReadOnlyPaths=/usr/lib /usr/lib64 /etc/ld.so.cache /etc/mime.types $canvas/c
 BindReadOnlyPaths=$base/plugins/$plugin:/provider/plugin $base/deps/worker-deps:/opt/am-lab-deps $base/deps/triton-deps:/opt/am-triton
 BindReadOnlyPaths=$base/bin/ffmpeg:/usr/bin/ffmpeg $base/bin/ffprobe:/usr/bin/ffprobe
 LoadCredential=config.local.json:$credential
-Environment=PATH=/runtime/bin:/usr/bin PYTHONPATH=$paths LANG=C.UTF-8 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2 IMAGEIO_FFMPEG_EXE=/usr/bin/ffmpeg
+Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt PATH=/runtime/bin:/usr/bin PYTHONPATH=$paths LANG=C.UTF-8 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2 IMAGEIO_FFMPEG_EXE=/usr/bin/ffmpeg
 Environment=AM114_WORKERS=$workers AM114_VIDEO_HOSTS=$hosts
 $network
 ProtectSystem=strict

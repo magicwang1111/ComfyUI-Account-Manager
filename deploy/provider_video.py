@@ -143,10 +143,13 @@ async def store(response, root):
 async def download_result(url, root, hosts):
     from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, TCPConnector
     from yarl import URL
+    import ssl
+    import certifi
     host = result_host(url, hosts)
     target = URL(url, encoded=True)
     require(target.raw_host == host and target.port == 443)
-    connector = TCPConnector(resolver=PublicResolver(host), family=socket.AF_INET, use_dns_cache=False)
+    connector = TCPConnector(resolver=PublicResolver(host), family=socket.AF_INET, use_dns_cache=False,
+                             ssl=ssl.create_default_context(cafile=certifi.where()))
     timeout = ClientTimeout(total=180, connect=10, sock_read=30)
     async with ClientSession(connector=connector, trust_env=False, timeout=timeout, auto_decompress=False,
                              cookie_jar=DummyCookieJar(), headers={'Accept-Encoding': 'identity'}) as client:

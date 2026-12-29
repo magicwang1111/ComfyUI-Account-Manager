@@ -52,6 +52,15 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runtime.target(runtime.LLM,httpx.Request('GET','https://arbitrary.oss-cn-beijing.aliyuncs.com/data.json'))
 
+    def test_omni_upload(self):
+        url = 'https://dashscope-file-mgr.oss-cn-beijing.aliyuncs.com'
+        runtime.target(runtime.LLM, httpx.Request('POST',url))
+        for req in [httpx.Request('GET',url), httpx.Request('POST',url+'/foreign'),
+                    httpx.Request('POST',url,headers={'Authorization':'example'}),
+                    httpx.Request('POST',url.replace('file-mgr','other-bucket'))]:
+            with self.assertRaises(ValueError):
+                runtime.target(runtime.LLM,req)
+
     def test_provider_specific_outbound_requests(self):
         storage = 'synthetic.oss-cn-hangzhou.aliyuncs.com'
         signed = {'Authorization': 'OSS example:synthetic'}
