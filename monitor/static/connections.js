@@ -10,7 +10,7 @@
     if(!plugin){const uploads=element('a','素材上传监控');uploads.href='/uploads';document.querySelector('header')?.append(document.createTextNode(' · '),uploads);}
     const currentUrl = plugin ? '/am/monitor/current' : '/api/connections';
     const historyUrl = plugin ? '/am/monitor/history' : '/api/connections/history';
-    let samples = [], maintenance = [], pending = false, currentRows = [];
+    let pool = false, samples = [], maintenance = [], pending = false, currentRows = [];
     const value = v => v === null || v === undefined ? '未知' : String(v);
     const date = t => t ? new Date(t * 1000).toLocaleString('zh-CN', {timeZone: 'Asia/Shanghai', hour12:false}) + ' 北京时间' : '未知';
     function element(tag, text) { const el = document.createElement(tag); if (text !== undefined) el.textContent = text; return el; }
@@ -57,8 +57,26 @@
         result.classList.add(historical?'history-pages':'active-pages');return result;
     }
     for (let p = 8180; p <= 8187; p++) { const o = element('option', String(p)); o.value = p; $('port').append(o); }
+    function renderPool(rows) {
+        $('instances').replaceChildren(table(['实例', '任务状态', '最近采样', '调度心跳', '进程 CPU（单核）', '常驻内存', '文件描述符 / 软上限', '启动时间'], rows.map(r => {
+            const s = r.resource || {};
+            if (r.stale || !r.pool) return [r.instance_port, '等待采样或快照过期', date(r.at), date(r.heartbeat), null, null, null, null];
+            return [r.instance_port, r.busy ? '执行中' : '无活动任务', date(r.at), date(r.heartbeat),
+                s.cpu_percent == null ? '采样预热中' : s.cpu_percent.toFixed(1)+'%',
+                s.rss_bytes == null ? null : (s.rss_bytes/1048576).toFixed(1)+' MiB',
+                s.fd_total == null ? null : `${s.fd_total} / ${s.fd_soft}`, date(s.started_at)];
+        })));
+        $('users').closest('section').hidden = true;
+        $('http-instances').closest('section').hidden = true;
+        $('details').closest('section').hidden = true;
+        document.querySelector('header p').textContent = '隔离实例池每 5 秒采集进程资源，历史按分钟保留。实例没有上报浏览器页面、HTTP 或 WebSocket 连接。';
+        if (!$('metric').querySelector('[value="rss"]')) {
+            $('metric').replaceChildren(new Option('常驻内存（MiB）','rss'), new Option('进程 CPU（单核 %）','cpu'), new Option('文件描述符','fd'));
+        }
+    }
     function render(rows) {
         rows = rows.filter(r => !$('port').value || r.instance_port === Number($('port').value));
+        if (pool) return renderPool(rows);
         $('instances').replaceChildren(table(['端口/类型', '状态', '启动时间', '运行小时', '账号≈', '页面≈', 'JSON≈', '入站TCP', '出站TCP', 'WS实测', '核心登记', '视频任务', '音频任务', 'FD/软上限', '使用率', '1h增长', '告警'], rows.map(r => {
             const c = r.counts || {}, s = r.resource || {}, unknown = r.stale;
             const shown = v => unknown ? null : v;
@@ -218,6 +236,7 @@
         for(const s of samples) {if($('port').value && s.instance_port!==Number($('port').value))continue; if(!groups.has(s.instance_port))groups.set(s.instance_port,[]);groups.get(s.instance_port).push(s);}
         const colors=['#2563eb','#0d9488','#7c3aed','#d97706','#db2777','#475569','#65a30d','#0891b2'];
         const extract=(s,prev)=>{const c=s.counts||{},r=s.resource_summary||{}; switch(metric){
+            case 'rss':return r.rss_bytes == null ? null : r.rss_bytes/1048576;case 'cpu':return r.cpu_percent;
             case 'fd':return r.fd_total;case 'tcp':return r.tcp_directions ? (r.tcp_directions.inbound||0)+(r.tcp_directions.outbound||0):null;
             case 'ws':return c.ws_tracked;case 'pages':return c.pages_reported;case 'users':return c.users_reported;case 'workflows':return c.workflows_reported;
             case 'media':return c.video_request_tasks==null?null:c.video_request_tasks+c.audio_request_tasks;
@@ -236,6 +255,7 @@
         }};
         const series=[...groups].map(([port,rows])=>({port,points:rows.sort((a,b)=>a.at-b.at).map((s,i,a)=>({...s,value:extract(s,a[i-1])}))}));
         const all=series.flatMap(s=>s.points).filter(p=>p.value!=null);
+        $('legend').replaceChildren();
         if(!all.length){ctx.fillText('此范围暂无历史样本',25,35);return;}
         const min=Math.min(...all.map(p=>p.at)),max=Math.max(...all.map(p=>p.at)), top=Math.max(1,...all.map(p=>p.value));
         ctx.fillStyle='#63758b';ctx.fillText(`0 — ${top.toFixed(1)}`,15,20);ctx.fillText(date(min),35,273);ctx.fillText(date(max),760,273);
@@ -244,6 +264,7 @@
                 if(!previous||previous.lifecycle!==p.lifecycle||p.at-previous.at>Math.max(180,Number($('hours').value)*3600/200))ctx.moveTo(x,y);else ctx.lineTo(x,y);
                 previous=p;
             }ctx.stroke();
+            if(s.points.filter(p=>p.value!=null).length===1){const p=s.points.find(p=>p.value!=null);ctx.fillStyle=colors[i%8];ctx.fillRect(33+(p.at-min)/Math.max(1,max-min)*1020,243-p.value/top*210,4,4);}
             for(let n=1;n<s.points.length;n++)if(s.points[n].lifecycle!==s.points[n-1].lifecycle){const x=35+(s.points[n].at-min)/Math.max(1,max-min)*1020;ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(x,25);ctx.lineTo(x,245);ctx.stroke();ctx.setLineDash([]);}
         });
         $('legend').replaceChildren();series.forEach((s,i)=>{const label=element('span',` ● ${s.port} `);label.style.color=colors[i%8];$('legend').append(label);});
@@ -253,13 +274,36 @@
             ctx.beginPath();ctx.moveTo(x,25);ctx.lineTo(x,245);ctx.stroke();ctx.fillText('维护 '+event.instance_port,x+2,32);
         }
     }
-    async function refresh(){if(pending)return;pending=true;$('status').textContent='读取中…';try{
+    let historyKey, historyAt = 0;
+    async function refresh(manual=true){if(pending)return;pending=true;$('status').textContent='读取中…';try{
         const query=new URLSearchParams({hours:$('hours').value});if($('port').value)query.set('port',$('port').value);
-        const responses=await Promise.all([fetch(currentUrl,{signal:AbortSignal.timeout(15000)}),fetch(historyUrl+'?'+query,{signal:AbortSignal.timeout(15000)})]);
+        const needHistory=manual || !pool || historyKey!==String(query) || Date.now()-historyAt>=60000;
+        const requests=[fetch(currentUrl,{signal:AbortSignal.timeout(15000)})];
+        if(needHistory)requests.push(fetch(historyUrl+'?'+query,{signal:AbortSignal.timeout(15000)}));
+        const responses=await Promise.all(requests);
         if(responses.some(r=>!r.ok))throw new Error('需要管理员登录或采集数据暂不可用');
-        const [current,history]=await Promise.all(responses.map(r=>r.json()));currentRows=current.instances;samples=history.samples;maintenance=history.maintenance||[];render(currentRows);chart();$('status').textContent='已更新 '+new Date().toLocaleTimeString();
+        const [current,history]=await Promise.all(responses.map(r=>r.json()));
+        pool=current.pool===true;
+        currentRows=current.instances;
+        if(history){
+            historyAt=Date.now();historyKey=String(query);
+            samples=history.samples;maintenance=history.maintenance||[];
+        }
+        render(currentRows);
+        if(history)chart();
+        const visible=currentRows.filter(r=>!$('port').value||r.instance_port===Number($('port').value));
+        const fresh=visible.filter(r=>!r.stale && r.at && (!pool || r.pool));
+        $('status').textContent=fresh.length ? `有效快照 ${fresh.length}/${visible.length} · 最近采样 ${date(Math.max(...fresh.map(r=>r.at)))}` : '没有有效快照，请检查采集服务';
     }catch(e){$('status').textContent=e.message;}finally{pending=false;}}
     $('refresh').onclick=refresh;$('hours').onchange=refresh;$('port').onchange=refresh;$('metric').onchange=chart;
     $('http-user').onchange=()=>renderRoutes(currentRows.filter(r=>!$('port').value||r.instance_port===Number($('port').value)));
-    refresh();const timer=setInterval(()=>{if(!document.hidden)refresh();},60000);window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});
+    let timer;
+    async function poll(){
+        clearTimeout(timer);
+        if(!document.hidden)await refresh(false);
+        clearTimeout(timer);
+        timer=setTimeout(poll,pool?5000:60000);
+    }
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
+    poll();
 })();

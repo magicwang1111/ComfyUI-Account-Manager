@@ -52,7 +52,7 @@
   async function api(path, params = {}, options = {}) {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) if (value !== "" && value !== null && value !== undefined) query.set(key, String(value));
-    const response = await fetch(`/api/${path}${query.size ? `?${query}` : ""}`, {credentials: "same-origin", cache: "no-store", ...options});
+    const response = await fetch(`/api/${path}${query.size ? `?${query}` : ""}`, {credentials: "same-origin", cache: "no-store", ...(path === "overview" || path === "session" ? {signal: AbortSignal.timeout(15000)} : {}), ...options});
     if (response.status === 401 || response.status === 403) {
       clearSensitive(); location.replace("/login?expired=1"); throw new Error("管理员会话已失效");
     }
@@ -366,6 +366,11 @@
     if (state.view === "jobs" && state.jobParams.from && state.jobParams.to) Object.assign(rangeFields, {from: state.jobParams.from, to: state.jobParams.to});
     goJobs({...rangeFields, owner_id: ownerId});
   }
+  function sessionStatus(ok) {
+    if (["overview", "instances"].includes(state.view)) return;
+    $("connection-dot").className = `connection-dot ${ok ? "ok" : "error"}`;
+    $("connection-text").textContent = ok ? "会话已连接" : "会话校验失败";
+  }
   async function loadRoute() {
     state.generation += 1;
     const [viewKey, query = ""] = location.hash.slice(1).split("?"); const view = Object.hasOwn(views, viewKey) ? viewKey : "overview";
@@ -374,13 +379,14 @@
     document.querySelectorAll("nav [data-view]").forEach(node => { node.classList.toggle("active", node.dataset.view === view); if (node.dataset.view === view) node.setAttribute("aria-current", "page"); else node.removeAttribute("aria-current"); });
     $("page-title").textContent = views[view][0]; $("breadcrumb-current").textContent = views[view][0]; $("page-subtitle").textContent = views[view][1]; document.title = `${views[view][0]} · ComfyUI 管理员监控`;
     $("refresh-label").textContent = view === "overview" || view === "instances" ? `每 ${state.interval / 1000} 秒自动刷新` : "筛选条件与浏览位置保留"; notice("");
+    sessionStatus(true);
     const workspace = $("view-workbench");
     workspace.hidden = !Object.hasOwn(workbenchViews, view);
     // Unmount on switching: inactive pages must not keep polling or open dialogs.
     if (workspace.dataset.view !== view) workspace.replaceChildren();
     workspace.dataset.view = view;
     if (!workspace.hidden) {
-      $("refresh-label").textContent = view === "security" ? "点击刷新获取最新状态" : "当前功能自动刷新";
+      $("refresh-label").textContent = view === "security" ? "点击刷新获取最新状态" : view === "resources" ? "自动刷新 · 以采样时间为准" : `每 ${view === "uploads" ? 2 : view === "api-management" ? 5 : 10} 秒自动刷新`;
       if (!workspace.firstChild) {
         const frame = el("iframe", "workbench-frame");
         frame.title = views[view][0]; frame.src = view === 'api-management' ? '/administration?embed=1&tab=direct' : `/${view}?embed=1`;
@@ -626,7 +632,10 @@
       const tick = async () => {
         if (!document.hidden) {
           if (state.view === "overview" || state.view === "instances") await refreshOverview();
-          else { try { await api("session"); } catch (cause) { notice(cause.message || "会话校验暂时失败，请稍后重试。"); } }
+          else {
+            try { await api("session"); sessionStatus(true); }
+            catch { sessionStatus(false); }
+          }
         }
         setTimeout(tick, state.interval);
       }; setTimeout(tick, state.interval);

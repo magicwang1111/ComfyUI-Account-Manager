@@ -14,7 +14,7 @@ const fields={port_limit_enabled:['启用普通用户端口限制','checkbox'],p
 const number=(v,d=1)=>v==null?'—':Number(v).toFixed(d), time=v=>v?new Date(v*1000).toLocaleString():'—';
 const speed=v=>v==null?'—':number(v/1e6*($('unit').value==='Mbps'?8:1),2)+' '+$('unit').value;
 const size=v=>v==null?'—':v>=1e9?number(v/1e9)+' GB':v>=1e6?number(v/1e6)+' MB':number(v/1e3)+' KB';
-async function api(path,data){if(workbench)path=path.replace('/am/admin/config','/api/administration').replace('/am/uploads','/api/uploads');const r=await fetch(path,data?{method:'POST',headers:{'Content-Type':'application/json','X-AM-Action':'1'},body:JSON.stringify(data)}:undefined);if(!r.ok)throw Error(`操作失败 HTTP ${r.status}: ${(await r.text()).slice(0,180)}`);return r.json();}
+async function api(path,data){if(workbench)path=path.replace('/am/admin/config','/api/administration').replace('/am/uploads','/api/uploads');const r=await fetch(path,data?{method:'POST',headers:{'Content-Type':'application/json','X-AM-Action':'1'},body:JSON.stringify(data)}:{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error(`操作失败 HTTP ${r.status}: ${(await r.text()).slice(0,180)}`);return r.json();}
 function table(target,headers,rows){const t=el('table'),head=el('tr');headers.forEach(x=>head.append(el('th',x)));t.append(head);for(const row of rows){const tr=el('tr');for(const value of row){const td=el('td');if(value instanceof Node)td.append(value);else td.textContent=value??'—';tr.append(td);}t.append(tr);}$(target).replaceChildren(t);}
 function button(text,fn){const b=el('button',text);b.onclick=()=>Promise.resolve(fn()).catch(showError);return b;}
 function showError(e){$('message').textContent=e.message;$('message').className='warn';}
@@ -132,6 +132,7 @@ async function loadUploads(){const data=await api('/am/uploads?'+query()),o=data
  $('message').textContent=`更新 ${new Date().toLocaleTimeString()}${data.partial?' · 结果截断或部分实例不可读，请缩小范围':''} · 监控错误 ${data.failures??'—'} / 丢弃 ${data.dropped??'—'}`;
 }
 let refreshId=0;
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
 async function refresh(){
  clearTimeout(timer);
  const id=++refreshId;
@@ -142,7 +143,7 @@ async function refresh(){
    if(id===refreshId)await loadUploads();
   }else await loadPorts(!config);
  }catch(e){if(id===refreshId)showError(e);}
- if(id===refreshId)timer=setTimeout(refresh,document.hidden?15000:tab==='uploads'?2000:10000);
+ if(id===refreshId)timer=setTimeout(refresh,document.hidden?15000:tab==='uploads'?2000:workbench&&tab==='direct'?5000:10000);
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
  tab=b.dataset.tab;$('message').textContent='';selectTab();

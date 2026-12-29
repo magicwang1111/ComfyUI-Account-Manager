@@ -57,7 +57,7 @@ def handover(release, kit, apply=False):
     configs = {kit.ETC/k:v for k,v in kit.units(release,False).items()}
     configs[kit.ETC/'am114-staff.service.d/99-pool.conf']='[Unit]\nWants=am114-dispatch.service\nAfter=am114-dispatch.service\n[Service]\nEnvironment=AM114_POOL=1\n'
     configs[kit.ETC/'am114-monitor.service.d/99-pool.conf']=f'[Service]\nBindReadOnlyPaths=\nBindReadOnlyPaths={JOBS}:/opt/am114-jobs\n'
-    configs[kit.ETC/'am114-policy.service.d/99-pool.conf']=f'[Service]\nBindPaths={JOBS}:/var/lib/am-lab/jobs\n'
+    configs[kit.ETC/'am114-policy.service.d/99-pool.conf']=f'[Service]\nEnvironment=AM114_POOL=1\nBindPaths={JOBS}:/var/lib/am-lab/jobs\n'
     for path in [*configs,APP/'pool_gateway.py']:
         require(not path.exists() and not path.is_symlink(),'Refusing to overwrite '+str(path))
     oldconf=[kit.RUN/(name+'.d')/'80-lab.conf' for name in workers]
