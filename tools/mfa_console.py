@@ -36,7 +36,7 @@ def main():
     parser.add_argument("username", nargs="?")
     parser.add_argument("--users", type=Path, default=Path("users_db.json"))
     args = parser.parse_args()
-    if os.name == "posix" and os.geteuid() != 0:
+    if args.action != "init-isolated" and os.name == "posix" and os.geteuid() != 0:
         raise SystemExit("Local root console required")
     store = Store(args.users)
     if args.action == 'init-isolated':
