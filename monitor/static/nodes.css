@@ -1,11 +1,11 @@
 :root{color:#253c3b;font:13px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;--line:#e1e9e7;--green:#14775e;--muted:#617572}
 *{box-sizing:border-box}
 main{height:100dvh;display:flex;flex-direction:column;padding-bottom:6px}
-.counts{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.counts{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
 .counts div,.listing{border:1px solid var(--line);border-radius:12px;background:white}
 .counts div{padding:14px 18px;color:var(--muted)}
 strong{display:block;color:#253c3b;font-size:28px;font-weight:650;font-variant-numeric:tabular-nums}
-#cpu{color:var(--green)}#gateway{color:#9b621c}
+#cpu{color:var(--green)}#provider{color:#215d9e}#gateway{color:#9b621c}
 .status{display:flex;align-items:center;gap:12px;padding:13px 3px;color:var(--muted)}
 .status.failed{color:#9b402c}
 .listing:not([hidden]){min-height:0;display:flex;flex-direction:column;overflow:hidden;flex:1}
@@ -22,6 +22,6 @@ th,td{padding:11px 14px;border-bottom:1px solid #edf1f0;overflow-wrap:anywhere}
 th:first-child{width:31%}th:nth-child(2){width:24%}th:nth-child(4){width:147px}th:last-child{width:89px}
 tbody tr:hover{background:#f8fbfa}code{display:block;color:var(--muted);font-size:12px;margin-top:3px}
 .tag{display:inline-block;padding:3px 9px;border-radius:6px;font-size:12px;color:#586772;background:#edf2f4}
-.cpu{color:#126549;background:#e8f7ef}.gateway{color:#925810;background:#fff2d9}
+.cpu{color:#126549;background:#e8f7ef}.provider{color:#215d9e;background:#e6f2ff}.gateway{color:#925810;background:#fff2d9}
 #empty{text-align:center;color:var(--muted);padding:28px}
-@media(max-width:680px){.counts{grid-template-columns:repeat(2,1fr);gap:6px}.counts div{padding:6px 9px}strong{font-size:19px}main{min-height:600px}.filters{padding:9px}select{max-width:100%}}
+@media(max-width:850px){.counts{grid-template-columns:repeat(3,1fr)}}@media(max-width:680px){.counts{grid-template-columns:repeat(2,1fr);gap:6px}.counts div{padding:6px 9px}strong{font-size:19px}main{min-height:600px}.filters{padding:9px}select{max-width:100%}}

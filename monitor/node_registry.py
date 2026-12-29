@@ -47,7 +47,7 @@ def extract(payload, legacy=False):
         result.append(dict(name=name, display=label(row.get('display_name' if legacy else 'display'), name),
                            source=label(source, '未知来源'), category=category(row.get('category')),
                            output=row.get('output_node' if legacy else 'output') is True,
-                           mode=mode if mode in ('gateway', 'cpu') else 'unknown'))
+                           mode=mode if mode in ('gateway', 'cpu', 'provider') else 'unknown'))
     return {'nodes': result, 'legacy': legacy, 'generated_at': time.time()}
 
 

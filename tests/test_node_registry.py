@@ -16,6 +16,11 @@ def test_public_metadata():
     assert result['nodes'][0] == dict(name='LocalNode',display='本地',category='图像 › 处理',
                                       source='test',mode='cpu',output=True)
     assert result['nodes'][1]['display'] == 'API'
+    assert result['nodes'][1]['mode'] == 'gateway'
+    assert 'private' not in json.dumps(result)
+    modes = ['cpu','provider','gateway','other',None]
+    result = registry.extract({'nodes':[dict(entry, name=f'node-{i}', mode=m) for i,m in enumerate(modes)]})
+    assert [row['mode'] for row in result['nodes']] == ['cpu','provider','gateway','unknown','unknown']
     assert 'private' not in json.dumps(result)
     legacy = registry.extract({'Old':dict(entry,python_module='custom_nodes.Basic',output_node=True)},True)
     assert legacy['nodes'][0]['mode'] == 'unknown'

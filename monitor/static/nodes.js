@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const $ = id => document.getElementById(id);
-  const modes = {cpu: "本地 CPU", gateway: "待接入 API 网关", unknown: "待确认"};
+  const modes = {cpu: "本地 CPU", provider: "已接入独立服务", gateway: "待接入 API 网关", unknown: "待确认"};
   const listing = document.querySelector(".listing");
   let nodes = [];
   function text(tag, value) {
@@ -48,9 +48,13 @@
       $("plugin").replaceChildren(new Option("全部插件及内置来源", ""), ...plugins.map(name => new Option(name, name)));
       $("plugins").textContent = plugins.length;
       $("total").textContent = nodes.length;
-      for (const mode of ["cpu", "gateway"]) $(mode).textContent = data.legacy ? "—" : nodes.filter(n => n.mode === mode).length;
+      for (const mode of ["cpu", "provider", "gateway"]) $(mode).textContent = data.legacy ? "—" : nodes.filter(n => n.mode === mode).length;
       const at = new Date(data.generated_at * 1000).toLocaleTimeString("zh-CN", {timeZone:"Asia/Shanghai"});
-      $("notice").textContent = `更新于 ${at} · ` + (data.legacy ? "旧版实例仅提供注册清单，执行方式待确认。" : "注册清单仅供查看。待接入网关的节点暂不可执行，本地节点仍需通过工作流校验。");
+      const unknown = nodes.filter(n => n.mode === "unknown").length;
+      const summary = data.legacy ? "旧版实例仅提供注册清单，执行方式待确认。" :
+        "已接入独立服务的节点仍需单独验证首单是否成功。待接入网关的节点暂不可执行，本地节点仍需通过工作流校验。" +
+        (unknown ? `另有 ${unknown} 个节点的执行方式待确认。` : "");
+      $("notice").textContent = `更新于 ${at} · ${summary}`;
       render();
       listing.hidden = false;
     } catch {
