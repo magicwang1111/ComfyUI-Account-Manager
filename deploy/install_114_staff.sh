@@ -11,6 +11,13 @@ install -m 640 -g am114mon release/monitor/static/{staff.html,login.js} "$app/mo
 for file in passkey.html css/styles.css assets/1.png; do
     install -D -m 640 -g am114mon "release/account-manager-web/$file" "$app/account-manager-web/$file"
 done
+front=/opt/am114-canvas/runtime/lib/python3.11/site-packages/comfyui_frontend_package/static
+[[ -f $front/index.html && -f $front/assets/index-D8i_58Jp.js && -S /run/am114-canvas-1/editor.sock ]]
+install -d -m 755 /opt/am114-frontend
+cp -R "$front/." /opt/am114-frontend/
+chmod -R a+rX,go-w /opt/am114-frontend
+install -d -m 700 -o am114mon -g am114mon /var/lib/am114-slots
+install -m 640 -g am114mon release/monitor/{canvas_policy,canvas_114}.py "$app/monitor/"
 cat >/etc/systemd/system/am114-staff.service <<EOF
 [Unit]
 Description=ComfyUI device-bound employee sign-in
@@ -20,7 +27,7 @@ Wants=network-online.target
 User=am114mon
 Group=am114mon
 WorkingDirectory=$app
-Environment=PYTHONPATH=$app/deps AM_CREDENTIALS_DIRECTORY=/etc/am114-monitor
+Environment=AM_CANVAS=pilot PYTHONPATH=$app/deps AM_CREDENTIALS_DIRECTORY=/etc/am114-monitor
 LoadCredential=server.key:$tls/server.key
 LoadCredential=server.crt:$tls/server.crt
 LoadCredential=client-ca.crt:/etc/am114-enroll/client-ca.crt
@@ -38,7 +45,7 @@ ProtectControlGroups=yes
 ProtectProc=invisible
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_BIND_SERVICE
-ReadWritePaths=$data
+ReadWritePaths=$data /var/lib/am114-slots
 InaccessiblePaths=/etc/comfy114-tls /etc/am114-enroll -/run/am114-policy.sock -/run/am114-issuer.sock
 RestrictAddressFamilies=AF_INET AF_UNIX
 IPAddressDeny=any

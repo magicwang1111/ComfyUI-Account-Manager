@@ -1,4 +1,4 @@
-"""Employee certificate activation and sign-in. No worker or admin routes."""
+"""Employee certificate activation, MFA and optional private CPU editor."""
 import asyncio
 import hashlib
 import ipaddress
@@ -49,18 +49,20 @@ class Staff:
         uid, record = self.users_db.get_user(user_id=row['uid'])
         if not uid or record.get('admin') or not record.get('passkey_only'):
             raise Denied('account_changed')
-        self.store.validate(ctx, uid, False, cookies, sid, record=record)
-        return sid
+        policy = self.store.validate(ctx, uid, False, cookies, sid, record=record)
+        return sid, uid, policy
 
 
-def application(auth, host=HOST, sources=SOURCES):
+def application(auth, host=HOST, sources=SOURCES, canvas=False):
     networks = tuple(map(ipaddress.ip_network, sources))
     origin = 'https://' + host
 
     @web.middleware
     async def guard(request, handler):
-        if (not request.secure or request.host != host or request.query_string
+        if (not request.secure or request.host != host or (request.query_string and not canvas)
                 or not any(ipaddress.ip_address(request.remote) in n for n in networks)):
+            raise web.HTTPForbidden()
+        if request.method not in ('GET', 'HEAD', 'POST') or 'Content-Encoding' in request.headers:
             raise web.HTTPForbidden()
         if request.method == 'POST' and request.headers.getall('Origin', []) != [origin]:
             raise web.HTTPForbidden()
@@ -76,11 +78,13 @@ def application(auth, host=HOST, sources=SOURCES):
             response = failure(exc)
         except (OSError, sqlite3.Error):
             response = failure(Denied('storage_unavailable', 503))
+        if response.prepared:
+            return response
         response.headers.update({'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff',
-            'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+            'Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' wss://172.16.4.114 blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
         return response
 
-    app = web.Application(middlewares=[guard], client_max_size=65536)
+    app = web.Application(middlewares=[guard], client_max_size=(4<<20)+16384)
     pages = {'/login': 'account-manager-web/passkey.html', '/am/security/login.js':'monitor/static/login.js',
              '/account-manager/css/styles.css':'account-manager-web/css/styles.css',
              '/account-manager/assets/1.png':'account-manager-web/assets/1.png'}
@@ -93,16 +97,24 @@ def application(auth, host=HOST, sources=SOURCES):
 
     async def home(request):
         try:
-            sid = await asyncio.to_thread(auth.validate, request['security'], request.cookies)
+            sid, uid, policy = await asyncio.to_thread(auth.validate, request['security'], request.cookies)
         except Denied as exc:
             if exc.status == 401:
                 raise web.HTTPFound('/login')
             raise
-        if request.method == 'POST':
+        if request.path == '/logout' and request.method == 'POST':
             await asyncio.to_thread(auth.store.revoke, sid)
             response = web.HTTPFound('/login')
             response.del_cookie(COOKIE, path='/', secure=True)
             return response
+        if canvas:
+            from .canvas_114 import assign, dispatch
+            slot = await asyncio.to_thread(assign, uid)
+            if slot:
+                return await dispatch(request, f'/run/am114-canvas-{slot}/editor.sock', policy,
+                                      lambda: auth.validate(request['security'], request.cookies))
+            if request.path != '/':
+                raise web.HTTPForbidden()
         return web.FileResponse(ROOT / 'monitor/static/staff.html')
 
     for path in pages:
@@ -111,6 +123,8 @@ def application(auth, host=HOST, sources=SOURCES):
     app.router.add_post('/am/passkey', login)
     app.router.add_get('/', home)
     app.router.add_post('/logout', home)
+    if canvas:
+        app.router.add_route('*', '/{tail:.*}', home)
     return app
 
 
@@ -123,4 +137,4 @@ if __name__ == '__main__':
     # A certificate-less browser receives only a static 403 with installation instructions.
     tls.verify_mode = ssl.CERT_OPTIONAL
     auth = Staff(Path('/var/lib/am114-monitor/users_db.json'))
-    web.run_app(application(auth), host=HOST, port=443, ssl_context=tls, access_log=None)
+    web.run_app(application(auth, canvas=os.environ.get('AM_CANVAS') == 'pilot'), host=HOST, port=443, ssl_context=tls, access_log=None)
