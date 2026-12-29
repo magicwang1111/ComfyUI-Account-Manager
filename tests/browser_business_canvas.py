@@ -1,6 +1,7 @@
 """Edge acceptance using only the explicit staging tree and synthetic loopback data."""
 import json
 import os
+import subprocess
 from pathlib import Path
 
 from aiohttp import web
@@ -9,11 +10,13 @@ from playwright.async_api import async_playwright
 import pytest
 
 import browser_employee_canvas as lab
-from monitor import canvas_extensions as ext
+from monitor import canvas_extensions as ext, staff_114
+from manual.staff_media_114 import PICK
+from PIL import Image
 
 
 @pytest.mark.asyncio
-async def test_business(monkeypatch):
+async def test_business(monkeypatch, tmp_path):
     if not os.getenv('AM_EXTENSION_STAGE'):
         pytest.skip('Set AM_EXTENSION_STAGE to the isolated assets from stage_114_extensions.sh')
     monkeypatch.setattr(ext, 'ROOT', Path(os.environ['AM_EXTENSION_STAGE']).resolve())
@@ -27,16 +30,23 @@ async def test_business(monkeypatch):
         fixture = json.loads(Path(os.environ['AM_SYNTHETIC_NODES']).read_text(encoding='utf8'))
         monkeypatch.setitem(lab.RESPONSES, '/api/object_info', fixture)
 
+    sample=['synthetic.png','synthetic.mp4']
+    if 'MediaInput.Files' in lab.RESPONSES['/api/object_info']:
+        Image.new('RGBA',(448,256),(15,185,164,130)).save(tmp_path/sample[0])
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=480x272:r=24',
+                        '-t','1','-c:v','libx264',str(tmp_path/sample[1])],check=True)
+
     @web.middleware
     async def routes(request, handler):
+        if request.path=='/internal/files/input':
+            return web.json_response(sample)
+        if request.path=='/api/view' and request.query.get('type')=='input' and request.query.get('filename') in sample:
+            return web.FileResponse(tmp_path/request.query['filename'])
         response = ext.static(request.path)
         if response is None:
             response = await handler(request)
-        if request.path == '/':
-            response.headers['Content-Security-Policy'] = (
-                "default-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; "
-                "connect-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; "
-                "base-uri 'none'; form-action 'self'")
+        if not response.prepared:
+            staff_114.editor_headers(response, request.path, True)
         return response
 
     monkeypatch.setitem(lab.RESPONSES, '/api/magicwrapper/prompts', {'items': []})
@@ -63,7 +73,7 @@ async def test_business(monkeypatch):
             expected = {'SetNode', 'GetNode', 'Label (rgthree)', 'Fast Groups Bypasser (rgthree)'}
             assert expected <= set(names), expected - set(names)
             registered = await page.evaluate('''() => window.comfyAPI.app.app.extensions.map(x => x.name)''')
-            required = {'AM114.WorkflowMigration', 'ComfyUI.MagicWrapper.PromptSelect', 'MediaInput.Panel',
+            required = {'AccountManager.UploadExperience', 'AM114.WorkflowMigration', 'ComfyUI.MagicWrapper.PromptSelect', 'MediaInput.Panel',
                         'ComfyUISeedance.Seedance25OmniDynamicInputs', 'Kling.Preview45', 'Wan3ApiVideoPreview',
                         'ComfyUI-Nanobanana.WorkflowMigration', 'KJNodes.SetNode', 'rgthree.FastGroupsBypasser'}
             assert required <= set(registered), required - set(registered)
@@ -80,6 +90,10 @@ async def test_business(monkeypatch):
             }''')
             assert stats == [1, 0, 'Comfyui-Kling-Wrapper Image2Video', 1,
                              'Comfyui-Kling-Wrapper Preview Video', 1, 0, False]
+            if 'MediaInput.Files' in lab.RESPONSES['/api/object_info']:
+                media=await page.evaluate(PICK,sample)
+                assert media['image']==[448,256] and media['video'][:2]==[480,272]
+                assert media['selected']==['image','video']
             if os.getenv('AM_WORKFLOW_INVENTORY'):
                 assert os.getenv('AM_SYNTHETIC_NODES')
                 await check_inventory(page, Path(os.environ['AM_WORKFLOW_INVENTORY']))
