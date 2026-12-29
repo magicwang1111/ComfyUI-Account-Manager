@@ -84,9 +84,14 @@ class VideoRefs:
 def approved_hosts(name=None):
     hosts = frozenset(x.strip().lower() for x in os.getenv('AM114_VIDEO_HOSTS', '').split(',') if x.strip())
     require(hosts and len(hosts) <= 64 and all(len(h) <= 253 and HOST.fullmatch(h) for h in hosts))
-    # Official accelerated result bucket observed on a completed HappyWan job.
-    if name == 'HappyWan Preview Reference To Video' and 'dashscope-result-bj.oss-cn-beijing.aliyuncs.com' in hosts:
+    # Exact result hosts returned by the corresponding authenticated task APIs.
+    # Keep private overrides and unrelated providers independent of these aliases.
+    if name in (WAN, 'HappyWan Preview Reference To Video') and 'dashscope-result-bj.oss-cn-beijing.aliyuncs.com' in hosts:
         return hosts | {'dashscope-a717.oss-accelerate.aliyuncs.com'}
+    if name == SEED+'2.5 Omni-to-Video' and 'ark-content-generation-cn-beijing.tos-cn-beijing.volces.com' in hosts:
+        return hosts | {'ark-acg-cn-beijing.tos-cn-beijing.volces.com'}
+    if name == KLING+'Kling 4.5 Image2Video' and 'v1-kling.klingai.com' in hosts:
+        return hosts | {'v4-fdl.kechuangai.com'}
     return hosts
 
 

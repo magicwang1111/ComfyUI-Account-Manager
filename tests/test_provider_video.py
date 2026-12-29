@@ -124,7 +124,8 @@ def test_happywan_accelerator_is_specific_to_configured_bailian(monkeypatch):
     name = 'HappyWan Preview Reference To Video'
     monkeypatch.setenv('AM114_VIDEO_HOSTS', known)
     assert video.result_host(target, video.approved_hosts(name)) == accelerate
-    for other in [video.WAN, None, video.SEED+'First-Frame-to-Video']:
+    assert video.result_host(target, video.approved_hosts(video.WAN)) == accelerate
+    for other in [None, video.SEED+'First-Frame-to-Video', video.KLING+'Kling 4.5 Image2Video']:
         with pytest.raises(ValueError):
             video.result_host(target, video.approved_hosts(other))
     for bad in [target.replace('a717','other'), target.replace('.com/', '.com.example.org/'),
@@ -133,3 +134,22 @@ def test_happywan_accelerator_is_specific_to_configured_bailian(monkeypatch):
             video.result_host(bad, video.approved_hosts(name))
     monkeypatch.setenv('AM114_VIDEO_HOSTS', 'cdn.example.org')
     assert accelerate not in video.approved_hosts(name)
+
+
+@pytest.mark.parametrize('name,base,host', [
+    (video.SEED+'2.5 Omni-to-Video', 'ark-content-generation-cn-beijing.tos-cn-beijing.volces.com',
+     'ark-acg-cn-beijing.tos-cn-beijing.volces.com'),
+    (video.KLING+'Kling 4.5 Image2Video', 'v1-kling.klingai.com', 'v4-fdl.kechuangai.com'),
+])
+def test_authenticated_result_aliases_have_exact_node_and_origin_scope(monkeypatch,name,base,host):
+    monkeypatch.setenv('AM114_VIDEO_HOSTS',base)
+    url='https://'+host+'/synthetic.mp4'
+    assert video.result_host(url,video.approved_hosts(name))==host
+    for node in video.VIDEO_NAMES-{name}:
+        assert host not in video.approved_hosts(node)
+    for other in (url.replace('https:', 'http:'),url.replace(host,host+'.example.com'),
+                  url.replace(host,'alt.'+host),url.replace(host,host+':444')):
+        with pytest.raises(ValueError):
+            video.result_host(other,video.approved_hosts(name))
+    monkeypatch.setenv('AM114_VIDEO_HOSTS','cdn.example.org')
+    assert host not in video.approved_hosts(name)
