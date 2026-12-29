@@ -73,3 +73,22 @@ def test_scheduler_and_admin_do_not_create_local_keys(tmp_path, monkeypatch):
     policy.PortPolicy(leases.PortLeases(tmp_path / 'ports.db'), 8180, None, None).initialize_bridge()
     assert not (tmp_path / 'admin_bridge.key').exists()
     assert AdminBridge(old, []).key_path == keys / 'admin_bridge.key'
+
+
+def test_isolated_init_requires_invite_and_preserves_existing_policy(tmp_path, monkeypatch):
+    from tools.mfa_console import initialize_isolated
+    from test_mfa import challenge
+    store = Store(tmp_path / 'accounts.json')
+    keys = tmp_path / 'credentials'
+    keys.mkdir()
+    (keys / 'totp.key').write_bytes(Fernet.generate_key())
+    monkeypatch.setenv('AM_CREDENTIALS_DIRECTORY', str(keys))
+    initialize_isolated(store)
+    initialize_isolated(store)
+    assert challenge(store)['stage'] == 'invite'
+    assert store.current()['strict_access'] and store.current()['reject_legacy']
+    with store.db(True) as db:
+        db.execute("UPDATE policy SET body='{}'")
+    with pytest.raises(ValueError, match='empty'):
+        initialize_isolated(store)
+    assert not store.current()['strict_access']

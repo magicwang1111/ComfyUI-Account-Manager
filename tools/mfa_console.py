@@ -10,15 +10,39 @@ from monitor.security import Store
 from monitor.auth import read_accounts
 
 
+def initialize_isolated(store):
+    """Bootstrap an empty authentication database, never migrate an active one."""
+    import json
+
+    if 'AM_CREDENTIALS_DIRECTORY' not in os.environ:
+        raise ValueError('Mounted credentials required')
+    store.provision()
+    policy = dict(strict_access=True, mode='enforce', self_enroll=False, mfa='all',
+                  reject_legacy=True, devices=True, programmatic_api_enabled=False)
+    with store.db(True) as db:
+        row = db.execute("SELECT body FROM policy WHERE uid=''").fetchone()
+        if row and json.loads(row[0]) == policy:
+            return
+        for table in ('policy', 'sessions', 'factors', 'devices', 'invites', 'challenges', 'api_keys', 'events'):
+            if db.execute(f'SELECT 1 FROM {table} LIMIT 1').fetchone():
+                raise ValueError('Requires an empty security database')
+        db.execute("INSERT INTO policy VALUES('',?,1)", (json.dumps(policy),))
+        store.log(db, dict(ip='local', peer='console', port=0), 'isolated_init')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "invite", "reset", "approve"))
+    parser.add_argument("action", choices=("init", "init-isolated", "invite", "reset", "approve"))
     parser.add_argument("username", nargs="?")
     parser.add_argument("--users", type=Path, default=Path("users_db.json"))
     args = parser.parse_args()
     if os.name == "posix" and os.geteuid() != 0:
         raise SystemExit("Local root console required")
     store = Store(args.users)
+    if args.action == 'init-isolated':
+        initialize_isolated(store)
+        print('Isolated authentication policy ready')
+        return
     store.provision()
     if args.action == "init":
         print("MFA storage ready")  # noqa: T201
