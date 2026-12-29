@@ -139,13 +139,15 @@ def test_happywan_accelerator_is_specific_to_configured_bailian(monkeypatch):
 @pytest.mark.parametrize('name,base,host', [
     (video.SEED+'2.5 Omni-to-Video', 'ark-content-generation-cn-beijing.tos-cn-beijing.volces.com',
      'ark-acg-cn-beijing.tos-cn-beijing.volces.com'),
-    (video.KLING+'Kling 4.5 Image2Video', 'v1-kling.klingai.com', 'v4-fdl.kechuangai.com'),
+    *((video.KLING+'Kling 4.5 '+mode, 'v1-kling.klingai.com', 'v4-fdl.kechuangai.com')
+      for mode in ('Image2Video', 'Reference2Video', 'Text2Video')),
 ])
 def test_authenticated_result_aliases_have_exact_node_and_origin_scope(monkeypatch,name,base,host):
     monkeypatch.setenv('AM114_VIDEO_HOSTS',base)
     url='https://'+host+'/synthetic.mp4'
     assert video.result_host(url,video.approved_hosts(name))==host
-    for node in video.VIDEO_NAMES-{name}:
+    scope = {name} if name.startswith(video.SEED) else {video.KLING+'Kling 4.5 '+mode for mode in ('Image2Video', 'Reference2Video', 'Text2Video')}
+    for node in video.VIDEO_NAMES-scope:
         assert host not in video.approved_hosts(node)
     for other in (url.replace('https:', 'http:'),url.replace(host,host+'.example.com'),
                   url.replace(host,'alt.'+host),url.replace(host,host+':444')):

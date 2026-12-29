@@ -93,7 +93,7 @@ def approved_hosts(name=None):
         return hosts | {'dashscope-a717.oss-accelerate.aliyuncs.com'}
     if name == SEED+'2.5 Omni-to-Video' and 'ark-content-generation-cn-beijing.tos-cn-beijing.volces.com' in hosts:
         return hosts | {'ark-acg-cn-beijing.tos-cn-beijing.volces.com'}
-    if name == KLING+'Kling 4.5 Image2Video' and 'v1-kling.klingai.com' in hosts:
+    if name in {KLING+'Kling 4.5 '+mode for mode in ('Image2Video', 'Reference2Video', 'Text2Video')} and 'v1-kling.klingai.com' in hosts:
         return hosts | {'v4-fdl.kechuangai.com'}
     return hosts
 
