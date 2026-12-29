@@ -55,3 +55,25 @@ def ingress_client(request, cfg, peer, local):
     if not matches(ip, cfg.networks['management' if port == 8191 else 'staff']):
         raise ValueError('unapproved source')
     return ip
+
+
+def approved_device(request, cfg):
+    """Call only after ingress_client. The lab proxy overwrites both headers."""
+    from hashlib import sha256
+    from secrets import compare_digest
+    from ssl import PEM_cert_to_DER_cert
+    from urllib.parse import unquote
+    from . import Denied
+
+    proof = request.headers.getall('X-AM-Device-Proxy', [])
+    cert = request.headers.getall('X-AM-Device-Cert', [])
+    if (len(proof) != 1 or len(cert) != 1 or len(proof[0]) < 43
+            or not compare_digest(sha256(proof[0].encode()).hexdigest(), cfg.proxy_digest)):
+        raise Denied('device_required')
+    try:
+        fingerprint = sha256(PEM_cert_to_DER_cert(unquote(cert[0]))).hexdigest()
+    except (ValueError, UnicodeError):
+        raise Denied('device_required') from None
+    if fingerprint not in cfg.devices:
+        raise Denied('device_unapproved')
+    return fingerprint

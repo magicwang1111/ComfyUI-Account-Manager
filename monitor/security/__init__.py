@@ -167,6 +167,11 @@ class Store(Identity, MFA):
                     except ValueError:
                         raise Denied('invalid_ingress') from None
                     ctx.update(ip=ip, trusted=True, secure=True)
+                    if cfg.passkeys and port != 8191:
+                        from .source import approved_device
+                        ctx['certificate'] = approved_device(request, cfg)
+                        ctx['asset'] = cfg.devices[ctx['certificate']]
+                        ctx['origin'] = cfg.origin(port)
                     if request.headers.get('Authorization', '').startswith('Bearer am_live_'):
                         raise Denied('gateway_required')
                     if request.path == '/am/api-request':

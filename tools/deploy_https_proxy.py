@@ -41,9 +41,17 @@ def render(cfg):
     template = (ROOT/'deploy/220/server.conf.in').read_text()
     out = HEADER
     for port, public in sorted(cfg.ports.items()):
-        authority = f'{cfg.host}:{public}'
+        authority = cfg.origin(port)[8:]
         rules = cfg.networks['management' if port == '8191' else 'staff']
-        block = template
+        block = template.replace('listen @authority@', f'listen {cfg.host}:{public}')
+        if cfg.passkeys and port != '8191':
+            block = block.replace('server_name @host@;', '''server_name localhost;
+    ssl_client_certificate /etc/comfy-https/device-ca.crt;
+    ssl_verify_client on;
+    ssl_session_tickets off;
+    ssl_session_cache off;''').replace('@clear@', '''@clear@
+        proxy_set_header X-AM-Device-Cert $ssl_client_escaped_cert;
+        include /etc/comfy-https/device-proxy.conf;''')
         for key, value in dict(authority=authority, host=cfg.host, port=port,
                                escaped=authority.replace('.', '[.]'), size=cfg.upload + 2,
                                allow='\n    '.join(f'allow {net};' for net in rules),

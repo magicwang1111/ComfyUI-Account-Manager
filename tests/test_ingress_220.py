@@ -6,6 +6,32 @@ from monitor.ingress import Ingress, load
 EXAMPLE = ROOT/'deploy/220/ingress.example.json'
 
 
+def test_device_profile(tmp_path):
+    from hashlib import sha256
+    from urllib.parse import quote
+    from aiohttp.test_utils import make_mocked_request
+    from monitor.security import Denied
+    from monitor.security.source import approved_device
+    from test_api_keys import tls_pair
+    _, _, pem, fp = tls_pair(tmp_path)
+    secret = 'x' * 48
+    data = dict(json.loads(EXAMPLE.read_text()), passkey_devices={fp: 'WIN-001'},
+                device_proxy_sha256=sha256(secret.encode()).hexdigest())
+    cfg = Ingress(data)
+    assert cfg.origin(8180) == 'https://localhost:9180'
+    assert render(cfg).count('ssl_verify_client on;') == 4
+    headers = {'X-AM-Device-Cert':quote(pem), 'X-AM-Device-Proxy':secret}
+    req = make_mocked_request('GET','/login',headers=headers)
+    assert approved_device(req,cfg) == fp
+    with pytest.raises(Denied):
+        approved_device(make_mocked_request('GET','/login'),cfg)
+    cfg.devices.clear()
+    with pytest.raises(Denied):
+        approved_device(req,cfg)
+    with pytest.raises(ValueError):
+        Ingress(dict(data, host='192.0.2.1'))
+
+
 def test_routes():
     cfg = load(EXAMPLE)
     text = render(cfg)

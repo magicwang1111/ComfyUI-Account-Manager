@@ -1,5 +1,6 @@
 """Shared by the worker, standalone services and offline renderer."""
 import json
+import re
 import os
 from functools import lru_cache
 from ipaddress import IPv4Address, ip_network
@@ -18,6 +19,20 @@ class Ingress:
                 or not any(IPv4Address(self.host) in n for n in LAB_NETWORKS)
                 or (data['backend'], self.proxy) != ('127.0.0.1', '127.0.0.2') or self.host == self.proxy):
             raise ValueError('expected isolated test bindings')
+        # WebAuthn requires a DNS RP ID. Keep this test profile on loopback only.
+        self.passkeys = 'passkey_devices' in data
+        self.devices = data.get('passkey_devices', {})
+        self.proxy_digest = data.get('device_proxy_sha256', '')
+        if self.passkeys:
+            if (self.host != '127.0.0.1' or not isinstance(self.devices, dict)
+                    or not re.fullmatch('[a-f0-9]{64}', self.proxy_digest)):
+                raise ValueError('invalid passkey profile')
+            seen = set()
+            for fingerprint, asset in self.devices.items():
+                if (not re.fullmatch('[a-f0-9]{64}', fingerprint) or not isinstance(asset, str)
+                        or not re.fullmatch(r'(WIN|MAC)-[A-Z0-9-]{1,40}', asset) or asset in seen):
+                    raise ValueError('invalid device inventory')
+                seen.add(asset)
         self.ports = data['ports']
         if set(self.ports) != {'8180', '8181', '8182', '8183', '8191'}:
             raise ValueError('invalid logical ports')
@@ -58,7 +73,8 @@ class Ingress:
             raise ValueError('unknown role')
 
     def origin(self, port):
-        return f'https://{self.host}:{self.ports[str(port)]}'
+        name = 'localhost' if self.passkeys and self.application(port) else self.host
+        return f'https://{name}:{self.ports[str(port)]}'
 
     def application(self, port):
         if str(port) not in self.ports or str(port) == '8191':
