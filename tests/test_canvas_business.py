@@ -81,3 +81,15 @@ def test_cpu_graph(body):
 def test_reject_outside_policy(body):
     with pytest.raises(ValueError):
         clean_prompt(body)
+
+
+def test_gemini_public_video_page():
+    name='ComfyUI-LLM Gemini 4 Agent'
+    link='https://www.tiktok.com/@demo/video/1234567890123456789'
+    prompt='Read this public page '+link
+    assert clean_prompt(graph(node(name,prompt=prompt)))['prompt']['1']['inputs']['prompt']==prompt
+    for bad in (link+'?tracking=1',link+' '+link,link.replace('.com/', '.com.invalid/'),link+'/more'):
+        with pytest.raises(ValueError):
+            clean_prompt(graph(node(name,prompt=bad)))
+    with pytest.raises(ValueError):
+        clean_prompt(graph(node('ComfyUI-LLM Agent SDK',prompt=prompt)))

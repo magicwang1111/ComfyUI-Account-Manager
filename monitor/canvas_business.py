@@ -104,7 +104,15 @@ def clean_fields(name,fields,graph,parents):
             value=list(value)
         else:
             if isinstance(value,str):
-                safe_text(value)
+                if name=='ComfyUI-LLM Gemini 4 Agent' and key=='prompt':
+                    # One public video page only. The isolated Gemini adapter sends a
+                    # structured page ID to its vendor, never a caller-controlled host.
+                    scrubbed = re.sub(r'(?<!\S)https://www\.tiktok\.com/@[A-Za-z0-9_.]{1,32}/video/[0-9]{10,24}(?=\s|$)',
+                                      '[TikTok]',value,count=1)
+                    require(len(value)<=65536)
+                    safe_text(scrubbed)
+                else:
+                    safe_text(value)
             else:
                 require(type(value) in (bool,int,float) and -(1<<63)<=value<(1<<64) and math.isfinite(value))
         if key in BOUNDS:
