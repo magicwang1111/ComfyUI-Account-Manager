@@ -53,6 +53,15 @@ def read_uploads(root, start, end, owner=None, port=None, limit=2000):
     return rows[:limit], partial or len(rows)>limit
 
 
+def merge_archive(directory, live, partial, start, end, owner=None, port=None, limit=2000):
+    """Read the monitor-only historical copy with the same query and global limit."""
+    if not directory.is_dir():
+        return live, partial
+    archived, truncated = read_uploads(directory, start, end, owner, port, limit)
+    rows = sorted(live + archived, key=lambda row: row['started_at'], reverse=True)
+    return rows[:limit], partial or truncated or len(rows) > limit
+
+
 def percentile(values, q):
     values=sorted(v for v in values if v is not None)
     return values[max(0,math.ceil(len(values)*q)-1)] if values else None

@@ -67,13 +67,20 @@ def _duration(row, end):
     return delta if math.isfinite(delta) and delta >= 0 else None
 
 
+def owner_label(uid, accounts):
+    if uid.startswith('legacy-'):
+        name, _, tag = uid[7:].rpartition('-')
+        return '历史 · ' + (name if name and name != '匿名' else tag[:8]), False
+    account = accounts.get(uid)
+    return (account.get('username', uid), False) if account else (f'已删除 · {uid}', True)
+
+
 def present(row, accounts, detail=False):
     row = safe_job_times(dict(row))
     row["request_source"] = row.get("request_source") or "unknown"
     uid = row["owner_id"]
-    account = accounts.get(uid)
-    row.update(username=account.get("username", uid) if account else f"已删除 · {uid}",
-               deleted_user=account is None, queue_seconds=_duration(row, "started_at"),
+    name, deleted = owner_label(uid, accounts)
+    row.update(username=name, deleted_user=deleted, queue_seconds=_duration(row, "started_at"),
                total_seconds=_duration(row, "finished_at") if row.get("status") in TERMINAL else None,
                attribution_note=ATTRIBUTION)
     message = row.pop("error_message", None)
@@ -274,11 +281,10 @@ class Reports:
         for uid in owners:
             if params.get("owner_id") is not None and uid != params["owner_id"]:
                 continue
-            account = accounts.get(uid)
-            name = account.get("username", uid) if account else f"已删除 · {uid}"
+            name, deleted = owner_label(uid, accounts)
             if search and search not in str(name).casefold() and search not in uid.casefold():
                 continue
-            row = {**empty, **rows.get(uid, {}), "owner_id": uid, "username": name, "deleted_user": account is None}
+            row = {**empty, **rows.get(uid, {}), "owner_id": uid, "username": name, "deleted_user": deleted}
             row.update({key: active.get(uid, {}).get(key, 0) for key in ("queued", "running", "waiting")})
             row.update(last_job=latest.get(uid), last_abnormal=abnormal.get(uid),
                        last_run_at=latest.get(uid, {}).get("finished_at"),

@@ -26,7 +26,7 @@ from .auth import Auth, AuthError, COOKIE, read_accounts
 from .connection_storage import MonitorStorage
 from .admin_bridge import AdminBridge
 from . import local_policy
-from .upload_storage import read_uploads, report as upload_report
+from .upload_storage import merge_archive, read_uploads, report as upload_report
 
 LOG = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / 'static'
@@ -383,6 +383,11 @@ async def detail(request):
     result = await state.work(state.reports.job, request.match_info['prompt_id'], users)
     if result is None:
         raise web.HTTPNotFound()
+    if result['sequence'] < 0 and result['diagnostic_source'] == 'legacy':
+        result.update(cloud_calls=[], cloud_calls_available=False, cancel_audit_unavailable=True,
+                      attribution_note='历史归属仅供核对，未关联新账号。已隔离工作流、错误原文及云端请求。')
+        result.update(await state.metadata())
+        return web.json_response(result)
     try:
         result['cloud_calls'] = await state.work(state.source.cloud_calls, result['prompt_id'], result['owner_id'])
         result['cloud_calls_available'] = True
@@ -578,6 +583,8 @@ async def uploads(request):
     else:
         if not root.is_dir(): return web.json_response({'error':'upload_source_unavailable'},status=503)
         rows,partial=await state.work(read_uploads,root,start,end,query.get('user_id'),port)
+    rows,partial=await state.work(merge_archive,state.config.database.parent/'legacy-uploads',
+                                  rows,partial,start,end,query.get('user_id'),port)
     group=query.get('size_group')
     if group:
         groups={'small':(0,1e6),'medium':(1e6,1e7),'large':(1e7,1e8),'huge':(1e8,1e9),'giant':(1e9,float('inf'))}

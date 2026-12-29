@@ -147,10 +147,14 @@ class Store:
         with closing(self.connect()) as db:
             state = self.read_state(db)
             count, first, last = db.execute("SELECT COUNT(*),MIN(submitted_at),MAX(submitted_at) FROM jobs").fetchone()
+            archive = db.execute("SELECT value FROM monitor_meta WHERE key='legacy_total'").fetchone()
+            historical = state.get('historical_total')
+            if archive and historical is not None:
+                historical += int(archive[0])
             error_counts = {row[0] or "unchecked": row[1] for row in db.execute(
                 "SELECT message_state,COUNT(*) FROM jobs WHERE status='failed' GROUP BY message_state")}
         return {
-            "imported": count, "historical_total": state.get("historical_total"),
+            "imported": count, "historical_total": historical,
             "backfill_complete": bool(state.get("backfill_complete")),
             "last_success_at": state.get("last_success_at"), "error_code": state.get("error_code"),
             "coverage_from": safe_timestamp(first), "coverage_to": safe_timestamp(last),
@@ -261,7 +265,7 @@ class SyncEngine:
             # Late results are most likely just after a worker disappears. Keep
             # periodic full reconciliation independent of this targeted retry.
             lost = [row[0] for row in local.execute("""
-                SELECT prompt_id FROM jobs WHERE status='worker_lost'
+                SELECT prompt_id FROM jobs WHERE status='worker_lost' AND sequence>0
                 AND (last_checked_at > :now OR :now - last_checked_at >= CASE
                     WHEN coalesce(finished_at, submitted_at, :now) > :now - 600 THEN 5
                     WHEN coalesce(finished_at, submitted_at, :now) > :now - 3600 THEN 30
