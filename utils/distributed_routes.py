@@ -49,7 +49,10 @@ class DistributedRoutes:
         headers = {}
         if request.get('security'):
             ip=request['security']['ip']
-            proof=self.signer.headers('SOURCE',ip,b'')
+            audience = request.get('am_cookie', '')
+            if audience:
+                headers['X-AM-Audience'] = audience
+            proof=self.signer.headers('SOURCE',ip,audience.encode())
             headers.update({'X-AM-Peer':ip,'X-AM-Peer-Time':proof[self.signer.HEADER_TIMESTAMP],
                             'X-AM-Peer-Proof':proof[self.signer.HEADER_SIGNATURE]})
         for name in (
@@ -58,8 +61,17 @@ class DistributedRoutes:
             "Content-Type",
             "Accept",
             "Range",
+            "If-Range",
             "Comfy-Usage-Source",
         ):
+            if name == 'Cookie' and request.get('am_cookie'):
+                from http.cookies import SimpleCookie
+                selected = SimpleCookie()
+                for key, value in request.cookies.items():
+                    if key == request['am_cookie'] or re.fullmatch('__Host-editor-am_device_[a-f0-9]{16}', key):
+                        selected[key] = value
+                headers[name] = selected.output(header='', sep=';').strip()
+                continue
             value = request.headers.get(name)
             if value:
                 headers[name] = value

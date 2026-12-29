@@ -79,3 +79,21 @@ def test_renew_inactive(monkeypatch):
     assert calls[0][:2] == ['nginx','-t']
     assert calls[1:] == [['systemctl','reload','comfy-ingress'], ['systemctl','try-restart','comfy-https-gateway']]
     assert ports == [9180,9181,9182,9183,9191,8443]
+
+
+def test_worker_preserves_only_signed_editor_audience(tmp_path):
+    from aiohttp.test_utils import make_mocked_request
+    from test_asset_routing import load as module
+    signer = module('internal_api').InternalSigner(tmp_path/'test.secret')
+    routes = module('distributed_routes').DistributedRoutes(None,signer,None,8180,60)
+    request = make_mocked_request('GET','/api/assets',headers={
+        'Cookie':'__Host-am_web_8180=one; __Host-am_web_8181=two; __Host-am_security=three; '
+                 '__Host-editor-am_device_0123456789abcdef=four', 'If-Range':'test'})
+    request['security'] = {'ip':'10.1.2.3'}
+    request['am_cookie'] = '__Host-am_web_8180'
+    headers = routes._forward_headers(request)
+    assert 'one' in headers['Cookie'] and 'four' in headers['Cookie']
+    assert 'two' not in headers['Cookie'] and 'three' not in headers['Cookie']
+    assert headers['If-Range'] == 'test'
+    assert signer.verify('SOURCE',headers['X-AM-Peer'],headers['X-AM-Audience'].encode(),
+                         headers['X-AM-Peer-Time'],headers['X-AM-Peer-Proof'])

@@ -13,7 +13,7 @@ from monitor.ingress import load
 
 SITE = Path('/etc/comfy-https/ingress.conf')
 CLEAR = ('Forwarded X-Forwarded-Host X-Forwarded-Port X-Forwarded-Server X-Forwarded-Ssl '
-         'X-Account-Manager-Signature X-Account-Manager-Timestamp X-AM-Gateway X-AM-Peer X-AM-Peer-Time X-AM-Peer-Proof X-AM-Client-Cert '
+         'X-Account-Manager-Signature X-Account-Manager-Timestamp X-AM-Gateway X-AM-Audience X-AM-Peer X-AM-Peer-Time X-AM-Peer-Proof X-AM-Client-Cert '
          'X-AM-Client-Verify X-SSL-Client-Cert X-SSL-Client-Verify').split()
 HEADER = '''pid /run/comfy-ingress.pid;
 error_log /dev/null;

@@ -179,7 +179,7 @@ class Store(Identity, MFA):
                     raise Denied('https_required')
                 if port in range(8180, 8188):
                     ctx['device_prefix'] = '__Host-editor-'
-                    request['am_cookie'] = f'__Host-am_web_{port}'
+                    request.setdefault('am_cookie', f'__Host-am_web_{port}')
             if request.get('am_gateway_application'):
                 ctx.update(secure=True, gateway_application=True)
             request["security"] = ctx

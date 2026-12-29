@@ -126,11 +126,16 @@ def ingress(store, signer=None, local_delegation=None):
                         and signer.verify(
                             "SOURCE",
                             request.headers["X-AM-Peer"],
-                            b"",
+                            request.headers.get('X-AM-Audience', '').encode(),
                             request.headers.get("X-AM-Peer-Time", ""),
                             request.headers.get("X-AM-Peer-Proof", ""),
                         )
                     ):
+                        if cfg:
+                            audience = request.headers.get('X-AM-Audience')
+                            if audience not in {f'__Host-am_web_{p}' for p in cfg.ports if cfg.application(p)}:
+                                raise Denied('invalid_audience')
+                            request['am_cookie'] = audience
                         request["am_verified_peer"] = str(
                             address(request.headers["X-AM-Peer"])
                         )
@@ -300,7 +305,7 @@ def authenticated(store, users):
         uid = claims["id"]
         ctx = request["security"]
 
-        if request.get('am_cookie') and not request.get('am_internal_transport') and claims.get('am_audience') != request['am_cookie']:
+        if request.get('am_cookie') and claims.get('am_audience') != request['am_cookie']:
             raise Denied('session_expired', 401)
 
         def check():
