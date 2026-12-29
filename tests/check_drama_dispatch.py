@@ -142,7 +142,7 @@ async def upload():
     sources={'png':('image',[(f'color=c={color}:s=512x512:d=1','-frames:v','1')
                              for color in ('blue','green','yellow','orange','purple','red')]),
              'wav':('audio',[(f'sine=frequency={hz}:duration=4','-ar','24000') for hz in (330,550)]),
-             'mp4':('video',[('testsrc2=s=384x384:r=12:d=4','-c:v','libx264','-pix_fmt','yuv420p')])}
+             'mp4':('video',[('testsrc2=s=540x960:r=25:d=4','-c:v','libx264','-pix_fmt','yuv420p')])}
     files={}
     with tempfile.TemporaryDirectory() as tmp:
         for extension,(kind,recipes) in sources.items():
