@@ -1,4 +1,5 @@
 """Same-origin administrator HTTP API and isolated background workers."""
+import os
 import secrets
 import asyncio
 import csv
@@ -24,6 +25,7 @@ from .security.http import attach, intermediate, failure
 from .auth import Auth, AuthError, COOKIE, read_accounts
 from .connection_storage import MonitorStorage
 from .admin_bridge import AdminBridge
+from . import local_policy
 from .upload_storage import read_uploads, report as upload_report
 
 LOG = logging.getLogger(__name__)
@@ -56,6 +58,7 @@ class Runtime:
         from .collector import Collector
         from .sampling import ResourceHistory
         self.config = config
+        self.policy_socket = os.getenv('AM_POLICY_SOCKET')
         self.administration = AdminBridge(config.admin_bridge_key or config.scheduler.parent/'admin_bridge.key',
                                          [p for p in config.ports if p>=8184]+[p for p in config.ports if p<8184])
         self.security = SecurityStore(config.users)
@@ -530,8 +533,12 @@ async def connections(request):
         hours = int(request.query.get('hours', '1'))
         port = int(request.query['port']) if 'port' in request.query else None
         if hours not in (1, 24, 168) or port is not None and port not in range(8180, 8188): raise ValueError()
+        if state.policy_socket:
+            return web.json_response(await local_policy.call(state.policy_socket,'history',dict(hours=hours,port=port)))
         return web.json_response({'samples': await state.work(store.history, hours, port),
                                  'maintenance': await state.work(store.maintenance, hours, port)})
+    if state.policy_socket:
+        return web.json_response(await local_policy.call(state.policy_socket,'connections',{}))
     return web.json_response({'instances': await state.work(store.current)})
 
 
@@ -553,6 +560,8 @@ async def administration(request):
     state=request.app[STATE]
     data=await request.json() if request.method=='POST' else {'action':'read'}
     if not isinstance(data,dict): raise ValueError('action')
+    if state.policy_socket:
+        return await local_policy.administer(state, request[ADMIN]['id'], request['security'], data)
     status,result=await state.work(state.administration.request,request[ADMIN]['id'],data)
     return web.json_response(result,status=status)
 
@@ -564,8 +573,11 @@ async def uploads(request):
     if not math.isfinite(start+end) or start>end or end-start>90*86400 or not 0<=offset<=2000:
         raise ValueError('filter')
     root=state.config.upload_dir or state.config.scheduler.parent/'upload-monitor'
-    if not root.is_dir(): return web.json_response({'error':'upload_source_unavailable'},status=503)
-    rows,partial=await state.work(read_uploads,root,start,end,query.get('user_id'),port)
+    if state.policy_socket:
+        rows,partial=await local_policy.call(state.policy_socket,'uploads',dict(start=start,end=end,owner=query.get('user_id'),port=port))
+    else:
+        if not root.is_dir(): return web.json_response({'error':'upload_source_unavailable'},status=503)
+        rows,partial=await state.work(read_uploads,root,start,end,query.get('user_id'),port)
     group=query.get('size_group')
     if group:
         groups={'small':(0,1e6),'medium':(1e6,1e7),'large':(1e7,1e8),'huge':(1e8,1e9),'giant':(1e9,float('inf'))}
