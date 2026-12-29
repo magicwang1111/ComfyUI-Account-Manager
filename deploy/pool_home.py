@@ -1,0 +1,176 @@
+"""Keep validated prompts, media, history and websocket ownership on the account's home shard."""
+import asyncio
+import base64
+from contextlib import closing
+import heapq
+import json
+import sqlite3
+import time
+import uuid
+
+from aiohttp import web
+
+if __package__:
+    from . import canvas_114, canvas_workspace as workspace, pool_media as media
+else:
+    import canvas_114
+    import canvas_workspace as workspace
+    import pool_media as media
+
+PROGRESS = ('execution_start', 'execution_cached', 'executing', 'progress', 'progress_state')
+TERMINAL = ('execution_success', 'execution_error', 'execution_interrupted')
+
+
+def require(ok):
+    if not ok:
+        raise web.HTTPConflict()
+
+
+def check_id(job):
+    try:
+        require(type(job) is str and str(uuid.UUID(job, version=4)) == job)
+    except ValueError:
+        raise web.HTTPBadRequest() from None
+    return job.replace('-', '')
+
+
+def error(job, code):
+    now = int(time.time() * 1000)
+    message = {'prompt_id': job, 'timestamp': now, 'exception_type': 'RuntimeError',
+               'node_id': '', 'node_type': '', 'executed': [], 'current_inputs': {}, 'current_outputs': [],
+               'traceback': [], 'exception_message': '任务未能交付，请先核对生成状态，避免重复提交。 [AM114:' + code + ']'}
+    return {'outputs': {}, 'meta': {}, 'status': {'completed': False, 'status_str': 'error',
+            'messages': [['execution_error', message]]}}
+
+
+class Home:
+    def __init__(self, server, state):
+        self.server = server
+        self.state = state
+        self.queue = server.prompt_queue
+        self.path = state / 'pending.sqlite3'
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS pending (job TEXT PRIMARY KEY, token TEXT, item TEXT, receipt TEXT, at REAL)')
+            db.execute('DELETE FROM pending WHERE receipt IS NOT NULL AND at<?', (time.time() - 86400,))
+            for token, raw in db.execute('SELECT token,item FROM pending WHERE item IS NOT NULL ORDER BY at'):
+                with workspace.context(token):
+                    self.queue.put(tuple(json.loads(raw)))
+        self.original_put = self.queue.put
+        self.queue.put = self.enqueue
+
+    def enqueue(self, item):
+        check_id(item[1])
+        require(len(item) == 6 and not item[5])
+        # Only the cleaned six-field tuple is persisted while delivery is pending. Bindings
+        # are reconstructed locally and are never transferred to an execution instance.
+        raw = json.dumps(item, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute('INSERT INTO pending VALUES(?,?,?,NULL,?)', (item[1], workspace.current(), raw, time.time()))
+            self.original_put(item)
+
+    def receipt(self, job):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute('SELECT receipt FROM pending WHERE job=?', (job,)).fetchone()
+        if row and row[0]:
+            return json.loads(row[0])
+
+    def start(self, job):
+        q = self.queue
+        with q.mutex:
+            for key, item in q.currently_running.items():
+                if item[1] == job:
+                    return key, item
+            for index, item in enumerate(q.queue):
+                if item[1] == job:
+                    q.queue.pop(index)
+                    heapq.heapify(q.queue)
+                    key = q.task_counter
+                    q.task_counter += 1
+                    q.currently_running[key] = item
+                    self.server.queue_updated()
+                    return key, item
+        raise web.HTTPNotFound()
+
+    def root(self, job):
+        token = workspace.owner(job)
+        require(token is not None)
+        root = self.state / 'workspaces' / token
+        require(root.resolve(strict=True) == root)
+        for kind in ('input', 'output', 'temp'):
+            folder = root / kind
+            folder.mkdir(mode=0o700, exist_ok=True)
+            require(folder.resolve(strict=True) == folder)
+        return root
+
+    async def export(self, request, job):
+        _, item = self.start(job)
+        root = self.root(job)
+        files = await asyncio.to_thread(media.inputs, item[2], root / 'input')
+        # Never pass the real websocket ID, workspace identifier or browser metadata.
+        payload = dict(job=job, graph=item[2], outputs=item[4], created=item[3]['create_time'])
+        return await media.send(request, root, files, payload)
+
+    async def progress(self, request, job):
+        _, item = self.start(job)
+        sid = item[5].get('client_id')
+        if not sid or sid not in self.server.sockets:
+            await request.release()
+            return web.json_response({})
+        require(sid.startswith(workspace.owner(job) + '_'))
+        rows = await request.json()
+        require(type(rows) is list and len(rows) <= 256)
+        for event, data in rows:
+            if event == 'preview' and type(data) is str and len(data) <= 12 << 20:
+                target = self.server.sockets.get(sid)
+                if target is not None:
+                    await target.send_bytes(base64.b64decode(data, validate=True))
+            elif event in PROGRESS and isinstance(data, dict) and data.get('prompt_id') == job:
+                self.server.send_sync(event, data, sid)
+        return web.json_response({})
+
+    def finish(self, job, data):
+        key, item = self.start(job)
+        sid = item[5].get('client_id')
+        status = data['status']
+        require(status['status_str'] in ('error', 'success'))
+        for _, message in status['messages']:
+            require(message.get('prompt_id') == job)
+        result = dict(outputs=media.published(data['outputs'], check_id(job)), meta=data.get('meta', {}))
+        receipt = canvas_114.history_status({'status': status})
+        with closing(sqlite3.connect(self.path)) as db, db:
+            changed = db.execute('UPDATE pending SET item=NULL,token=NULL,receipt=?,at=? WHERE job=? AND item IS NOT NULL',
+                                 (json.dumps(receipt), time.time(), job))
+            require(changed.rowcount == 1)
+            self.queue.task_done(key, result, self.queue.ExecutionStatus(**status), process_item=lambda p: p[:5])
+        if sid:
+            require(sid.startswith(workspace.owner(job) + '_'))
+            for node, value in result['outputs'].items():
+                meta = result['meta'].get(node, {})
+                self.server.send_sync('executed', dict(prompt_id=job, node=node, output=value,
+                                      display_node=meta.get('display_node', node)), sid)
+            for event, message in status['messages']:
+                if event in TERMINAL:
+                    self.server.send_sync(event, message, sid)
+            self.server.send_sync('executing', {'node': None, 'prompt_id': job}, sid)
+        return receipt
+
+    async def handle(self, request, op, job):
+        if op == 'export' and request.method == 'GET':
+            return await self.export(request, job)
+        if op == 'receipt' and request.method == 'GET':
+            return web.json_response({'receipt': self.receipt(job)})
+        require(request.method == 'POST')
+        if op == 'progress':
+            return await self.progress(request, job)
+        receipt = self.receipt(job)
+        if receipt:
+            await request.release()
+            return web.json_response(receipt)
+        if op == 'deliver':
+            data = await media.receive(request.content, self.root(job), ('temp', 'output'), prefix=[check_id(job)])
+            require(data.get('job') == job)
+        elif op == 'failed':
+            data = error(job, 'unknown')
+        else:
+            raise web.HTTPNotFound()
+        return web.json_response(self.finish(job, data))
