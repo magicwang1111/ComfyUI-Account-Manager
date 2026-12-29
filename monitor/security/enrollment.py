@@ -1,0 +1,99 @@
+"""Approval-only enrollment. All decisions run inside the security DB writer lock."""
+import re
+import secrets
+import time
+import uuid
+
+from . import Denied
+
+ACTIONS = {'passkey_approve', 'passkey_reject', 'passkey_reset'}
+SCHEMA = '''
+CREATE TABLE IF NOT EXISTS enrollments(
+    id TEXT PRIMARY KEY, uid TEXT NOT NULL, username TEXT COLLATE NOCASE NOT NULL,
+    employee TEXT, asset TEXT, cert TEXT, ip TEXT, created REAL, until REAL,
+    state TEXT, actor TEXT, credential BLOB, key_id BLOB UNIQUE, counter INTEGER, last REAL);
+CREATE UNIQUE INDEX IF NOT EXISTS enrolled_device ON enrollments(cert)
+    WHERE state IN ('pending','approved','active');
+CREATE UNIQUE INDEX IF NOT EXISTS enrolled_name ON enrollments(username)
+    WHERE state IN ('pending','approved','active');
+CREATE TABLE IF NOT EXISTS ceremonies(
+    id TEXT PRIMARY KEY, enrollment TEXT, origin TEXT, purpose TEXT, expires REAL, body TEXT);
+'''
+
+
+def expire(db):
+    db.execute("UPDATE enrollments SET state='expired' WHERE state IN ('pending','approved') AND until<=?",
+               (time.time(),))
+
+
+def listing(store):
+    with store.db(True) as db:
+        expire(db)
+        return [dict(r) for r in db.execute('''SELECT id, username, employee, asset, ip, created, until,
+                state, last FROM enrollments ORDER BY created DESC''')]
+
+
+def apply(store, users, ctx, username, employee):
+    if (not isinstance(username,str) or not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_]{2,31}',username)
+            or not isinstance(employee,str) or not re.fullmatch(r'[\w· .-]{1,48}', employee)
+            or not employee.strip()):
+        raise Denied('invalid_employee',400)
+    with store.db(True) as db:
+        expire(db)
+        now = time.time()
+        old = db.execute("SELECT * FROM enrollments WHERE cert=? AND state IN ('pending','approved','active')",
+                         (ctx['certificate'],)).fetchone()
+        if old and old['username'] == username and old['employee'] == employee:
+            return old['id']
+        if old or db.execute("SELECT 1 FROM enrollments WHERE username=? AND state IN ('pending','approved','active')",
+                             (username,)).fetchone():
+            raise Denied('registration_unavailable',409)
+        if db.execute('SELECT count(*) FROM enrollments WHERE cert=? AND created>?',
+                      (ctx['certificate'],now-3600)).fetchone()[0] >= 5:
+            raise Denied('request_limit',429)
+        uid = str(uuid.uuid4())
+        for existing, account in users.load_users().items():
+            if account['username'].casefold() != username.casefold():
+                continue
+            if (account.get('admin') or not account.get('passkey_only') or account['username'] != username
+                    or not db.execute("SELECT 1 FROM enrollments WHERE uid=? AND state='reset'",(existing,)).fetchone()):
+                raise Denied('registration_unavailable',409)
+            uid = existing
+        policy = store.check_user(db,ctx,uid,False)
+        if policy['pause_logins']:
+            raise Denied('logins_paused')
+        rid = secrets.token_hex(16)
+        db.execute('''INSERT INTO enrollments(id,uid,username,employee,asset,cert,ip,created,until,state)
+                      VALUES(?,?,?,?,?,?,?,?,?,'pending')''',
+                   (rid,uid,username,employee,ctx['asset'],ctx['certificate'],ctx['ip'],now,now+86400))
+        store.log(db,ctx,'passkey_requested',username,rid)
+        return rid
+
+
+def decide(store, db, ctx, actor, rid, op):
+    now = time.time()
+    row = db.execute('SELECT * FROM enrollments WHERE id=?',(rid,)).fetchone()
+    if not ctx['secure'] or not row or row['uid'] == actor:
+        raise Denied('request_unavailable',409)
+    uid = row['uid']
+    if op == 'passkey_reset':
+        if row['state'] != 'active':
+            raise Denied('request_unavailable',409)
+        store.clear_user(db,uid)
+        db.execute("UPDATE enrollments SET state='reset', actor=?, credential=NULL, until=? WHERE id=?",
+                   (actor,now,rid))
+        db.execute('DELETE FROM ceremonies WHERE enrollment=?',(rid,))
+    else:
+        if row['state'] != 'pending' or row['until'] <= now:
+            raise Denied('request_unavailable',409)
+        approved = op == 'passkey_approve'
+        if approved:
+            previous = db.execute("SELECT actor FROM enrollments WHERE uid=? AND state='reset' ORDER BY until DESC LIMIT 1",
+                                  (uid,)).fetchone()
+            if previous and previous[0] == actor:
+                raise Denied('second_reviewer_required')
+            if ctx['inventory'].get(row['cert']) != row['asset']:
+                raise Denied('device_unapproved')
+        db.execute('UPDATE enrollments SET state=?, actor=?, until=? WHERE id=?',
+                   ('approved' if approved else 'rejected', actor, now+600 if approved else now,rid))
+    store.log(db,ctx,op,row['username'],rid+' '+actor)

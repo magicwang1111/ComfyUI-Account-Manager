@@ -5,7 +5,7 @@ from aiohttp import web
 from ..auth import read_accounts
 from . import DEFAULTS, Denied
 from .identity import digest
-from . import api_keys, applications
+from . import api_keys, applications, enrollment
 
 GLOBAL = {
     "mtls_proxies", "pause_api_submit", "strict_access", "pause_logins",
@@ -83,7 +83,7 @@ def action(store, accounts, ctx, actor, sid, data):
             raise Denied("session_expired", 401)
         changes = data.get("changes", {})
         result = {"ok": True}
-        sensitive = op in (api_keys.ACTIONS | applications.DECISIONS) or op in ("approve", "invite", "reset", "cancel_invite", "regenerate") or (
+        sensitive = op in enrollment.ACTIONS or op in (api_keys.ACTIONS | applications.DECISIONS) or op in ("approve", "invite", "reset", "cancel_invite", "regenerate") or (
             op == "policy"
             and set(changes).intersection(
                 {
@@ -107,6 +107,9 @@ def action(store, accounts, ctx, actor, sid, data):
         if sensitive:
             if not store.verify(db, actor, data.get("otp", ""), ctx):
                 return store.wrong(db, actor, ctx, store.policy(db, actor))
+        if op in enrollment.ACTIONS:
+            enrollment.decide(store, db, ctx, actor, key, op)
+            return result
         if op in (api_keys.ACTIONS | applications.DECISIONS):
             if not uid or not ctx.get("secure"):
                 raise Denied("secure_account_required")
@@ -269,6 +272,8 @@ async def center(request):
     from ..ingress import current
 
     state = request.app[STATE]
+    cfg = current()
+    can_review = cfg and cfg.passkeys and request['security']['port'] in (8191, cfg.admin)
     accounts = await state.work(read_accounts, state.config.users)
     if request.method == "POST":
         data = await request.json()
@@ -276,6 +281,10 @@ async def center(request):
             raise ValueError("action")
         if current() and data['action'] in ('api_approve_request', 'api_create', 'api_reveal', 'api_rotate'):
             raise Denied('issuance_disabled')
+        if data['action'] in enrollment.ACTIONS:
+            if not can_review:
+                raise Denied('passkey_review_disabled')
+            request['security']['inventory'] = cfg.devices
         result = await state.work(
             action,
             state.security,
@@ -289,6 +298,8 @@ async def center(request):
         result = await state.work(
             report, state.security, accounts, request.query.get("ip", ""), request.query.get("q", "")[:128]
         )
+        if can_review:
+            result['enrollments'] = await state.work(enrollment.listing, state.security)
         result['issuance_disabled'] = bool(current())
         result['managed_gateway'] = bool(getattr(state, 'vault', None))
     return web.json_response(result, status=result.pop("status", 200), headers={"Cache-Control": "no-store"})

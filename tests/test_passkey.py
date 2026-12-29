@@ -1,0 +1,40 @@
+import time
+
+import pytest
+from monitor.security import Denied, enrollment
+from monitor.security.admin import action
+from test_security_http import Users, prepare
+
+
+def lab(tmp_path):
+    path, _, store, _ = prepare(tmp_path)
+    ctx = dict(certificate='a'*64, asset='WIN-1', ip='127.0.0.1', peer='127.0.0.2',
+               port=8180, origin='https://localhost:9180', secure=True, inventory={'a'*64:'WIN-1'})
+    return store, Users(path), ctx
+
+
+def test_approval(tmp_path,monkeypatch):
+    store, users, ctx = lab(tmp_path)
+    with pytest.raises(Denied):
+        enrollment.apply(store, users, ctx, 'Alice','Alice')
+    rid = enrollment.apply(store,users,ctx,'worker','Staff')
+    assert enrollment.apply(store,users,ctx,'worker','Staff') == rid
+    assert not users.get_user('worker')[0]
+    with pytest.raises(Denied):
+        enrollment.apply(store, users, dict(ctx,certificate='b'*64), 'worker','Staff')
+    with store.db(True) as db:
+        db.execute("INSERT INTO sessions(id,uid,admin,until) VALUES('sid','admin',1,?)",(time.time()+300,))
+    data = dict(action='passkey_approve',id=rid)
+    assert action(store,{},ctx,'admin','sid',data)['status'] == 403
+    assert enrollment.listing(store)[0]['state'] == 'pending'
+    monkeypatch.setattr(store,'verify',lambda *a:True)
+    assert action(store,{},ctx,'admin','sid',data)['ok']
+    assert enrollment.listing(store)[0]['state'] == 'approved'
+    with pytest.raises(Denied):
+        action(store,{},ctx,'admin','sid',data)
+    with store.db(True) as db:
+        db.execute('UPDATE enrollments SET until=0')
+    assert enrollment.listing(store)[0]['state'] == 'expired'
+    rid = enrollment.apply(store,users,ctx,'worker','Staff')
+    action(store,{},ctx,'admin','sid',dict(action='passkey_reject',id=rid))
+    assert enrollment.listing(store)[0]['state'] == 'rejected'

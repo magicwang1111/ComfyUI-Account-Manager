@@ -70,6 +70,7 @@ class Store(Identity, MFA):
         self.traffic = Traffic()
 
     def initialize(self):
+        from .enrollment import SCHEMA as ENROLLMENT_SCHEMA
         self.root.mkdir(mode=0o700, exist_ok=True)
         marker = self.root / "initialized"
         if marker.exists() and not self.file.stat().st_size:
@@ -82,6 +83,7 @@ class Store(Identity, MFA):
                 SCHEMA
                 + API_SCHEMA
                 + MFA_SCHEMA
+                + ENROLLMENT_SCHEMA
                 + TRAFFIC_SCHEMA
                 + """
             CREATE TABLE IF NOT EXISTS policy(uid TEXT PRIMARY KEY, body TEXT, version INTEGER);
