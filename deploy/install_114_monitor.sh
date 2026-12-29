@@ -15,6 +15,8 @@ useradd --system --user-group --home-dir "$data" --shell /usr/sbin/nologin am114
 install -d -m 750 -g am114mon "$app" "$app/tools" "$app/utils" /etc/am114-monitor
 install -d -m 700 -o am114mon -g am114mon "$data"
 cp -R release/monitor "$app/"
+mkdir "$app/account-manager-web"
+cp release/account-manager-web/administration.{html,js,css} "$app/account-manager-web/"
 cp -R mon-deps "$app/deps"
 cp release/tools/{first_admin,mfa_console}.py "$app/tools/"
 cp release/utils/{users_db,validate}.py "$app/utils/"
