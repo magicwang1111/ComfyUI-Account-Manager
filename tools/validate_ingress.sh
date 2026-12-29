@@ -9,7 +9,11 @@ fi
 for tool in ip unshare setpriv "${AM_NGINX:-nginx}" "${PYTHON:-python3}"; do
   command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
-exec unshare --user --map-current-user --net --keep-caps -- bash -eu -c '
+# pytest retention cleanup must never touch another run's live certificates or databases.
+lab_tmp=$(mktemp -d /tmp/am-ingress.XXXXXXXXXX)
+trap 'rm -rf -- "$lab_tmp"' EXIT
+export TMPDIR="$lab_tmp"
+unshare --user --map-current-user --net --keep-caps -- bash -eu -c '
   ip link set lo up
   unset AM_INGRESS AM_CREDENTIALS_DIRECTORY NGINX
   export PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
