@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import secrets
+import time
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,33 @@ def test_approval(tmp_path):
         enrollment.decide(store, db, ctx, 'admin', req['id'], 'passkey_reject')
     assert collect(store, ctx, data, ca, signer) == {'state':'rejected'}
     assert not users.get_user('staff_one')[0]
+
+
+def test_disable_requires_otp_and_does_not_restore_previous_certificate(tmp_path, monkeypatch):
+    from monitor.security.admin import action
+    store, users, ctx = lab(tmp_path)
+    ctx.update(device_registration=True)
+    ca, signer = issuer()
+    _, data = device()
+    req = request_device(store, users.load_users(), ctx, data)
+    with store.db(True) as db:
+        enrollment.decide(store, db, ctx, 'admin', req['id'], 'passkey_approve')
+    collect(store, ctx, data, ca, signer)
+    with store.db(True) as db:
+        uid, cert = db.execute('SELECT uid,cert FROM enrollments').fetchone()
+        db.execute("UPDATE enrollments SET state='active',until=NULL")
+        db.execute("INSERT INTO sessions(id,uid,admin,until) VALUES('sid','admin',1,?)",(time.time()+300,))
+        assert enrollment.issued(db, cert)['asset'] == req['asset']
+    accounts = {uid:dict(username='staff_one',admin=False)}
+    def disable(value, version):
+        return action(store, accounts, ctx, 'admin', 'sid', dict(action='policy',uid=uid,
+            changes=dict(disabled=value),version=version))
+    assert disable(True, 0)['status'] == 403
+    monkeypatch.setattr(store, 'verify', lambda *args: True)
+    assert disable(True, 0)['ok'] and disable(False, 1)['ok']
+    with store.db() as db, pytest.raises(Denied):
+        enrollment.issued(db, cert)
+    assert collect(store, ctx, data, ca, signer)['state'] == 'reset'
 
 
 @pytest.mark.asyncio

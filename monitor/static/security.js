@@ -79,7 +79,7 @@ async function act(action, params = {}, message = "确认执行此操作？") {
         "programmatic_api_enabled",
         "proxies",
         "trust_days",
-        "mfa_attempts",
+        "disabled", "mfa_attempts",
         "mfa_cooldown",
       ].includes(k),
     );
@@ -111,7 +111,7 @@ const names = {
   allow: "允许 IP / CIDR",
   deny: "拒绝 IP / CIDR",
   proxies: "可信代理",
-  disabled: "禁止登录",
+  disabled: "禁止登录并撤销联合注册的设备授权（恢复后需重新申请）",
   devices: "允许记住设备",
   max_devices: "普通用户设备上限",
   max_sessions: "普通用户会话上限",

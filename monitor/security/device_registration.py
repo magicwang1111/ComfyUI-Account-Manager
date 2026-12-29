@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa, ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
@@ -32,7 +33,7 @@ def request_device(store, accounts, ctx, body):
         if not (isinstance(key, rsa.RSAPublicKey) and key.key_size in (2048, 3072, 4096)
                 and isinstance(csr.signature_hash_algorithm, hashes.SHA256) and csr.is_signature_valid):
             raise ValueError
-    except (KeyError, ValueError, AttributeError, TypeError):
+    except (KeyError, ValueError, AttributeError, TypeError, UnsupportedAlgorithm):
         raise Denied('invalid_csr', 400) from None
     public = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
     with store.db(True) as db:
@@ -90,6 +91,8 @@ def collect(store, ctx, body, ca, key):
             raise Denied('logins_paused')
         pem = row['pem']
         if not pem:
+            if row['until'] <= time.time():
+                raise Denied('request_unavailable', 409)
             cert = issue(ca, key, row)
             pem = cert.public_bytes(serialization.Encoding.PEM).decode('ascii')
             db.execute('UPDATE device_requests SET pem=?,expires=? WHERE id=?',

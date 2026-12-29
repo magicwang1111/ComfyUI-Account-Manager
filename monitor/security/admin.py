@@ -95,7 +95,7 @@ def action(store, accounts, ctx, actor, sid, data):
                     "programmatic_api_enabled",
                     "proxies",
                     "trust_days",
-                    "mfa_attempts",
+                    "disabled", "mfa_attempts",
                     "mfa_cooldown",
                 }
             )
@@ -153,6 +153,11 @@ def action(store, accounts, ctx, actor, sid, data):
             if changes.get("disabled"):
                 api_keys.revoke_all(db, uid)
                 store.clear_user(db, uid)
+                enrollment.expire(db)
+                for row in db.execute("""SELECT id,state FROM enrollments JOIN device_requests USING(id)
+                                         WHERE uid=? AND state IN ('active','pending','approved')""", (uid,)).fetchall():
+                    operation = 'passkey_reset' if row['state'] == 'active' else 'passkey_reject'
+                    enrollment.decide(store, db, ctx, actor, row['id'], operation)
         elif op in ("revoke", "approve", "reject"):
             scope = data.get("scope", "").strip()
             for rule in scope.split():
