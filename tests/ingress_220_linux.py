@@ -289,6 +289,23 @@ async def test_passkey_ingress(tmp_path,monkeypatch):
     text = text.replace('/run/comfy-ingress.pid','nginx.pid').replace('/var/log/nginx/comfy-ingress.log','access.log')
     temps = ''.join(f'{kind}_temp_path {kind};\n' for kind in ('proxy','client_body','uwsgi','fastcgi','scgi'))
     site = tmp_path/'nginx.conf'
+    ip_origin = None
+    if os.environ.get('AM_TEST_IP'):
+        # The autouse fixture guarantees a loopback-only namespace. Mirror the
+        # first employee listener on an address assigned only to that namespace.
+        from ipaddress import IPv4Address
+        from pathlib import Path
+        from monitor.isolated_tls import validate_tls
+        ip = str(IPv4Address(os.environ['AM_TEST_IP']))
+        ip_origin = 'https://'+ip
+        keys = Path(os.environ['AM_TEST_TLS'])
+        validate_tls(keys, ip)
+        first = text.split('server {', 1)[1].split('server {', 1)[0]
+        first = first.replace('127.0.0.1:9180',ip+':443').replace('localhost:9180',ip)
+        first = first.replace('server_name localhost;', 'server_name '+ip+';')
+        first = first.replace('ssl_certificate pair.pem;', 'ssl_certificate '+str(keys/'server.crt')+';')
+        first = first.replace('ssl_certificate_key pair.pem;', 'ssl_certificate_key '+str(keys/'server.key')+';')
+        text = text.rstrip()[:-1]+'server {'+first+'}\n'
     site.write_text(text.replace('http {','http {\n'+temps))
     cmd = [os.getenv('AM_NGINX','nginx'),'-e','stderr','-p',str(tmp_path)+'/', '-c',str(site)]
     async with AsyncExitStack() as stack:
@@ -378,6 +395,20 @@ async def test_passkey_ingress(tmp_path,monkeypatch):
             origin = cfg.origin(port)
             url = origin+'/am/passkey'
             assert (await (await browser.get(url)).json())['asset'] == req['asset']
+        if ip_origin:
+            original = current().origin
+            monkeypatch.setattr(current(), 'origin',lambda p: ip_origin if int(p)==8180 else original(p))
+            origin, url = ip_origin, ip_origin+'/am/passkey'
+            async def ip_session(with_device):
+                trust = ssl.create_default_context(cafile=keys/'ca.crt')
+                if with_device:
+                    trust.load_cert_chain(pair)
+                return await stack.enter_async_context(ClientSession(cookie_jar=CookieJar(unsafe=True),
+                    connector=TCPConnector(ssl=trust,local_addr=('127.0.0.1',0))))
+            guest, browser = await ip_session(False), await ip_session(True)
+            assert (await guest.get(origin+'/login')).status == 400
+            assert (await browser.get(origin+'/login')).status == 200
+            assert (await (await browser.get(url)).json())['asset'] == req['asset']
         async def employee(action, **data):
             return await browser.post(url, json=dict(action=action,**data), headers={'Origin':origin})
         assert (await employee('begin',purpose='register')).status == 400
@@ -386,6 +417,8 @@ async def test_passkey_ingress(tmp_path,monkeypatch):
         code = pyotp.TOTP(factor['secret']).at(time.time()+offset)
         assert (await employee('mfa',challenge=factor['challenge'],code=code)).status == 200
         assert (await browser.get(origin+'/')).status == 200
+        async with browser.ws_connect(origin.replace('https://','wss://')+'/ws',origin=origin) as ws:
+            assert not ws.closed
         offset += 30
         assert (await approve('passkey_reset')).status == 200
         assert (await browser.get(origin+'/')).status == 403
