@@ -13,6 +13,26 @@ def lab(tmp_path):
     return store, Users(path), ctx
 
 
+def test_registration_is_one_time_and_bound_to_origin(tmp_path):
+    from monitor.security import passkeys
+    store, users, ctx = lab(tmp_path)
+    rid = enrollment.apply(store,users,ctx,'worker','Staff')
+    with pytest.raises(Denied):
+        passkeys.begin(store,ctx,'register')
+    with store.db(True) as db:
+        enrollment.decide(store,db,ctx,'admin',rid,'passkey_approve')
+    result = passkeys.begin(store,ctx,'register')
+    assert result['options']['authenticatorSelection']['userVerification'] == 'required'
+    for invalid in (dict(ctx,origin='https://localhost:9181'),dict(ctx,certificate='b'*64)):
+        with pytest.raises(Denied):
+            passkeys.complete(store,users,invalid,'register',result['ticket'],{})
+    with pytest.raises(Denied,match='invalid_passkey'):
+        passkeys.complete(store,users,ctx,'register',result['ticket'],{})
+    with pytest.raises(Denied,match='challenge_expired'):
+        passkeys.complete(store,users,ctx,'register',result['ticket'],{})
+    assert not users.get_user('worker')[0]
+
+
 def test_approval(tmp_path,monkeypatch):
     store, users, ctx = lab(tmp_path)
     with pytest.raises(Denied):

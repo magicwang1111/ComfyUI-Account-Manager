@@ -5,6 +5,7 @@ bcrypt
 bleach
 filelock
 cryptography>=41
+fido2==2.3.0
 
 pyotp==2.9.0
 qrcode>=8,<9
