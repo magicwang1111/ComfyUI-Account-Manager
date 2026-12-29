@@ -45,7 +45,7 @@ class Jobs:
                 if len(self.pending) >= 128:
                     self.pending.popitem(last=False)
                 folder = Path(tempfile.mkdtemp(prefix='video_', dir=output))
-                self.pending[job] = (now+3600, set(), VideoRefs(folder))
+                self.pending[job] = (now+10800, set(), VideoRefs(folder))
             _, used, refs = self.pending[job]
             require(node not in used and len(used) < 256)
             used.add(node)

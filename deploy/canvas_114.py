@@ -158,6 +158,9 @@ def main():
     if os.environ.get('AM114_BUSINESS') == '1':
         import business_nodes
         business_nodes.install(nodes)
+        if os.getenv('AM114_PROVIDERS'):
+            import provider_client, provider_worker
+            provider_worker.install(nodes.NODE_CLASS_MAPPINGS, provider_client.enabled())
         server.app.middlewares.insert(0, business_nodes.business)
         if os.environ.get('AM114_MEDIA') == '1':
             import canvas_media as media

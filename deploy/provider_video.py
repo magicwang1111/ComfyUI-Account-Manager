@@ -64,7 +64,7 @@ class VideoRefs:
             validate_video(stream, video_header(stream.read(64)))
             info = os.fstat(stream.fileno())
         ref = 'am114-video-'+secrets.token_hex(32)
-        self.entries[ref] = (time.monotonic()+3600, Path(path), info)
+        self.entries[ref] = (time.monotonic()+10800, Path(path), info)
         return ref
 
     def resolve(self, ref):
