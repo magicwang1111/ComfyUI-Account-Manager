@@ -30,9 +30,25 @@ def relative(value):
     require(all(part==part.strip(' .') for part in value.split('/')))
 
 
+
+# Same formats as the canvas media service. Old input names and regenerated
+# upload IDs share a namespace inside the employee's private input directory.
+FORMATS = {'png':frozenset('png jpg jpeg webp bmp gif'.split()),
+           'wav':frozenset('wav flac ogg mp3 m4a aac opus'.split()),
+           'mp4':frozenset('mp4 mov webm mkv avi'.split())}
+
+
+def valid_upload(value,ext):
+    if not isinstance(value,str) or not 1<=len(value)<=300:
+        return False
+    parts=value.split('/')
+    return (len(parts)<=6 and all(re.fullmatch(r'[\w()（） -][\w()（） .,-]{0,189}',p) and p==p.strip(' .')
+                                 and len(p.encode('utf8'))<=255 for p in parts)
+            and parts[-1].rpartition('.')[2].lower() in FORMATS[ext] and '.' in parts[-1])
+
+
 def upload(value,ext):
-    relative(value)
-    require(re.fullmatch(r'[a-f0-9]{32}\.'+ext,value.rsplit('/',1)[-1]))
+    require(valid_upload(value,ext))
 
 
 def manifest(raw):
@@ -120,14 +136,9 @@ def clean_fields(name,fields,graph,parents):
             require(link)
         if key in ('skill','skill_override','prompt_name'):
             require(isinstance(value,str) and not re.search(r'[/\\:]|\.\.',value))
-        if key=='manifest' and name=='MediaInput.Files':
-            value=manifest(value)
         if key=='console':
             value=False
         result[key]=value
-    if name in LOAD:
-        key,ext=LOAD[name]
-        upload(result.get(key),ext)
     if name=='ImageResizeKJv2':
         require(result.get('device','cpu')=='cpu')
     if name=='VHS_VideoCombine':
@@ -139,6 +150,31 @@ def clean_fields(name,fields,graph,parents):
         maximum=max(1,min(480,36000000//(w*h)))
         result['frame_load_cap']=min(result.get('frame_load_cap') or maximum,maximum)
     return result
+
+
+class MediaError(ValueError):
+    def __init__(self,node_id,field,missing=False):
+        self.node_id=node_id
+        self.field=field
+        self.missing=missing
+        super().__init__('Missing or invalid media')
+
+
+def check_media(node_id,name,fields):
+    if name in LOAD:
+        field,ext=LOAD[name]
+        value=fields.get(field)
+        if not valid_upload(value,ext):
+            raise MediaError(node_id,field,missing=not value)
+    elif name=='MediaInput.Files' and 'manifest' in fields:
+        raw=fields.get('manifest')
+        if not raw:
+            raise MediaError(node_id,'manifest',True)
+        try:
+            fields=dict(fields,manifest=manifest(raw))
+        except (ValueError,TypeError,RecursionError):
+            raise MediaError(node_id,'manifest') from None
+    return fields
 
 
 def clean_prompt(body):
@@ -159,7 +195,9 @@ def clean_prompt(body):
     for key,node in graph.items():
         name=node['class_type']
         parents[key]=set()
-        fields=clean_fields(name,node.get('inputs'),graph,parents[key])
+        raw=node.get('inputs')
+        require(isinstance(raw,dict))
+        fields=clean_fields(name,check_media(key,name,raw),graph,parents[key])
         if name in ('EmptyImage','ImageScale','ImageCrop','ImageResizeKJv2'):
             w,h=fields.get('width'),fields.get('height')
             require(w is not None and h is not None and (w and h or name in ('ImageScale','ImageResizeKJv2') and (w or h)))

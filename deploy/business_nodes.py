@@ -364,10 +364,48 @@ LOADERS = {'LoadImage':('image','png'), 'LoadAudio':('audio','wav'), 'LoadVideo'
            'VHS_LoadVideo':('video','mp4')}
 
 
+
+# Same formats as the canvas media service. Old input names and regenerated
+# upload IDs share a namespace inside the employee's private input directory.
+FORMATS = {'png':frozenset('png jpg jpeg webp bmp gif'.split()),
+           'wav':frozenset('wav flac ogg mp3 m4a aac opus'.split()),
+           'mp4':frozenset('mp4 mov webm mkv avi'.split())}
+
+
+def valid_upload(value,ext):
+    if not isinstance(value,str) or not 1<=len(value)<=300:
+        return False
+    parts=value.split('/')
+    return (len(parts)<=6 and all(re.fullmatch(r'[\w()（） -][\w()（） .,-]{0,189}',p) and p==p.strip(' .')
+                                 and len(p.encode('utf8'))<=255 for p in parts)
+            and parts[-1].rpartition('.')[2].lower() in FORMATS[ext] and '.' in parts[-1])
+
+MEDIA = {'image':'png','audio':'wav','video':'mp4'}
+
+
+def check_file(directory,node_id,field,value,ext):
+    def fail():
+        raise web.HTTPBadRequest(content_type='application/json',text=json.dumps({
+            'error':'media_missing','node_id':node_id,'field':field}))
+    if not valid_upload(value,ext):
+        fail()
+    try:
+        target=directory
+        for part in value.split('/'):
+            target=target/part
+            if target.is_symlink():
+                fail()
+        if (not target.resolve(strict=True).is_relative_to(directory.resolve(strict=True))
+                or not target.is_file() or target.stat().st_nlink!=1):
+            fail()
+    except (OSError,RuntimeError):
+        fail()
+
+
 def check_prompt(graph,directory):
     if not isinstance(graph,dict) or not 1 <= len(graph) <= 256:
         raise web.HTTPBadRequest()
-    for node in graph.values():
+    for node_id,node in graph.items():
         if not isinstance(node,dict) or not isinstance(node.get('inputs'),dict):
             raise web.HTTPBadRequest()
         name, fields = node.get('class_type'), node['inputs']
@@ -375,11 +413,22 @@ def check_prompt(graph,directory):
             raise web.HTTPBadRequest()
         if name in LOADERS:
             key,ext=LOADERS[name]
-            filename=fields.get(key)
-            if (not isinstance(filename,str) or not re.fullmatch(r'(?:[\w()（） .,-]+/){0,5}[a-f0-9]{32}\.'+ext,filename)
-                    or any(part!=part.strip(' .') for part in filename.split('/'))
-                    or not (directory/filename).resolve().is_relative_to(directory.resolve()) or not (directory/filename).is_file()):
-                raise web.HTTPBadRequest()
+            check_file(directory,node_id,key,fields.get(key),ext)
+        if name=='MediaInput.Files' and 'manifest' in fields:
+            try:
+                data=json.loads(fields['manifest'])
+                items=data['items']
+                if not isinstance(items,list) or len(items)>100:
+                    raise ValueError
+                for index,item in enumerate(items):
+                    filename=item['file']
+                    if not filename:
+                        continue
+                    if not isinstance(filename,str) or '/' in filename:
+                        raise ValueError
+                    check_file(directory,node_id,f'manifest.items[{index}].file',filename,MEDIA[item['kind']])
+            except (KeyError,TypeError,ValueError,RecursionError):
+                raise web.HTTPBadRequest() from None
         if 'filename_prefix' in fields:
             prefix=fields['filename_prefix']
             if (not isinstance(prefix,str) or len(prefix)>200 or not re.fullmatch(r'[\w()（） .,-]+(?:/[\w()（） .,-]+){0,5}',prefix)

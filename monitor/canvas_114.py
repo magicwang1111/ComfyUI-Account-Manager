@@ -92,6 +92,35 @@ def problem(message, status=400):
     return web.json_response({'error':{'type':'policy','message':message,'details':''},'node_errors':{}},status=status)
 
 
+def media_problem(node_id,field,missing):
+    reason='找不到素材' if missing else '素材名称、格式或清单无效'
+    message=f'节点 {node_id} 的 {field} 字段{reason}。请在该节点重新选择或上传素材。'
+    error=dict(type='media_missing' if missing else 'media_invalid',message=message,details='',extra_info={'input_name':field})
+    return web.json_response({'error':error,'node_errors':{node_id:{'errors':[error],'dependent_outputs':[]}}},status=400)
+
+
+async def worker_media_problem(response,graph):
+    # Workers are low trust. Never relay raw messages, filenames or unverified identifiers.
+    if (response.status!=400 or response.content_type!='application/json' or
+            not response.content_length or response.content_length>1024):
+        return None
+    try:
+        data=await response.json()
+        if not isinstance(data,dict) or data.get('error')!='media_missing':
+            return None
+        key,field=data['node_id'],data['field']
+        if not isinstance(key,str) or key not in graph or not isinstance(field,str):
+            return None
+        from .canvas_business import LOAD
+        kind=graph[key]['class_type']
+        if ((kind in LOAD and field==LOAD[kind][0]) or
+                (kind=='MediaInput.Files' and re.fullmatch(r'manifest\.items\[[0-9]{1,2}\]\.file',field))):
+            return media_problem(key,field,True)
+    except (ValueError,TypeError,KeyError,RecursionError):
+        pass
+    return None
+
+
 def worker_session(sock):
     return aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=str(sock)),
                 timeout=aiohttp.ClientTimeout(total=45),cookie_jar=aiohttp.DummyCookieJar())
@@ -146,8 +175,10 @@ async def dispatch(request, sock, policy, validate, *, business=False):
         try:
             body = await request.json()
             options['json'] = canvas_business.clean_prompt(body)
+        except canvas_business.MediaError as exc:
+            return media_problem(exc.node_id,exc.field,exc.missing)
         except (ValueError, TypeError, OverflowError, RecursionError, KeyError, LookupError):
-            return problem('请检查节点参数和连线，并在本机画布重新上传工作流引用的素材。')
+            return problem('工作流格式、节点参数或资源用量不符合要求，请检查后再提交。')
     elif request.method == 'POST' and path == '/api/prompt' and policy['web_submit']:
         if request.content_type != 'application/json':
             raise web.HTTPBadRequest()
@@ -176,6 +207,9 @@ async def dispatch(request, sock, policy, validate, *, business=False):
             async with session.request(request.method, 'http://localhost'+path, params=params,
                                        allow_redirects=False, **options) as result:
                 if business and path in ('/api/prompt', '/api/media-input/preflight') and result.status != 200:
+                    detail=await worker_media_problem(result,options['json']['prompt'])
+                    if detail is not None:
+                        return detail
                     if result.status == 429:
                         return problem('任务队列已满，请稍后再提交。', 429)
                     if result.status >= 500:

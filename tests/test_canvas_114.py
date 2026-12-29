@@ -32,3 +32,37 @@ async def test_denied_before_forwarding():
         assert (await client.post('/api/upload/image')).status == 403
         assert (await client.get('/api/administration')).status == 404
         assert (await client.get('/api/default_workflow')).status == 200
+
+@pytest.mark.asyncio
+async def test_media_errors_are_localized(monkeypatch,tmp_path):
+    import json
+    from contextlib import asynccontextmanager
+    from deploy.business_nodes import check_prompt
+    from aiohttp.test_utils import make_mocked_request
+    from unittest.mock import AsyncMock
+
+    class MockSession:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self,*args):
+            pass
+        @asynccontextmanager
+        async def request(self,method,url,**options):
+            with pytest.raises(web.HTTPBadRequest) as exc:
+                check_prompt(options['json']['prompt'],tmp_path)
+            response=exc.value
+            response.json=AsyncMock(return_value=json.loads(response.text))
+            yield response
+
+    monkeypatch.setattr(canvas,'worker_session',lambda sock:MockSession())
+    for name,key,value,expected in [
+        ('LoadVideo','file','','file'),('LoadAudio','audio','private.mp3','audio'),
+        ('LoadImage','image','../private.png','image'),
+        ('MediaInput.Files','manifest',json.dumps({'version':1,'items':[{'kind':'image','file':'private.png'}]}),'manifest.items[0].file')]:
+        request=make_mocked_request('POST','/api/prompt',headers={'Content-Type':'application/json','Content-Length':'100'})
+        request._read_bytes=json.dumps({'prompt':{'23:7':{'class_type':name,'inputs':{key:value}}}}).encode()
+        result=await canvas.dispatch(request,'test',dict(web_submit=True),None,business=True)
+        payload=json.loads(result.body)
+        assert result.status==400 and 'private' not in result.text
+        assert '23:7' in payload['error']['message'] and expected in payload['error']['message']
+        assert payload['node_errors']['23:7']['errors'][0]['extra_info']['input_name']==expected
