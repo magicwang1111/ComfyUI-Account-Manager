@@ -11,11 +11,11 @@ from urllib.parse import urlencode
 if __package__:
     from .provider_video import VIDEO_NAMES, VideoRefs
     from .provider_wire import text, video_type
-    from .provider_fields import AGENT, CONCAT, GROUP, UPLOAD, dynamic, slot
+    from .provider_fields import AGENT, CONCAT, GROUP, OMNI, UPLOAD, dynamic, slot
 else:
     from provider_video import VIDEO_NAMES, VideoRefs
     from provider_wire import text, video_type
-    from provider_fields import AGENT, CONCAT, GROUP, UPLOAD, dynamic, slot
+    from provider_fields import AGENT, CONCAT, GROUP, OMNI, UPLOAD, dynamic, slot
 
 PREVIEWS = frozenset({'ComfyUI-Seedance Preview Video', 'Comfyui-Kling-Wrapper Preview Video',
                       'Wan 3.0 API Preview Video', 'MiniMax H3 Preview Video'})
@@ -78,6 +78,10 @@ def public_schema(original, name):
         for key, spec in schema.get(level, {}).items():
             if len(spec) > 1 and isinstance(spec[1], dict) and spec[1].get('lazy'):
                 spec = (spec[0], {k: v for k, v in spec[1].items() if k != 'lazy'}, *spec[2:])
+            if name == OMNI and key in ('duration', 'omni_reference_task_type'):
+                tip = ('auto 可能按提示词判定为视频编辑。编辑原视频请选择 edit、duration=-1、ratio=adaptive，'
+                       '输入视频须为 4–30 秒。要指定生成时长，请选择 reference。')
+                spec = (spec[0], dict(spec[1], tooltip=tip), *spec[2:])
             ports[key] = spec
         result[level] = Ports(name, ports) if level == 'optional' else ports
     return result

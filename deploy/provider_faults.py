@@ -21,6 +21,7 @@ CODES = {
     'result': (52, '生成结果未能取回，请管理员核对原任务'),
     'upload': (53, '素材上传失败，请管理员核对上传服务和存储权限'),
     'setup': (54, '生成服务初始化失败，请管理员检查插件和服务配置'),
+    'editduration': (55, 'Seedance 视频编辑须设置 duration=-1、ratio=adaptive，使用 4–30 秒的输入视频。若要指定生成时长，请选择 reference 模式'),
 }
 EXITS = {entry[0]: code for code, entry in CODES.items()}
 HTTP = {400:'request', 401:'auth', 402:'quota', 403:'permission', 408:'timeout', 413:'media',
@@ -35,6 +36,19 @@ class Failure(ValueError):
     def __init__(self, message, code):
         super().__init__(message)
         self.code = checked(code)
+
+
+def seedance_constraint(payload):
+    """Project only a recognized Ark task constraint, never the provider text."""
+    error = payload.get('error') if isinstance(payload, dict) else None
+    if not isinstance(error, dict) or error.get('code') != 'InvalidParameter.TaskTypeConstraint':
+        return None
+    message = error.get('message')
+    if isinstance(message, str):
+        message = message[:4096].lower()
+        if 'video editing' in message and re.search(r'`duration` must be -1(?:[.,;\s]|$)', message):
+            return 'editduration'
+    return 'request'
 
 
 def classify(exc, default='unknown'):
@@ -61,6 +75,9 @@ def classify(exc, default='unknown'):
         status = getattr(exc, 'status_code', None)
         if type(status) is not int:
             status = getattr(getattr(exc, 'response', None), 'status_code', None)
+        if (kind == 'VideoAPIError' and type(exc).__module__ == '_am114_provider.api.client'
+                and status in (400, 422)):
+            return seedance_constraint(getattr(exc, 'payload', None)) or 'request'
         # The native Wan adapter wraps a rejected HTTP response in an OpcError.
         if kind in ('OpcError','OpcSubmissionUncertain','OpcTransientError') and type(exc).__module__.endswith('.opc'):
             matched = re.match(r'^(?:HappyWan|Bailian|OPC) HTTP ([45][0-9]{2}):', str(exc)[:28])

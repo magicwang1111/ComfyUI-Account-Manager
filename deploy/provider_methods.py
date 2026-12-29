@@ -141,6 +141,8 @@ def clean_inputs(cls, allowed, params, directory, *, name='', assets=None):
             # The trusted plugin, never the caller, defines model and enum choices.
             require(type(value) is str and len(value) <= 256 and type(kind) in (tuple, list))
             require(text(value) in kind)
+    if name == OMNI and params.get('omni_reference_task_type') == 'edit' and params.get('duration') not in ('-1', -1):
+        raise faults.Failure('Seedance task constraint', 'editduration')
     return dict(params)
 
 

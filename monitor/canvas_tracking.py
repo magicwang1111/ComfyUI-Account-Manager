@@ -58,6 +58,8 @@ FAILURES = {
     'quota': ('api_quota', '服务额度不足', '请管理员核对服务可用额度。'),
     'rate': ('api_rate_limit', '请求频率受限', '请降低并发，等待限流解除。'),
     'request': ('workflow_parameters', '请求未通过校验', '请检查节点参数、输入格式和模型要求。'),
+    'editduration': ('workflow_parameters', 'Seedance 视频编辑要求 duration=-1',
+                     '编辑原视频请选择 edit、duration=-1、ratio=adaptive，输入视频须为 4–30 秒。若要指定生成时长，请选择 reference。'),
     'media': ('workflow_parameters', '素材处理失败', '请检查输入素材的格式、大小、时长及节点连接。'),
     'response': ('service_error', '服务响应异常', '请先核对服务端任务状态，避免重复提交。'),
     'result': ('service_error', '未能获取生成结果', '请核对服务端的任务结果和下载状态，避免重复提交。'),

@@ -17,8 +17,10 @@ import tempfile
 from types import ModuleType
 
 if __package__:
+    from . import provider_faults as faults
     from .provider_methods import METHODS, FUNCTIONS
 else:
+    import provider_faults as faults
     from provider_methods import METHODS, FUNCTIONS
 
 SOURCE = Path('/provider/plugin')
@@ -251,6 +253,19 @@ def select_module(file, plugin, classes):
     return module
 
 
+def seedance_errors(video):
+    # The native poller calls this only on terminal failure, then drops error.code.
+    describe = video.describe_task_error
+
+    def describe_error(task):
+        code = faults.seedance_constraint(task)
+        if code:
+            raise faults.Failure('Seedance task constraint', code)
+        return describe(task)
+
+    video.describe_task_error = describe_error
+
+
 def setup_video(plugin, credential):
     import httpx
     from types import SimpleNamespace
@@ -275,6 +290,7 @@ def setup_video(plugin, credential):
         happy = importlib.import_module(PACKAGE+'.happywan_nodes')
         module.HappyWanReferenceToVideo = happy.HappyWanReferenceToVideo
     elif plugin == SEED:
+        seedance_errors(sys.modules[PACKAGE+'.api.video'])
         # The module-level HTTPX helpers otherwise instantiate their own unguarded client.
         def put(url, *, timeout, **kwargs):
             with httpx.Client(timeout=timeout) as client:

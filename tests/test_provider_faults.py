@@ -82,3 +82,66 @@ def test_slash_is_allowed_between_words_only():
     for item in ['/home/other', '画面 /etc/config', 'path=/private/data', 'x ../test', 'x https://invalid']:
         with pytest.raises(ValueError):
             client.wire.text(item)
+
+
+EDIT = 'Seedance identified your task as video editing based on your prompt. Issues: [0] `duration` must be -1.'
+
+
+@pytest.mark.parametrize('message,code', [(EDIT, 'editduration'), (EDIT.upper(), 'editduration'),
+        (EDIT.replace('-1', '-15'), 'request'), (EDIT.replace('duration', 'ratio'), 'request'),
+        ('`duration` must be -1.', 'request'), (None, 'request'), ([], 'request')])
+def test_seedance_structured_rejection_before_and_after_acceptance(message, code):
+    from deploy import provider_runtime as runtime
+    task = dict(status='failed', error=dict(code='InvalidParameter.TaskTypeConstraint', message=message), note='private')
+    video = SimpleNamespace(describe_task_error=lambda data: 'fallback')
+    runtime.seedance_errors(video)
+    with pytest.raises(faults.Failure) as failure:
+        video.describe_task_error(task)
+    assert failure.value.code == code and failure.value.__context__ is None
+    assert 'private' not in str(failure.value)
+    api_error = type('VideoAPIError', (Exception,), {'__module__': '_am114_provider.api.client',
+                                                    'payload': task, 'status_code': 400})
+    assert faults.classify(api_error('private')) == code
+    api_error.status_code = 401
+    assert faults.classify(api_error('private')) == 'auth'
+    assert faults.classify(RuntimeError(EDIT)) == 'unknown'
+    for unrelated in [None, {}, dict(error=EDIT), dict(error=dict(code='Other', message=EDIT))]:
+        assert video.describe_task_error(unrelated) == 'fallback'
+
+
+def test_seedance_edit_constraints_do_not_change_auto_or_reference(tmp_path):
+    methods = client.methods
+    fields = {'omni_reference_task_type': (['edit', 'auto', 'reference', 'extend'],), 'duration': (['-1', '5'],)}
+    cls = SimpleNamespace(INPUT_TYPES=lambda: {'required': fields})
+    for mode in ('edit', 'auto', 'reference', 'extend'):
+        for duration in ('-1', '5'):
+            params = dict(omni_reference_task_type=mode, duration=duration)
+            if mode == 'edit' and duration == '5':
+                with pytest.raises(faults.Failure) as error:
+                    methods.clean_inputs(cls, ' '.join(fields), params, tmp_path, name=methods.OMNI)
+                assert error.value.code == 'editduration'
+            else:
+                assert methods.clean_inputs(cls, ' '.join(fields), params, tmp_path, name=methods.OMNI) == params
+
+
+def test_seedance_duration_projects_to_pool_and_canvas(tmp_path):
+    import uuid
+    from deploy import canvas_114, pool_dispatch, provider_worker
+    from monitor.source import Source
+    job = str(uuid.uuid4())
+    name = client.methods.OMNI
+    schema = {'required': {'duration': (['-1', '5'], {'default': '-1'})}}
+    cls = SimpleNamespace(INPUT_TYPES=lambda: schema)
+    widget = provider_worker.public_schema(cls, name)['required']['duration']
+    assert widget[0] == ['-1', '5'] and widget[1]['default'] == '-1' and 'reference' in widget[1]['tooltip']
+    assert 'tooltip' not in schema['required']['duration'][1]
+    event = dict(node_id='4', node_type=name, exception_message=faults.public_message('editduration'), traceback=['private'])
+    receipt = canvas_114.history_status({'status': dict(status_str='error', messages=[['execution_error', event]])})
+    assert receipt['error_code'] == 'editduration' and receipt['node_type'] == name
+    row = dict(status='failed', prompt_id=job, ingress_port=443, request_source='web', history_check=False,
+               diagnostic_error=pool_dispatch.diagnostics(job, receipt))
+    Source(tmp_path/'unused.sqlite3').diagnose_rows([row])
+    for data in (row['diagnostic'], canvas_tracking.failure_fields(receipt)):
+        assert data['reason_code'] == 'workflow_parameters' and data['node_id'] == '4'
+        assert 'duration=-1' in data['summary'] and 'reference' in data['suggestion']
+        assert 'private' not in str(data)
