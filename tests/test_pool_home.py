@@ -70,6 +70,27 @@ class HomeTests(unittest.TestCase):
         with closing(sqlite3.connect(home.path)) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM pending WHERE item IS NOT NULL OR token IS NOT NULL').fetchone(), (0,))
 
+    def test_kling_history_scoped_to_workspace_and_node(self):
+        home = self.load()
+        a, b = str(uuid.uuid4()), str(uuid.uuid4())
+        for job, token in [(a, 'a'*32), (b, 'b'*32)]:
+            with workspace.context(token):
+                home.queue.put((1, job, {}, {}, [], {}))
+        state = dict(calls=dict.fromkeys(('1','2'), 'Comfyui-Kling-Wrapper Kling 4.5 Reference2Video'),
+                     pending=['1','2'], errors={})
+        home.record_kling(a, state)
+        self.assertEqual(home.kling_rows(b), [])
+        self.assertEqual(home.kling_rows(a)[0]['status'], 'processing')
+        home.record_kling(a, dict(state, pending=[], errors={'2':'result'}))
+        rows = self.load().kling_rows(a)
+        self.assertEqual(len(rows), 2)
+        page = pool_home.history_page(rows, 'all', 30, 1, '', a)
+        self.assertEqual(page['tasks'][0]['status'], 'succeeded')
+        second = pool_home.history_page(rows, 'all', 30, 1, page['next_cursor'], '')
+        self.assertEqual(second['tasks'][0]['status'], 'failed')
+        self.assertEqual(pool_home.history_page(rows, 'failed', 30, 2, '', b)['tasks'], [])
+        self.assertNotIn('a'*32, json.dumps(rows))
+
     def test_reject_untrusted_jobs_and_foreign_events(self):
         home = self.load()
         with workspace.context('a'*32):

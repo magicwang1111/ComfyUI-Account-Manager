@@ -30,6 +30,34 @@ else:
 persist = pool_calls.persist
 
 
+def history_adapter(original, worker):
+    class History:
+        FUNCTION = 'list_tasks'
+        OUTPUT_NODE = True
+        RETURN_TYPES = original.RETURN_TYPES
+        RETURN_NAMES = original.RETURN_NAMES
+        CATEGORY = original.CATEGORY
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            fields = dict(original.INPUT_TYPES()['required'])
+            fields['task_ids'] = ('STRING', {'default': '', 'tooltip': '114 本人交付记录，填平台任务编号或留空'})
+            return {'required': fields}
+
+        @classmethod
+        def IS_CHANGED(cls, **kwargs):
+            return float('nan')
+
+        def list_tasks(self, **kwargs):
+            from comfy_execution.utils import get_executing_context
+            context = get_executing_context()
+            require(worker.plan and worker.plan.job == context.prompt_id)
+            page = pool_home.history_page(worker.plan.kling, **kwargs)
+            raw = json.dumps(page, ensure_ascii=False)
+            return {'ui': {'kling_history': [page], 'text': [raw]}, 'result': (raw, page['next_cursor'])}
+    return History
+
+
 class Worker:
     def __init__(self, queue, state, port):
         self.queue = queue
@@ -73,6 +101,10 @@ class Worker:
                     evidence = canvas_114.history_status(result)
                     code = evidence.get('error_code', 'unknown')
                     kind = evidence.get('node_type')
+                    if code == 'unknown' and kind == 'ComfyUI-LLM Split Segments':
+                        code = 'segments'
+                    if code == 'unknown' and kind in provider_worker.MERGERS:
+                        code = 'merge'
                     if code == 'unknown':
                         code = {'Video Preprocess Mask Faces (IMM)': 'imm',
                                 'Comfyui-Kling-Wrapper Kling Video History': 'history'}.get(kind,code)
@@ -171,6 +203,7 @@ class Worker:
         require(record.get('job') == job and type(record.get('outputs')) is list)
         business_nodes.check_prompt(record['graph'], root / 'input')
         self.plan = pool_calls.Plan(job, root, record['graph'], previous)
+        self.plan.kling = record.get('kling', [])
         item = (0, job, record['graph'], dict(client_id='pool.' + job, create_time=record['created']),
                 record['outputs'], workspace.run_binding(check_id(job)))
         # An uncertain handoff is reconciled using this marker, never a second queue.put.
@@ -293,6 +326,9 @@ def install(server, args):
     worker = Worker(server.prompt_queue, state, args.port)
     checkpoint.register_checkpoint_factory(worker.checkpoint)
     worker.handles = provider_worker.install(nodes.NODE_CLASS_MAPPINGS, provider_client.enabled(), deferred=worker.invoke)
+    registry = nodes.NODE_CLASS_MAPPINGS
+    if pool_home.HISTORY in registry:
+        registry[pool_home.HISTORY] = history_adapter(registry[pool_home.HISTORY], worker)
     worker.thread, = (t for t in threading.enumerate() if t.name.endswith(' (prompt_worker)'))
     server.prompt_queue = execution.PromptQueue(server)
     workspace.install(server, state)

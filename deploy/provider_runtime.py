@@ -166,8 +166,25 @@ def target(plugin, request, storage=None, dash=DASH):
             re.fullmatch(r'/gemini/v1beta/models/[a-zA-Z0-9._-]+:generateContent', path)))
 
 
+def asr_result(value):
+    import httpx
+    if not isinstance(value, str) or not value.isascii() or len(value) > 16384:
+        raise faults.Failure('Missing transcription', 'result')
+    url = httpx.URL(value)
+    if (url.scheme != 'https' or url.port not in (None, 443) or url.fragment or url.userinfo
+            or url.host not in RESULT | {'dashscope-a717.oss-accelerate.aliyuncs.com',
+                                         'dashscope-result-wlcb.oss-cn-wulanchabu.aliyuncs.com'}
+            or not url.path.lower().endswith('.json')):
+        raise faults.Failure('Unapproved transcription', 'result')
+    return url
+
+
 def guard_http(plugin, storage=None, dash=DASH):
     import httpx
+
+    # A disposable provider process handles one job. Bind the extra ASR download
+    # to the exact signed result returned by that job's authenticated task poll.
+    transcription = None
 
     def options(kwargs):
         check(not any(kwargs.get(key) for key in ('proxy', 'proxies', 'mounts', 'transport', 'auth', 'event_hooks')))
@@ -189,9 +206,23 @@ def guard_http(plugin, storage=None, dash=DASH):
             super().__init__(**kwargs)
 
         async def send(self, request, **kwargs):
-            target(plugin, request, storage, dash)
+            nonlocal transcription
+            url = request.url
             kwargs['follow_redirects'] = False
-            return await super().send(request, **kwargs)
+            if transcription is not None and url == transcription:
+                transcription = None
+                check(request.method == 'GET' and request.headers.get('host') == url.host)
+                check(not {'authorization','cookie','x-api-key','x-goog-api-key'}.intersection(request.headers.keys()))
+                return await super().send(request, **kwargs)
+            target(plugin, request, storage, dash)
+            response = await super().send(request, **kwargs)
+            if (plugin == LLM and url.host == dash and request.method == 'GET'
+                    and url.path.startswith('/api/v1/tasks/') and response.status_code == 200):
+                output = response.json().get('output', {})
+                results = output.get('results') or []
+                if output.get('task_status') == 'SUCCEEDED' and len(results) == 1:
+                    transcription = asr_result(results[0].get('transcription_url'))
+            return response
 
     # Install before importing the plugin's client subclasses in this one-use process.
     httpx.Client, httpx.AsyncClient = Client, AsyncClient

@@ -44,6 +44,25 @@ def error(job, code):
             'messages': [['execution_error', message]]}}
 
 
+HISTORY = 'Comfyui-Kling-Wrapper Kling Video History'
+
+
+def history_page(rows, status, days, limit, cursor, task_ids):
+    require(status in ('all', 'submitted', 'processing', 'succeeded', 'failed'))
+    require(type(days) is int and 1 <= days <= 30 and type(limit) is int and 1 <= limit <= 500)
+    require(type(cursor) is str and type(task_ids) is str and len(task_ids) <= 65536)
+    ids = {v.strip() for v in task_ids.split(',') if v.strip()}
+    cutoff = int((time.time() - days * 86400) * 1000)
+    tasks = [r for r in rows if r['create_time'] >= cutoff and (status == 'all' or r['status'] == status)
+             and (not ids or r['id'] in ids or r['prompt_id'] in ids)]
+    start = 0
+    if cursor:
+        start = next((i+1 for i, r in enumerate(tasks) if r['id'] == cursor), len(tasks))
+    page = tasks[start:start+limit]
+    return dict(tasks=page, next_cursor=page[-1]['id'] if start+limit < len(tasks) else '',
+                notice='114 本人工作区近 30 天的可灵交付记录，编号为平台任务及节点号。云端状态请另行核对。')
+
+
 class Home:
     def __init__(self, server, state):
         self.server = server
@@ -54,6 +73,10 @@ class Home:
         self.path = state / 'pending.sqlite3'
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('CREATE TABLE IF NOT EXISTS pending (job TEXT PRIMARY KEY, token TEXT, item TEXT, receipt TEXT, at REAL)')
+            db.execute('CREATE TABLE IF NOT EXISTS kling(job TEXT,node TEXT,kind TEXT,status TEXT,token TEXT NOT NULL,'
+                       'at REAL,PRIMARY KEY(job,node))')
+            db.execute('CREATE INDEX IF NOT EXISTS kling_owner ON kling(token,at)')
+            db.execute('DELETE FROM kling WHERE at<?', (time.time()-30*86400,))
             db.execute('DELETE FROM pending WHERE receipt IS NOT NULL AND at<?', (time.time() - 86400,))
             for token, raw in db.execute('SELECT token,item FROM pending WHERE item IS NOT NULL ORDER BY at'):
                 with workspace.context(token):
@@ -70,6 +93,29 @@ class Home:
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('INSERT INTO pending VALUES(?,?,?,NULL,?)', (item[1], workspace.current(), raw, time.time()))
             self.original_put(item)
+
+    def record_kling(self, job, state):
+        rows = []
+        for node, name in state['calls'].items():
+            if not name.startswith('Comfyui-Kling-Wrapper '):
+                continue
+            status = ('processing' if node in state['pending'] else
+                      'failed' if node in state['errors'] else 'succeeded')
+            rows.append((job, node, name, status, job))
+        if rows:
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.executemany('INSERT INTO kling(job,node,kind,status,token,at) '
+                               'SELECT ?,?,?,?,token,at FROM pending WHERE job=? AND token IS NOT NULL '
+                               'ON CONFLICT(job,node) DO UPDATE SET status=excluded.status', rows)
+
+    def kling_rows(self, job):
+        token = workspace.owner(job)
+        require(token is not None)
+        with closing(sqlite3.connect(self.path)) as db:
+            rows = db.execute('SELECT job,node,kind,status,at FROM kling WHERE token=? AND at>=? '
+                              'ORDER BY at DESC,job,node LIMIT 5000', (token, time.time()-30*86400))
+            return [dict(id=f'114-{prompt}-{node}', prompt_id=prompt, node_type=name, status=status,
+                         create_time=int(at*1000), source='114') for prompt,node,name,status,at in rows]
 
     def receipt(self, job):
         with closing(sqlite3.connect(self.path)) as db:
@@ -118,6 +164,8 @@ class Home:
             self.queue.waiting_rounds.pop(job, None)
         # Never pass the real websocket ID, workspace identifier or browser metadata.
         payload = dict(job=job, graph=item[2], outputs=item[4], created=item[3]['create_time'])
+        if any(n.get('class_type') == HISTORY for n in item[2].values()):
+            payload['kling'] = self.kling_rows(job)
         payload['replay'] = previous
         return await media.send(request, root, files, payload, continuation=continuation)
 
@@ -185,8 +233,12 @@ class Home:
                 root = self.ledger.create(job)
                 data = await media.receive(request.content, root, ('output','temp'), private=('req','memo'), durable=True)
                 generation = self.ledger.stage(job, claim, item[2], data)
+                if any(v.startswith('Comfyui-Kling-Wrapper ') for v in data['calls'].values()):
+                    self.record_kling(job, self.ledger.load(job))
                 return web.json_response({'round': generation})
             status = self.ledger.advance(job, claim)
+            if status['ready']:
+                self.record_kling(job, self.ledger.load(job))
             if self.queue.waiting_rounds.get(job) != status['round']:
                 self.queue.waiting_rounds[job] = status['round']
                 sid = item[5].get('client_id')

@@ -265,10 +265,24 @@ def adapter(original, name, jobs, deferred=None):
     return Remote
 
 
+def segment_text(value):
+    # Normalize common model formatting, then keep the plugin's strict count/order checks.
+    import re
+    value = value.replace('\r\n', '\n').replace('\r', '\n')
+    return re.sub(r'(?m)^[ \t#*]*【(第[ \t]*[12一二][ \t]*段提示词|剪辑说明)】[ \t*]*[:：][ \t*]*',
+                  r'【\1】\n', value)
+
+
 def install(registry, enabled, *, deferred=None):
     jobs = Jobs()
     if CONCAT in enabled:
         enabled = set(enabled) | MERGERS.intersection(registry)
+    split = 'ComfyUI-LLM Split Segments'
+    if split in registry and deferred is not None:
+        class Segments(registry[split]):
+            def split(self, text):
+                return super().split(segment_text(text))
+        registry[split] = Segments
     replacements = {name: adapter(registry[name], name, jobs, deferred) for name in enabled}
     registry.update(replacements)
     return jobs
