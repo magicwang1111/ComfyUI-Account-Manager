@@ -175,3 +175,20 @@ def test_http_audit_never_stores_payload(worker):
     with worker.security_store.db() as db:
         events = db.execute("SELECT name,detail FROM events WHERE kind='workflow_denied' ORDER BY id").fetchall()
     assert [tuple(e) for e in events] == [('alice', '/prompt unapproved_node'), ('alice', '/prompt invalid_graph')]
+
+
+@pytest.mark.parametrize('body,reason', [
+    ('{"a":1,"a":2}', 'ambiguous_json'),
+    ('{"a":{"color":1,"color":2}}', 'ambiguous_json'),
+    ('{"number":NaN}', 'invalid_number'),
+    ('{"number":1e999}', 'invalid_number'),
+    ('{"number":-Infinity}', 'invalid_number'),
+])
+def test_unambiguous_json(body, reason):
+    with pytest.raises(policy.Denied, match=reason):
+        policy.parse_submission(body)
+
+
+def test_prompt_text_kept_verbatim():
+    data = {'prompt': graph('CLIPTextEncode', text='"studio"\n{scene} % 100 & <light> \u4e2d\u6587'), 'number': 0.01}
+    assert policy.parse_submission(json.dumps(data)) == data

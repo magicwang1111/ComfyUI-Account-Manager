@@ -1,6 +1,8 @@
 """Default-deny admission for the isolated image worker profile."""
 import asyncio
+import json
 import logging
+import math
 from pathlib import Path, PureWindowsPath
 
 from aiohttp import web
@@ -25,6 +27,26 @@ MODELS = {
 
 class Denied(Exception):
     """Only constant policy codes may cross the HTTP or scheduler boundary."""
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise Denied('ambiguous_json')
+    return fields
+
+
+def _finite_number(raw):
+    value = float(raw)
+    if not math.isfinite(value):
+        raise Denied('invalid_number')
+    return value
+
+
+def parse_submission(text):
+    # Use the same JSON semantics as ComfyUI, excluding ambiguous representations.
+    return json.loads(text, object_pairs_hook=_unique_fields, parse_constant=_finite_number,
+                      parse_float=_finite_number)
 
 
 def relative(value):
@@ -97,7 +119,9 @@ def admission(check, isolated):
             if not isolated:
                 raise Denied('isolation_required')
             try:
-                payload = await request.json()
+                if request.charset and request.charset.lower() not in ('utf-8', 'utf8'):
+                    raise Denied('invalid_encoding')
+                payload = await asyncio.to_thread(parse_submission, await request.text())
             except (ValueError, RecursionError, LookupError):
                 raise Denied('invalid_graph') from None
             if not isinstance(payload, dict):
@@ -108,7 +132,7 @@ def admission(check, isolated):
             code = str(exc)
             request["am_workflow_denial"] = code
             LOG.warning('Workflow denied stage=http reason=%s', code)
-            status = 400 if code == 'invalid_graph' else 403
+            status = 400 if code in ('invalid_graph', 'ambiguous_json', 'invalid_number', 'invalid_encoding') else 403
             if code in ('isolation_required', 'policy_unavailable'):
                 status = 503
             return web.json_response({'error': {'type': 'workflow_policy', 'details': code,
