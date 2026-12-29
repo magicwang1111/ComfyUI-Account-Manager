@@ -485,7 +485,9 @@ with socket.socket() as s:
     Path('ready').touch()
     time.sleep(30)
 ''')
-    cmd = [sys.executable,str(script)]
+    # A Conda build may omit pidfd_open. Exercise the same pidfd-based checks
+    # with an explicitly selected system interpreter, keeping the worker on Conda.
+    cmd = [os.environ.get('AM_TEST_CONTROL_PYTHON', sys.executable),str(script)]
     process = subprocess.Popen(cmd+['launch',sys.executable,'main.py','--listen','127.0.0.1','--port','8187'],
                                cwd=tmp_path,env=dict(os.environ,ACCOUNT_MANAGER_INSTANCE_PORT='8187'))
     try:

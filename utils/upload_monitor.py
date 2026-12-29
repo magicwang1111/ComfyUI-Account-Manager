@@ -181,8 +181,15 @@ def diagnose(row, config):
     return result
 
 
-class ObservedStream(streams.AsyncStreamReaderMixin):
+class ObservedStream:
     """Delegate each read exactly once; preserve backpressure and unread accounting."""
+    # aiohttp 3.14 moved these methods onto StreamReader. Bind them to this
+    # wrapper so iterating still accounts for bytes through our read methods.
+    __aiter__ = streams.StreamReader.__aiter__
+    iter_any = streams.StreamReader.iter_any
+    iter_chunked = streams.StreamReader.iter_chunked
+    iter_chunks = streams.StreamReader.iter_chunks
+
     def __init__(self, source, upload, guard):
         self.source, self.upload, self.guard = source, upload, guard
         self.pushed_back = 0
