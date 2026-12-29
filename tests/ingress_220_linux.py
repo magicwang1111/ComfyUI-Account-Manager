@@ -270,11 +270,15 @@ async def test_passkey_ingress(tmp_path,monkeypatch):
         client.load_verify_locations(cadata=server_pem.decode())
         roots.append(pem)
         clients.append((client,fp))
+    from cryptography.hazmat.primitives import serialization as ser
+    from test_device_registration import device, issuer
+    device_ca, signing_key = issuer()
+    roots.append(device_ca.public_bytes(ser.Encoding.PEM))
     (tmp_path/'device-ca.crt').write_bytes(b''.join(roots))
     secret = secrets.token_urlsafe(48)
     (tmp_path/'device-proxy.conf').write_text(f'proxy_set_header X-AM-Device-Proxy "{secret}";')
     settings = json.loads((ROOT/'deploy/220/ingress.example.json').read_text())
-    settings.update(staff=['127.0.0.1/32'],management=['127.0.0.3/32'],passkey_devices={clients[0][1]:'WIN-01'},
+    settings.update(staff=['127.0.0.1/32'],management=['127.0.0.3/32'],passkey_devices={clients[0][1]:'WIN-01'},device_registration=True,
                     device_proxy_sha256=hashlib.sha256(secret.encode()).hexdigest())
     config = tmp_path/'ingress.json'
     config.write_text(json.dumps(settings))
@@ -344,6 +348,48 @@ async def test_passkey_ingress(tmp_path,monkeypatch):
         assert (await (await approved.get(url)).json())['state'] == 'approved'
         options = await approved.post(url,json=dict(action='begin',purpose='register'),headers={'Origin':origin})
         assert (await options.json())['options']['rp']['id'] == 'localhost'
+        # A second PC starts without a client certificate. Administrator approval is
+        # the only action needed before the issuer can deliver a usable certificate.
+        from monitor.device_issuer import application as registration_app
+        from monitor.security import mfa
+        from types import SimpleNamespace
+        issuer_server = TestServer(registration_app(cfg, users, device_ca, signing_key), host=cfg.host)
+        await issuer_server.start_server(ssl=tls)
+        stack.push_async_callback(issuer_server.close)
+        device_key, payload = device()
+        async def register(route):
+            r = await no_cert.post(issuer_server.make_url('/'+route),json=payload)
+            assert r.status == 200
+            return await r.json()
+        req = await register('request')
+        assert (await register('poll'))['state'] == 'pending'
+        offset = 60
+        monkeypatch.setattr(mfa,'time',SimpleNamespace(time=lambda:time.time()+offset))
+        async def approve(action):
+            return await post('security',action=action,id=req['id'],otp=otp.at(time.time()+offset))
+        assert (await approve('passkey_approve')).status == 200
+        leaf = (await register('poll'))['certificate']
+        pair = tmp_path/'issued.pem'
+        pair.write_bytes(leaf.encode()+device_key.private_bytes(ser.Encoding.PEM,ser.PrivateFormat.PKCS8,ser.NoEncryption()))
+        managed = ssl.create_default_context(cadata=server_pem.decode())
+        managed.load_cert_chain(pair)
+        browser = await session(managed)
+        for port in range(8180,8184):
+            origin = cfg.origin(port)
+            url = origin+'/am/passkey'
+            assert (await (await browser.get(url)).json())['asset'] == req['asset']
+        async def employee(action, **data):
+            return await browser.post(url, json=dict(action=action,**data), headers={'Origin':origin})
+        assert (await employee('begin',purpose='register')).status == 400
+        factor = await (await employee('device')).json()
+        assert factor['stage'] == 'bind'
+        code = pyotp.TOTP(factor['secret']).at(time.time()+offset)
+        assert (await employee('mfa',challenge=factor['challenge'],code=code)).status == 200
+        assert (await browser.get(origin+'/')).status == 200
+        offset += 30
+        assert (await approve('passkey_reset')).status == 200
+        assert (await browser.get(origin+'/')).status == 403
+        assert (await register('poll'))['state'] == 'reset'
         assert secret not in (tmp_path/'access.log').read_text()
 
 
