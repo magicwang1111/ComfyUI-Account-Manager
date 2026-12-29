@@ -62,6 +62,14 @@ def inspect_leaf(path):
     return x509.load_pem_x509_certificate(path.read_bytes())
 
 
+def expires_at(leaf):
+    # cryptography 41 exposes a naive UTC datetime. Version 42 added the aware property.
+    expiry = getattr(leaf, 'not_valid_after_utc', None)
+    if expiry is None:
+        return leaf.not_valid_after.replace(tzinfo=dt.timezone.utc)
+    return expiry
+
+
 def rotate(cfg, folder, candidate, activate):
     """Stage a public leaf for the existing test key and restore a valid previous leaf on failure."""
     path = folder/'server.crt'
@@ -74,7 +82,7 @@ def rotate(cfg, folder, candidate, activate):
         new = inspect_leaf(staged)
         if staged.read_bytes() == path.read_bytes():
             return False
-        if new.serial_number == previous.serial_number or new.not_valid_after_utc <= previous.not_valid_after_utc:
+        if new.serial_number == previous.serial_number or expires_at(new) <= expires_at(previous):
             raise ValueError('expected a new serial and longer validity')
         backup = folder/'server.previous.crt'
         saved = Path(work)/'previous.crt'
@@ -100,7 +108,7 @@ def main():
     os.umask(0o077)
     check_files(KEYS/'ingress.json',KEYS/'server.crt')
     cfg = load(KEYS/'ingress.json')
-    remaining = inspect_leaf(KEYS/'server.crt').not_valid_after_utc - dt.datetime.now(dt.timezone.utc)
+    remaining = expires_at(inspect_leaf(KEYS/'server.crt')) - dt.datetime.now(dt.timezone.utc)
     print('TLS days remaining', remaining.days, 'alert', next((n for n in (7,14,30,45) if remaining.days <= n), '-'))
     if args.action == 'check' or remaining > dt.timedelta(days=40):
         validate_tls(KEYS,cfg.host)

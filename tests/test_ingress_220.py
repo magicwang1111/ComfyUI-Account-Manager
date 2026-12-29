@@ -99,6 +99,17 @@ def test_worker_preserves_only_signed_editor_audience(tmp_path):
                          headers['X-AM-Peer-Time'],headers['X-AM-Peer-Proof'])
 
 
+def test_expiry_uses_utc_for_both_certificate_interfaces():
+    import datetime as dt
+    from types import SimpleNamespace
+    from tools.https_220 import expires_at
+
+    expected = dt.datetime(2030, 1, 1, tzinfo=dt.timezone.utc)
+    legacy = SimpleNamespace(not_valid_after=expected.replace(tzinfo=None))
+    modern = SimpleNamespace(not_valid_after_utc=expected)
+    assert expires_at(legacy) == expires_at(modern) == expected
+
+
 def test_rotation_recovery(tmp_path,monkeypatch):
     from tools import https_220 as tls
     from types import SimpleNamespace
