@@ -24,6 +24,8 @@ require = rpc.wire.require
 TTL = 10800
 NODE = re.compile(r'[a-zA-Z0-9_-]{1,64}(?::[a-zA-Z0-9_-]{1,64}){0,12}')
 HAPPY = 'HappyWan Preview Reference To Video'
+OMNI = rpc.methods.OMNI
+ARK_ID = re.compile(r'cgt-[a-zA-Z0-9_-]{1,156}')
 WAN_ID = re.compile('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 
 
@@ -36,15 +38,16 @@ def receipt_path(root, uid, prompt, node):
 
 
 @contextmanager
-def reserve_receipt(uid, prompt, node):
+def reserve_receipt(uid, prompt, node, key='wan'):
+    require(key in ('wan', 'seedance'))
     root = Path(os.environ['STATE_DIRECTORY'])
-    expected = 'am114-check-wan' if os.getenv('AM114_ACCEPTANCE') == '1' else 'am114-providers-wan'
+    expected = ('am114-check-' if os.getenv('AM114_ACCEPTANCE') == '1' else 'am114-providers-') + key
     require(root == Path('/var/lib') / expected and root.resolve(strict=True) == root)
     info = root.stat()
     require(info.st_uid == os.geteuid() != 0 and stat.S_IMODE(info.st_mode) == 0o700)
     path = receipt_path(root, uid, prompt, node)
     # A zero-length marker means that acceptance is unknown. Never reuse it.
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         parent = os.open(root, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
         try:
@@ -56,20 +59,24 @@ def reserve_receipt(uid, prompt, node):
         os.close(fd)
 
 
-def capture_submission(client, fd):
-    """Wrap just the native client in this single-call subprocess, before its first poll."""
-    submit = client.create_video
+def capture_submission(native, fd, name=HAPPY):
+    """Record the acknowledged task ID before polling in this single-call child."""
+    require(name in (HAPPY, OMNI))
+    if name == OMNI:
+        submit, pattern = native.submit_video_generation, ARK_ID
+    else:
+        submit, pattern = native.create_video, WAN_ID
     attempted = False
 
-    def create(self, *args, **kwargs):
+    def create(*args, **kwargs):
         nonlocal attempted
         require(not attempted and os.fstat(fd).st_size == 0)
         attempted = True
-        result = submit(self, *args, **kwargs)
-        task = result.task_id
-        if type(task) is str and WAN_ID.fullmatch(task):
+        result = submit(*args, **kwargs)
+        task = result.get('id') if name == OMNI and isinstance(result, dict) else getattr(result, 'task_id', None)
+        if type(task) is str and pattern.fullmatch(task):
             try:
-                if os.write(fd, task.encode('ascii')) == 36:
+                if os.write(fd, task.encode('ascii')) == len(task):
                     os.fsync(fd)
                     os.write(fd, b'\n')
                     os.fsync(fd)
@@ -78,7 +85,20 @@ def capture_submission(client, fd):
                 pass
         return result
 
-    client.create_video = create
+    if name == OMNI:
+        native.submit_video_generation = create
+    else:
+        native.create_video = create
+
+
+def saved_receipt(fd, name):
+    try:
+        if name == HAPPY:
+            return os.fstat(fd).st_size == 37
+        data = os.pread(fd, 162, 0)
+        return data.endswith(b'\n') and bool(ARK_ID.fullmatch(data[:-1].decode('ascii')))
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 class Assets:
@@ -152,6 +172,10 @@ def child(plugin, name, directory):
             require(plugin == provider_runtime.WAN)
             native = sys.modules[provider_runtime.PACKAGE + '.happywan_nodes']
             capture_submission(native.HappyWanClient, int(os.environ['AM114_RECEIPT_FD']))
+        elif name == OMNI:
+            require(plugin == provider_runtime.SEED)
+            native = sys.modules[provider_runtime.PACKAGE + '.nodes']
+            capture_submission(native, int(os.environ['AM114_RECEIPT_FD']), name)
         if name == rpc.AGENT:
             import provider_drama
             result = provider_drama.invoke(provider_runtime.PACKAGE, params, Path(work))
@@ -173,7 +197,7 @@ def execute(key, name, directory, source, target, receipt_fd=None):
     env['AM114_RESULT_FD'] = str(target.fileno())
     fds = (target.fileno(),)
     if receipt_fd is not None:
-        require(key == 'wan' and name == HAPPY)
+        require((key, name) in (('wan', HAPPY), ('seedance', OMNI)))
         env['AM114_RECEIPT_FD'] = str(receipt_fd)
         fds += (receipt_fd,)
     source.seek(0)
@@ -197,12 +221,12 @@ def serve(conn, jobs, capacity):
                 require(stream.read(1)==b'')
                 started = True
                 print('invoke', obj['prompt'], obj['node'], obj['name'], flush=True)
-                if obj['name'] == HAPPY:
-                    with reserve_receipt(uid, obj['prompt'], obj['node']) as fd:
+                if obj['name'] in (HAPPY, OMNI):
+                    with reserve_receipt(uid, obj['prompt'], obj['node'], jobs.key) as fd:
                         try:
-                            execute(jobs.key, HAPPY, directory, source, target, fd)
+                            execute(jobs.key, obj['name'], directory, source, target, fd)
                         finally:
-                            state = 'saved' if os.fstat(fd).st_size == 37 else 'unconfirmed'
+                            state = 'saved' if saved_receipt(fd, obj['name']) else 'unconfirmed'
                             print('receipt', obj['prompt'], obj['node'], state, flush=True)
                 else:
                     execute(jobs.key, obj['name'], directory, source, target)
@@ -251,7 +275,7 @@ if __name__ == '__main__':
         try:
             child(sys.argv[2],sys.argv[3],sys.argv[4])
         except Exception as exc:
-            if os.getenv('AM114_ACCEPTANCE') == '1':
+            if os.getenv('AM114_ACCEPTANCE') == '1' and not isinstance(exc, rpc.faults.Failure):
                 raise
             sys.exit(rpc.faults.CODES[rpc.faults.classify(exc)][0])
     else:

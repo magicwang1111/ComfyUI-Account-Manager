@@ -36,22 +36,23 @@ def test_requires_private_state(monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(os.name != 'posix', reason='Linux service')
-def test_durable_marker_does_not_allow_resubmission(monkeypatch,tmp_path):
+@pytest.mark.parametrize('key', ['wan', 'seedance'])
+def test_durable_marker_does_not_allow_resubmission(monkeypatch,tmp_path,key):
     monkeypatch.setenv('AM114_ACCEPTANCE','1')
     monkeypatch.setattr(service,'Path',lambda path: tmp_path if path=='/var/lib' else Path(path))
-    root=tmp_path/'am114-check-wan'
+    root=tmp_path/('am114-check-'+key)
     root.mkdir(mode=0o700)
     monkeypatch.setenv('STATE_DIRECTORY',str(root))
     if os.geteuid()==0:
         pytest.skip('non-root service')
-    with service.reserve_receipt(111,JOB,'23') as fd:
+    with service.reserve_receipt(111,JOB,'23',key) as fd:
         assert os.fstat(fd).st_mode & 0o777 == 0o600
     with pytest.raises(FileExistsError):
-        with service.reserve_receipt(111,JOB,'23'):
+        with service.reserve_receipt(111,JOB,'23',key):
             pytest.fail('duplicate')
     root.chmod(0o750)
     with pytest.raises(ValueError):
-        with service.reserve_receipt(111,JOB,'24'):
+        with service.reserve_receipt(111,JOB,'24',key):
             pytest.fail('insecure state directory')
 
 
@@ -103,7 +104,8 @@ def test_receipt_survives_download_failure(tmp_path,monkeypatch,capsys):
     sent=[]
     monkeypatch.setattr(service.rpc,'send',lambda conn,data:sent.append(data))
     @contextmanager
-    def reserve(uid,job,node):
+    def reserve(uid,job,node,key):
+        assert key == 'wan'
         with service.receipt_path(tmp_path,uid,job,node).open('xb') as output:
             yield output.fileno()
     def execute(key,name,directory,source,target,fd):
@@ -117,3 +119,36 @@ def test_receipt_survives_download_failure(tmp_path,monkeypatch,capsys):
     log=capsys.readouterr().out
     assert f'receipt {JOB} 23 saved' in log and REMOTE not in log and 'private' not in log
     assert service.receipt_path(tmp_path,111,JOB,'23').read_bytes()==(REMOTE+'\n').encode()
+
+
+@pytest.mark.parametrize('value', ['cgt-20261229201100-demo', 'cgt-x\n', 'cgt-x/y', None, REMOTE, 'cgt-'+'x'*157])
+def test_omni_receipt_only_records_ark_id(tmp_path, value):
+    calls = []
+    def submit(client, model, payload, provider):
+        calls.append(provider)
+        return {'id': value, 'content': 'private'}
+    native = SimpleNamespace(submit_video_generation=submit)
+    dest = tmp_path/'receipt'
+    with dest.open('xb+') as stream:
+        service.capture_submission(native, stream.fileno(), service.OMNI)
+        assert native.submit_video_generation(None, 'demo', {}, provider='ark')['id'] == value
+        ok = value == 'cgt-20261229201100-demo'
+        assert dest.read_bytes() == ((value+'\n').encode() if ok else b'')
+        if hasattr(os, 'pread'):
+            assert service.saved_receipt(stream.fileno(), service.OMNI) == ok
+        with pytest.raises(ValueError):
+            native.submit_video_generation(None, 'demo', {}, provider='ark')
+    assert calls == ['ark']
+
+
+def test_omni_unknown_submission_cannot_be_repeated(tmp_path):
+    submit = MagicMock(side_effect=TimeoutError)
+    native = SimpleNamespace(submit_video_generation=submit)
+    with (tmp_path/'receipt').open('xb') as stream:
+        service.capture_submission(native, stream.fileno(), service.OMNI)
+        with pytest.raises(TimeoutError):
+            native.submit_video_generation()
+        with pytest.raises(ValueError):
+            native.submit_video_generation()
+    submit.assert_called_once()
+    assert (tmp_path/'receipt').read_bytes() == b''

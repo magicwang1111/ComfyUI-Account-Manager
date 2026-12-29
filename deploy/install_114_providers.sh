@@ -94,7 +94,9 @@ for key; do
     done
     getent passwd "$user" >"$jail/etc/passwd"
     getent group "$user" >"$jail/etc/group"
-    install -m 644 "${client_files[@]}" release/deploy/provider_{service,drama,runtime,readiness,bailian}.py "$jail/"
+    install -m 644 "${client_files[@]}" release/deploy/provider_{service,runtime,readiness}.py "$jail/"
+    if [[ $key == llm || $key == wan ]]; then install -m 644 release/deploy/provider_bailian.py "$jail/"; fi
+    if [[ $key == llm ]]; then install -m 644 release/deploy/provider_drama.py "$jail/"; fi
     paths=/core:/opt/am-lab-deps:/opt/am-triton
     if [[ $stage == check ]]; then
         credential=$root/mock.json
@@ -160,7 +162,7 @@ LimitCORE=0
 ExecStart=/runtime/bin/python -B -s /provider_service.py $key
 EOF
     # Keep the private receipt directory out of derived readiness and trial units.
-    if [[ $key == wan ]]; then
+    if [[ $key == wan || $key == seedance ]]; then
         printf 'StateDirectory=%s\nStateDirectoryMode=0700\n' "$unit" >>"$units/$unit.service"
     fi
     sed -e '/^ExecStart=/,$d' -e '/^Environment=AM114_ACCEPTANCE=/d' "$units/$unit.service" >"$units/$unit-ready.service"

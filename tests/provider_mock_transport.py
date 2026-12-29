@@ -29,7 +29,16 @@ def install():
             if action:
                 return httpx.Response(200,json={'Result':{'Id':'group-example' if action=='CreateAssetGroup' else 'asset-example',
                                                           'Status':'Active','AssetType':'Image'}})
-            return httpx.Response(200,json={'id':'synthetic','status':'succeeded','content':{'video_url':video_url}})
+            if req.method == 'POST' and path.endswith('/contents/generations/tasks'):
+                payload = json.loads(req.content)
+                if (payload.get('omni_reference_task_type') == 'auto' and payload.get('duration') == 7 and
+                        any(row.get('text') == 'synthetic edit constraint' for row in payload['content'])):
+                    return httpx.Response(200, json={'id': 'cgt-synthetic-edit'})
+            if path.endswith('/tasks/cgt-synthetic-edit'):
+                return httpx.Response(200, json={'status':'failed', 'error':{
+                    'code':'InvalidParameter.TaskTypeConstraint',
+                    'message':'Synthetic private data. Video editing. Issues: [0] `duration` must be -1.'}})
+            return httpx.Response(200,json={'id':'cgt-synthetic','status':'succeeded','content':{'video_url':video_url}})
         if req.url.host.endswith('.klingai.com') or path.startswith('/v1/kling/'):
             row = dict(id='synthetic',task_id='synthetic',status='succeeded',task_status='succeed',
                        task_result={'videos':[{'url':video_url,'id':'video'}]},
