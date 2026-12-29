@@ -15,17 +15,23 @@ from .security.device_registration import request_device, collect
 from .security.source import matches
 
 
-def application(cfg, users, ca, key):
+def application(cfg, users, ca, key, *, local_peer=None):
     if not cfg.device_registration or not cfg.networks['staff']:
         raise ValueError('Enable isolated device registration and specify staff sources')
     store = Store(users)
     app = web.Application(client_max_size=16384)
 
     async def handle(request):
-        if (not request.secure or not matches(request.remote, cfg.networks['staff'])
-                or 'Origin' in request.headers or request.content_type != 'application/json'):
+        if local_peer is None:
+            if not request.secure:
+                raise web.HTTPForbidden()
+            ip, port = request.remote, request.transport.get_extra_info('sockname')[1]
+        else:
+            ip, port = local_peer(request)
+        if (not matches(ip, cfg.networks['staff']) or 'Origin' in request.headers
+                or request.content_type != 'application/json'):
             raise web.HTTPForbidden()
-        ctx = dict(secure=True, ip=request.remote, peer=request.remote, port=request.transport.get_extra_info('sockname')[1])
+        ctx = dict(secure=True, ip=ip, peer=ip, port=port)
         try:
             body = await request.json()
             if not isinstance(body, dict):
