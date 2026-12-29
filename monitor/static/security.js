@@ -496,7 +496,7 @@ function render() {
     "安全策略",
     ...(data.routes ? ["路由清单"] : []),
   ];
-  if(data.enrollments && !data.managed_gateway) tabs.push('员工注册');
+  if(data.enrollments && !data.managed_gateway) tabs.unshift('员工注册');
   if(data.managed_gateway) {
     tabs.splice(0,tabs.length,'API 密钥','安全事件','安全策略');
     if(data.enrollments) tabs.unshift('员工注册');

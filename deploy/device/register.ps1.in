@@ -2,7 +2,7 @@ using namespace System.Security.Cryptography
 using namespace System.Security.Cryptography.X509Certificates
 using namespace System.Windows.Forms
 using namespace System.Drawing
-param([string]$PreviewDirectory, [switch]$TestRequest)
+param([string]$PreviewDirectory, [switch]$TestRequest, [ValidatePattern('^[a-zA-Z][a-zA-Z0-9_]{2,31}$')][string]$ExistingUsername)
 $ErrorActionPreference = 'Stop'
 $pin = '@PIN@'
 $base = 'https://@HOST@:9445'
@@ -67,6 +67,13 @@ function New-DeviceDialog($Computer, $Version, $Pending) {
                 [MessageBox]::Show('请检查姓名及用户名格式。') | Out-Null
             } else { $this.FindForm().DialogResult = 'OK' }
         })
+        if ($ExistingUsername) {
+            $title.Text = "绑定这台电脑 · $ExistingUsername"
+            $employee.Text = $ExistingUsername
+            $username.Text = $ExistingUsername
+            $username.ReadOnly = $true
+            $button.Text = '申请绑定这台电脑'
+        }
         $form.AcceptButton = $button
     }
     return $form
