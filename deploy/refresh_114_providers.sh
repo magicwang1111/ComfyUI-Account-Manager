@@ -7,6 +7,10 @@ umask 077
 [[ $# == 0 || ( $# == 1 && $1 == --apply ) ]]
 exec 9>/run/am114-pool-update.lock
 flock -n 9
+if [[ -f /etc/systemd/system/am114-dispatch.service ]] || systemctl is-active --quiet am114-dispatch.service; then
+    echo 'This host uses the 8180-8187 pool. Refusing to start legacy canvas units.' >&2
+    exit 3
+fi
 keys=(wan llm seedance kling gpt banana dream)
 app=/opt/am114-monitor/monitor
 units=/etc/systemd/system
