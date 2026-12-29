@@ -58,6 +58,7 @@ FAILURES = {
     'ims': ('service_error','IMS 云端擦除未接入','可选择 blur 本地模糊或 none 透传。'),
     'history': ('service_error','可灵工作区历史查询失败','请检查筛选条件。'),
     'segments': ('service_error','分段提示词格式异常','请检查两段提示词的编号和正文。'),
+    'noaudio': ('service_error','视频没有音轨','已在上传前停止，请换用含声音的视频。'),
     'merge': ('service_error','视频拼接失败','请检查同一任务内的两段视频预览和时长。'),
     'reference': ('workflow_parameters','参考图编排校验失败','请核对角色图片、额外标签和总数。'),
     'capability': ('workflow_parameters','暂不支持所选功能','请核对节点可用模式与输入。'),

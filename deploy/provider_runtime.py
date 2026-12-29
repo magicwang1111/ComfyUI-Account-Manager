@@ -166,6 +166,20 @@ def target(plugin, request, storage=None, dash=DASH):
             re.fullmatch(r'/gemini/v1beta/models/[a-zA-Z0-9._-]+:generateContent', path)))
 
 
+class NoSpeech(Exception):
+    pass
+
+
+def asr_status(output):
+    results = output.get('results') or []
+    if output.get('task_status') in ('SUCCEEDED', 'FAILED') and len(results) <= 1:
+        detail = results[0] if results else {}
+        if (detail.get('code') or output.get('code')) == 'SUCCESS_WITH_NO_VALID_FRAGMENT':
+            raise NoSpeech()
+    if output.get('task_status') == 'SUCCEEDED' and len(results) == 1:
+        return asr_result(results[0].get('transcription_url'))
+
+
 def asr_result(value):
     import httpx
     if not isinstance(value, str) or not value.isascii() or len(value) > 16384:
@@ -219,9 +233,7 @@ def guard_http(plugin, storage=None, dash=DASH):
             if (plugin == LLM and url.host == dash and request.method == 'GET'
                     and url.path.startswith('/api/v1/tasks/') and response.status_code == 200):
                 output = response.json().get('output', {})
-                results = output.get('results') or []
-                if output.get('task_status') == 'SUCCEEDED' and len(results) == 1:
-                    transcription = asr_result(results[0].get('transcription_url'))
+                transcription = asr_status(output)
             return response
 
     # Install before importing the plugin's client subclasses in this one-use process.
@@ -353,6 +365,16 @@ def setup(plugin, credential, classes):
         llm.CONFIG_PATH = credential
         load = llm.load_config
         llm.load_config = sys.modules[PACKAGE+'.bailian'].load_config = lambda: dict(load(), request_retries=0)
+        bailian = sys.modules[PACKAGE+'.bailian']
+        transcribe = bailian.BailianClient.transcribe
+
+        async def transcript(self, file_url, parameters):
+            try:
+                return await transcribe(self, file_url, parameters)
+            except NoSpeech:
+                return {}, {'transcripts': []}
+
+        bailian.BailianClient.transcribe = transcript
         sys.modules[PACKAGE+'.api_client']._use_backup = lambda request: False
     elif plugin == DREAM:
         module = select_module('seedream_nodes.py', plugin, classes)

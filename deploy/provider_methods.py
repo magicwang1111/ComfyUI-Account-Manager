@@ -108,8 +108,14 @@ def clean_inputs(cls, allowed, params, directory, *, name='', assets=None):
             source = value.get_stream_source()
             require(type(source) is str)
             # The wire decoder has already verified the container in this task directory.
-            with video_source(source, (directory,)):
-                pass
+            with video_source(source, (directory,)) as stream:
+                if name == 'ComfyUI-LLM Bailian ASR':
+                    import av
+                    with av.open(stream, format='mov' if source.endswith('.mp4') else 'matroska',
+                                 options={'protocol_whitelist': 'none', 'enable_drefs': '0',
+                                          'use_absolute_path': '0'}) as media:
+                        if not media.streams.audio:
+                            raise faults.Failure('No audio stream', 'noaudio')
         elif key == 'voice_id':
             require(kind == 'STRING' and type(value) is str and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value))
             require(value in os.environ.get('AM114_TTS_VOICES', '').split(','))

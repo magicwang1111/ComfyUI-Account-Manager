@@ -24,7 +24,18 @@ def fixture(name, root=None):
             values[key], specs[key] = 1, ('INT',)
         elif key == 'video':
             source = root/'sample.mp4'
-            source.write_bytes(b'tested separately by the wire decoder')
+            if name.endswith(' ASR'):
+                import av
+                with av.open(str(source), 'w') as output:
+                    audio = output.add_stream('aac', rate=16000)
+                    audio.layout = 'mono'
+                    frame = av.AudioFrame(format='fltp', layout='mono', samples=1600)
+                    frame.sample_rate = 16000
+                    frame.planes[0].update(bytes(frame.planes[0].buffer_size))
+                    for packet in audio.encode(frame) + audio.encode():
+                        output.mux(packet)
+            else:
+                source.write_bytes(b'tested separately by the wire decoder')
             values[key], specs[key] = FakeVideo(str(source)), ('VIDEO',)
         elif key == 'voice_id':
             values[key], specs[key] = 'demo', ('STRING',)
