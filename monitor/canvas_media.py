@@ -69,6 +69,8 @@ async def forward(request, session, policy):
             'Cache-Control':'private, no-store', 'Content-Type':response.content_type,
             'X-Content-Type-Options':'nosniff', 'Content-Security-Policy':"default-src 'none'; sandbox",
             'Cross-Origin-Resource-Policy':'same-origin', 'Accept-Ranges':'bytes'})
+        if re.fullmatch(r'"[a-f0-9]{64}"', response.headers.get('ETag', '')):
+            out.headers['ETag'] = response.headers['ETag']
         if response.status == 206:
             interval = response.headers.get('Content-Range', '')
             if not re.fullmatch(r'bytes [0-9]+-[0-9]+/[0-9]+', interval):

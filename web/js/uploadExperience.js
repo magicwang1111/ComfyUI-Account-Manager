@@ -70,7 +70,11 @@ setup() {
         const path = url.pathname.replace(/^\/api(?=\/)/,'');
         if (url.origin === location.origin && (routes.has(path) || path === '/prompt')) return {method,path};
     }
+    // The dedicated staff origin checks the device, authenticated account, origin
+    // and permission on each POST. Its upload paths do not use a port grant.
+    const staff = new URL(import.meta.url).pathname.startsWith('/extensions/am114/ingest-');
     async function authorize({method,path}, signal) {
+        if (staff) return;
         const response = await nativeFetch.call(window, '/am/uploads/authorize', {
             method:'POST', credentials:'same-origin', redirect:'error', signal,
             headers:{'X-AM-Method':method,'X-AM-Path':path,'X-AM-Client':api.clientId || ''}

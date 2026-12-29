@@ -54,6 +54,23 @@ class Staff:
         return sid, uid, policy
 
 
+def editor_headers(response, path, business):
+    scripts = "script-src 'self'"
+    cache = 'no-store'
+    if business:
+        from .canvas_extensions import WORKERS, MEDIA_PREFIX
+        if path == '/' or path in WORKERS:
+            scripts += " 'wasm-unsafe-eval'"
+        # Only fixed, public binaries. Never cache employee media or account responses.
+        if path.startswith(MEDIA_PREFIX) and path.endswith(('.wasm', '.tflite')):
+            cache = 'private, max-age=86400, must-revalidate'
+    response.headers.update({'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'self'; " + scripts + "; img-src 'self' data: blob:; "
+        "media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' wss://172.16.4.114 blob:; "
+        "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+    return response
+
+
 def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), tracking=None):
     business = canvas in ('business', 'shared')
     if not slots or len(set(slots)) != len(slots) or any(type(i) is not int or not 1 <= i <= 8 for i in slots):
@@ -88,9 +105,7 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
             response = failure(Denied('storage_unavailable', 503))
         if response.prepared:
             return response
-        response.headers.update({'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff',
-            'Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' wss://172.16.4.114 blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
-        return response
+        return editor_headers(response, request.path, business)
 
     app = web.Application(middlewares=[guard], client_max_size=limit)
     pages = {'/login': 'account-manager-web/passkey.html', '/am/security/login.js':'monitor/static/login.js',

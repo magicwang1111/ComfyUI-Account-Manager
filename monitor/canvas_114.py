@@ -141,6 +141,11 @@ async def dispatch(request, sock, policy, validate, *, business=False, workspace
     singled = None
     if business:
         from . import canvas_business, canvas_extensions, canvas_media
+        if request.path == '/am/uploads/limits' and request.method == 'GET':
+            if not policy.get('web_upload'):
+                raise web.HTTPForbidden()
+            # Match the classic PortLeases defaults and the 114 decoder budget.
+            return web.json_response(dict(image=3<<20, video=15<<20, pixels=4096**2, still=True))
         if canvas_media.supports(request):
             try:
                 async with connect() as session:

@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import contextmanager
 from fractions import Fraction
+import hashlib
 import json
 import math
 import os
@@ -16,6 +17,7 @@ import warnings
 from aiohttp import web, BodyPartReader
 from PIL import Image, ImageOps
 
+MAX_PIXELS = 4096**2
 MAX_FILE = 256 << 20
 MAX_REQUEST = MAX_FILE + 16384
 FFMPEG = '/usr/bin/ffmpeg'
@@ -135,7 +137,7 @@ def normalize(src, root, parts, extension, route):
         with warnings.catch_warnings():
             warnings.simplefilter('error',Image.DecompressionBombWarning)
             with Image.open(src,formats=['PNG','JPEG','WEBP','BMP']) as image:
-                if max(image.size)>2048 or getattr(image,'n_frames',1)!=1:
+                if max(image.size)>5760 or image.width*image.height>MAX_PIXELS or getattr(image,'n_frames',1)!=1:
                     raise ValueError
                 clean = ImageOps.exif_transpose(image).convert('RGBA')
                 clean.info.clear()
@@ -269,6 +271,11 @@ async def view(request, directories):
             out = web.StreamResponse(status=206 if header else 200,headers={
                 'Accept-Ranges':'bytes', 'Content-Type':TYPES[ext], 'X-Content-Type-Options':'nosniff',
                 'Cache-Control':'private, no-store'})
+            # Uploads are immutable and use unique names. Hash the file identity,
+            # not the file, so a range probe stays O(1) without leaking inode data.
+            if kind == 'input':
+                version = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                out.headers['ETag'] = '"' + hashlib.sha256(repr(version).encode()).hexdigest() + '"'
             out.content_length=end-start+1
             if header:
                 out.headers['Content-Range']=f'bytes {start}-{end}/{info.st_size}'

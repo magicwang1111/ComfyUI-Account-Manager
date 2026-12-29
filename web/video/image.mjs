@@ -3,7 +3,7 @@ const MIN = 256, MAX = 5760;
 export const image = file => file instanceof File &&
     (/^image\/(png|jpeg|webp|bmp|avif|gif)$/i.test(file.type) || /\.(png|jpe?g|webp|bmp|avif|gif)$/i.test(file.name));
 
-export async function fitImage(file, maxBytes = 3 * 1024**2) {
+export async function fitImage(file, maxBytes = 3 * 1024**2, limits = {}) {
     const source = new Image();
     const url = URL.createObjectURL(file);
     try {
@@ -11,7 +11,9 @@ export async function fitImage(file, maxBytes = 3 * 1024**2) {
         await source.decode();
         const w = source.naturalWidth, h = source.naturalHeight;
         const small = Math.min(w, h), large = Math.max(w, h);
-        if (small >= MIN && large <= MAX && file.size <= maxBytes) return file;
+        const pixels = limits.pixels ?? MAX * MAX;
+        const normalize = limits.still && (/image\/(gif|avif)/i.test(file.type) || /\.(gif|avif)$/i.test(file.name));
+        if (!normalize && small >= MIN && large <= MAX && w*h <= pixels && file.size <= maxBytes) return file;
         if (!small) throw new Error('invalid dimensions');
         // Never flatten an animated file to its first frame.
         const bytes = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
@@ -20,8 +22,12 @@ export async function fitImage(file, maxBytes = 3 * 1024**2) {
             (header.startsWith('\x89PNG') && header.includes('acTL')) || header.includes('ftypavis')) {
             throw new Error('animated image');
         }
-        const scale = Math.min(MAX / large, Math.max(1, MIN / small));
+        const scale = Math.min(MAX / large, Math.sqrt(pixels / (w*h)), Math.max(1, MIN / small));
         let width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
+        if (width * height > pixels) {
+            width = Math.max(1, Math.floor(w * scale));
+            height = Math.max(1, Math.floor(h * scale));
+        }
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
         const jpeg = file.type === 'image/jpeg' || /\.jpe?g$/i.test(file.name);

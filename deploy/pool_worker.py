@@ -260,7 +260,7 @@ def install(server, args):
     routing(server, worker)
     server.app.middlewares.insert(0, canvas_114.guard(gateway_uid, state/'input', server.prompt_queue, canvas_media, workspace))
     server.app.middlewares.insert(0, gate(dispatcher_uid, home, worker))
-    Image.MAX_IMAGE_PIXELS = canvas_114.PIXELS
+    Image.MAX_IMAGE_PIXELS = canvas_media.MAX_PIXELS
 
     async def listen(addresses, call_on_start=None, verbose=True):
         require(list(addresses) == [('127.0.0.1', args.port)])

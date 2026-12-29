@@ -54,7 +54,7 @@ export function prepareMedia(body, signal, budget) {
                 const ready = await convert(value, signal, {bytes, seconds:budget?.seconds, range:budget?.range});
                 if (ready.size > bytes) throw new Error('视频超过体积上限，请缩短时长后重试');
                 result.append(key, ready);
-            } else if (image(value)) result.append(key, await fitImage(value, Math.min(limits.image, budget?.bytes ?? Infinity)));
+            } else if (image(value)) result.append(key, await fitImage(value, Math.min(limits.image, budget?.bytes ?? Infinity), limits));
             else result.append(key, value);
         }
         prepared.add(result);
