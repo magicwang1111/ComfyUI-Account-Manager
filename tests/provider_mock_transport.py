@@ -24,6 +24,17 @@ def install():
     def respond(req):
         calls.append(req.url.host)
         path = req.url.path
+        if path.startswith('/gemini/v1beta/models/gemini-4-'):
+            return httpx.Response(200,json={'candidates':[{'content':{'parts':[{'text':'ok'}]}}]})
+        if path == '/v1/responses':
+            return httpx.Response(200,json={'id':'resp_114','object':'response','created_at':1,'status':'completed',
+                'model':'gpt-5.4-mini','tools':[],'tool_choice':'auto','parallel_tool_calls':False,
+                'output':[{'id':'msg_114','type':'message','role':'assistant','status':'completed',
+                           'content':[{'type':'output_text','annotations':[],'text':'ok'}]}]})
+        if path == '/compatible-mode/v1/images/generations':
+            return httpx.Response(200,json={'data':[{'b64_json':encoded}]})
+        if path.endswith('/chat/completions') and not json.loads(req.content).get('stream') and 'x1' in req.content.decode():
+            return httpx.Response(200,json={'choices':[{'message':{'content':'[]'}}]})
         if req.url.host in ('ark.cn-beijing.volcengineapi.com', 'ark.cn-beijing.volces.com', 'operator.las.cn-shanghai.volces.com') and path != '/api/v3/images/generations':
             action = req.url.params.get('Action')
             if action:

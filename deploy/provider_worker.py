@@ -11,11 +11,11 @@ from urllib.parse import urlencode
 if __package__:
     from .provider_video import VIDEO_NAMES, VideoRefs
     from .provider_wire import text, video_type
-    from .provider_fields import AGENT, CONCAT, GROUP, OMNI, UPLOAD, dynamic, slot
+    from .provider_fields import AGENT, V3, CAPTIONS, QIMAGE, ADVANCED, SDK, GEMINI, CONCAT, GROUP, OMNI, UPLOAD, dynamic, slot
 else:
     from provider_video import VIDEO_NAMES, VideoRefs
     from provider_wire import text, video_type
-    from provider_fields import AGENT, CONCAT, GROUP, OMNI, UPLOAD, dynamic, slot
+    from provider_fields import AGENT, V3, CAPTIONS, QIMAGE, ADVANCED, SDK, GEMINI, CONCAT, GROUP, OMNI, UPLOAD, dynamic, slot
 
 MERGERS = frozenset({CONCAT, 'ComfyUI-LLM Concat Video Files'})
 PREVIEWS = frozenset({'ComfyUI-Seedance Preview Video', 'Comfyui-Kling-Wrapper Preview Video',
@@ -75,7 +75,7 @@ class Ports(dict):
 
 
 def public_schema(original, name):
-    schema = original.GET_NODE_INFO_V1()['input'] if name == AGENT else original.INPUT_TYPES()
+    schema = original.GET_NODE_INFO_V1()['input'] if name in V3 else original.INPUT_TYPES()
     # No original execution, lazy dispatch hook or hidden workflow data is required.
     result = {}
     for level in ('required', 'optional'):
@@ -87,6 +87,10 @@ def public_schema(original, name):
                 tip = ('auto 可能按提示词判定为视频编辑。编辑原视频请选择 edit、duration=-1、ratio=adaptive，'
                        '输入视频须为 4–30 秒。要指定生成时长，请选择 reference。')
                 spec = (spec[0], dict(spec[1], tooltip=tip), *spec[2:])
+            if name in (SDK, GEMINI) and key == 'prompt':
+                spec = ('STRING', dict(spec[1], tooltip='114 支持文本与参考图分析。输入“联网搜索”可请求供应商搜索。暂不支持成片、脚本和 OSS 发布。'))
+            if name in (SDK, GEMINI) and key == 'publish_to_oss':
+                spec = ('BOOLEAN', {'default': False, 'tooltip': '114 文本模式不支持发布到 OSS'})
             ports[key] = spec
         result[level] = Ports(name, ports) if level == 'optional' else ports
     return result
@@ -144,8 +148,57 @@ def parameters(schema, inputs, name):
             continue
         if key == 'output_format' and 'draft' in schema.get('optional', {}) and value == 'mp4':
             continue
+        if name == GEMINI and key == 'prompt' and isinstance(value,str):
+            import re
+            found = re.findall(r'https://www\.tiktok\.com/@([A-Za-z0-9_.]{1,32}/video/[0-9]{10,24})(?=\s|$)',value)
+            if len(found) == 1:
+                clean['public_video'] = found[0]
+                value = value.replace('https://www.tiktok.com/@'+found[0], '[TikTok]')
         clean[key] = text(value) if type(value) is str else value
     return clean
+
+
+def caption_inputs(original, params):
+    # Use the installed plugin for sampling, coordinates and preview. The service only sees frames.
+    import math
+    import sys
+    import numpy as np
+    import torch
+    from PIL import Image
+    plugin = sys.modules[original.__module__]
+    model, rate, pad = (params[key] for key in ('vl_model','samples','pad'))
+    require(model in plugin.vl.MODELS and type(rate) is int and 1 <= rate <= 10)
+    work = plugin._work_dir('captions')
+    path = plugin._materialize(params['video'], work)
+    info = plugin.media.probe(path)
+    count = max(1, math.ceil(info['duration'] * rate))
+    require(count <= 120)
+    directory = str(Path(work)/'frames')
+    paths = plugin.captions.sample_frames(path, info['duration'], directory, count)
+    frames = []
+    for f in paths:
+        with Image.open(f) as im:
+            im.thumbnail((1280,1280))
+            frames.append(torch.from_numpy(np.array(im.convert('RGB'))).unsqueeze(0).float()/255)
+    def finish(result):
+        replies = result[0]
+        require(len(replies) == len(paths))
+        raw, boxes = [], []
+        for f, reply in zip(paths, replies):
+            items = plugin.captions._parse_detections(reply)
+            require(items is not None)
+            pixels = plugin.captions.to_pixel_boxes(items, info['width'], info['height'], pad)
+            require(len(pixels) == len(items) and all(a<c and b<d for a,b,c,d in pixels))
+            raw.extend(dict(item, frame=Path(f).name) for item in items)
+            boxes.extend(pixels)
+        merge = plugin.captions.merge
+        boxes = [[a,b,c-a,d-b] for a,b,c,d in merge(merge(boxes))]
+        regions = plugin.subtitle_erase.limit_regions(boxes) if boxes else [[0,0,info['width'],info['height']]]
+        preview = plugin._caption_preview(directory, count, info['duration'], regions)
+        report = dict(model=model, boxes_px=boxes, raw=raw, ims_regions_px=regions, samples_per_second=rate,
+                      sample_count=count, successful_frames=len(paths), partial=False, failed_frames=[], cache_hits=0)
+        return plugin._dumps(boxes), plugin._dumps(report), preview
+    return dict(model=model, frames=frames, prompt=plugin.captions.PROMPT), finish
 
 
 def adapter(original, name, jobs, deferred=None):
@@ -177,6 +230,8 @@ def adapter(original, name, jobs, deferred=None):
             import provider_client
             roots = tuple(root for root in (folder_paths.get_input_directory(), folder_paths.get_temp_directory(),
                                              refs.root) if Path(root).is_dir())
+            if name == CAPTIONS:
+                params, finish = caption_inputs(original, params)
             if deferred is None:
                 result = provider_client.invoke(context.prompt_id, context.node_id, name, params,
                                                 roots=roots, media_dir=refs.root)
@@ -186,6 +241,8 @@ def adapter(original, name, jobs, deferred=None):
                     from comfy_execution.graph import ExecutionBlocker
                     return tuple(ExecutionBlocker(None) for _ in self.RETURN_TYPES)
             require(type(result) is tuple and len(result) == len(self.RETURN_TYPES))
+            if name == CAPTIONS:
+                return finish(result)
             if name in VIDEO_NAMES:
                 result = (refs.register(result[0]), *result[1:])
             return result
@@ -196,6 +253,15 @@ def adapter(original, name, jobs, deferred=None):
     for attr in METADATA:
         if hasattr(original, attr):
             setattr(Remote, attr, getattr(original, attr))
+    if name == QIMAGE:
+        Remote.RETURN_TYPES = ('IMAGE', 'MASK', 'STRING')
+        Remote.OUTPUT_IS_LIST = (True, True, False)
+    elif name == ADVANCED:
+        Remote.RETURN_TYPES = ('IMAGE','MASK','STRING','STRING','STRING','NANOBANANA3_CONVERSATION')
+        Remote.OUTPUT_IS_LIST = (False,)*6
+    elif name in (SDK, GEMINI):
+        Remote.RETURN_TYPES = ('IMAGE', 'STRING', 'VIDEO')
+        Remote.OUTPUT_IS_LIST = (False, False, True)
     return Remote
 
 

@@ -48,7 +48,17 @@ CANVAS_NODES = NODE_TYPES | {
     'Comfyui-Kling-Wrapper Image2Video', 'Comfyui-Kling-Wrapper Text2Video',
     'Comfyui-Kling-Wrapper Kling 4.5 Image2Video', 'Comfyui-Kling-Wrapper Kling 4.5 Text2Video',
 }
+CANVAS_NODES = CANVAS_NODES | {
+    'ComfyUI-LLM Agent SDK','ComfyUI-LLM Gemini 4 Agent','QwenImageAPI','GoumeiReferencePack',
+    'Video Preprocess Detect Captions','Video Preprocess Mask Faces (IMM)','Video Preprocess Process Captions',
+    'Comfyui-Kling-Wrapper Kling 4.5 Reference2Video','Comfyui-Kling-Wrapper Kling Video History',
+}
 FAILURES = {
+    'imm': ('service_error','IMM 人脸脱敏未开通','使用本地人脸遮挡或等待开通 IMM。'),
+    'ims': ('service_error','IMS 云端擦除未接入','可选择 blur 本地模糊或 none 透传。'),
+    'history': ('service_error','可灵历史查询未接入','请按原任务编号核对结果，避免重复提交。'),
+    'reference': ('workflow_parameters','参考图编排校验失败','请核对角色图片、额外标签和总数。'),
+    'capability': ('workflow_parameters','暂不支持所选功能','请核对节点可用模式与输入。'),
     'dns': ('connection_failed', '服务域名解析失败', '请管理员检查服务域名及服务器的 DNS 解析。'),
     'tls': ('connection_failed', '无法建立安全连接', '请管理员核对服务端证书链和系统时间。'),
     'network': ('connection_failed', '服务连接失败', '请管理员核对服务可用性和网络出口。'),

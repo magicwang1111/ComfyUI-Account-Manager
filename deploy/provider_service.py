@@ -162,6 +162,12 @@ def network_policy(event, args):
 
 
 def child(plugin, name, directory):
+    if name == 'ComfyUI-LLM Agent SDK':
+        require(plugin == 'ComfyUI-LLM' and Path('/agent-sdk/agents').is_dir())
+        # Preload the service's native media libraries before the SDK overlay.
+        import numpy, av, PIL.Image
+        sys.path.insert(0,'/agent-sdk')
+        os.environ['OPENAI_AGENTS_DISABLE_TRACING'] = '1'
     import provider_runtime
     sys.addaudithook(network_policy)
     with tempfile.TemporaryDirectory(dir='/tmp') as work:
@@ -176,7 +182,10 @@ def child(plugin, name, directory):
             require(plugin == provider_runtime.SEED)
             native = sys.modules[provider_runtime.PACKAGE + '.nodes']
             capture_submission(native, int(os.environ['AM114_RECEIPT_FD']), name)
-        if name == rpc.AGENT:
+        if name in rpc.EXTRA:
+            import provider_extra
+            result = provider_extra.invoke(provider_runtime.PACKAGE, name, params, Path(work))
+        elif name == rpc.AGENT:
             import provider_drama
             result = provider_drama.invoke(provider_runtime.PACKAGE, params, Path(work))
         elif plugin == provider_runtime.SEED:

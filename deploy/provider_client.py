@@ -10,6 +10,11 @@ if __package__:
 else:
     import provider_methods as methods, provider_wire as wire, provider_faults as faults
 
+if __package__:
+    from .provider_fields import EXTRA
+else:
+    from provider_fields import EXTRA
+
 PLUGINS = {
     'gpt': 'ComfyUI-GPT-image', 'llm': 'ComfyUI-LLM', 'banana': 'ComfyUI-Nanobanana',
     'dream': 'ComfyUI-Seedream', 'tts': 'ComfyUI-TTS', 'seedance': 'ComfyUI-Seedance',
@@ -19,12 +24,14 @@ PREVIEW = {'ComfyUI-Seedance Preview Video':'seedance', 'Comfyui-Kling-Wrapper P
            'Wan 3.0 API Preview Video':'wan'}
 AGENT = 'ComfyUI-LLM Qwen Agent'
 CONCAT = 'ComfyUI-LLM Timestamp Concat'
-REMOTE = methods.SUPPORTED | {AGENT}
+REMOTE = methods.SUPPORTED | {AGENT} | frozenset(EXTRA)
 HEADER_LIMIT = 65536
 TIMEOUT = 3900
 
 
 def route(name):
+    if name in EXTRA:
+        return EXTRA[name][0]
     if name in PREVIEW:
         return PREVIEW[name]
     wire.require(name in REMOTE)
@@ -104,7 +111,7 @@ def invoke(prompt_id, node_id, name, params, *, roots, media_dir):
             exchange(prompt_id, node_id, name, source, target)
             target.seek(0)
             result = wire.load(target, media_dir=media_dir)
-            wire.require(type(result) is tuple and len(result)==(3 if name==AGENT else len(methods.METHODS[name][2])))
+            wire.require(type(result) is tuple and len(result)==(EXTRA[name][1] if name in EXTRA else 3 if name==AGENT else len(methods.METHODS[name][2])))
             return result
     except Exception as exc:
         code = faults.classify(exc)

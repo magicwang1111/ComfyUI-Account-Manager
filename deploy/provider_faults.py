@@ -6,6 +6,11 @@ import subprocess
 
 # These exit codes must remain stable across independent provider and worker updates.
 CODES = {
+    'imm': (56, 'IMM 人脸脱敏尚未开通，请使用本地人脸遮挡'),
+    'ims': (57, 'IMS 云端擦除未接入，可选择 blur 本地模糊或 none 透传'),
+    'history': (58, '可灵账号历史查询尚未接入，请按任务编号核对结果'),
+    'reference': (59, '请检查每个角色的正面、背面、人脸各一张及额外图片标签和总数'),
+    'capability': (60, '当前服务不支持所选功能或输入，请核对节点说明'),
     'unknown': (40, '外部服务没有返回可用结果'),
     'dns': (41, '服务域名解析失败'),
     'tls': (42, '与服务的安全连接失败'),

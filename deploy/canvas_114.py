@@ -100,7 +100,7 @@ def history_status(item):
             codes = re.findall(r'\[AM114:([a-z]{1,16})\]', text[:512])
             if len(codes) == 1 and codes[0] in (
                     'dns', 'tls', 'network', 'timeout', 'auth', 'permission', 'quota', 'rate',
-                    'request', 'media', 'response', 'result', 'upload', 'setup', 'editduration', 'unknown'):
+                    'request', 'media', 'response', 'result', 'upload', 'setup', 'editduration', 'imm', 'ims', 'history', 'reference', 'capability', 'unknown'):
                 result['error_code'] = codes[0]
     return result
 

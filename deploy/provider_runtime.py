@@ -141,7 +141,7 @@ def target(plugin, request, storage=None, dash=DASH):
     if plugin == LLM and host in UPLOAD | RESULT:
         check(not {'authorization','x-api-key','x-goog-api-key'}.intersection(request.headers.keys()))
         check((host in UPLOAD and method == 'POST' and path == '/') or
-              (host in RESULT and method == 'GET' and path.endswith('.json')))
+              (host in RESULT and method == 'GET' and path.lower().endswith(('.json','.jpg','.jpeg','.png','.webp'))))
         return
     if plugin == LLM and host == dash and method == 'GET':
         check((path == '/api/v1/uploads' and url.params.get('action') == 'getPolicy') or
@@ -157,6 +157,7 @@ def target(plugin, request, storage=None, dash=DASH):
               re.fullmatch(r'/(?:gemini/)?v1beta/models/[a-zA-Z0-9._-]+:generateContent', path))
     elif plugin == LLM and host == dash:
         check(path in ('/compatible-mode/v1/chat/completions', '/compatible-mode/v1/responses',
+                       '/compatible-mode/v1/images/generations', '/api/v1/services/aigc/multimodal-generation/generation',
                        '/api/v1/services/audio/asr/transcription'))
     else:
         check(plugin == LLM and host == VAPEUR and (

@@ -72,6 +72,22 @@ class Worker:
                     data.update(current_inputs={}, traceback=[])
                     evidence = canvas_114.history_status(result)
                     code = evidence.get('error_code', 'unknown')
+                    kind = evidence.get('node_type')
+                    if code == 'unknown':
+                        code = {'Video Preprocess Mask Faces (IMM)': 'imm',
+                                'Comfyui-Kling-Wrapper Kling Video History': 'history'}.get(kind,code)
+                        message = str(data.get('exception_message',''))[:512]
+                        if kind == 'Video Preprocess Process Captions' and any(
+                                token in message for token in ('MISSING_ENV','IMS','aliyun','oss_access')):
+                            code = 'ims'
+                        if kind == 'GoumeiReferencePack' and any(
+                                token in message for token in ('出镜者','extra_labels','张参考图','参考图最多')):
+                            code = 'reference'
+                    exception = str(data.get('exception_type','')).split('.')[-1]
+                    if exception not in ('ValueError','TypeError','KeyError','RuntimeError','ImportError',
+                                         'FileNotFoundError','PreprocessError','ModuleNotFoundError','AttributeError'):
+                        exception = 'other'
+                    print('pool_failure',job,evidence.get('node_id','-'),code,exception,flush=True)
                     data['exception_message'] = provider_client.faults.public_message(code)
             try:
                 persist(self.folder(job) / 'result.json', result)

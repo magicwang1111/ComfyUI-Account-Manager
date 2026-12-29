@@ -96,6 +96,7 @@ for key; do
     getent group "$user" >"$jail/etc/group"
     install -m 644 "${client_files[@]}" release/deploy/provider_{service,runtime,readiness}.py "$jail/"
     if [[ $key == llm || $key == wan ]]; then install -m 644 release/deploy/provider_bailian.py "$jail/"; fi
+    if [[ $key == llm || $key == banana ]]; then install -m 644 release/deploy/provider_extra.py "$jail/"; fi
     if [[ $key == llm ]]; then install -m 644 release/deploy/provider_drama.py "$jail/"; fi
     paths=/core:/opt/am-lab-deps:/opt/am-triton
     if [[ $stage == check ]]; then
