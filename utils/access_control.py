@@ -4,6 +4,7 @@ import heapq
 import copy
 import contextvars
 import logging
+import sqlite3
 import mimetypes
 import time
 from datetime import datetime
@@ -15,6 +16,7 @@ from server import PromptServer
 from execution import PromptQueue, MAXIMUM_HISTORY_SIZE
 
 from .users_db import UsersDB
+from .workflow_policy import Denied, check_graph
 from .web_grants import submission_source, direct_owner
 from .config import INSTANCE_LOG_FILE
 from .history_assets import iter_temp_references, persist_temp_assets
@@ -44,8 +46,10 @@ class AccessControl:
         stale_seconds: int = 60,
         worker_resource_class: str = "default",
         cloud_archive=None,
+        *, security_store,
     ):
         self.users_db = users_db
+        self.security_store = security_store
         self.server = server
         self.scheduler = scheduler
         self.instance_port = int(instance_port or 0)
@@ -180,8 +184,8 @@ class AccessControl:
         parts = normalized.split("/")
         return len(parts) >= 2 and parts[1] == username
 
-    def _with_user_prefix(self, filename_prefix: str) -> str:
-        user_id = self.get_current_user_id()
+    def _with_user_prefix(self, filename_prefix: str, user_id=None) -> str:
+        user_id = user_id or self.get_current_user_id()
         if not user_id or not filename_prefix:
             return filename_prefix
 
@@ -400,10 +404,51 @@ class AccessControl:
                 visible.append(self._unwrap_queue_item(item))
         return visible
 
+    def check_workflow(self, graph, owner):
+        import nodes
+
+        if not owner:
+            raise Denied('missing_owner')
+        try:
+            _, record = self.users_db.get_user(user_id=owner)
+            if not record or record.get('disabled'):
+                raise Denied('invalid_owner')
+            slug = record['username']
+            output, temp, inputs = self.folder_paths
+            with self.security_store.db() as db:
+                policy = self.security_store.policy(db, owner)
+                if policy['disabled'] or policy['mode'] == 'emergency':
+                    raise Denied('account_or_service_disabled')
+            check_graph(graph, nodes, slug, inputs, output, temp,
+                        lambda name: self._with_user_prefix(name, owner))
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
+            raise Denied('policy_unavailable') from exc
+
+    def _admit_claim(self, item, claim_id=None):
+        try:
+            self.check_workflow(item[2], self._queue_item_user_id(item))
+            return True
+        except Denied as exc:
+            logger.warning('Workflow denied stage=worker reason=%s', exc)
+            if self.scheduler:
+                try:
+                    if not self.scheduler.complete(item[1], self.instance_port, False,
+                                                   'workflow_policy:' + str(exc),
+                                                   claim_id=claim_id, writer_wait=2):
+                        self._claim_blocked = True
+                except Exception:
+                    self._claim_blocked = True
+                    logger.exception('Could not finalize rejected workflow')
+            self.server.queue_updated()
+            return False
+
     def user_queue_put(self, item):
         """Put an item in the user-specific queue."""
+        user_id = self.get_context_user_id()
+        if len(item) >= 7 and self._queue_item_user_id(item) != user_id:
+            raise Denied('invalid_owner')
+        self.check_workflow(item[2], user_id)
         if self.scheduler:
-            user_id = self.get_current_user_id() or ""
             self.scheduler.enqueue(
                 self._unwrap_queue_item(item),
                 user_id,
@@ -475,6 +520,8 @@ class AccessControl:
                     wrapped_item = None
                 if wrapped_item is not None:
                     wrapped_item, claim_id = wrapped_item
+                    if not self._admit_claim(wrapped_item, claim_id):
+                        continue
                     user_id = self._queue_item_user_id(wrapped_item)
                     self.set_current_user_id(user_id, True)
                     set_current_job(wrapped_item[1])
@@ -501,6 +548,8 @@ class AccessControl:
                     return None
 
             item = heapq.heappop(user_queue)
+            if not self._admit_claim(item):
+                return None
             user_id = self._queue_item_user_id(item)
             self.set_current_user_id(user_id, True)
 

@@ -24,6 +24,7 @@ from .utils.port_policy import PortPolicy
 from .utils.direct_gate import ResourceGate
 from .utils.direct_http import DirectHTTP
 from .utils.web_grants import install_web_grants
+from .utils.workflow_policy import admission
 from .utils.inline_video import inline_video_guard
 from .utils.video_limits import install_video_limits
 from .utils.port_leases import PortLeases, DEFAULTS as ACCESS_DEFAULTS
@@ -108,6 +109,7 @@ access_control = AccessControl(
     users_db,
     instance,
     HISTORY_FILE,
+    security_store=security_store,
     scheduler=scheduler,
     instance_port=INSTANCE_PORT,
     heartbeat_seconds=WORKER_HEARTBEAT_SECONDS,
@@ -462,6 +464,8 @@ if scheduler:
     scheduler.resource_gate = resource_gate
 install_web_grants(app, instance, INSTANCE_PORT, access_control.is_admin_user, upload_store=port_policy.store,
                    direct=DirectHTTP(resource_gate), editor_secret=SECRET_KEY, distributed=distributed_routes if scheduler else None)
+
+app.middlewares.append(admission(access_control.check_workflow, SEPERATE_USERS))
 
 if SEPERATE_USERS and getattr(instance, 'input_archive', None) is not None:
     from .utils.reference_archive import input_middleware
