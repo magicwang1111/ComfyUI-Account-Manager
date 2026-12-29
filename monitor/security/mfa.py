@@ -212,7 +212,7 @@ class MFA:
             # A reset leaves an empty factor row and must never reopen self-service.
             if (
                 factor is None
-                and p["self_enroll"]
+                and (p["self_enroll"] or purpose.startswith("passkey:"))
                 and not db.execute(
                     "SELECT 1 FROM invites WHERE uid=? AND expires>?", (uid, now)
                 ).fetchone()

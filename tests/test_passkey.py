@@ -33,6 +33,39 @@ def test_registration_is_one_time_and_bound_to_origin(tmp_path):
     assert not users.get_user('worker')[0]
 
 
+def test_passkey_requires_google_even_with_remembered_browser(tmp_path):
+    import pyotp
+    store, users, ctx = lab(tmp_path)
+    rid = enrollment.apply(store,users,ctx,'worker','Staff')
+    with store.db(True) as db:
+        uid = db.execute('SELECT uid FROM enrollments').fetchone()[0]
+        db.execute("UPDATE enrollments SET state='active'")
+    users.add_passkey_user(uid,'worker')
+    record = users.get_user('worker')[1]
+    purpose = f"passkey:{rid}:{ctx['origin']}"
+    def issue(token='',code='',cookies=None):
+        return store.issue(ctx,uid,record,cookies or {},'Edge','session',600,purpose,token,code,True)
+    initial = issue()
+    assert initial['stage'] == 'bind'
+    result = issue(initial['challenge'],pyotp.TOTP(initial['secret']).now())
+    cookies = {result['key']:result['credential']}
+    assert issue(cookies=cookies)['stage'] == 'verify'
+    store.validate(ctx,uid,False,cookies,'session',False,record)
+    with pytest.raises(Denied):
+        store.validate(dict(ctx,certificate='b'*64),uid,False,cookies,'session',False,record)
+    with store.db(True) as db:
+        enrollment.decide(store,db,ctx,'admin',rid,'passkey_reset')
+    with pytest.raises(Denied):
+        store.validate(ctx,uid,False,cookies,'session',False,record)
+    rid = enrollment.apply(store,users,ctx,'worker','Staff')
+    with store.db(True) as db:
+        with pytest.raises(Denied,match='second_reviewer_required'):
+            enrollment.decide(store,db,ctx,'admin',rid,'passkey_approve')
+        enrollment.decide(store,db,ctx,'reviewer',rid,'passkey_approve')
+        assert db.execute('SELECT uid FROM enrollments WHERE id=?',(rid,)).fetchone()[0] == uid
+        assert db.execute('SELECT secret FROM factors WHERE uid=?',(uid,)).fetchone()[0]
+
+
 def test_approval(tmp_path,monkeypatch):
     store, users, ctx = lab(tmp_path)
     with pytest.raises(Denied):

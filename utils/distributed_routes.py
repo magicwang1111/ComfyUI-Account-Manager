@@ -52,6 +52,10 @@ class DistributedRoutes:
             audience = request.get('am_cookie', '')
             if audience:
                 headers['X-AM-Audience'] = audience
+            certificate = request['security'].get('certificate')
+            if certificate:
+                headers['X-AM-Device-ID'] = certificate
+                audience += ':' + certificate
             proof=self.signer.headers('SOURCE',ip,audience.encode())
             headers.update({'X-AM-Peer':ip,'X-AM-Peer-Time':proof[self.signer.HEADER_TIMESTAMP],
                             'X-AM-Peer-Proof':proof[self.signer.HEADER_SIGNATURE]})

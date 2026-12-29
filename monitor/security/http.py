@@ -9,6 +9,7 @@ from . import Denied
 PUBLIC = (
     "/login",
     "/am/security/login.js",
+    "/am/passkey",
     "/logout",
     "/generate_token",
     "/am/admin/bridge",
@@ -57,7 +58,17 @@ def intermediate(result, name):
     )
 
 
-def services(app, store, port):
+def services(app, store, port, auth=None, minutes=60):
+    if auth is not None:
+        async def passkey(request):
+            ctx = request['security']
+            if not ctx.get('certificate') or not ctx.get('origin') or ctx['port'] != int(port):
+                raise Denied('passkeys_disabled',404)
+            from .passkey_http import handle as handle_passkey
+            return await handle_passkey(request,store,auth,minutes)
+        app.router.add_get('/am/passkey',passkey,allow_head=False)
+        app.router.add_post('/am/passkey',passkey)
+
     from .traffic import inventory, category
     from .applications import endpoint
 
@@ -126,7 +137,8 @@ def ingress(store, signer=None, local_delegation=None):
                         and signer.verify(
                             "SOURCE",
                             request.headers["X-AM-Peer"],
-                            request.headers.get('X-AM-Audience', '').encode(),
+                            (request.headers.get('X-AM-Audience', '') +
+                             (':' + request.headers['X-AM-Device-ID'] if 'X-AM-Device-ID' in request.headers else '')).encode(),
                             request.headers.get("X-AM-Peer-Time", ""),
                             request.headers.get("X-AM-Peer-Proof", ""),
                         )
@@ -135,6 +147,11 @@ def ingress(store, signer=None, local_delegation=None):
                             audience = request.headers.get('X-AM-Audience')
                             if audience not in {f'__Host-am_web_{p}' for p in cfg.ports if cfg.application(p)}:
                                 raise Denied('invalid_audience')
+                            if cfg.passkeys:
+                                cert = request.headers.get('X-AM-Device-ID')
+                                if cert not in cfg.devices:
+                                    raise Denied('device_unapproved')
+                                request['am_signed_device'] = cert
                             request['am_cookie'] = audience
                         request["am_verified_peer"] = str(
                             address(request.headers["X-AM-Peer"])
@@ -201,6 +218,8 @@ async def authenticate(
     store, users, auth, request, username, password, minutes, program=False
 ):
     ctx = request["security"]
+    if ctx.get('certificate'):
+        raise Denied('passkey_required')
     body = await request.post()
     challenge = body.get("challenge", "")
     if (
@@ -242,6 +261,11 @@ async def authenticate(
         body.get("code", ""),
         body.get("remember") == "1",
     )
+    return login_response(request, auth, result, uid, username, sid, minutes)
+
+
+def login_response(request, auth, result, uid, username, sid, minutes):
+    ctx = request['security']
     if result.get("stage") == "pending":
         return pending_device(result, ctx["secure"])
     if "credential" not in result:

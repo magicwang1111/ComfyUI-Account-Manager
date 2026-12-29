@@ -430,7 +430,7 @@ if FORCE_HTTPS and not ingress_config():
 
 jwt_auth.api_guard = api_guard(security_store, users_db, access_control, isolated=SEPERATE_USERS and scheduler is not None)
 jwt_auth.guard = authenticated(security_store, users_db)
-services(app,security_store,INSTANCE_PORT)
+services(app,security_store,INSTANCE_PORT,jwt_auth,TOKEN_EXPIRE_MINUTES)
 app.middlewares.append(ingress(security_store, internal_signer, jwt_auth.local_delegation))
 app.middlewares.append(ip_filter.create_ip_filter_middleware())
 app.middlewares.append(sanitizer.create_sanitizer_middleware())

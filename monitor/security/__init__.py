@@ -163,6 +163,8 @@ class Store(Identity, MFA):
             )
             if cfg:
                 port = local[1]
+                if request.get('am_signed_device'):
+                    ctx['certificate'] = request['am_signed_device']
                 if peer == cfg.proxy:
                     try:
                         ip = ingress_client(request, cfg, peer, local)

@@ -40,7 +40,7 @@ def application(users_file, key, port, signer=None, editor=None):
             auth.create_jwt_middleware(public=PUBLIC),
         ]
     )
-    services(app, store, port)
+    services(app, store, port, auth)
 
     async def login(request):
         data = request["_sanitized_data"]

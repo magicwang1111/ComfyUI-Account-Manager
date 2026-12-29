@@ -113,6 +113,14 @@ class Identity:
                 "SELECT secret FROM factors WHERE uid=?", (uid,)
             ).fetchone()
             needs = required(p, admin) or bool(factor)
+            if record.get('passkey_only') or ctx.get('certificate'):
+                enrollment = db.execute("""SELECT id FROM enrollments WHERE uid=? AND cert=?
+                    AND state='active'""",(uid,ctx.get('certificate'))).fetchone()
+                if (not enrollment or not record.get('passkey_only') or admin or record.get('disabled')
+                        or purpose != f"passkey:{enrollment[0]}:{ctx.get('origin')}"):
+                    raise Denied('passkey_required')
+                known, needs, remember = False, True, False
+
             result = {}
             if purpose == "renew":
                 known = False
@@ -197,6 +205,8 @@ class Identity:
             db.execute(
                 "INSERT INTO authenticated VALUES(?,?,?)", (sid, stamp(record), needs)
             )
+            if record.get('passkey_only'):
+                db.execute('UPDATE enrollments SET last=? WHERE id=?', (now,enrollment[0]))
             self.log(db, ctx, "login", name, device)
             return dict(
                 result, credential=credential, key=key, age=age
@@ -221,6 +231,11 @@ class Identity:
                 or (required(p, admin) and not s["mfa"])
             ):
                 raise Denied("session_expired", 401)
+            if record.get('passkey_only') or ctx.get('certificate'):
+                if (not record.get('passkey_only') or not s['mfa'] or record.get('disabled')
+                        or not db.execute("SELECT 1 FROM enrollments WHERE uid=? AND cert=? AND state='active'",
+                                          (uid,ctx.get('certificate'))).fetchone()):
+                    raise Denied('device_invalid',401)
             if bearer:
                 raise Denied("PROGRAMMATIC_API_DISABLED")
             if (p["bind_ip"] or admin or s["mfa"]) and s["ip"] != ctx["ip"]:
