@@ -56,7 +56,7 @@ def normalize(data, directory):
     return name
 
 
-def guard(uid, directory, queue):
+def guard(uid, directory, queue, media=None):
     submissions = asyncio.Lock()
     uploads = asyncio.Semaphore(2)
 
@@ -67,6 +67,14 @@ def guard(uid, directory, queue):
                 struct.unpack('3i', sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] != uid
                 or 'Authorization' in request.headers or 'Cookie' in request.headers):
             raise web.HTTPForbidden()
+        if media and request.method in ('GET','HEAD') and request.path in (
+                '/api/view','/api/vhs/viewaudio','/api/vhs/viewvideo','/api/vhs/queryvideo','/api/viewvideo','/internal/files/input'):
+            import folder_paths
+            dirs = dict(input=directory,output=Path(folder_paths.get_output_directory()),temp=Path(folder_paths.get_temp_directory()))
+            return await media.view(request,dirs)
+        if media and request.method=='POST' and request.path in ('/api/upload/image','/api/upload/video','/api/upload/audio'):
+            async with uploads:
+                return await media.upload(request,directory)
         if request.method == 'POST' and request.path.removeprefix('/api').startswith('/upload/'):
             if (request.path != '/api/upload/image' or request.content_type != 'multipart/form-data'
                     or 'Content-Encoding' in request.headers):
@@ -106,16 +114,24 @@ def main():
     import nodes
     import folder_paths
     loop, server, _ = comfy.start_comfyui()
-    nodes.NODE_CLASS_MAPPINGS['ImagePass'] = ImagePass
-    for key in set(nodes.NODE_CLASS_MAPPINGS) - ALLOWED:
-        del nodes.NODE_CLASS_MAPPINGS[key]
+    media = None
+    if os.environ.get('AM114_BUSINESS') == '1':
+        import business_nodes
+        business_nodes.install(nodes)
+        server.app.middlewares.insert(0, business_nodes.business)
+        if os.environ.get('AM114_MEDIA') == '1':
+            import canvas_media as media
+    else:
+        nodes.NODE_CLASS_MAPPINGS['ImagePass'] = ImagePass
+        for key in set(nodes.NODE_CLASS_MAPPINGS) - ALLOWED:
+            del nodes.NODE_CLASS_MAPPINGS[key]
     missing = ALLOWED.difference(nodes.NODE_CLASS_MAPPINGS)
     if missing:
         raise RuntimeError(f'Expected CPU nodes missing: {missing}')
     uid = int(os.environ['CANVAS_GATEWAY_UID'])
     runtime = Path(os.environ['RUNTIME_DIRECTORY'])
     endpoint = runtime/'editor.sock'
-    server.app.middlewares.insert(0, guard(uid, Path(folder_paths.get_input_directory()), server.prompt_queue))
+    server.app.middlewares.insert(0, guard(uid, Path(folder_paths.get_input_directory()), server.prompt_queue, media))
     Image.MAX_IMAGE_PIXELS = PIXELS
 
     async def serve():
