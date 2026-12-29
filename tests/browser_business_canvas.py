@@ -39,6 +39,7 @@ async def test_business(monkeypatch):
                 "base-uri 'none'; form-action 'self'")
         return response
 
+    monkeypatch.setitem(lab.RESPONSES, '/api/magicwrapper/prompts', {'items': []})
     app = lab.mock_frontend()
     app.middlewares.append(routes)
     async with TestServer(app) as server, async_playwright() as pw:
@@ -79,5 +80,55 @@ async def test_business(monkeypatch):
             }''')
             assert stats == [1, 0, 'Comfyui-Kling-Wrapper Image2Video', 1,
                              'Comfyui-Kling-Wrapper Preview Video', 1, 0, False]
+            if os.getenv('AM_WORKFLOW_INVENTORY'):
+                assert os.getenv('AM_SYNTHETIC_NODES')
+                await check_inventory(page, Path(os.environ['AM_WORKFLOW_INVENTORY']))
+            assert not failures, failures
         finally:
             await browser.close()
+
+
+async def check_inventory(page, directory):
+    from collections import Counter
+    from tools.workflow_inventory import inventory
+
+    counts = Counter()
+    backend = set(lab.RESPONSES['/api/object_info'])
+    for graph in inventory(directory, counts, backend):
+        result = await page.evaluate('''async data => {
+            const {retireClients} = await import('/extensions/am114/migrate.js');
+            const removed = retireClients(data);
+            const subs = data.definitions?.subgraphs ?? [];
+            const local = new Set(subs.map(sub => sub.id));
+            const classes = new Set([data, ...subs].flatMap(g => g.nodes.map(n => n.type)));
+            const unknown = [...classes].filter(k => !local.has(k) && !Object.hasOwn(LiteGraph.registered_node_types, k));
+            if (unknown.length) return [removed, 'missing'];
+            try {
+                const app = window.comfyAPI.app.app;
+                // The editor may insert widget slots before linked inputs. Match by port, not index.
+                const ids = new Set(data.nodes.map(node => node.id));
+                const valid = data.links.filter(([, from, , to]) => ids.has(from) && ids.has(to));
+                const dangling = valid.length !== data.links.length;
+                const edges = valid.map(([id, from, slot, to, input]) =>
+                    [id, from, slot, to, data.nodes.find(n => n.id === to)?.inputs[input]?.name]);
+                await app.loadGraphData(data, true, true);
+                const graph = app.graph;
+                const matches = data.nodes.every(n => graph.getNodeById(n.id)?.type === n.type);
+                const intact = edges.every(([id, from, slot, to]) =>
+                    graph.getNodeById(from)?.outputs?.[slot]?.links?.includes(id) &&
+                    graph.getNodeById(to)?.inputs?.some(p => p.link === id));
+                const sameNames = edges.every(([id, from, slot, to, name]) =>
+                    graph.getNodeById(from)?.outputs?.[slot]?.links?.includes(id) &&
+                    graph.getNodeById(to)?.inputs?.some(p => p.link === id && p.name === name));
+                if (!matches) return [removed, 'placeholder'];
+                if (!intact) return [removed, 'connections_changed'];
+                if (!sameNames) return [removed, 'renamed_input'];
+                return [removed, dangling ? 'source_dangling' : 'loaded'];
+            } catch { return [removed, 'exception']; }
+        }''', graph)
+        removed, status = result
+        counts[status] += 1
+        if removed:
+            counts['migrated_'+status] += 1
+    print(json.dumps(counts, sort_keys=True))
+    assert counts['loaded'] and not counts['exception'] and not counts['placeholder'], counts
