@@ -7,6 +7,7 @@ The input directory must be the output of check_drama_canvas.py.
 """
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,8 @@ from monitor.canvas_114 import dispatch
 from monitor.canvas_business import clean_prompt
 
 SOCK='/run/am114-canvas-9/editor.sock'
+OWNER='9'*32
+OTHER='a'*32
 FFMPEG='/opt/am114-business/bin/ffmpeg'
 POLICY=dict(web_view=True,web_upload=True,web_submit=True,web_history=True)
 CASES=[f'{s}s-{mode}{video}' for video in ('','-video') for mode in ('direct','media') for s in (45,30,90,60)]
@@ -89,7 +92,7 @@ def build(path,files):
     return body
 
 
-async def call(path,body=None,*,kind=None,prompt_id=None):
+async def call(path,body=None,*,kind=None,prompt_id=None,workspace=OWNER,denied=False,expected_sha=None):
     headers={}
     if kind:
         boundary=uuid.uuid4().hex
@@ -109,13 +112,28 @@ async def call(path,body=None,*,kind=None,prompt_id=None):
     request=make_mocked_request('POST' if body is not None else 'GET',path,headers=headers,payload=reader)
     if prompt_id:
         request['canvas_prompt_id']=prompt_id
-    response=await dispatch(request,SOCK,POLICY,None,business=True,workspace='9'*32)
+    response=await dispatch(request,SOCK,POLICY,None,business=True,workspace=workspace)
+    if denied:
+        require(workspace==OTHER and response.status in (403,404) and
+                response.content_type=='application/json' and json.loads(response.body)=={'error':'media_request_failed'},
+                'foreign media was not denied')
+        return
     require(response.status==200,f'{path.split("?")[0]} status={response.status}')
-    if response.content_type=='video/mp4':
-        parts=request._payload_writer.write.call_args_list
-        data=b''.join(item.args[0] for item in parts)
-        require(len(data)==response.content_length and data[4:8]==b'ftyp','invalid video preview')
-        return len(data)
+    if path.startswith('/api/view?'):
+        require(response.content_type=='video/mp4','unexpected preview type')
+        digest=hashlib.sha256() if expected_sha else None
+        header=b''
+        size=0
+        for item in request._payload_writer.write.call_args_list:
+            chunk=item.args[0]
+            size+=len(chunk)
+            header+=chunk[:8-len(header)]
+            if digest:
+                digest.update(chunk)
+        require(size==response.content_length and header[4:8]==b'ftyp','invalid video preview')
+        if digest:
+            require(digest.hexdigest()==expected_sha,'preview SHA-256 mismatch')
+        return size
     require(response.content_type=='application/json','unexpected response format')
     return json.loads(response.body)
 
@@ -139,7 +157,18 @@ async def upload():
     return files
 
 
-async def execute(name,body,timeout):
+async def check_inputs(files):
+    names={name for group in files.values() for name in group}
+    own=await call('/internal/files/input')
+    foreign=await call('/internal/files/input',workspace=OTHER)
+    require(isinstance(own,list) and names.issubset(own),'missing uploaded inputs')
+    require(isinstance(foreign,list) and names.isdisjoint(foreign),'foreign input listing')
+    for name in sorted(names):
+        await call('/api/view?type=input&filename='+name,workspace=OTHER,denied=True)
+    print('workspace input isolation passed',len(names),'files',flush=True)
+
+
+async def execute(name,body,timeout,*,expected_sha=None,privacy=False):
     if '-media' in name:
         report=await call('/api/media-input/preflight',body)
         items=report['items']
@@ -167,8 +196,17 @@ async def execute(name,body,timeout):
         require(len(urls)==expected and expected>=1,'missing video preview')
         for url in urls:
             parsed=urlsplit(url)
-            require(not parsed.scheme and not parsed.netloc and parsed.path=='/api/view' and not parsed.fragment,'nonlocal video')
-            await call(url)
+            require(not parsed.scheme and not parsed.netloc and parsed.path=='/api/view' and parsed.query and not parsed.fragment,'nonlocal video')
+            await call(url,expected_sha=expected_sha)
+            if privacy:
+                await call(url,workspace=OTHER,denied=True)
+        if privacy:
+            require(await call('/api/history/'+pid,workspace=OTHER)=={},'foreign prompt history')
+            listing=await call('/api/history',workspace=OTHER)
+            require(isinstance(listing,dict) and pid not in listing,'foreign history listing')
+            print(name,'workspace preview and history isolation passed',flush=True)
+        if expected_sha:
+            print(name,'preview SHA-256 matched',flush=True)
         print(name,'passed',len(urls),'previews',flush=True)
         return
     raise TimeoutError('timeout; verify slot queue before retrying')
@@ -180,15 +218,24 @@ async def run(args):
     cases=args.only or CASES
     files={ext:[f'{i:032x}.{ext}' for i in range(count)] for ext,count in [('png',6),('wav',2),('mp4',1)]}
     for name in cases:
-        build(args.directory/(name+'.json'),files)
+        body=build(args.directory/(name+'.json'),files)
+        if args.expect_preview_sha256 is not None:
+            require(re.fullmatch('[a-f0-9]{64}',args.expect_preview_sha256),'invalid SHA-256')
+            kinds=[node['class_type'] for node in body['prompt'].values()]
+            require(kinds.count('HappyWan Preview Reference To Video')==1 and
+                    [kind for kind in kinds if kind in PREVIEW]==['Wan 3.0 API Preview Video'],
+                    'use --only with single-segment HappyWan cases for SHA-256')
     print('validated',len(cases),'synthetic prompts',flush=True)
     if args.validate_only:
         return
     require(Path(SOCK).is_socket() and not Path(SOCK).is_symlink(),'isolated canvas 9 unavailable')
     files=await upload()
+    if args.check_privacy:
+        await check_inputs(files)
     for name in cases:
         print(name,'starting',flush=True)
-        await execute(name,build(args.directory/(name+'.json'),files),args.timeout)
+        await execute(name,build(args.directory/(name+'.json'),files),args.timeout,
+                      expected_sha=args.expect_preview_sha256,privacy=args.check_privacy)
 
 
 if __name__=='__main__':
@@ -196,5 +243,9 @@ if __name__=='__main__':
     parser.add_argument('directory',type=Path)
     parser.add_argument('--only',nargs='+',choices=CASES)
     parser.add_argument('--validate-only',action='store_true')
+    parser.add_argument('--expect-preview-sha256',type=str.lower,metavar='HEX',
+                        help='verify /api/view bytes for --only 45s-direct or other single-segment HappyWan cases')
+    parser.add_argument('--check-privacy',action='store_true',
+                        help='verify a second synthetic workspace cannot see the inputs, previews or history')
     parser.add_argument('--timeout',type=int,default=180)
     asyncio.run(run(parser.parse_args()))
