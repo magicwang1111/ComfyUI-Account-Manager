@@ -1,0 +1,290 @@
+"""Linux isolated canvas media. Files are addressed relative to pinned directory descriptors."""
+import asyncio
+from contextlib import contextmanager
+from fractions import Fraction
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import tempfile
+import warnings
+
+from aiohttp import web, BodyPartReader
+from PIL import Image, ImageOps
+
+MAX_FILE = 256 << 20
+MAX_REQUEST = MAX_FILE + 16384
+FFMPEG = '/usr/bin/ffmpeg'
+FFPROBE = '/usr/bin/ffprobe'
+IMAGE = {'png':'image/png','jpg':'image/jpeg','jpeg':'image/jpeg','webp':'image/webp','bmp':'image/bmp','gif':'image/gif'}
+VIDEO = {'mp4':'video/mp4','mov':'video/quicktime','webm':'video/webm','mkv':'video/x-matroska','avi':'video/x-msvideo'}
+AUDIO = {'wav':'audio/wav','flac':'audio/flac','ogg':'audio/ogg','mp3':'audio/mpeg','m4a':'audio/mp4','aac':'audio/aac','opus':'audio/ogg'}
+TYPES = IMAGE | VIDEO | AUDIO
+INPUT = ['-protocol_whitelist','fd','-format_whitelist','mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,wav,mp3,ogg,flac,aac',
+         '-probesize','8388608','-analyzeduration','5000000','-i','fd:']
+BUSY = asyncio.Semaphore(2)
+
+
+def safe(component):
+    return bool(re.fullmatch(r'[\w()（） -][\w()（） .,-]{0,189}',component) and component==component.strip(' .'))
+
+
+def folders(path):
+    if not path:
+        return []
+    parts = path.removesuffix('/').split('/')
+    if len(parts)>5 or len(path)>300 or not all(map(safe,parts)):
+        raise web.HTTPForbidden()
+    return parts
+
+
+@contextmanager
+def directory(root, parts, create=False):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root, flags)
+    try:
+        for name in parts:
+            if create:
+                try:
+                    os.mkdir(name,0o700,dir_fd=fd)
+                except FileExistsError:
+                    pass
+            child = os.open(name, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def store(root, parts, file, extension):
+    file.seek(0,os.SEEK_END)
+    if not 0 < file.tell() <= MAX_FILE:
+        raise ValueError
+    file.seek(0)
+    with directory(root, parts, True) as fd:
+        name = secrets.token_hex(16)+'.'+extension
+        tmp = '.'+name
+        handle = os.open(tmp,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600,dir_fd=fd)
+        try:
+            with os.fdopen(handle,'wb') as dst:
+                shutil.copyfileobj(file,dst,128<<10)
+            os.link(tmp,name,src_dir_fd=fd,dst_dir_fd=fd,follow_symlinks=False)
+        finally:
+            os.unlink(tmp,dir_fd=fd)
+    return dict(name=name,type='input',subfolder='/'.join(parts))
+
+
+def run(args, src, dst=None):
+    src.seek(0)
+    result = subprocess.run(args,stdin=src,stdout=dst if dst is not None else subprocess.PIPE,
+                            stderr=subprocess.DEVNULL,timeout=180 if dst else 12,check=True,
+                            env={'LANG':'C','OPENBLAS_NUM_THREADS':'1'})
+    return result.stdout
+
+
+def probe(src):
+    raw = run([FFPROBE,'-v','error','-max_alloc','134217728','-show_entries',
+               'stream=codec_type,codec_name,width,height,avg_frame_rate,pix_fmt,channels,sample_rate:format=duration',
+               '-of','json',*INPUT], src)
+    info = json.loads(raw)
+    streams = info['streams']
+    duration = float(info['format']['duration'])
+    if not 0 < duration <= 900 or not 1 <= len(streams) <= 8:
+        raise ValueError
+    video = next((s for s in streams if s['codec_type']=='video'),None)
+    audio = next((s for s in streams if s['codec_type']=='audio'),None)
+    if audio and not (1 <= audio['channels'] <= 8 and 1 <= int(audio['sample_rate']) <= 192000):
+        raise ValueError
+    if not video:
+        if not audio:
+            raise ValueError
+        return dict(duration=duration)
+    width,height = video['width'],video['height']
+    fps = float(Fraction(video['avg_frame_rate']))
+    if (not 0 < fps <= 120 or not 1 <= max(width,height) <= 4096 or min(width,height)<1
+            or width*height > 4096*2160 or fps*duration > 54000):
+        raise ValueError
+    return dict(duration=duration,fps=fps,size=[width,height],frames=round(duration*fps),
+                alpha=video.get('pix_fmt','').startswith(('yuva','rgba','bgra','argb','gbrap')))
+
+
+def normalize(src, root, parts, extension, route):
+    with tempfile.TemporaryFile() as dst:
+        if extension in VIDEO or extension in AUDIO:
+            meta = probe(src)
+            video = 'fps' in meta
+            if (video != (extension in VIDEO) or route == 'video' and not video or route == 'audio' and video):
+                raise ValueError
+            args = ['-map','0:v:0','-map','0:a:0?', '-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2',
+                    '-c:v','libx264','-threads','2','-preset','veryfast','-crf','18', '-pix_fmt','yuv420p',
+                    '-c:a','aac','-ac','2','-ar','48000','-f','mp4'] if video else [
+                    '-map','0:a:0','-c:a','pcm_s16le','-ac','2','-ar','48000','-f','wav']
+            run([FFMPEG,'-v','error','-nostdin','-xerror','-max_alloc','134217728','-threads','2',*INPUT,
+                 '-map_metadata','-1','-map_chapters','-1','-sn','-dn','-t','900','-fs',str(MAX_FILE),*args,'fd:'],src,dst)
+            if dst.seek(0,os.SEEK_END) >= MAX_FILE or probe(dst)['duration'] + .5 < meta['duration']:
+                raise ValueError
+            return store(root,parts,dst,'mp4' if video else 'wav')
+        if route != 'image' or src.tell()>4<<20:
+            raise ValueError
+        src.seek(0)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error',Image.DecompressionBombWarning)
+            with Image.open(src,formats=['PNG','JPEG','WEBP','BMP']) as image:
+                if max(image.size)>2048 or getattr(image,'n_frames',1)!=1:
+                    raise ValueError
+                clean = ImageOps.exif_transpose(image).convert('RGBA')
+                clean.info.clear()
+                clean.save(dst,format='PNG')
+        return store(root,parts,dst,'png')
+
+
+async def upload(request, directory):
+    route = request.path.rsplit('/',1)[-1]
+    if (route not in ('image','video','audio') or request.method != 'POST'
+            or not request.content_length or request.content_type != 'multipart/form-data'
+            or 'Content-Encoding' in request.headers):
+        raise web.HTTPBadRequest()
+    if request.content_length>MAX_REQUEST:
+        raise web.HTTPRequestEntityTooLarge(max_size=MAX_REQUEST,actual_size=request.content_length)
+    if BUSY.locked():
+        raise web.HTTPTooManyRequests()
+    async with BUSY:
+        try:
+            fields, extension = {}, None
+            form = await request.multipart()
+            with tempfile.TemporaryFile() as src:
+                async for part in form:
+                    if (not isinstance(part, BodyPartReader) or 'Content-Encoding' in part.headers
+                            or 'Content-Transfer-Encoding' in part.headers):
+                        raise ValueError
+                    if part.name in ('image','video','audio') and part.filename and extension is None:
+                        extension = part.filename.rpartition('.')[2].lower()
+                        while block := await part.read_chunk(128<<10):
+                            if src.tell()+len(block)>MAX_FILE:
+                                raise web.HTTPRequestEntityTooLarge(max_size=MAX_FILE,actual_size=src.tell()+len(block))
+                            await asyncio.to_thread(src.write,block)
+                    elif part.name in ('type','subfolder','overwrite') and part.name not in fields and not part.filename:
+                        content = await part.read_chunk(4096)
+                        if len(content)>1024 or not part.at_eof():
+                            raise ValueError
+                        fields[part.name] = content.decode()
+                    else:
+                        raise ValueError
+                if not src.tell() or fields.get('type','input') != 'input':
+                    raise ValueError
+                parts = folders(fields.get('subfolder',''))
+                return web.json_response(await asyncio.to_thread(normalize,src,directory,parts,extension,route))
+        except subprocess.TimeoutExpired:
+            raise web.HTTPGatewayTimeout() from None
+        except (ValueError,TypeError,KeyError,ZeroDivisionError,OverflowError,AssertionError,OSError,SyntaxError,
+                subprocess.CalledProcessError,Image.DecompressionBombError,Image.DecompressionBombWarning):
+            raise web.HTTPBadRequest(text='Invalid or oversized media') from None
+
+
+def interval(header,size):
+    if header is None:
+        return 0,size-1
+    match = re.fullmatch(r'bytes=([0-9]{0,18})-([0-9]{0,18})',header)
+    if match and any(match.groups()):
+        start = int(match[1]) if match[1] else max(0,size-int(match[2]))
+        end = min(size-1,int(match[2])) if match[1] and match[2] else size-1
+        if 0<=start<=end:
+            return start,end
+    raise web.HTTPRequestRangeNotSatisfiable(headers={'Content-Range':f'bytes */{size}'})
+
+
+def listing(root):
+    result = []
+    with directory(root,[]) as fd:
+        with os.scandir(fd) as entries:
+            for item in entries:
+                if (safe(item.name) and item.name.rpartition('.')[2].lower() in TYPES
+                        and item.is_file(follow_symlinks=False) and item.stat(follow_symlinks=False).st_nlink==1):
+                    result.append(item.name)
+                    if len(result)>=5000:
+                        break
+    return sorted(result)
+
+
+def calculate(source, query):
+    if not source.get('fps'):
+        return {}
+    start,rate,skip,nth,cap = [float(query.get(k,0) or 0) for k in (
+        'start_time','force_rate','skip_first_frames','select_every_nth','frame_load_cap')]
+    if not all(math.isfinite(v) and 0<=v<=1e6 for v in (start,rate,skip,nth,cap)):
+        raise ValueError
+    rate = rate or source['fps']
+    fps = rate/max(1,nth)
+    duration = max(0,source['duration']-start-skip/rate)
+    frames = round(duration*fps)
+    if cap and frames>cap:
+        frames=int(cap)
+        duration=frames/fps
+    return dict(source=source,loaded=dict(duration=duration,fps=fps,frames=frames))
+
+
+async def view(request, directories):
+    if request.method not in ('GET','HEAD'):
+        raise web.HTTPForbidden()
+    if request.path == '/internal/files/input':
+        return web.json_response(await asyncio.to_thread(listing,directories['input']))
+    q = request.query
+    kind = q.get('type','output')
+    filename = q.get('filename','')
+    if kind not in ('input','output','temp') or any(len(q.getall(k,[]))>1 for k in ('filename','type','subfolder')):
+        raise web.HTTPForbidden()
+    prefix, _, name = filename.rpartition('/')
+    if filename.startswith('/') or '//' in filename or not safe(name) or (prefix and q.get('subfolder')):
+        raise web.HTTPForbidden()
+    parts = folders(prefix or q.get('subfolder',''))
+    ext = name.rpartition('.')[2].lower()
+    if ext not in TYPES:
+        raise web.HTTPForbidden()
+    try:
+        with directory(directories[kind],parts) as fd:
+            handle = os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
+        with os.fdopen(handle,'rb') as src:
+            info = os.fstat(src.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_size:
+                raise web.HTTPNotFound()
+            if request.path=='/api/vhs/queryvideo':
+                if ext not in VIDEO:
+                    return web.json_response({})
+                if BUSY.locked():
+                    raise web.HTTPTooManyRequests()
+                async with BUSY:
+                    return web.json_response(calculate(await asyncio.to_thread(probe,src),q))
+            header = request.headers.get('Range')
+            start,end = interval(header,info.st_size)
+            out = web.StreamResponse(status=206 if header else 200,headers={
+                'Accept-Ranges':'bytes', 'Content-Type':TYPES[ext], 'X-Content-Type-Options':'nosniff',
+                'Cache-Control':'private, no-store'})
+            out.content_length=end-start+1
+            if header:
+                out.headers['Content-Range']=f'bytes {start}-{end}/{info.st_size}'
+            await out.prepare(request)
+            if request.method=='GET':
+                src.seek(start)
+                remaining=out.content_length
+                while remaining:
+                    block=await asyncio.to_thread(src.read,min(128<<10,remaining))
+                    if not block:
+                        raise ConnectionResetError
+                    await out.write(block)
+                    remaining-=len(block)
+            await out.write_eof()
+            return out
+    except (FileNotFoundError,NotADirectoryError,PermissionError):
+        raise web.HTTPNotFound() from None
+    except (ValueError,TypeError,OverflowError,ZeroDivisionError,KeyError,subprocess.SubprocessError):
+        raise web.HTTPBadRequest() from None
+    except OSError as exc:
+        import errno
+        if exc.errno==errno.ELOOP:
+            raise web.HTTPNotFound() from None
+        raise
