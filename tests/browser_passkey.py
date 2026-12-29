@@ -45,9 +45,10 @@ async def test_browser_registration(tmp_path,monkeypatch):
         request = route.request
         if '/api/security' in request.url:
             accounts = read_accounts(path)
+            accounts['reviewer'] = dict(admin=True,username='reviewer')
             if request.method == 'GET':
                 data = admin.report(store,accounts)
-                data.update(enrollments=enrollment.listing(store),managed_gateway=True,issuance_disabled=True)
+                data.update(single_admin=enrollment.sole_admin(accounts,'reviewer'),enrollments=enrollment.listing(store),managed_gateway=True,issuance_disabled=True)
             else:
                 data = admin.action(store,accounts,review,'reviewer','sid',request.post_data_json)
             return await route.fulfill(json=data,status=data.get('status',200))
@@ -78,9 +79,10 @@ async def test_browser_registration(tmp_path,monkeypatch):
             manager = await browser.new_page()
             manager.set_default_timeout(5000)
             await manager.route('**/*',console)
+            offset = 0
             async def confirm(dialog):
                 if dialog.type == 'prompt':
-                    await dialog.accept(otp.now())
+                    await dialog.accept(otp.at(time.time()+offset))
                 else:
                     await dialog.accept()
             manager.on('dialog',confirm)
@@ -103,6 +105,34 @@ async def test_browser_registration(tmp_path,monkeypatch):
             await page.get_by_text('使用本机身份登录').click()
             await page.get_by_text('两步身份验证').wait_for()
             await page.fill('.mfa-code',totp.at(time.time()+30))
+            await page.wait_for_url(origin+'/')
+            assert uid in await page.locator('body').inner_text()
+            # Advance only the synthetic authenticator clock, leaving browser TLS unchanged.
+            from types import SimpleNamespace
+            from monitor.security import mfa
+            monkeypatch.setattr(mfa,'time',SimpleNamespace(time=lambda:time.time()+offset))
+            offset = 60
+            await manager.reload()
+            await manager.get_by_text('单管理员模式',exact=False).wait_for()
+            await manager.get_by_text('重置登录凭据',exact=True).click()
+            await manager.get_by_text('已重置',exact=True).wait_for()
+            await session.clear_cookies()
+            await page.goto(origin+'/login')
+            await page.fill('#employee','Test Employee')
+            await page.fill('#username','staff_one')
+            await page.get_by_text('提交注册申请').click()
+            await page.get_by_text('等待管理员审批').wait_for()
+            offset = 90
+            await manager.reload()
+            await manager.get_by_role('button',name='批准',exact=True).click()
+            await manager.get_by_text('待绑定',exact=True).wait_for()
+            await page.get_by_text('刷新审批状态').click()
+            await page.fill('#rebind-code',totp.at(time.time()+offset))
+            await page.get_by_text('验证并重新绑定').click()
+            await page.get_by_text('使用本机身份登录').click()
+            await page.get_by_text('两步身份验证').wait_for()
+            offset = 120
+            await page.fill('.mfa-code',totp.at(time.time()+offset))
             await page.wait_for_url(origin+'/')
             assert uid in await page.locator('body').inner_text()
             await browser.close()

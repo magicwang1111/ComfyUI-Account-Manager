@@ -151,6 +151,7 @@
   const reasons = {
     registration_unavailable:'账号或电脑已有登记。换机请联系管理员重置登录凭据。',
     approval_required:'审批状态已变化，请刷新后重试。',
+    original_mfa_required:'请使用原 Google 验证器的 6 位动态码。若验证器丢失，请联系管理员单独核身。',
     device_bound_required:'此凭据支持云端同步，请联系管理员确认本机认证器。',
     invalid_employee:'请检查姓名和用户名格式。',
     challenge_expired:'验证已过期，请刷新页面重新开始。',
@@ -165,12 +166,12 @@
     if (!response.ok) throw Error(reasons[data.error] || data.error || '请求失败');
     return data;
   }
-  async function ceremony(purpose) {
+  async function ceremony(purpose, otp) {
     const create = purpose === 'register';
     const parse = create ? 'parseCreationOptionsFromJSON' : 'parseRequestOptionsFromJSON';
     if (!window.PublicKeyCredential?.[parse] || !PublicKeyCredential.prototype.toJSON)
       throw Error('当前浏览器不支持所需的通行密钥接口，请使用新版浏览器。');
-    const {ticket,options} = await passkeyApi({action:'begin',purpose});
+    const {ticket,options} = await passkeyApi({action:'begin',purpose,code:otp});
     const publicKey = PublicKeyCredential[parse](options);
     const credential = await navigator.credentials[create ? 'create' : 'get']({publicKey});
     const data = await passkeyApi({action:'complete',purpose,ticket,credential:credential.toJSON()});
@@ -206,7 +207,20 @@
     } else if (info.state === 'approved') {
       title.textContent = '申请已通过';
       el('p', `请确认账号 ${username} 属于本人，并在 ${new Date(info.until*1000).toLocaleTimeString()} 前完成绑定。`);
-      action('创建本机通行密钥', () => ceremony('register'));
+      if (info.confirm_mfa) {
+        const box = el('div'); box.className = 'form-field';
+        el('label','原 Google 验证器动态码',box).htmlFor = 'rebind-code';
+        const otp = el('input','',box);
+        otp.id = 'rebind-code'; otp.type = 'text'; otp.required = true;
+        otp.inputMode = 'numeric'; otp.pattern = '[0-9]{6}'; otp.maxLength = 6;
+        otp.autocomplete = 'one-time-code';
+        el('p','请本人输入原账号的动态码。重绑后登录时，请等待下一组新动态码。');
+        action('验证并重新绑定', () => {
+          const value = otp.value;
+          otp.value = '';
+          return ceremony('register',value);
+        });
+      } else action('创建本机通行密钥', () => ceremony('register'));
     } else if (info.state === 'pending') {
       title.textContent = '等待管理员审批';
       el('p', `${username} · 请与管理员核对设备和申请编号 ${info.id}。审批后在这台电脑上继续。`);

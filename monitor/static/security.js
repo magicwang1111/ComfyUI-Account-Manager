@@ -46,7 +46,7 @@ async function api(body) {
   }
   const j = await r.json();
   if (!r.ok) {
-    const reasons = {second_reviewer_required:'请由另一名管理员复核换机或重置申请。',device_unapproved:'设备授权已变化，请重新核实。',existing_keys_suspended:'该账号尚有暂停使用的旧密钥，请先核对旧授权。',
+    const reasons = {original_mfa_required:'未找到员工重置前的 Google 绑定，请单独核身处理。',second_reviewer_required:'请由另一名管理员复核换机或重置申请。',device_unapproved:'设备授权已变化，请重新核实。',existing_keys_suspended:'该账号尚有暂停使用的旧密钥，请先核对旧授权。',
       certificate_already_registered:'该证书已登记给其他账号。', device_invalid:'申请设备已失效，请重新申请。',
       request_unavailable:'该申请已处理或过期，请刷新。',secure_account_required:'请使用加密管理入口审批。'};
     throw Error(reasons[j.error] || j.error || '请求失败');
@@ -516,6 +516,7 @@ function render() {
     const labels = {pending:'待审批',approved:'待绑定',active:'已绑定',expired:'已过期',rejected:'已拒绝',reset:'已重置'};
     el(page,'h3',`员工注册 · ${list.filter(r=>r.state==='pending').length} 份待审批`);
     el(page,'p','请通过独立渠道核实姓名、用户名和公司设备编号。审批后员工须在 10 分钟内完成绑定。');
+    if (data.single_admin) el(page,'p','单管理员模式 · 你可以审批自己重置的员工申请。员工还需使用原 Google 验证器确认。');
     btn(page,'刷新申请',load);
     return table(list.map(r=>({...r,status:labels[r.state]})),
       {employee:'申请人',username:'用户名',asset:'设备编号',ip:'来源',created:'申请时间',last:'最近登录',status:'状态'},
@@ -528,7 +529,7 @@ function render() {
         if(r.state==='approved') btn(box,'撤回批准',()=>act('passkey_reject',{id:r.id},
           `${info}\n撤回批准并作废尚未完成的注册请求？`),true);
         if(r.state==='active') btn(box,'重置登录凭据',()=>act('passkey_reset',{id:r.id},
-          `${info}\n立即撤销通行密钥并清退会话，保留 Google 验证器。重新绑定需另一名管理员复核。`),true);
+          `${info}\n立即撤销通行密钥并清退会话，保留 Google 验证器。${data.single_admin ? "你可再次审批，员工须使用原 Google 验证器确认。" : "重新绑定需另一名管理员复核。"}`),true);
       });
   }
   if (tab === "安全策略") return settings();
