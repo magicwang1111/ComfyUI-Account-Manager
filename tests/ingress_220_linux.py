@@ -94,9 +94,13 @@ async def test_ingress(tmp_path, monkeypatch, request):
             finished.append(length)
             return web.json_response({'size':length,'digest':sha.hexdigest()})
 
+        from types import SimpleNamespace
+        grants = module('web_grants')
         key = secrets.token_hex(32)
         for port in range(8180,8188):
-            app,auth = application(users,key,port,signer)
+            editor = SimpleNamespace(sockets={})
+            app,auth = application(users,key,port,signer,editor)
+            grants.install_web_grants(app,editor,port,lambda uid:False)
             auth.access_control.api_identity = contextvars.ContextVar('identity')
             auth.api_guard = api_guard(store,auth.users_db,auth.access_control)
             app.router.add_get('/media',media)
@@ -166,6 +170,20 @@ async def test_ingress(tmp_path, monkeypatch, request):
         with store.db(True) as db:
             manage(store,db,'u',dict(action='api_revoke',id=result['key_id']))
         assert (await client.get('https://127.0.0.1:8443/api/jobs',headers=headers)).status in (401,403)
+        page = await client.get(origin+'/')
+        assert page.status == 200
+        cookie = page.cookies['am_editor_8180']
+        assert cookie['secure'] and cookie['httponly'] and cookie['samesite'] == 'Strict'
+        async with client.ws_connect(origin+'/ws',origin=origin) as editor_ws:
+            assert await editor_ws.receive_str(timeout=5) == 'ready'
+            grant = await client.post(origin+'/am/uploads/authorize',headers={
+                'Origin':origin,'X-AM-Client':'test','X-AM-Method':'POST','X-AM-Path':'/prompt'})
+            assert grant.status == 200
+            ticket = (await grant.json())['ticket']
+            submit = {'Origin':origin,'X-AM-Web-Grant':ticket}
+            # Synthetic echo handler, no workflow execution or outbound request.
+            assert (await client.post(origin+'/prompt',headers=submit,json={})).status == 200
+            assert (await client.post(origin+'/prompt',headers=submit,json={})).status == 403
         history = await client.get(origin+'/relay')
         assert history.status == 200 and (await history.json())['user'] == 'u'
         await uploads(client,origin,cfg.upload,finished)

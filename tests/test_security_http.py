@@ -23,7 +23,7 @@ Users = module("utils.users_db", "utils/users_db.py").UsersDB
 Sanitizer = module("utils.sanitizer", "utils/sanitizer.py").Sanitizer
 
 
-def application(users_file, key, port, signer=None):
+def application(users_file, key, port, signer=None, editor=None):
     store = Store(users_file)
     users = Users(users_file)
     access = SimpleNamespace(
@@ -54,7 +54,14 @@ def application(users_file, key, port, signer=None):
     async def socket(request):
         ws = web.WebSocketResponse()
         await ws.prepare(request)
-        await ws.receive()
+        if editor:
+            editor.sockets['test'] = ws
+            await ws.send_str('ready')
+        try:
+            await ws.receive()
+        finally:
+            if editor:
+                editor.sockets.pop('test', None)
         return ws
 
     async def page(request):
