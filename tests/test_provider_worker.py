@@ -99,3 +99,48 @@ def test_rejected_before_rpc(setup):
         with pytest.raises(ValueError):
             registry[GEN]().call_provider(**params)
     assert not calls
+
+
+def test_qwen_v3_flattening(setup, monkeypatch):
+    from deploy.provider_fields import AGENT
+    registry, context, _ = setup
+    calls = []
+
+    class Agent:
+        RETURN_TYPES = ('IMAGE', 'STRING', 'VIDEO')
+
+        @classmethod
+        def GET_NODE_INFO_V1(cls):
+            return {'input': {
+                'required': {'prompt': ('STRING',), 'skill_override': ('COMBO',), 'output_dir': ('STRING',)},
+                'optional': {'reference_images': ('COMFY_AUTOGROW_V3', {'template': {}})},
+                'hidden': {'prompt': 'PROMPT', 'unique_id': 'UNIQUE_ID'}}}
+
+    def invoke(job, node, kind, params, **kwargs):
+        calls.append(params)
+        return None, 'text', []
+
+    monkeypatch.setattr(sys.modules['provider_client'], 'invoke', invoke)
+    registry[AGENT] = Agent
+    worker.install(registry, {AGENT})
+    adapter = registry[AGENT]()
+    schema = adapter.INPUT_TYPES()
+    assert list(schema['required']) == ['prompt', 'skill_override', 'output_dir']
+    assert 'hidden' not in schema
+    assert schema['optional']['reference_images.image15'][0] == 'IMAGE'
+    params = {'prompt': 'sample', 'skill_override': 'demo', 'output_dir': 'ComfyUI-LLM-Agent',
+              'reference_images.image0': object()}
+    assert adapter.call_provider(**params) == (None, 'text', [])
+    assert calls == [params]
+
+
+def test_dynamic_media_types():
+    from deploy.provider_fields import HAPPY, OMNI
+    schema = worker.Ports(OMNI, {'model': ('COMBO',)})
+    assert schema.get('asset_50')[0] == 'STRING' and 'asset_51' not in schema
+    assert schema.get('image_30')[0] == 'IMAGE' and 'image_31' not in schema
+    assert 'image_00' not in schema and 'video_11' not in schema
+    assert schema.get('audio_10')[0] == 'AUDIO'
+    schema = worker.Ports(HAPPY, {})
+    assert 'image_50' in schema and 'asset_01' not in schema
+    assert 'video_01' in schema and 'audio_02' in schema

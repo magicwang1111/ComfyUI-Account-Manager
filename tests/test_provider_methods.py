@@ -126,3 +126,21 @@ def test_video_and_voice_scope(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         methods.invoke(registry, name, params, approved)
     assert not called
+
+
+def test_asset_scope(tmp_path):
+    from deploy.provider_fields import OMNI
+    from deploy.provider_service import Assets
+    schema = {'required': {'prompt': ('STRING',)}}
+    cls = type('Seedance25OmniNode', (), {'INPUT_TYPES': staticmethod(lambda: schema)})
+    other = tmp_path/'other'
+    other.mkdir()
+    original, foreign = Assets(tmp_path), Assets(other)
+    ref = original.issue('asset', 'asset://synthetic')
+    values = {'prompt': 'sample', 'asset_01': ref}
+    prepared = methods.clean_inputs(cls, 'prompt', values, tmp_path, name=OMNI, assets=original)
+    assert prepared['asset_01'] == 'asset://synthetic' and values['asset_01'] == ref
+    with pytest.raises(ValueError):
+        methods.clean_inputs(cls, 'prompt', values, other, name=OMNI, assets=foreign)
+    with pytest.raises(ValueError):
+        methods.clean_inputs(cls, 'prompt', prepared, tmp_path, name=OMNI, assets=original)

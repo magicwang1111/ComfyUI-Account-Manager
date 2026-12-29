@@ -1,0 +1,17 @@
+{
+  "api_key": "synthetic",
+  "VAPEUR_API_KEY": "synthetic",
+  "BAILIAN_API_KEY": "synthetic",
+  "vapeur_api_key": "synthetic",
+  "aihubmix_api_key": "synthetic",
+  "bailian_api_key": "synthetic",
+  "asset_project_name": "ailookora",
+  "provider": "bailian",
+  "access_key_id": "synthetic",
+  "secret_access_key": "synthetic",
+  "oss_access_key_id": "synthetic",
+  "oss_access_key_secret": "synthetic",
+  "oss_bucket": "synthetic",
+  "oss_endpoint": "oss-cn-hangzhou.aliyuncs.com",
+  "bailian_poll_interval": 0.01
+}
