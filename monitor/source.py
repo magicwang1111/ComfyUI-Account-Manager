@@ -133,6 +133,17 @@ class Source:
         for row in rows:
             result = diagnose(row["status"], row.get("diagnostic_error"), row.get("wait_round") or 0, context=row)
             row["diagnostic"] = result
+            if row["status"] == "failed" and row.get("ingress_port") == 443 and row.get("request_source") == "web":
+                raw = row.get("diagnostic_error")
+                if type(raw) is str and len(raw) <= 512 and raw.startswith('pool.v1 '):
+                    try:
+                        evidence = json.loads(raw[8:])
+                    except (ValueError, RecursionError):
+                        evidence = None
+                    if type(evidence) is dict and evidence.get('job') == row['prompt_id']:
+                        from .canvas_tracking import failure_fields
+                        result.update(failure_fields(evidence), diagnostic_source='scheduler_jobs.error:pool.v1')
+                        continue
             if row["status"] == "failed" and row.get("history_check", True) and not result["error_message"] and result["message_state"] != "hidden":
                 pending[row["prompt_id"]] = row
         if not pending:

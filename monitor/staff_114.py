@@ -159,7 +159,12 @@ if __name__ == '__main__':
     mode = os.environ.get('AM_CANVAS')
     slots = tuple(range(1, 9)) if mode in ('business','shared') else (1,)
     tracking = None
-    if mode in ('pilot','business','shared'):
+    if os.getenv('AM114_POOL') == '1':
+        if mode != 'shared':
+            raise RuntimeError('Shared employee workspaces required')
+        from .pool_gateway import PoolTracker
+        tracking = PoolTracker(Path('/var/lib/am114-monitor/monitor.sqlite3'), auth)
+    elif mode in ('pilot','business','shared'):
         from .canvas_tracking import Tracker
         tracking = Tracker(Path('/var/lib/am114-monitor/monitor.sqlite3'))
     web.run_app(application(auth, canvas=mode if mode in ('pilot', 'business', 'shared') else False, slots=slots, tracking=tracking),
