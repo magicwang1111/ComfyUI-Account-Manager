@@ -1,0 +1,101 @@
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from deploy import provider_worker as worker
+from test_provider_wire import sample
+
+GEN = 'Wan 3.0 API Reference To Video'
+SHOW = 'Wan 3.0 API Preview Video'
+
+
+class Original:
+    FUNCTION = 'generate'
+    RETURN_TYPES = ('STRING', 'STRING', 'STRING')
+    RELATIVE_PYTHON_MODULE = 'custom_nodes.provider'
+    CATEGORY = 'Vendor'
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {'prompt': ('STRING',)}, 'optional': {'reference_link_url': ('STRING',)},
+                'hidden': {'dynprompt': 'DYNPROMPT', 'unique_id': 'UNIQUE_ID'}}
+
+    def generate(self, *args, **kwargs):
+        raise AssertionError
+
+    def check_lazy_status(self):
+        raise AssertionError
+
+
+class Preview(Original):
+    RETURN_TYPES = ('STRING',)
+    OUTPUT_NODE = True
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {'video_url': ('STRING',)}}
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    context = SimpleNamespace(prompt_id='job', node_id='1', list_index=0)
+    calls = []
+    def invoke(prompt, node, name, params, *, roots, media_dir):
+        calls.append((prompt, node, name, params))
+        assert media_dir in roots
+        target = media_dir/'demo.mp4'
+        sample(target)
+        return str(target), '', ''
+    monkeypatch.setitem(sys.modules, 'provider_client', SimpleNamespace(invoke=invoke))
+    monkeypatch.setitem(sys.modules, 'folder_paths', SimpleNamespace(get_output_directory=lambda: tmp_path,
+        get_input_directory=lambda: tmp_path/'in', get_temp_directory=lambda: tmp_path/'tmp'))
+    monkeypatch.setitem(sys.modules, 'comfy_execution.utils', SimpleNamespace(get_executing_context=lambda: context))
+    registry = {GEN: Original, SHOW: Preview, 'unsupported': Original}
+    worker.install(registry, frozenset({GEN, SHOW}))
+    return registry, context, calls
+
+
+def test_adapter_and_preview(setup, tmp_path):
+    registry, context, calls = setup
+    node = registry[GEN]()
+    assert node.CATEGORY == Original.CATEGORY and node.INPUT_TYPES() == Original.INPUT_TYPES()
+    assert registry['unsupported'] is Original and not hasattr(node, 'check_lazy_status')
+    assert not hasattr(node, 'generate')
+    result = getattr(node, node.FUNCTION)(prompt='test', reference_link_url='', unique_id='x', dynprompt=object())
+    assert calls == [('job', '1', GEN, {'prompt': 'test'})]
+    ref = result[0]
+    assert ref.startswith('am114-video-') and str(tmp_path) not in ref
+    with pytest.raises(ValueError):
+        node.call_provider(prompt='test')
+    context.node_id = '2'
+    context.list_index = None
+    preview = registry[SHOW]()
+    assert preview.OUTPUT_NODE
+    rendered = preview.call_provider(video_url=ref)
+    link = urlsplit(rendered['ui']['video_url'][0])
+    assert link.path == '/api/view' and not link.netloc
+    query = parse_qs(link.query)
+    assert query['type'] == ['output']
+    assert (tmp_path/query['subfolder'][0]/query['filename'][0]).is_file()
+    assert rendered['result'] == (ref,)
+    context.prompt_id = 'other'
+    with pytest.raises(ValueError):
+        preview.call_provider(video_url=ref)
+    assert len(calls) == 1
+
+
+def test_rejected_before_rpc(setup):
+    registry, context, calls = setup
+    context.list_index = 1
+    with pytest.raises(ValueError):
+        registry[GEN]().call_provider(prompt='test')
+    context.list_index = 0
+    for index, params in enumerate([{'prompt': '/tmp/movie.mp4'}, {'callback_url': 'x'},
+                                    {'reference_link_url': 'https://example.invalid'}]):
+        context.node_id = str(index)
+        with pytest.raises(ValueError):
+            registry[GEN]().call_provider(**params)
+    assert not calls
