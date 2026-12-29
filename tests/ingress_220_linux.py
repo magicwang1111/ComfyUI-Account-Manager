@@ -251,6 +251,70 @@ async def uploads(client, origin, mib, finished):
     print('HTTPS upload MiB/s',speeds,'median',statistics.median(speeds))
 
 
+@pytest.mark.asyncio
+async def test_passkey_ingress(tmp_path,monkeypatch):
+    from monitor.ingress import current
+    from monitor.security.enrollment import listing
+    users, password, store, _ = prepare(tmp_path)
+    _,_,server_pem,_ = tls_pair(tmp_path)
+    roots = []
+    clients = []
+    for directory in ('registered','unlisted'):
+        path = tmp_path/directory
+        path.mkdir()
+        _,client,pem,fp = tls_pair(path,directory)
+        client.load_verify_locations(cadata=server_pem.decode())
+        roots.append(pem)
+        clients.append((client,fp))
+    (tmp_path/'device-ca.crt').write_bytes(b''.join(roots))
+    secret = secrets.token_urlsafe(48)
+    (tmp_path/'device-proxy.conf').write_text(f'proxy_set_header X-AM-Device-Proxy "{secret}";')
+    settings = json.loads((ROOT/'deploy/220/ingress.example.json').read_text())
+    settings.update(staff=['127.0.0.1/32'],passkey_devices={clients[0][1]:'WIN-01'},
+                    device_proxy_sha256=hashlib.sha256(secret.encode()).hexdigest())
+    config = tmp_path/'ingress.json'
+    config.write_text(json.dumps(settings))
+    cfg = load(config)
+    monkeypatch.setenv('AM_INGRESS',str(config))
+    current.cache_clear()
+    text = render(cfg).replace('/etc/comfy-https/','').replace('server.crt','pair.pem').replace('server.key','pair.pem')
+    text = text.replace('/run/comfy-ingress.pid','nginx.pid').replace('/var/log/nginx/comfy-ingress.log','access.log')
+    temps = ''.join(f'{kind}_temp_path {kind};\n' for kind in ('proxy','client_body','uwsgi','fastcgi','scgi'))
+    site = tmp_path/'nginx.conf'
+    site.write_text(text.replace('http {','http {\n'+temps))
+    cmd = [os.getenv('AM_NGINX','nginx'),'-e','stderr','-p',str(tmp_path)+'/', '-c',str(site)]
+    async with AsyncExitStack() as stack:
+        stack.callback(current.cache_clear)
+        for port in range(8180,8184):
+            app,_ = application(users,secrets.token_hex(32),port)
+            server = TestServer(app,host=cfg.host,port=port)
+            await server.start_server()
+            stack.push_async_callback(server.close)
+        proc = subprocess.Popen(cmd+['-g','daemon off;'])
+        stack.callback(proc.wait,5)
+        stack.callback(proc.terminate)
+        await asyncio.sleep(.3)
+        assert proc.poll() is None
+        async def session(context):
+            return await stack.enter_async_context(ClientSession(connector=TCPConnector(ssl=context)))
+        no_cert = await session(ssl.create_default_context(cadata=server_pem.decode()))
+        unknown = await session(clients[1][0])
+        approved = await session(clients[0][0])
+        for port in range(8180,8184):
+            origin = cfg.origin(port)
+            assert (await no_cert.get(origin+'/login')).status == 400
+            assert (await unknown.get(origin+'/login')).status == 403
+            assert 'data-passkey' in await (await approved.get(origin+'/login')).text()
+            assert (await approved.post(origin+'/login',data=dict(username='alice',password=password))).status == 403
+            url = origin+'/am/passkey'
+            body = dict(action='apply',username='new_user',employee='Test Employee')
+            assert (await approved.post(url,json=body)).status == 400
+            assert (await approved.post(url,json=body,headers={'Origin':origin})).status == 200
+            assert (await (await approved.get(url)).json())['state'] == 'pending'
+        assert len(listing(store)) == 1
+        assert secret not in (tmp_path/'access.log').read_text()
+
+
 def test_external_rotation(tmp_path):
     """No CA key on the listener. Verify the IP chain and reload a temporary nginx only."""
     import signal
