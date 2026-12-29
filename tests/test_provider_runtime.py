@@ -21,6 +21,23 @@ else:
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_workspace_origin(self):
+        name = 'ws-synthetic.cn-beijing.maas.aliyuncs.com'
+        base = 'https://' + name
+        for path in ('', '/api/v1', '/compatible-mode/v1/'):
+            self.assertEqual(runtime.provider_bailian.host(base+path), name)
+        for url in (base+'/another', base+'.invalid', 'http://'+name, base+':8443', 'x.'+name):
+            with self.assertRaises(ValueError):
+                runtime.provider_bailian.host(url)
+        for plugin, method, path in [(runtime.LLM,'POST','/compatible-mode/v1/responses'),
+                (runtime.LLM,'GET','/api/v1/uploads?action=getPolicy'),
+                (runtime.WAN,'POST','/api/v1/services/aigc/video-generation/video-synthesis'),
+                (runtime.WAN,'GET','/api/v1/tasks/ok')]:
+            req = httpx.Request(method, base+path)
+            runtime.target(plugin,req,dash=name)
+            with self.assertRaises(ValueError):
+                runtime.target(plugin,req,dash='another.cn-beijing.maas.aliyuncs.com')
+
     def test_allowlist(self):
         good = 'https://ark.cn-beijing.volces.com/api/v3/images/generations'
         runtime.target(runtime.DREAM, httpx.Request('POST', good))

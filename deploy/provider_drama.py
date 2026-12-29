@@ -9,9 +9,11 @@ import httpx
 
 if __package__:
     from .provider_methods import image
+    from .provider_bailian import host
     from .provider_wire import MAX_TEXT, require, text, video_source, video_type
 else:
     from provider_methods import image
+    from provider_bailian import host
     from provider_wire import MAX_TEXT, require, text, video_source, video_type
 
 DASH = 'https://dashscope.aliyuncs.com'
@@ -66,7 +68,8 @@ def generate(package, params, root):
     llm = sys.modules[package+'.llm']
     bailian = sys.modules[package+'.bailian']
     config = bailian.resolve_bailian_config()
-    require(config['base_url'] == DASH)
+    base = 'https://' + host(config['base_url'])
+    require(config['base_url'] == base)
     skills = import_module(package+'.skill_prompt_nodes')
     skill = skills.SkillRegistry().get(name)
     rules = skills.build_skill_prompt(skill).strip()
@@ -87,7 +90,7 @@ def generate(package, params, root):
     payload = dict(model='qwen4-max', instructions=rules, input=[dict(role='user', content=content)],
                    reasoning={'effort':'high' if effort == 'medium' else effort}, max_output_tokens=tokens, store=False)
     with httpx.Client(timeout=600, trust_env=False, verify=True, follow_redirects=False) as client:
-        response = client.post(DASH+'/compatible-mode/v1/responses', json=payload,
+        response = client.post(base+'/compatible-mode/v1/responses', json=payload,
                                headers={'Authorization':'Bearer '+config['api_key']})
         result = response.raise_for_status().json()
     require(result['status'] == 'completed' and not result.get('error'))

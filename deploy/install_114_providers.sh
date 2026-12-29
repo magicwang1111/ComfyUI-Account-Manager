@@ -91,7 +91,7 @@ for key; do
     done
     getent passwd "$user" >"$jail/etc/passwd"
     getent group "$user" >"$jail/etc/group"
-    install -m 644 "${client_files[@]}" release/deploy/provider_{service,drama,runtime,readiness}.py "$jail/"
+    install -m 644 "${client_files[@]}" release/deploy/provider_{service,drama,runtime,readiness,bailian}.py "$jail/"
     paths=/core:/opt/am-lab-deps:/opt/am-triton
     if [[ $stage == check ]]; then
         credential=$root/mock.json

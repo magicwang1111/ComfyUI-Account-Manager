@@ -18,8 +18,10 @@ from types import ModuleType
 
 if __package__:
     from .provider_methods import METHODS, FUNCTIONS
+    from . import provider_bailian
 else:
     from provider_methods import METHODS, FUNCTIONS
+    import provider_bailian
 
 SOURCE = Path('/provider/plugin')
 PACKAGE = '_am114_provider'
@@ -54,7 +56,7 @@ def oss_host(credential):
     return host if re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\.oss-cn-[a-z0-9-]+\.aliyuncs\.com',host) else None
 
 
-def video_target(plugin, request, storage):
+def video_target(plugin, request, storage, dash=DASH):
     url = request.url
     host, path, method = url.host, url.path, request.method
     if storage and host == storage:
@@ -88,7 +90,7 @@ def video_target(plugin, request, storage):
         elif host == 'model-router.edu-aliyun.com':
             submit, poll = '/v1/videos/generations', '/v1/tasks/'
         else:
-            check(host in (DASH,'aiopenapi.kuaizi.cn'))
+            check(host in (dash,'aiopenapi.kuaizi.cn'))
             submit, poll = '/api/v1/services/aigc/video-generation/video-synthesis', '/api/v1/tasks/'
     else:
         check(plugin == KLING)
@@ -107,20 +109,20 @@ def video_target(plugin, request, storage):
           (method == 'GET' and re.fullmatch(re.escape(poll)+r'[a-zA-Z0-9_-]{1,160}',path))))
 
 
-def target(plugin, request, storage=None):
+def target(plugin, request, storage=None, dash=DASH):
     """Reject unreviewed HTTP operations, even those originating from responses."""
     url = request.url
     host, path, method = url.host, url.path, request.method
     check(url.scheme == 'https' and url.port in (443, None) and not url.userinfo and not url.fragment)
     check(request.headers.get('host') in (host, host+':443') and 'cookie' not in request.headers)
     if plugin in VIDEO:
-        return video_target(plugin,request,storage)
+        return video_target(plugin,request,storage,dash)
     if plugin == LLM and host in UPLOAD | RESULT:
         check(not {'authorization','x-api-key','x-goog-api-key'}.intersection(request.headers.keys()))
         check((host in UPLOAD and method == 'POST' and path == '/') or
               (host in RESULT and method == 'GET' and path.endswith('.json')))
         return
-    if plugin == LLM and host == DASH and method == 'GET':
+    if plugin == LLM and host == dash and method == 'GET':
         check((path == '/api/v1/uploads' and url.params.get('action') == 'getPolicy') or
               re.fullmatch(r'/api/v1/tasks/[a-zA-Z0-9_-]{1,128}', path))
         return
@@ -132,7 +134,7 @@ def target(plugin, request, storage=None):
     elif plugin == BANANA:
         check(host in ('aihubmix.com', VAPEUR) and
               re.fullmatch(r'/(?:gemini/)?v1beta/models/[a-zA-Z0-9._-]+:generateContent', path))
-    elif plugin == LLM and host == DASH:
+    elif plugin == LLM and host == dash:
         check(path in ('/compatible-mode/v1/chat/completions', '/compatible-mode/v1/responses',
                        '/api/v1/services/audio/asr/transcription'))
     else:
@@ -142,7 +144,7 @@ def target(plugin, request, storage=None):
             re.fullmatch(r'/gemini/v1beta/models/[a-zA-Z0-9._-]+:generateContent', path)))
 
 
-def guard_http(plugin, storage=None):
+def guard_http(plugin, storage=None, dash=DASH):
     import httpx
 
     def options(kwargs):
@@ -155,7 +157,7 @@ def guard_http(plugin, storage=None):
             super().__init__(**kwargs)
 
         def send(self, request, **kwargs):
-            target(plugin, request, storage)
+            target(plugin, request, storage, dash)
             kwargs['follow_redirects'] = False
             return super().send(request, **kwargs)
 
@@ -165,7 +167,7 @@ def guard_http(plugin, storage=None):
             super().__init__(**kwargs)
 
         async def send(self, request, **kwargs):
-            target(plugin, request, storage)
+            target(plugin, request, storage, dash)
             kwargs['follow_redirects'] = False
             return await super().send(request, **kwargs)
 
@@ -181,7 +183,7 @@ def guard_http(plugin, storage=None):
                 self.trust_env = False
 
             def send(self, request, **kwargs):
-                target(plugin, httpx.Request(request.method, request.url, headers=request.headers), storage)
+                target(plugin, httpx.Request(request.method, request.url, headers=request.headers), storage, dash)
                 kwargs.update(allow_redirects=False, proxies={}, verify=True)
                 return super().send(request, **kwargs)
 
@@ -347,7 +349,9 @@ def load_registry(plugin, credential_dir, task_dir):
         os.environ.update(TMPDIR=str(task), HOME=str(task))
         for key in ('VAPEUR_API_KEY', 'BAILIAN_API_KEY', 'DASHSCOPE_API_KEY', 'BAILIAN_BASE_URL'):
             os.environ.pop(key, None)
-        guard_http(plugin, oss_host(credential) if plugin in VIDEO else None)
+        key = {LLM: 'BAILIAN_BASE_URL', WAN: 'bailian_base_url'}.get(plugin)
+        dash = provider_bailian.configured(credential, key) if key else DASH
+        guard_http(plugin, oss_host(credential) if plugin in VIDEO else None, dash)
         names = {name: entry[0] for name, entry in METHODS.items() if
                  (plugin == LLM and name in {LLM+' '+suffix for suffix in (
                      'Claude','Gemini','Qwen Bailian','Bailian ASR','DeepSeek','GPT','Qwen')}) or

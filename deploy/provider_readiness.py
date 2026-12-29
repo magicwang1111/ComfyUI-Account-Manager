@@ -49,7 +49,7 @@ def probe(key, credential, flags):
         vapeur = test('vapeur', lambda: module('llm').resolve_runtime_config()['api_key'],
                       ('VAPEUR_API_KEY',))
         bailian = test('bailian', lambda: module('bailian').resolve_bailian_config()['base_url']
-                       == 'https://' + runtime.DASH, ('BAILIAN_API_KEY',))
+                       == 'https://' + runtime.provider_bailian.configured(credential, 'BAILIAN_BASE_URL'), ('BAILIAN_API_KEY',))
         return vapeur or bailian
     if key == 'wan':
         cfg = module('config')
