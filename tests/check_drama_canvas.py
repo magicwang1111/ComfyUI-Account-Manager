@@ -24,8 +24,8 @@ CACHE=TEMP/'am114-extension-work'
 ROOT=Path('D:/Comfyui-workflow/20261222短剧带货')
 MEDIA={'LoadImage':('image','png'),'LoadAudio':('audio','wav'),'LoadVideo':('file','mp4')}
 TEXT={'prompt':'Synthetic storyboard','value':'Synthetic storyboard','delimiter':'\n',
-      'name':'test-asset','description':'example','project_name':'default','group_type':'User',
-      'group_id':'','source_url':'','output_dir':'','input_path':'','string_a':'','string_b':''}
+      'name':'virtual_person_group','description':'AIGC virtual person references','project_name':'ailookora','group_type':'AIGC',
+      'group_id':'','source_url':'','output_dir':'ComfyUI-LLM-Agent','input_path':'','string_a':'','string_b':''}
 
 
 def fields(registry,kind):
@@ -75,7 +75,7 @@ def fresh(data,registry):
                 elif spec[0]=='BOOLEAN':
                     values.append(raw[i] is True and field!='publish_to_oss')
                 elif spec[0] in ('INT','FLOAT'):
-                    values.append({'duration':1.0,'start_index':0.0,'max_agent_turns':4,'video_fps':1}.get(field,1))
+                    values.append({'duration':3.0,'start_index':0.0,'max_agent_turns':20,'video_fps':1}.get(field,1))
         node['widgets_values']=values
     return graph
 
