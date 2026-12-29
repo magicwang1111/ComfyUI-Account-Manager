@@ -4,7 +4,15 @@ from deploy import provider_methods as methods
 from monitor.canvas_business import FIELDS
 
 
-def fixture(name):
+class FakeVideo:
+    def __init__(self, source):
+        self.source = source
+
+    def get_stream_source(self):
+        return self.source
+
+
+def fixture(name, root=None):
     torch = pytest.importorskip('torch')
     impl, fields, layout = methods.METHODS[name]
     image = torch.rand(1, 32, 48, 3)
@@ -14,9 +22,17 @@ def fixture(name):
             values[key], specs[key] = image, ('IMAGE',)
         elif key in methods.LIMITS:
             values[key], specs[key] = 1, ('INT',)
-        elif key in ('prompt', 'user_prompt', 'system_prompt'):
+        elif key == 'video':
+            source = root/'sample.mp4'
+            source.write_bytes(b'tested separately by the wire decoder')
+            values[key], specs[key] = FakeVideo(str(source)), ('VIDEO',)
+        elif key == 'voice_id':
+            values[key], specs[key] = 'demo', ('STRING',)
+        elif key in ('speed', 'volume'):
+            values[key], specs[key] = 1.0, ('FLOAT',)
+        elif key in ('prompt', 'user_prompt', 'system_prompt', 'text'):
             values[key], specs[key] = '第一行\n第二行', ('STRING',)
-        elif key in ('web_search', 'include_thoughts'):
+        elif key in ('web_search', 'include_thoughts', 'diarization', 'timestamps'):
             values[key], specs[key] = False, ('BOOLEAN',)
         else:
             values[key], specs[key] = 'choice', (['choice'],)
@@ -24,20 +40,24 @@ def fixture(name):
 
     def generate(self, **params):
         called.append(params)
-        output = tuple({'I': image, 'T': 'text', 'X': 'private data'}[k] for k in layout)
+        sound = {'waveform': torch.rand(1, 1, 480), 'sample_rate': 24000}
+        output = tuple({'I': image, 'A': sound, 'T': 'text', 'X': 'private data'}[k] for k in layout)
         return {'ui': {'private': 'data'}, 'result': output}
 
     async def async_generate(self, **params):
         return generate(self, **params)['result']
 
-    cls = type(impl, (), dict(FUNCTION='generate', INPUT_TYPES=staticmethod(lambda: {'required': specs}),
-                              generate=async_generate if 'LLM' in name else generate))
+    method = methods.FUNCTIONS.get(name, 'generate')
+    cls = type(impl, (), {'FUNCTION': method, 'INPUT_TYPES': staticmethod(lambda: {'required': specs}),
+                          method: async_generate if 'LLM' in name else generate})
     return {name: cls}, values, called
 
 
 @pytest.mark.parametrize('name', sorted(methods.SUPPORTED))
-def test_simulated_providers(name, tmp_path):
-    registry, values, called = fixture(name)
+def test_simulated_providers(name, tmp_path, monkeypatch):
+    monkeypatch.setattr(methods, 'video_type', lambda: FakeVideo)
+    monkeypatch.setenv('AM114_TTS_VOICES', 'demo')
+    registry, values, called = fixture(name, tmp_path)
     assert set(values) <= set(FIELDS[name])
     result = methods.invoke(registry, name, values, tmp_path)
     assert called == [values]
@@ -45,6 +65,8 @@ def test_simulated_providers(name, tmp_path):
     for token, item in zip(methods.METHODS[name][2], result, strict=True):
         if token == 'X':
             assert item == '{}'
+        elif token == 'A':
+            assert item['sample_rate'] == 24000
         elif token == 'T':
             assert item == 'text'
         else:
@@ -85,3 +107,22 @@ def test_private_errors_and_outputs(tmp_path):
             methods.invoke(registry, name, params, tmp_path)
         assert str(err.value) == 'Provider request or response unavailable'
         assert err.value.__context__ is None
+
+
+def test_video_and_voice_scope(tmp_path, monkeypatch):
+    monkeypatch.setattr(methods, 'video_type', lambda: FakeVideo)
+    approved = tmp_path/'task'
+    approved.mkdir()
+    name = 'ComfyUI-LLM Gemini'
+    registry, params, called = fixture(name, tmp_path)
+    with pytest.raises(ValueError):
+        methods.invoke(registry, name, params, approved)
+    with pytest.raises(ValueError):
+        methods.invoke(registry, name, dict(params, original_mp4='sample.mp4'), tmp_path)
+    assert not called
+    name = 'MiniMaxTextToSpeech'
+    monkeypatch.delenv('AM114_TTS_VOICES', raising=False)
+    registry, params, called = fixture(name)
+    with pytest.raises(ValueError):
+        methods.invoke(registry, name, params, approved)
+    assert not called

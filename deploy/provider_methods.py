@@ -5,12 +5,15 @@ network access. Only reviewed public inputs and result positions cross this laye
 """
 import asyncio
 import inspect
+import math
+import os
+import re
 from pathlib import Path
 
 if __package__:
-    from .provider_wire import require, tensor_size, text
+    from .provider_wire import check_audio, require, tensor_size, text, video_source, video_type
 else:
-    from provider_wire import require, tensor_size, text
+    from provider_wire import check_audio, require, tensor_size, text, video_source, video_type
 
 
 # Exact implementation, allowed input names and public result layout.
@@ -22,6 +25,10 @@ METHODS = {
     'ComfyUI-GPT-image Edit': ('GPTImageEditNode',
         'prompt images model n size aspect_ratio quality background output_format input_fidelity', 'IX'),
     'ComfyUI-LLM Claude': ('ClaudeLLMNode', LLM+' image', 'TX'),
+    'ComfyUI-LLM Gemini': ('GeminiLLMNode', LLM+' image video', 'TX'),
+    'ComfyUI-LLM Qwen Bailian': ('BailianQwenNode', LLM+' image video', 'TX'),
+    'ComfyUI-LLM Bailian ASR': ('BailianASRNode', 'video language timestamps diarization', 'TX'),
+    'MiniMaxTextToSpeech': ('MiniMaxTextToSpeech', 'voice_id text model speed volume pitch', 'A'),
     'ComfyUI-LLM DeepSeek': ('DeepSeekLLMNode', LLM, 'TX'),
     'ComfyUI-LLM GPT': ('GPTLLMNode', LLM+' image', 'TX'),
     'ComfyUI-LLM Qwen': ('QwenLLMNode', 'model system_prompt user_prompt image', 'TX'),
@@ -34,7 +41,8 @@ METHODS = {
     'ComfyUI-Seedream 5.5': ('Seedream55Node', DREAM, 'I'),
 }
 SUPPORTED = frozenset(METHODS)
-LIMITS = {'n': (1, 10), 'parallel_requests': (1, 8), 'seed': (0, 2**64-1), 'max_images': (1, 15)}
+FUNCTIONS = {'ComfyUI-LLM Bailian ASR': 'transcribe', 'MiniMaxTextToSpeech': 'synthesize'}
+LIMITS = {'pitch': (-12, 12), 'n': (1, 10), 'parallel_requests': (1, 8), 'seed': (0, 2**64-1), 'max_images': (1, 15)}
 
 
 def image(value):
@@ -47,7 +55,7 @@ def image(value):
     return value
 
 
-def clean_inputs(cls, allowed, params):
+def clean_inputs(cls, allowed, params, directory):
     require(type(params) is dict and params.keys() <= set(allowed.split()))
     schema = cls.INPUT_TYPES()
     required = schema['required']
@@ -59,7 +67,20 @@ def clean_inputs(cls, allowed, params):
         if key in ('image', 'images'):
             require(kind == 'IMAGE')
             image(value)
-        elif key in ('prompt', 'system_prompt', 'user_prompt'):
+        elif key == 'video':
+            require(kind == 'VIDEO' and type(value) is video_type())
+            source = value.get_stream_source()
+            require(type(source) is str)
+            # The wire decoder has already verified the container in this task directory.
+            with video_source(source, (directory,)):
+                pass
+        elif key == 'voice_id':
+            require(kind == 'STRING' and type(value) is str and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value))
+            require(value in os.environ.get('AM114_TTS_VOICES', '').split(','))
+        elif key in ('speed', 'volume'):
+            low, high = (0.5, 2) if key == 'speed' else (0, 10)
+            require(kind == 'FLOAT' and type(value) in (int, float) and math.isfinite(value) and low <= value <= high)
+        elif key in ('prompt', 'system_prompt', 'user_prompt', 'text'):
             require(kind == 'STRING' and type(value) is str and len(value.encode('utf8')) <= 131072)
             text(value)
         elif key in LIMITS:
@@ -67,7 +88,7 @@ def clean_inputs(cls, allowed, params):
             require(kind == 'INT' and type(value) is int and low <= value <= high)
             if len(spec) > 1:
                 require(spec[1].get('min', low) <= value <= spec[1].get('max', high))
-        elif key in ('web_search', 'include_thoughts'):
+        elif key in ('web_search', 'include_thoughts', 'timestamps', 'diarization'):
             require(kind == 'BOOLEAN' and type(value) is bool)
             require(key != 'web_search' or not value)
         else:
@@ -85,6 +106,10 @@ def clean_output(result, layout):
     for kind, item in zip(layout, result):
         if kind == 'I':
             public.append(image(item))
+        elif kind == 'A':
+            require(type(item) is dict and set(item) == {'waveform', 'sample_rate'})
+            check_audio(item)
+            public.append(item)
         elif kind == 'T':
             require(type(item) is str and len(item.encode('utf8')) <= 1 << 20)
             public.append(text(item))
@@ -100,9 +125,10 @@ async def invoke_async(registry, name, params, directory):
         require(root.is_absolute() and root.is_dir() and root.resolve() == root and root.parent != root)
         expected, fields, layout = METHODS[name]
         cls = registry[name]
-        require(cls.__name__ == expected and cls.FUNCTION == 'generate')
-        kwargs = clean_inputs(cls, fields, params)
-        generate = cls().generate
+        method = FUNCTIONS.get(name, 'generate')
+        require(cls.__name__ == expected and cls.FUNCTION == method)
+        kwargs = clean_inputs(cls, fields, params, root)
+        generate = getattr(cls(), method)
         inspect.signature(generate).bind(**kwargs)
         result = generate(**kwargs)
         if inspect.isawaitable(result):
