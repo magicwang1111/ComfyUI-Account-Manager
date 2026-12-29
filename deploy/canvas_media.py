@@ -241,7 +241,12 @@ async def view(request, directories):
     prefix, _, name = filename.rpartition('/')
     if filename.startswith('/') or '//' in filename or not safe(name) or (prefix and q.get('subfolder')):
         raise web.HTTPForbidden()
-    parts = folders(prefix or q.get('subfolder',''))
+    folder = prefix or q.get('subfolder','')
+    job, _, rel = folder.partition('/')
+    if kind in ('temp','output') and re.fullmatch(r'[a-f0-9]{32}',job):
+        parts = [job, *folders(rel)]
+    else:
+        parts = folders(folder)
     ext = name.rpartition('.')[2].lower()
     if ext not in TYPES:
         raise web.HTTPForbidden()
