@@ -106,6 +106,7 @@ def admission(check, isolated):
             return await handler(request)
         except Denied as exc:
             code = str(exc)
+            request["am_workflow_denial"] = code
             LOG.warning('Workflow denied stage=http reason=%s', code)
             status = 400 if code == 'invalid_graph' else 403
             if code in ('isolation_required', 'policy_unavailable'):

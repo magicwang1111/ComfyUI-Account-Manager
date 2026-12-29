@@ -149,3 +149,29 @@ def test_http(worker, caplog):
             assert (await client.post('/other', json={})).status == 200
     asyncio.run(run())
     assert 'private-demo' not in caplog.text
+
+
+def test_http_audit_never_stores_payload(worker):
+    from monitor.security.http import ingress
+
+    async def run():
+        @web.middleware
+        async def identity(request, handler):
+            request['user_id'] = 'u'
+            request['user'] = 'alice'
+            return await handler(request)
+
+        async def native(request):
+            pytest.fail('Unexpected dispatch')
+
+        app = web.Application(middlewares=[ingress(worker.security_store), identity,
+                                          policy.admission(worker.check_workflow, True)])
+        app.router.add_post('/prompt', native)
+        async with TestClient(TestServer(app)) as client:
+            payload = {'prompt': graph('PrivateDemoNode', text='PrivateDemoText')}
+            assert (await client.post('/prompt', json=payload)).status == 403
+            assert (await client.post('/prompt', data='{')).status == 400
+    asyncio.run(run())
+    with worker.security_store.db() as db:
+        events = db.execute("SELECT name,detail FROM events WHERE kind='workflow_denied' ORDER BY id").fetchall()
+    assert [tuple(e) for e in events] == [('alice', '/prompt unapproved_node'), ('alice', '/prompt invalid_graph')]

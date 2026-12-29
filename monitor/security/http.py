@@ -133,9 +133,10 @@ def ingress(store, signer=None, local_delegation=None):
                 if request.headers["Origin"] != expected:
                     raise Denied("invalid_origin")
             response = await handler(request)
-            if response.status not in (401, 403, 429):
+            rejection = request.get("am_workflow_denial")
+            if not rejection and response.status not in (401, 403, 429):
                 return response
-            reason = "http_" + str(response.status)
+            reason = "workflow_denied" if rejection else "http_" + str(response.status)
         except Denied as exc:
             response = failure(exc)
             reason = exc.reason
@@ -154,7 +155,8 @@ def ingress(store, signer=None, local_delegation=None):
                     request.get("user", ""),
                     reason,
                     " ".join(filter(None, [resource.canonical if resource else "unknown",
-                                           request.get("am_key_id"), request.get("am_device_id")])),
+                                           request.get("am_key_id"), request.get("am_device_id"),
+                                           request.get("am_workflow_denial")])),
                 )
             except (sqlite3.Error, OSError):
                 pass
