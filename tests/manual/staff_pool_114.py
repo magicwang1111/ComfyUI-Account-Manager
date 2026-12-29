@@ -70,17 +70,26 @@ def upload(page, path, kind, digest):
     return name
 
 
-def submit(page, source, output, *, paid=False):
+def choose(batch, names):
+    if names is None:
+        return batch
+    check(isinstance(names,(list,tuple)) and names and all(isinstance(n,str) and n in batch for n in names)
+          and len(names)==len(set(names)), 'Expected a nonempty list of distinct providers')
+    return {n:batch[n] for n in names}
+
+
+def submit(page, source, output, *, paid=False, names=None):
     check(paid is True and page.evaluate('location.origin+location.pathname')==ORIGIN+'/', 'Confirm paid staff page')
+    requested=tuple(choose(graphs('', ''), names))
     output,source=Path(output),Path(source)
     output.mkdir(parents=True,exist_ok=True)
-    check(not (output/'started.json').exists(),'Existing submission. Inspect receipts first.')
+    check(not any(output.iterdir()),'Existing submission. Inspect receipts first.')
     image=upload(page,source/'first.png','image','4E5C90D05CA5AE008FE892D30F13437FF13E5A423782F8C4317653A1E1DFA8F7')
     video=upload(page,source/'source.mp4','video','146E796B9BA8054F619899D124971C172FDCFD2A6ED7D844B0EA5F9DF1DA5051')
-    batch=graphs(image,video)
-    names=list({n['class_type'] for g in batch.values() for n in g.values()})
+    batch=choose(graphs(image,video),requested)
+    kinds=list({n['class_type'] for g in batch.values() for n in g.values()})
     check(page.evaluate('''async names=>{const resp=await fetch('/api/object_info',{redirect:'error'});
-      const info=await resp.json();return resp.ok&&names.every(k=>Object.hasOwn(info,k))}''',names),'Missing business nodes')
+      const info=await resp.json();return resp.ok&&names.every(k=>Object.hasOwn(info,k))}''',kinds),'Missing business nodes')
     record(output,'started.json',dict(at=time.time(),names=list(batch),image=image,video=video))
     results=page.evaluate('''async batch=>Promise.all(Object.entries(batch).map(async ([name,prompt])=>{
        try {
@@ -92,7 +101,8 @@ def submit(page, source, output, *, paid=False):
     }))''',batch)
     record(output,'response.json',results)
     print(results,flush=True)
-    check(len(results)==4 and len({r[2] for r in results})==4 and all(status==200 and job and str(uuid.UUID(job,version=4))==job and not errors
+    check(tuple(r[0] for r in results)==requested and len({r[2] for r in results})==len(requested)
+          and all(status==200 and job and str(uuid.UUID(job,version=4))==job and not errors
           for _,status,job,errors in results),'Check acceptance before any further action')
 
 
