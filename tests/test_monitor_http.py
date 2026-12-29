@@ -346,3 +346,16 @@ async def test_sample_loop_buffers_until_minute_and_flushes_on_close(tmp_path, m
     with sqlite3.connect(state.config.database) as db:
         assert db.execute('SELECT samples FROM host_minute WHERE bucket=?', (minute + 60,)).fetchone() == (1,)
     db.close()
+
+
+@pytest.mark.asyncio
+async def test_admin_workbench_without_node_management(tmp_path):
+    client, state, _, password = await client_for(tmp_path)
+    try:
+        assert (await signin(client, state, password)).status == 200
+        page = await (await client.get('/')).text()
+        assert '#nodes' not in page and '#accounts' in page and '#security' in page
+        for path in ('/nodes', '/api/nodes', '/static/nodes.js', '/static/nodes.css'):
+            assert (await client.get(path)).status == 404
+    finally:
+        await client.close()

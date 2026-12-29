@@ -25,7 +25,7 @@ from .security.http import attach, intermediate, failure
 from .auth import Auth, AuthError, COOKIE, read_accounts
 from .connection_storage import MonitorStorage
 from .admin_bridge import AdminBridge
-from . import local_policy, node_registry
+from . import local_policy
 from .upload_storage import merge_archive, read_uploads, report as upload_report
 
 LOG = logging.getLogger(__name__)
@@ -255,7 +255,7 @@ async def security(request, handler):
     except Exception as exc:
         LOG.error('request_failed (%s)', type(exc).__name__)
         response = web.json_response({'error': 'internal_error'}, status=500)
-    embedded = request.path in ('/security', '/resources', '/accounts', '/administration', '/uploads', '/nodes') and request.query.get('embed') == '1'
+    embedded = request.path in ('/security', '/resources', '/accounts', '/administration', '/uploads') and request.query.get('embed') == '1'
     response.headers.update({
         'Cache-Control': 'no-store', 'Pragma': 'no-cache',
         'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
@@ -503,7 +503,7 @@ async def static(request):
     name = request.match_info['name']
     if name == 'security.html':
         raise web.HTTPFound('/#security')
-    if name not in ('security.css','security.js','login.css', 'login.js', 'app.css', 'app.js', 'workbench.css', 'embedded.css', 'embedded.js', 'nodes.css', 'nodes.js'):
+    if name not in ('security.css','security.js','login.css', 'login.js', 'app.css', 'app.js', 'workbench.css', 'embedded.css', 'embedded.js'):
         raise web.HTTPNotFound()
     return web.FileResponse(STATIC / name)
 
@@ -511,13 +511,6 @@ async def static(request):
 async def security_page(request):
     filename = 'security.html' if request.query.get('embed') == '1' else 'index.html'
     return web.FileResponse(STATIC / filename)
-
-
-async def nodes_page(request):
-    if request.query.get('embed') != '1':
-        return web.FileResponse(STATIC / 'index.html')
-    html = (STATIC / 'nodes.html').read_text(encoding='utf-8')
-    return web.Response(text=embedded_html(html), content_type='text/html')
 
 
 async def connection_page(request):
@@ -624,7 +617,7 @@ def create_app(config, background=True):
                     web.get('/accounts', administration_page), web.get('/administration', administration_page), web.get('/uploads', administration_page),
                     web.get('/am/access/{name}', administration_asset),
                     web.get('/api/administration', administration), web.post('/api/administration', administration),
-                    web.get('/api/uploads', uploads), web.get('/nodes', nodes_page), web.get('/api/nodes', node_registry.nodes),
+                    web.get('/api/uploads', uploads),
                     web.post('/api/login', login), web.post('/api/logout', logout),
                     web.get('/security', security_page),
                     web.get('/api/security',center),web.post('/api/security',center),
