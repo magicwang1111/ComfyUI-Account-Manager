@@ -28,7 +28,11 @@ LLM = 'ComfyUI-LLM'
 BANANA = 'ComfyUI-Nanobanana'
 DREAM = 'ComfyUI-Seedream'
 TTS = 'ComfyUI-TTS'
-PLUGINS = (GPT, LLM, BANANA, DREAM, TTS)
+SEED = 'ComfyUI-Seedance'
+WAN = 'ComfyUI-Wan3.0-API'
+KLING = 'Comfyui-Kling-Wrapper'
+VIDEO = (SEED, WAN, KLING)
+PLUGINS = (GPT, LLM, BANANA, DREAM, TTS, *VIDEO)
 VAPEUR = 'api.vapeur.ai'
 DASH = 'dashscope.aliyuncs.com'
 UPLOAD = {'dashscope-instant.oss-cn-beijing.aliyuncs.com', 'dashscope-instant.oss-cn-hangzhou.aliyuncs.com'}
@@ -40,12 +44,77 @@ def check(ok):
         raise ValueError('Provider policy denied')
 
 
-def target(plugin, request):
+def oss_host(credential):
+    import json
+    options = json.loads(credential.read_text(encoding='utf-8-sig'))
+    bucket = str(options.get('oss_bucket') or '').strip()
+    endpoint = str(options.get('oss_endpoint') or 'oss-cn-hangzhou.aliyuncs.com').strip()
+    endpoint = endpoint.removeprefix('https://').rstrip('/')
+    host = bucket + '.' + endpoint
+    return host if re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\.oss-cn-[a-z0-9-]+\.aliyuncs\.com',host) else None
+
+
+def video_target(plugin, request, storage):
+    url = request.url
+    host, path, method = url.host, url.path, request.method
+    if storage and host == storage:
+        check(method in ('PUT','DELETE') and not url.query and path != '/')
+        check(request.headers.get('authorization','').startswith('OSS '))
+        return
+    if plugin == SEED:
+        if host == 'ark.cn-beijing.volcengineapi.com':
+            check(method == 'POST' and path == '/' and len(url.params.multi_items()) == 2)
+            check(url.params.get('Action') in ('CreateAssetGroup','CreateAsset','GetAsset'))
+            check(url.params.get('Version') == '2024-01-01')
+            return
+        check(not url.query)
+        if host == 'operator.las.cn-shanghai.volces.com':
+            if path.startswith('/api/v1/open/'):
+                check(method == 'POST' and path in ('/api/v1/open/CreateAssetGroup','/api/v1/open/CreateAsset','/api/v1/open/GetAsset'))
+                return
+            prefix = '/api/v1'
+        else:
+            check(host == 'ark.cn-beijing.volces.com')
+            prefix = '/api/v3'
+        submit = prefix + '/contents/generations/tasks'
+        poll = submit + '/'
+    elif plugin in (WAN, KLING) and host == 'vod.tencentcloudapi.com':
+        check(path == '/' and method == 'POST' and not url.query)
+        check(request.headers.get('x-tc-action') in ('CreateAigcVideoTask','DescribeTaskDetail'))
+        return
+    elif plugin == WAN:
+        if host == VAPEUR:
+            submit, poll = '/qwen/api/v1/services/aigc/video-generation/generation', '/qwen/api/v1/tasks/video/'
+        elif host == 'model-router.edu-aliyun.com':
+            submit, poll = '/v1/videos/generations', '/v1/tasks/'
+        else:
+            check(host in (DASH,'aiopenapi.kuaizi.cn'))
+            submit, poll = '/api/v1/services/aigc/video-generation/video-synthesis', '/api/v1/tasks/'
+    else:
+        check(plugin == KLING)
+        if host == VAPEUR:
+            check(method == 'POST' and not url.query and re.fullmatch(r'/v1/kling/(text|image)-to-video/(submit|describe)',path))
+            return
+        check(host in ('api-beijing.klingai.com','api-singapore.klingai.com'))
+        if method == 'GET' and path == '/tasks':
+            check(len(url.params.multi_items()) == 1 and set(url.params) <= {'task_ids','external_task_ids'})
+            return
+        check(not url.query and ((method == 'POST' and re.fullmatch(
+            r'/(?:v1/videos/(?:text|image)2video|(?:text|image)-to-video/kling-(?:3\.0-turbo|4\.5-preview|4\.0)|omni-video/kling-4\.0)',path))
+            or (method == 'GET' and re.fullmatch(r'/v1/videos/(?:text|image)2video/[\w-]{1,160}',path))))
+        return
+    check(not url.query and ((method == 'POST' and path == submit) or
+          (method == 'GET' and re.fullmatch(re.escape(poll)+r'[a-zA-Z0-9_-]{1,160}',path))))
+
+
+def target(plugin, request, storage=None):
     """Reject unreviewed HTTP operations, even those originating from responses."""
     url = request.url
     host, path, method = url.host, url.path, request.method
     check(url.scheme == 'https' and url.port in (443, None) and not url.userinfo and not url.fragment)
     check(request.headers.get('host') in (host, host+':443') and 'cookie' not in request.headers)
+    if plugin in VIDEO:
+        return video_target(plugin,request,storage)
     if plugin == LLM and host in UPLOAD | RESULT:
         check(not {'authorization','x-api-key','x-goog-api-key'}.intersection(request.headers.keys()))
         check((host in UPLOAD and method == 'POST' and path == '/') or
@@ -64,7 +133,8 @@ def target(plugin, request):
         check(host in ('aihubmix.com', VAPEUR) and
               re.fullmatch(r'/(?:gemini/)?v1beta/models/[a-zA-Z0-9._-]+:generateContent', path))
     elif plugin == LLM and host == DASH:
-        check(path in ('/compatible-mode/v1/chat/completions', '/api/v1/services/audio/asr/transcription'))
+        check(path in ('/compatible-mode/v1/chat/completions', '/compatible-mode/v1/responses',
+                       '/api/v1/services/audio/asr/transcription'))
     else:
         check(plugin == LLM and host == VAPEUR and (
             path in ('/v1/chat/completions','/v1/responses','/claude/v1/messages',
@@ -72,7 +142,7 @@ def target(plugin, request):
             re.fullmatch(r'/gemini/v1beta/models/[a-zA-Z0-9._-]+:generateContent', path)))
 
 
-def guard_http(plugin):
+def guard_http(plugin, storage=None):
     import httpx
 
     def options(kwargs):
@@ -85,7 +155,7 @@ def guard_http(plugin):
             super().__init__(**kwargs)
 
         def send(self, request, **kwargs):
-            target(plugin, request)
+            target(plugin, request, storage)
             kwargs['follow_redirects'] = False
             return super().send(request, **kwargs)
 
@@ -95,12 +165,27 @@ def guard_http(plugin):
             super().__init__(**kwargs)
 
         async def send(self, request, **kwargs):
-            target(plugin, request)
+            target(plugin, request, storage)
             kwargs['follow_redirects'] = False
             return await super().send(request, **kwargs)
 
     # Install before importing the plugin's client subclasses in this one-use process.
     httpx.Client, httpx.AsyncClient = Client, AsyncClient
+
+    if plugin in VIDEO:
+        import requests
+
+        class Session(requests.Session):
+            def __init__(self):
+                super().__init__()
+                self.trust_env = False
+
+            def send(self, request, **kwargs):
+                target(plugin, httpx.Request(request.method, request.url, headers=request.headers), storage)
+                kwargs.update(allow_redirects=False, proxies={}, verify=True)
+                return super().send(request, **kwargs)
+
+        requests.Session = requests.sessions.Session = Session
 
 
 def setup_tts(module, credential):
@@ -145,11 +230,55 @@ def select_module(file, plugin, classes):
     return module
 
 
+def setup_video(plugin, credential):
+    import httpx
+    from types import SimpleNamespace
+    from comfy.cli_args import args
+    args.cpu = True
+    # Never instantiate PromptServer or delegate back to the worker's submit hook.
+    sys.modules['server'] = None
+    if plugin == KLING:
+        # Only the excluded audio preview inherits this server-dependent type.
+        sys.modules['comfy_extras.nodes_audio'] = SimpleNamespace(LoadAudio=object)
+    if plugin == WAN:
+        config = importlib.import_module(PACKAGE+'.config')
+        load = config.load_json_config
+        config.load_json_config = lambda: load(credential)
+        config._value = lambda data,key,env,default=None: data[key] if config._present(data,key) else default
+    module = importlib.import_module(PACKAGE+'.nodes')
+    module._archive_reference = lambda data: None
+    module._workflow_hook = lambda: None
+    module.CONFIG_JSON_PATH = credential
+    module._load_env_value = module._load_legacy_config_value = lambda *keys: ''
+    if plugin == WAN:
+        happy = importlib.import_module(PACKAGE+'.happywan_nodes')
+        module.HappyWanReferenceToVideo = happy.HappyWanReferenceToVideo
+    elif plugin == SEED:
+        # The module-level HTTPX helpers otherwise instantiate their own unguarded client.
+        def put(url, *, timeout, **kwargs):
+            with httpx.Client(timeout=timeout) as client:
+                return client.put(url, **kwargs)
+        upload = sys.modules[PACKAGE+'.api.upload']
+        upload.httpx = SimpleNamespace(HTTPError=httpx.HTTPError, put=put)
+        upload.upload_file_to_tmpfiles = lambda *a, **kw: check(False)
+    elif plugin == KLING:
+        sys.modules[PACKAGE+'.api.client'].DEFAULT_CONNECT_RETRY_COUNT = 1
+        module._upload_file_to_temporary_media_host = module._upload_file_to_oss
+        v45 = importlib.import_module(PACKAGE+'.nodes_v45')
+        module.Kling45Image2Video = v45.Kling45Image2Video
+        module.Kling45Text2Video = v45.Kling45Text2Video
+        module.Kling45Reference2Video = v45.Kling45Reference2Video
+        module.Kling4OmniVideo = importlib.import_module(PACKAGE+'.nodes_v4').Kling4OmniVideo
+    return module
+
+
 def setup(plugin, credential, classes):
     package = ModuleType(PACKAGE)
-    package.__path__ = [str(SOURCE/'py' if plugin in (GPT, BANANA) else SOURCE)]
+    package.__path__ = [str(SOURCE/'py' if plugin in (GPT, BANANA, SEED, KLING) else SOURCE)]
     sys.modules[PACKAGE] = package
-    if plugin == LLM:
+    if plugin in VIDEO:
+        module = setup_video(plugin, credential)
+    elif plugin == LLM:
         module = select_module('nodes.py', plugin, classes)
         llm = sys.modules[PACKAGE+'.llm']
         llm.CONFIG_PATH = credential
@@ -218,9 +347,12 @@ def load_registry(plugin, credential_dir, task_dir):
         os.environ.update(TMPDIR=str(task), HOME=str(task))
         for key in ('VAPEUR_API_KEY', 'BAILIAN_API_KEY', 'DASHSCOPE_API_KEY', 'BAILIAN_BASE_URL'):
             os.environ.pop(key, None)
-        guard_http(plugin)
+        guard_http(plugin, oss_host(credential) if plugin in VIDEO else None)
         names = {name: entry[0] for name, entry in METHODS.items() if
-                 name.startswith(plugin+' ') or (plugin == TTS and name == 'MiniMaxTextToSpeech')}
+                 (plugin == LLM and name in {LLM+' '+suffix for suffix in (
+                     'Claude','Gemini','Qwen Bailian','Bailian ASR','DeepSeek','GPT','Qwen')}) or
+                 (plugin != LLM and name.startswith(plugin+' ')) or (plugin == TTS and name == 'MiniMaxTextToSpeech') or
+                 (plugin == WAN and name in ('Wan 3.0 API Reference To Video','HappyWan Preview Reference To Video'))}
         check(names)
         module = setup(plugin, credential, set(names.values()))
         registry = {name: getattr(module, cls) for name, cls in names.items()}

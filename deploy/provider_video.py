@@ -33,6 +33,7 @@ REFS = ' '.join(f'{media}_{i}' for media, total in [('image', 9), ('video', 3), 
 WAN_REFS = ' '.join(f'reference_{media}_{i}' for media in ['audio','video'] for i in range(1, 6))
 # First result is a verified task-local path. No vendor URLs, IDs or JSON leave the service.
 VIDEO_METHODS = {
+    SEED+'2.5 Omni-to-Video': ('Seedance25OmniNode', FRAMES+' omni_reference_task_type', 'V--'),
     WAN: ('WanReferenceToVideo', 'model_version prompt resolution aspect_ratio duration negative_prompt '
           'enhance_prompt seed super_resolution audio_generation reference_images '+WAN_REFS, 'V--'),
     'HappyWan Preview Reference To Video': ('HappyWanReferenceToVideo',

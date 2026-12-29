@@ -2,16 +2,20 @@
 from collections import OrderedDict
 from pathlib import Path
 import tempfile
+import subprocess
+import secrets
 import threading
 import time
 from urllib.parse import urlencode
 
 if __package__:
     from .provider_video import VIDEO_NAMES, VideoRefs
-    from .provider_wire import text
+    from .provider_wire import text, video_type
+    from .provider_fields import AGENT, CONCAT, GROUP, UPLOAD, dynamic, slot
 else:
     from provider_video import VIDEO_NAMES, VideoRefs
-    from provider_wire import text
+    from provider_wire import text, video_type
+    from provider_fields import AGENT, CONCAT, GROUP, UPLOAD, dynamic, slot
 
 PREVIEWS = frozenset({'ComfyUI-Seedance Preview Video', 'Comfyui-Kling-Wrapper Preview Video',
                       'Wan 3.0 API Preview Video', 'MiniMax H3 Preview Video'})
@@ -48,9 +52,78 @@ class Jobs:
             return refs
 
 
-def parameters(schema, inputs):
+class Ports(dict):
+    def __init__(self, name, choices):
+        super().__init__(choices)
+        self.name = name
+
+    def __contains__(self, key):
+        return super().__contains__(key) or dynamic(self.name, key)
+
+    def __missing__(self, key):
+        if dynamic(self.name, key):
+            return slot(self.name, key)
+        raise KeyError(key)
+
+    def get(self, key, default=None):
+        return self[key] if key in self else default
+
+
+def public_schema(original, name):
+    schema = original.GET_NODE_INFO_V1()['input'] if name == AGENT else original.INPUT_TYPES()
+    # No original execution, lazy dispatch hook or hidden workflow data is required.
+    result = {}
+    for level in ('required', 'optional'):
+        ports = {}
+        for key, spec in schema.get(level, {}).items():
+            if len(spec) > 1 and isinstance(spec[1], dict) and spec[1].get('lazy'):
+                spec = (spec[0], {k: v for k, v in spec[1].items() if k != 'lazy'}, *spec[2:])
+            ports[key] = spec
+        result[level] = Ports(name, ports) if level == 'optional' else ports
+    return result
+
+
+def concatenate(refs, one, two):
+    import av
+    files = [refs.resolve(one), refs.resolve(two)]
+    tracks = []
+    for path in files:
+        with path.open('rb') as src, av.open(src, format='mov', options={'protocol_whitelist':'none'}) as media:
+            stream = media.streams.video[0]
+            require(media.duration and 0 < media.duration <= 600*av.time_base)
+            tracks.append((stream.width, stream.height, bool(media.streams.audio), media.duration/av.time_base))
+    width, height = tracks[0][:2]
+    width, height = width + width % 2, height + height % 2
+    require(width * height <= 4096*2160)
+    args = ['/usr/bin/ffmpeg', '-nostdin', '-loglevel', 'error', '-n']
+    filters = []
+    for i, path in enumerate(files):
+        args.extend(['-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0', '-i', str(path)])
+        filters.append(f'[{i}:v:0]scale={width}:{height}:force_original_aspect_ratio=decrease,'
+                       f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v{i}]')
+        audio = f'[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,apad' if tracks[i][2] else 'anullsrc=r=48000:cl=stereo'
+        filters.append(f'{audio},atrim=duration={tracks[i][3]:.6f},asetpts=PTS-STARTPTS[a{i}]')
+    filters.append('[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]')
+    output = refs.root/(secrets.token_hex(16)+'.mp4')
+    args.extend(['-filter_complex_threads', '2', '-filter_complex', ';'.join(filters), '-map', '[v]', '-map', '[a]',
+                 '-map_metadata', '-1', '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '18',
+                 '-fps_mode', 'vfr', '-c:a', 'aac', '-movflags', '+faststart', '-fs', '268435456', str(output)])
+    try:
+        subprocess.run(args, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=600)
+        with av.open(str(output)) as joined:
+            require(joined.duration and abs(joined.duration/av.time_base - sum(t[3] for t in tracks)) < .5)
+        ref = refs.register(output)
+        return video_type()(str(output)), ref
+    except Exception:
+        output.unlink(missing_ok=True)
+        raise ValueError('Video merge unavailable') from None
+
+
+def parameters(schema, inputs, name):
     allowed = set(schema.get('required', {})) | set(schema.get('optional', {}))
-    hidden = set(schema.get('hidden', {})) - allowed
+    hidden = {'dynprompt','unique_id','extra_pnginfo'} - allowed
+    allowed.update(k for k in inputs if dynamic(name, k))
     require(inputs.keys() <= allowed | hidden)
     clean = {}
     for key, value in inputs.items():
@@ -72,7 +145,7 @@ def adapter(original, name, jobs):
 
         @classmethod
         def INPUT_TYPES(cls):
-            return original.INPUT_TYPES()
+            return public_schema(original, name)
 
         def call_provider(self, **inputs):
             import folder_paths
@@ -80,7 +153,9 @@ def adapter(original, name, jobs):
             context = get_executing_context()
             output = Path(folder_paths.get_output_directory()).resolve(strict=True)
             refs = jobs.claim(context, output)
-            params = parameters(self.INPUT_TYPES(), inputs)
+            params = parameters(self.INPUT_TYPES(), inputs, name)
+            if name == CONCAT:
+                return concatenate(refs, params['video_1'], params['video_2'])
             if name in PREVIEWS:
                 ref = params['video_url']
                 path = refs.resolve(ref)
@@ -96,7 +171,7 @@ def adapter(original, name, jobs):
                 result = (refs.register(result[0]), *result[1:])
             return result
 
-    if name in VIDEO_NAMES or name in PREVIEWS:
+    if name in VIDEO_NAMES or name in PREVIEWS or name in (GROUP, UPLOAD, CONCAT):
         # A cached reference must never be reused by another job.
         Remote.IS_CHANGED = staticmethod(lambda **kwargs: float('nan'))
     for attr in METADATA:

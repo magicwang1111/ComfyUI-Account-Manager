@@ -61,7 +61,7 @@ def setup(tmp_path, monkeypatch):
 def test_adapter_and_preview(setup, tmp_path):
     registry, context, calls = setup
     node = registry[GEN]()
-    assert node.CATEGORY == Original.CATEGORY and node.INPUT_TYPES() == Original.INPUT_TYPES()
+    assert node.CATEGORY == Original.CATEGORY and node.INPUT_TYPES()['required'] == Original.INPUT_TYPES()['required']
     assert registry['unsupported'] is Original and not hasattr(node, 'check_lazy_status')
     assert not hasattr(node, 'generate')
     result = getattr(node, node.FUNCTION)(prompt='test', reference_link_url='', unique_id='x', dynprompt=object())

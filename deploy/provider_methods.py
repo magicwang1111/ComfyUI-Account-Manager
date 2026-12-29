@@ -12,9 +12,11 @@ from pathlib import Path
 
 if __package__:
     from . import provider_video
+    from .provider_fields import GROUP, UPLOAD, OMNI, dynamic, slot
     from .provider_wire import check_audio, require, tensor_size, text, video_source, video_type
 else:
     import provider_video
+    from provider_fields import GROUP, UPLOAD, OMNI, dynamic, slot
     from provider_wire import check_audio, require, tensor_size, text, video_source, video_type
 
 
@@ -25,6 +27,8 @@ DREAM = 'prompt size output_format image'
 BANANA = 'prompt seed aspect_ratio response_mode images system_prompt parallel_requests resolution thinking_level'
 METHODS = {
     **provider_video.VIDEO_METHODS,
+    GROUP: ('SeedanceCreateAssetGroupNode', 'name description project_name group_type', 'G---'),
+    UPLOAD: ('SeedanceUploadAssetNode', 'group_id asset_type source_url project_name name wait_for_active image video audio', 'U-----'),
     'ComfyUI-GPT-image Edit': ('GPTImageEditNode',
         'prompt images model n size aspect_ratio quality background output_format input_fidelity', 'IX'),
     'ComfyUI-LLM Claude': ('ClaudeLLMNode', LLM+' image', 'TX'),
@@ -44,7 +48,7 @@ METHODS = {
     'ComfyUI-Seedream 5.5': ('Seedream55Node', DREAM, 'I'),
 }
 SUPPORTED = frozenset(METHODS)
-FUNCTIONS = {'ComfyUI-LLM Bailian ASR': 'transcribe', 'MiniMaxTextToSpeech': 'synthesize'}
+FUNCTIONS = {GROUP: 'create', UPLOAD: 'upload', 'ComfyUI-LLM Bailian ASR': 'transcribe', 'MiniMaxTextToSpeech': 'synthesize'}
 LIMITS = {'pitch': (-12, 12), 'n': (1, 10), 'parallel_requests': (1, 8), 'seed': (0, 2**64-1), 'max_images': (1, 15)}
 
 
@@ -58,16 +62,43 @@ def image(value):
     return value
 
 
-def clean_inputs(cls, allowed, params, directory):
-    require(type(params) is dict and params.keys() <= set(allowed.split()))
+def handle(kind, value):
+    require(type(value) is str and re.fullmatch(r'am114-'+kind+r'-[0-9a-f]{64}', value))
+    return value
+
+
+def clean_inputs(cls, allowed, params, directory, *, name='', assets=None):
+    require(type(params) is dict)
+    extra = {key: slot(name, key) for key in params if dynamic(name, key)}
+    require(params.keys() <= set(allowed.split()) | extra.keys())
+    params = dict(params)
+    if name in (GROUP, UPLOAD):
+        require(assets is not None)
+    if name == UPLOAD:
+        params.setdefault('source_url', '')
+        expected = {'Image':'image', 'Video':'video', 'Audio':'audio'}[params['asset_type']]
+        require(params.keys() & {'image', 'audio', 'video'} == {expected})
     schema = cls.INPUT_TYPES()
     required = schema['required']
-    fields = {**required, **schema.get('optional', {})}
+    fields = {**required, **schema.get('optional', {}), **extra}
     require(required.keys() <= params.keys() <= fields.keys())
     for key, value in params.items():
         spec = fields[key]
         kind = spec[0]
-        if kind == 'IMAGE':
+        if key == 'group_id' or key in extra and key.startswith('asset_'):
+            reference = 'group' if key == 'group_id' else 'asset'
+            resolved = assets.resolve(reference, handle(reference, value))
+            require(type(resolved) is str and resolved)
+            params[key] = resolved
+        elif key == 'source_url':
+            require(value == '')
+        elif key == 'group_type':
+            require(value == 'AIGC')
+        elif key == 'project_name':
+            require(type(value) is str and value in ('ailookora', spec[1].get('default')))
+        elif key in ('name', 'description'):
+            require(kind == 'STRING' and type(value) is str and len(text(value)) <= 1024)
+        elif kind == 'IMAGE':
             image(value)
         elif kind == 'AUDIO':
             require(type(value) is dict and set(value) == {'waveform', 'sample_rate'})
@@ -100,7 +131,9 @@ def clean_inputs(cls, allowed, params, directory):
                 require(spec[1].get('min', low) <= value <= spec[1].get('max', high))
         elif key == 'duration' and type(value) is int:
             require(type(kind) in (tuple, list) and value in kind)
-        elif key in ('web_search', 'include_thoughts', 'timestamps', 'diarization',
+        elif key == 'generate_audio' and name == OMNI:
+            require(type(kind) in (tuple, list) and type(value) is str and text(value) in kind)
+        elif key in ('web_search', 'include_thoughts', 'timestamps', 'diarization', 'wait_for_active',
                      'watermark', 'audio', 'return_last_frame', 'generate_audio'):
             require(kind == 'BOOLEAN' and type(value) is bool)
             require(key != 'web_search' or not value)
@@ -131,7 +164,7 @@ def clean_output(result, layout):
     return tuple(public)
 
 
-async def invoke_async(registry, name, params, directory):
+async def invoke_async(registry, name, params, directory, *, assets=None):
     try:
         require(type(name) is str and name in SUPPORTED)
         root = Path(directory)
@@ -140,7 +173,7 @@ async def invoke_async(registry, name, params, directory):
         cls = registry[name]
         method = FUNCTIONS.get(name, 'generate')
         require(cls.__name__ == expected and cls.FUNCTION == method)
-        kwargs = clean_inputs(cls, fields, params, root)
+        kwargs = clean_inputs(cls, fields, params, root, name=name, assets=assets)
         if name in provider_video.VIDEO_NAMES:
             hosts = provider_video.approved_hosts()
         generate = getattr(cls(), method)
@@ -148,6 +181,16 @@ async def invoke_async(registry, name, params, directory):
         result = generate(**kwargs)
         if inspect.isawaitable(result):
             result = await result
+        if name in (GROUP, UPLOAD):
+            if type(result) is dict:
+                result = result['result']
+            require(type(result) in (list, tuple) and len(result) == len(layout))
+            require(type(result[0]) is str and 0 < len(result[0]) <= 256)
+            if name == GROUP:
+                ref = handle('group', assets.issue('group', result[0]))
+                return ref, text(result[1]), text(result[2]), text(result[3])
+            ref = handle('asset', assets.issue('asset', result[0]))
+            return ref, params['group_id'], '', text(result[3]), text(result[4]), ''
         if name in provider_video.VIDEO_NAMES:
             if type(result) is dict:
                 result = result['result']
@@ -161,5 +204,5 @@ async def invoke_async(registry, name, params, directory):
     raise ValueError('Provider request or response unavailable')
 
 
-def invoke(registry, name, params, directory):
-    return asyncio.run(invoke_async(registry, name, params, directory))
+def invoke(registry, name, params, directory, *, assets=None):
+    return asyncio.run(invoke_async(registry, name, params, directory, assets=assets))

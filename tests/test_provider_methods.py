@@ -53,7 +53,7 @@ def fixture(name, root=None):
     return {name: cls}, values, called
 
 
-@pytest.mark.parametrize('name', sorted(methods.SUPPORTED - methods.provider_video.VIDEO_NAMES))
+@pytest.mark.parametrize('name', sorted(methods.SUPPORTED - methods.provider_video.VIDEO_NAMES - {methods.GROUP, methods.UPLOAD}))
 def test_simulated_providers(name, tmp_path, monkeypatch):
     monkeypatch.setattr(methods, 'video_type', lambda: FakeVideo)
     monkeypatch.setenv('AM114_TTS_VOICES', 'demo')
