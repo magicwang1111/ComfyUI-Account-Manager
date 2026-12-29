@@ -1,0 +1,126 @@
+"""Employee certificate activation and sign-in. No worker or admin routes."""
+import asyncio
+import hashlib
+import ipaddress
+import os
+from pathlib import Path
+import sqlite3
+import ssl
+from types import SimpleNamespace
+
+from aiohttp import web
+from cryptography.fernet import Fernet, InvalidToken
+
+from .enroll_114 import SOURCES, HOST
+from .local_policy import account_store
+from .security import Denied, Store, enrollment
+from .security.http import failure
+from .security.passkey_http import handle
+
+ROOT = Path(__file__).resolve().parent.parent
+COOKIE = '__Host-am_staff'
+
+
+class Staff:
+    def __init__(self, path):
+        self.users_db = account_store()(path)
+        self.store = Store(path)
+        self.store.initialize()
+        self.codec = Fernet(Fernet.generate_key())
+
+    def create_access_token(self, data, expire_minutes):
+        return self.codec.encrypt(data['sid'].encode()).decode()
+
+    def context(self, ip, fingerprint, origin):
+        ctx = dict(peer=ip, ip=ip, secure=True, trusted=False, port=443, origin=origin,
+                   device_prefix='__Host-staff-')
+        with self.store.db() as db:
+            self.store.check_ip(db, ctx, self.store.policy(db))
+            enrollment.resolve(db, SimpleNamespace(devices={}, device_registration=True), ctx, fingerprint)
+        return ctx
+
+    def validate(self, ctx, cookies):
+        try:
+            sid = self.codec.decrypt(cookies.get(COOKIE, '').encode(), ttl=3600).decode()
+        except InvalidToken:
+            raise Denied('login_required', 401) from None
+        with self.store.db() as db:
+            row = enrollment.issued(db, ctx['certificate'])
+        uid, record = self.users_db.get_user(user_id=row['uid'])
+        if not uid or record.get('admin') or not record.get('passkey_only'):
+            raise Denied('account_changed')
+        self.store.validate(ctx, uid, False, cookies, sid, record=record)
+        return sid
+
+
+def application(auth, host=HOST, sources=SOURCES):
+    networks = tuple(map(ipaddress.ip_network, sources))
+    origin = 'https://' + host
+
+    @web.middleware
+    async def guard(request, handler):
+        if (not request.secure or request.host != host or request.query_string
+                or not any(ipaddress.ip_address(request.remote) in n for n in networks)):
+            raise web.HTTPForbidden()
+        if request.method == 'POST' and request.headers.getall('Origin', []) != [origin]:
+            raise web.HTTPForbidden()
+        cert = request.transport.get_extra_info('ssl_object').getpeercert(binary_form=True)
+        if not cert:
+            return web.Response(status=403, text='请先运行公司设备注册工具。获批安装后，请重启浏览器并选择本机的设备证书。')
+        try:
+            request['security'] = await asyncio.to_thread(auth.context, request.remote,
+                                                          hashlib.sha256(cert).hexdigest(), origin)
+            request['am_cookie'] = COOKIE
+            response = await handler(request)
+        except Denied as exc:
+            response = failure(exc)
+        except (OSError, sqlite3.Error):
+            response = failure(Denied('storage_unavailable', 503))
+        response.headers.update({'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff',
+            'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+        return response
+
+    app = web.Application(middlewares=[guard], client_max_size=65536)
+    pages = {'/login': 'account-manager-web/passkey.html', '/am/security/login.js':'monitor/static/login.js',
+             '/account-manager/css/styles.css':'account-manager-web/css/styles.css',
+             '/account-manager/assets/1.png':'account-manager-web/assets/1.png'}
+
+    async def page(request):
+        return web.FileResponse(ROOT / pages[request.path])
+
+    async def login(request):
+        return await handle(request, auth.store, auth, 60)
+
+    async def home(request):
+        try:
+            sid = await asyncio.to_thread(auth.validate, request['security'], request.cookies)
+        except Denied as exc:
+            if exc.status == 401:
+                raise web.HTTPFound('/login')
+            raise
+        if request.method == 'POST':
+            await asyncio.to_thread(auth.store.revoke, sid)
+            response = web.HTTPFound('/login')
+            response.del_cookie(COOKIE, path='/', secure=True)
+            return response
+        return web.FileResponse(ROOT / 'monitor/static/staff.html')
+
+    for path in pages:
+        app.router.add_get(path, page)
+    app.router.add_get('/am/passkey', login, allow_head=False)
+    app.router.add_post('/am/passkey', login)
+    app.router.add_get('/', home)
+    app.router.add_post('/logout', home)
+    return app
+
+
+if __name__ == '__main__':
+    directory = Path(os.environ['CREDENTIALS_DIRECTORY'])
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
+    tls.load_cert_chain(directory/'server.crt', directory/'server.key')
+    tls.load_verify_locations(cafile=directory/'client-ca.crt')
+    # A certificate-less browser receives only a static 403 with installation instructions.
+    tls.verify_mode = ssl.CERT_OPTIONAL
+    auth = Staff(Path('/var/lib/am114-monitor/users_db.json'))
+    web.run_app(application(auth), host=HOST, port=443, ssl_context=tls, access_log=None)
