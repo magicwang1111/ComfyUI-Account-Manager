@@ -1,12 +1,9 @@
-"""Private Unix RPC. The employee gateway grants, the named worker consumes once."""
+"""Private API transport. Authentication is the kernel identity of the dedicated worker."""
 import json
 import os
-from pathlib import Path
-import re
 import socket
 import struct
 import tempfile
-import uuid
 
 if __package__:
     from . import provider_methods as methods, provider_wire as wire
@@ -20,14 +17,17 @@ PLUGINS = {
 }
 PREVIEW = {'ComfyUI-Seedance Preview Video':'seedance', 'Comfyui-Kling-Wrapper Preview Video':'kling',
            'Wan 3.0 API Preview Video':'wan'}
+AGENT = 'ComfyUI-LLM Qwen Agent'
+CONCAT = 'ComfyUI-LLM Timestamp Concat'
+REMOTE = methods.SUPPORTED | {AGENT}
 HEADER_LIMIT = 65536
-TIMEOUT = 1500
+TIMEOUT = 3900
 
 
 def route(name):
     if name in PREVIEW:
         return PREVIEW[name]
-    wire.require(name in methods.SUPPORTED)
+    wire.require(name in REMOTE)
     if name == 'MiniMaxTextToSpeech':
         return 'tts'
     if name in ('HappyWan Preview Reference To Video', 'Wan 3.0 API Reference To Video'):
@@ -41,7 +41,8 @@ def route(name):
 def enabled():
     keys = set(os.environ.get('AM114_PROVIDERS', '').split(',')) - {''}
     wire.require(keys <= PLUGINS.keys())
-    return frozenset(name for name in methods.SUPPORTED | PREVIEW.keys() if route(name) in keys)
+    names = frozenset(name for name in REMOTE | PREVIEW.keys() if route(name) in keys)
+    return names | {CONCAT} if keys & {'wan','seedance','kling'} else names
 
 
 def endpoint(key):
@@ -74,40 +75,13 @@ def transfer(source, target, size):
         size -= len(data)
 
 
-def control(key, message):
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(5)
-        sock.connect(endpoint(key))
-        send(sock, message)
-        with sock.makefile('rb') as stream:
-            wire.require(receive(stream) == {'status':'ok'})
-
-
-def authorize(body, worker):
-    """Called on a rebuilt, validated graph only. Never trust the browser's job ID."""
-    groups = {}
-    for node, row in body['prompt'].items():
-        name = row['class_type']
-        if name in methods.SUPPORTED:
-            wire.require(name in enabled())
-            groups.setdefault(route(name), {})[node] = name
-    if not groups:
-        return
-    match = re.fullmatch('/run/am114-canvas-([1-9])/editor.sock', str(worker))
-    wire.require(match and (match[1]=='9') == (os.environ.get('AM114_ACCEPTANCE')=='1'))
-    prompt = body.get('prompt_id') or str(uuid.uuid4())
-    for key, nodes in groups.items():
-        control(key, dict(op='grant', slot=int(match[1]), prompt=prompt, nodes=nodes))
-    body['prompt_id'] = prompt
-
-
 def invoke(prompt_id, node_id, name, params, *, roots, media_dir):
     try:
-        wire.require(name in enabled() and name not in PREVIEW)
+        wire.require(name in REMOTE)
         with tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as target:
             wire.dump(params, source, roots=roots)
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                sock.settimeout(45)
+                sock.settimeout(TIMEOUT+90)
                 sock.connect(endpoint(route(name)))
                 send(sock, dict(op='run', prompt=prompt_id, node=node_id, name=name, size=source.tell()))
                 with sock.makefile('rb') as stream:
@@ -115,13 +89,12 @@ def invoke(prompt_id, node_id, name, params, *, roots, media_dir):
                     source.seek(0)
                     sock.sendfile(source)
                     sock.shutdown(socket.SHUT_WR)
-                    sock.settimeout(TIMEOUT+90)
                     reply = receive(stream)
                     wire.require(reply.get('status') == 'ok')
                     transfer(stream, target, reply['size'])
                     target.seek(0)
                     result = wire.load(target, media_dir=media_dir)
-                    wire.require(type(result) is tuple and len(result)==len(methods.METHODS[name][2]))
+                    wire.require(type(result) is tuple and len(result)==(3 if name==AGENT else len(methods.METHODS[name][2])))
                     return result
     except Exception:
         pass
