@@ -75,3 +75,52 @@ def test_shapes(modules,provider,payload,expected):
     row=adapter.project(req,response,None,False)
     assert w.evidence(dict(row['detail'],provider=provider))['code']==expected
     assert 'code' not in adapter.project(req,response,None,True)['detail']
+
+
+def test_home_audit_across_resume(modules, tmp_path):
+    adapter, w = modules
+    path = tmp_path/'pool.sqlite3'
+    store = w.SchedulerStore(str(path))
+    job = str(uuid.uuid4())
+    item = (0,job,{}, {'home':4},[],{})
+    store.enqueue(item,'alice',443,resource_class='api',request_source='web')
+    rec = w.DedupingRecorder(store)
+    now = time.time()
+    event = dict(prompt_id=job, uid=123, recorded_at=now, node='11', node_type='ComfyUI-LLM Gemini',
+                 **adapter.project(httpx.Request('POST','https://example.invalid'),
+                                   httpx.Response(400,json={'error':{'code':400,'message':'private text'},
+                                                           'request_id':'rid-11'}), None, False))
+    def submit(port, **changes):
+        w.ingest(rec,{123:port},'llm',dict(event,**changes))
+    def reject(port, **changes):
+        with pytest.raises(ValueError):
+            submit(port,**changes)
+    with closing(store._connect()) as db:
+        db.execute("UPDATE scheduler_jobs SET status='running',worker_port=8187,started_at=?",(now-10,))
+        reject(8187)
+        reject(8183)
+        db.execute("UPDATE scheduler_jobs SET status='waiting',wait_round=1")
+        reject(8187)
+        reject(8183,recorded_at=now-11)
+        reject(8183,uid=999)
+        reject(8183,prompt_id=str(uuid.uuid4()))
+        submit(8183)
+        assert store.resume(job, expected_round=1)
+        submit(8183,node_type='ComfyUI-LLM Qwen Agent')
+        db.execute("UPDATE scheduler_jobs SET status='running',worker_port=8181")
+        reject(8181)
+        submit(8183,node_type='ComfyUI-LLM Agent SDK')
+        db.execute("UPDATE scheduler_jobs SET status='failed',finished_at=?",(now+1,))
+        submit(8183,node_type='ComfyUI-LLM Gemini 4 Agent')
+        reject(8183,recorded_at=now+2)
+        reject(8181)
+        for slot in (None, True, '4', 4.0, 0, 9):
+            db.execute('UPDATE scheduler_jobs SET payload=?',(json.dumps([0,job,{},dict(home=slot),[],{}]),))
+            reject(8183)
+            reject(8181)
+        db.execute('UPDATE scheduler_jobs SET payload=?',(json.dumps([0,'wrong',{},dict(home=4),[],{}]),))
+        reject(8183)
+    rows = Source(path).provider_audit(job,'alice')
+    assert len(rows)==4 and 'private text' not in str(rows)
+    assert all(r['http']==400 and r['code']=='400' and r['request_id']=='rid-11' for r in rows)
+    assert not Source(path).provider_audit(job,'bob')

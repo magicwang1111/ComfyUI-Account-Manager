@@ -14,6 +14,32 @@ from provider_evidence import PROVIDERS, evidence
 from scheduler_store import SchedulerStore
 
 
+def assigned(db, prompt, port, stamp):
+    # pool_dispatch.admit stores a server-generated stub. Only the home calls
+    # providers. worker_port is historical while parked and can change on resume.
+    job = db.execute("""SELECT status,worker_port,wait_round,ingress_port,request_source,
+                       resource_class,substr(payload,1,1025) AS stub,finished_at
+                       FROM scheduler_jobs WHERE prompt_id=? AND started_at<=?
+                       AND (finished_at IS NULL OR finished_at>=?)""",
+                     (prompt, stamp, stamp)).fetchone()
+    if job is None:
+        return False
+    terminal = job['finished_at'] is not None
+    if job['ingress_port'] == 443 and job['request_source'] == 'web':
+        if (job['resource_class'] != 'api' or not job['wait_round'] or
+                (not terminal and job['status'] not in ('waiting', 'queued', 'running'))):
+            return False
+        item = json.loads(job['stub'])
+        if not (isinstance(item, list) and len(item) == 6 and item[1] == prompt
+                and isinstance(item[3], dict)):
+            return False
+        slot = item[3].get('home')
+        return type(slot) is int and 1 <= slot <= 8 and port == 8179 + slot
+    # Non-pool requests retain the original execution lease check.
+    return (not job['wait_round'] and job['worker_port'] == port
+            and (job['status'] == 'running' or terminal))
+
+
 def ingest(recorder, ports, provider, row):
     prompt = row['prompt_id']
     stamp = row['recorded_at']
@@ -30,9 +56,7 @@ def ingest(recorder, ports, provider, row):
     detail = evidence(dict(row['detail'],provider=provider,node=row['node'],node_type=row['node_type']))
     node = detail['node']
     with closing(recorder.store._connect()) as db:
-        if not db.execute('''SELECT 1 FROM scheduler_jobs WHERE prompt_id=? AND worker_port=?
-                AND started_at<=? AND (status='running' OR finished_at>=?)''',
-                (prompt,ports[row['uid']],stamp,stamp)).fetchone():
+        if not assigned(db, prompt, ports[row['uid']], stamp):
             raise ValueError('unassigned job')
     error = row.get('error')
     if error not in ('ReadTimeout','ConnectTimeout','Timeout','TimeoutError','ConnectionError','ConnectError',
