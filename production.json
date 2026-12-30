@@ -1,5 +1,5 @@
 {
-  "acceptance": "mixed-pool-not-promoted",
+  "acceptance": "verified",
   "components": {
     "core": "7a0281752c65c31e04b99184b4478c1936510cda9f451af963fc6859329c8e05",
     "dependencies": "e97a6327af1f0d9684f4e6eecbf86eb54b2550f1291c1b6eda029e586a45062f",
@@ -19,12 +19,11 @@
     "isolation": "netns",
     "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
     "passed": true,
-    "ref": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa"
+    "ref": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af"
   },
   "known_issues": [
     "Employee gateway restarts invalidate existing staff login cookies."
   ],
-  "migration": "f34b686b13cec7fa244ccef3c6102de90d5f8564c099b2078d76aaa0ea82a149",
   "normalized": {
     "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
@@ -32,7 +31,7 @@
     "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
     "canvas_114.py": "011d67f9a59488054b70017bfc9460b7f3ebc5e64d6533359e674e942575d736",
     "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
-    "canvas_media.py": "92638c302031d57ec09235a58e691828f00228e85bda8d483e37e84b3b2e1cf5",
+    "canvas_media.py": "0bae1fefa423de495806201bc3b47127d5b4973c5c2271af0b588dffb1a14f92",
     "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
     "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
     "pool_calls.py": "b14c6a7f4d0076b077d78eceeb15e83168e909ec068a37b6b5f9a9710bfd8e37",
@@ -52,7 +51,7 @@
     "6bfc469 dispatcher claim validation installed",
     "Kling V3 provider_native.py equals 1a7de03 and was not overwritten. Empty read.py retained.",
     "Policy upload_storage.py matches ae4cf9e^ (read_uploads unchanged; merge_archive is monitor-only).",
-    "Worker rollback baseline only. Live port assignments are in migrations/3f2210bbc0c8ebfceb92ed47d55e2683785cf2af.json. Gateway and browser updated separately."
+    "3f2210b updated the eight workers and staff gateway, including browser modules. Dispatcher, monitor, policy and providers unchanged from 1a7de03."
   ],
   "ports": [
     8180,
@@ -65,20 +64,20 @@
     8187
   ],
   "recorded_date": "2026-12-30",
-  "ref": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa",
+  "ref": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
   "scope": "114-workers",
-  "source_base": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa",
+  "source_base": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
   "source_overrides": {},
-  "status": "worker-baseline-during-shared-migration",
+  "status": "production-recorded",
   "units": {
-    "8180": "ae5ca47fc0fe8edb4774d07a65363d53d5ae15ce1eef0c704d66a53659cdd52e",
-    "8181": "9ae21cb2458b2efb68c3b294a5bda55fe5bf13ece47e8415e9a28eed1c963a26",
-    "8182": "8c8a2a5c410dbfc776710c05fe79c7ec9dd9f5288ba3cba8a2f56f9e58f73c1a",
-    "8183": "8770f360b16f30736061a20803dbd726fc5344bb102e43d9f9b6c33e2e65ab64",
-    "8184": "0d30ff6ba37da58b6c6bdf340bc16ea5e64e5a81fc291c58639a739cdae6445d",
-    "8185": "ea5a6b447d34fca046181a65b65f4ca077121e0a3f47f02ad4b56b276fb5854e",
-    "8186": "328830d50623c9c7888000fd3feea3ef7b159a16aa69abc650fcb1c55f73a713",
-    "8187": "8c771925ed0d210da2b973ea9f81a936f77157d8e067b4bec615c0bc710ad7a9"
+    "8180": "cc27deb34d9c7c0df0bb8ef759bba1ada27779cde6dd08e55a6422ec9b842e91",
+    "8181": "6d1d789b7364566065851ddfed41af70db2016bf50ef4ee210ad415401bd0318",
+    "8182": "7f1d7effd496b26e7d9902177588e4a998a438d3b304e061c93edd5ee4c39f79",
+    "8183": "22b93866b1dea5b70c9064a32e5e228b53641addd1c5878b84f480cca46ea22d",
+    "8184": "b75b9c761acf4901795c246bdc95a3e890f3c24c36d2e6189acf13ce44fea80f",
+    "8185": "df7e8fb028d27f26e4bb10adb9fa57a581ad7bf96e591c20ca90935456900019",
+    "8186": "974c52ca5ab87e04418b20610d9fc8fa4505af04bdfad2e65f9d4d85259276b1",
+    "8187": "1613b0cbdd9baba0260389db09ad5ecaf907080b16422230a4d91f6c2c39e003"
   },
   "versions": {
     "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
@@ -91,7 +90,7 @@
       "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
       "canvas_114.py": "011d67f9a59488054b70017bfc9460b7f3ebc5e64d6533359e674e942575d736",
       "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
-      "canvas_media.py": "92638c302031d57ec09235a58e691828f00228e85bda8d483e37e84b3b2e1cf5",
+      "canvas_media.py": "0bae1fefa423de495806201bc3b47127d5b4973c5c2271af0b588dffb1a14f92",
       "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
       "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
       "pool_calls.py": "b14c6a7f4d0076b077d78eceeb15e83168e909ec068a37b6b5f9a9710bfd8e37",
