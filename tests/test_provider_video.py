@@ -149,12 +149,18 @@ def test_both_mergers_use_job_references_and_preview(monkeypatch, tmp_path, name
 
     registry = dict.fromkeys(worker.MERGERS, Node)
     jobs = worker.install(registry, {worker.CONCAT})
-    monkeypatch.setitem(sys.modules, 'folder_paths', SimpleNamespace(get_output_directory=lambda: tmp_path))
+    from test_provider_worker import save_path
+    monkeypatch.setitem(sys.modules, 'folder_paths', SimpleNamespace(get_output_directory=lambda: tmp_path, get_save_image_path=save_path))
     monkeypatch.setitem(sys.modules, 'comfy_execution.utils', SimpleNamespace(get_executing_context=lambda: None))
-    refs = SimpleNamespace(resolve={'merged': tmp_path/'inside'/'joined.mp4'}.__getitem__)
+    (tmp_path/'inside').mkdir()
+    (tmp_path/'inside'/'joined.mp4').write_bytes(b'joined')
+    refs = SimpleNamespace(published=set(),resolve={'merged': tmp_path/'inside'/'joined.mp4'}.__getitem__)
     monkeypatch.setattr(jobs, 'claim', lambda *_: refs)
     monkeypatch.setattr(worker, 'concatenate', lambda r, a, b: {(id(refs), 'a', 'b'): ('video', 'merged')}[id(r), a, b])
     result = registry[name]().call_provider(video_1='a', video_2='b', filename_prefix='unused')
     assert result['result'] == ('video', 'merged')
-    assert result['ui']['video_url'] == ['/api/view?type=output&subfolder=inside&filename=joined.mp4']
+    f = result['ui']['video'][0]
+    assert (tmp_path/f['subfolder']/f['filename']).read_bytes()==b'joined'
+    assert result['ui']['video_url'][0].endswith('filename='+f['filename'])
+    if name != worker.CONCAT: assert f['filename']=='unused_00001_.mp4'
     assert registry[name].OUTPUT_NODE

@@ -251,7 +251,10 @@ async def view(request, directories):
             import canvas_workspace as workspace
         workspace.native_media.Account(workspace.current()).authorize_output(folder)
     job, _, rel = folder.partition('/')
-    if kind in ('temp','output') and re.fullmatch(r'[a-f0-9]{32}',job):
+    if kind == 'output' and os.environ.get('AM114_NATIVE_ACCOUNTS'):
+        date, account, task, *rest = folder.split('/')
+        parts = [date, account, task, *folders('/'.join(rest))]
+    elif kind in ('temp','output') and re.fullmatch(r'[a-f0-9]{32}',job):
         parts = [job, *folders(rel)]
     else:
         parts = folders(folder)

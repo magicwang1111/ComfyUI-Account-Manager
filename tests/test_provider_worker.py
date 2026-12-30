@@ -39,6 +39,12 @@ class Preview(Original):
         return {'required': {'video_url': ('STRING',)}}
 
 
+def save_path(prefix, root):
+    path = Path(root)/prefix
+    path.parent.mkdir(exist_ok=True, parents=True)
+    return str(path.parent), path.name, 1, prefix.rpartition('/')[0], prefix
+
+
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
     context = SimpleNamespace(prompt_id='job', node_id='1', list_index=0)
@@ -50,7 +56,7 @@ def setup(tmp_path, monkeypatch):
         sample(target)
         return str(target), '', ''
     monkeypatch.setitem(sys.modules, 'provider_client', SimpleNamespace(invoke=invoke))
-    monkeypatch.setitem(sys.modules, 'folder_paths', SimpleNamespace(get_output_directory=lambda: tmp_path,
+    monkeypatch.setitem(sys.modules, 'folder_paths', SimpleNamespace(get_output_directory=lambda: tmp_path, get_save_image_path=save_path,
         get_input_directory=lambda: tmp_path/'in', get_temp_directory=lambda: tmp_path/'tmp'))
     monkeypatch.setitem(sys.modules, 'comfy_execution.utils', SimpleNamespace(get_executing_context=lambda: context))
     registry = {GEN: Original, SHOW: Preview, 'unsupported': Original}
@@ -145,3 +151,34 @@ def test_dynamic_media_types():
     schema = worker.Ports(HAPPY, {})
     assert 'image_50' in schema and 'asset_01' not in schema
     assert 'video_01' in schema and 'audio_02' in schema
+
+
+@pytest.mark.parametrize('kind,expected', [
+    ('ComfyUI-Seedance Preview Video','Seedance_20261230_112030'),
+    ('Wan 3.0 API Preview Video','video/Wan3_20261230_112030'),
+    ('MiniMax H3 Preview Video','video/MiniMax_20261230_112030'),
+    ('Comfyui-Kling-Wrapper Preview Video','video/Kling_20261230_112030'),
+    (worker.CONCAT,'video/20261230-112030'),
+    ('ComfyUI-LLM Concat Video Files','video/Drama60s'),
+])
+def test_publish_names(kind,expected,tmp_path,monkeypatch,setup):
+    from deploy import pool_media
+    root = tmp_path/'output'
+    source = root/'.video_temp'/'tmp123.mp4'
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b'video')
+    refs = SimpleNamespace(resolve=lambda _:source,published=set())
+    now = worker.datetime(2026,12,30,11,20,30)
+    monkeypatch.setattr(worker,'datetime',SimpleNamespace(now=lambda tz:now))
+    for tail in (['','_001'] if kind==worker.CONCAT else ['_00001_','_00002_']):
+        result = worker.publish_video(refs,'ref',kind,{},root)
+        file = root/result['subfolder']/result['filename']
+        assert file == root/(expected+tail+'.mp4') and file.read_bytes()==source.read_bytes()
+    assert set(pool_media.outputs(tmp_path)) == {('output',n) for n in refs.published}
+
+
+def test_concat_prefix():
+    name = 'ComfyUI-LLM Concat Video Files'
+    assert worker.video_prefix(name,dict(filename_prefix='my/final'),None)=='my/final'
+    for bad in ('../evil','/absolute','bad/../name','a//b','bad:','x'*201):
+        with pytest.raises(ValueError):worker.video_prefix(name,dict(filename_prefix=bad),None)

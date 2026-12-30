@@ -234,7 +234,8 @@ class Worker:
                 files.extend(('private', pool_calls.key(node)+'.memo') for node in data['cache'])
                 # Provider videos are recreated from the original bounded reply, not
                 # from a path or a handle issued by a previous process.
-                files.extend((k,n) for k,n in media.outputs(root) if not n.startswith('video_'))
+                published = self.handles.published(job) if self.handles else set()
+                files.extend((k,n) for k,n in media.outputs(root) if k != 'output' or n not in published)
                 return await media.send(request, root, files, data, continuation=root)
             if op == 'result' and request.method == 'GET' and phase == 'finished':
                 return await media.send(request, root, media.outputs(root), json.loads((root / 'result.json').read_bytes()))

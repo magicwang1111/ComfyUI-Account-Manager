@@ -1,5 +1,8 @@
 """Replace provider execution with RPC. Never inherit plugin runtime hooks."""
 from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
+import re
+import shutil
 from pathlib import Path
 import tempfile
 import subprocess
@@ -38,6 +41,10 @@ class Jobs:
         with self.lock:
             self.pending.pop(job, None)
 
+    def published(self, job):
+        with self.lock:
+            return self.pending[job][2].published.copy() if job in self.pending else set()
+
     def claim(self, context, output):
         require(context is not None and context.list_index in (None, 0))
         job, node = context.prompt_id, context.node_id
@@ -49,8 +56,10 @@ class Jobs:
             if job not in self.pending:
                 if len(self.pending) >= 128:
                     self.pending.popitem(last=False)
-                folder = Path(tempfile.mkdtemp(prefix='video_', dir=output))
-                self.pending[job] = (now+10800, set(), VideoRefs(folder))
+                folder = Path(tempfile.mkdtemp(prefix='.video_', dir=output))
+                refs = VideoRefs(folder)
+                refs.published = set()
+                self.pending[job] = (now+10800, set(), refs)
             _, used, refs = self.pending[job]
             require(node not in used and len(used) < 256)
             used.add(node)
@@ -201,6 +210,60 @@ def caption_inputs(original, params):
     return dict(model=model, frames=frames, prompt=plugin.captions.PROMPT), finish
 
 
+VIDEO_PREFIX = {
+    'ComfyUI-Seedance Preview Video': 'Seedance',
+    'Comfyui-Kling-Wrapper Preview Video': 'video/Kling',
+    'Wan 3.0 API Preview Video': 'video/Wan3',
+    'MiniMax H3 Preview Video': 'video/MiniMax',
+}
+
+
+def video_prefix(name, params, now):
+    if name == CONCAT:
+        return 'video/' + now.strftime('%Y%m%d-%H%M%S')
+    if name in VIDEO_PREFIX:
+        return VIDEO_PREFIX[name] + now.strftime('_%Y%m%d_%H%M%S')
+    require(name in MERGERS)
+    prefix = params.get('filename_prefix') or 'video/Drama60s'
+    require(isinstance(prefix,str) and len(prefix)<=200 and len(prefix.split('/'))<=6)
+    for part in prefix.split('/'):
+        require(re.fullmatch(r'[\w()\uff08\uff09 .,-]+',part) and part == part.strip(' .')
+                and len(part.encode())<=230 and len(part)<=175)
+    return prefix
+
+
+def publish_video(refs, ref, name, params, output):
+    import folder_paths
+    source = refs.resolve(ref)
+    # The isolated Linux root has no /etc/localtime. Use the account clock.
+    prefix = video_prefix(name, params, datetime.now(timezone(timedelta(hours=8))))
+    folder, stem, counter, sub, _ = folder_paths.get_save_image_path(prefix, str(output))
+    folder = Path(folder)
+    require(folder.resolve(strict=True) == folder == output/sub and folder.is_relative_to(output))
+    suffix = source.suffix.lower()
+    if name == 'ComfyUI-Seedance Preview Video':
+        with source.open('rb') as stream:
+            if stream.read(12)[4:] == b'ftypqt  ':
+                suffix = '.mov'
+    index = 0 if name == CONCAT else counter
+    while True:
+        tail = (f'_{index:03}' if index else '') if name == CONCAT else f'_{index:05}_'
+        target = folder / (stem + tail + suffix)
+        try:
+            dst = target.open('xb')
+            break
+        except FileExistsError:
+            index += 1
+    try:
+        with dst, source.open('rb') as src:
+            shutil.copyfileobj(src, dst, 1 << 20)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    refs.published.add(target.relative_to(output).as_posix())
+    return dict(type='output', subfolder=sub, filename=target.name)
+
+
 def adapter(original, name, jobs, deferred=None):
     class Remote:
         FUNCTION = 'call_provider'
@@ -218,14 +281,12 @@ def adapter(original, name, jobs, deferred=None):
             params = parameters(self.INPUT_TYPES(), inputs, name)
             if name in MERGERS or name in PREVIEWS:
                 if name in MERGERS:
-                    # Legacy filename_prefix never selects a filesystem location.
                     outputs = concatenate(refs, params['video_1'], params['video_2'])
                     ref = outputs[1]
                 else:
                     ref = params['video_url']
                     outputs = (ref,)
-                path = refs.resolve(ref)
-                file = dict(type='output', subfolder=path.parent.name, filename=path.name)
+                file = publish_video(refs, ref, name, params, output)
                 url = '/api/view?' + urlencode(file)
                 # Keep the widget URL and give ComfyUI jobs a native media descriptor.
                 return {'ui': {'video_url': [url], 'video': [file]}, 'result': outputs}
