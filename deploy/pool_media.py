@@ -121,7 +121,7 @@ async def send(request, root, files, record, *, continuation=None):
     return reply
 
 
-async def receive(stream, root, allowed, *, prefix=(), private=(), durable=False):
+async def receive(stream, root, allowed, *, prefix=(), private=(), durable=False, output_prefix=None):
     length, = struct.unpack('!I', await stream.readexactly(4))
     check(0 < length <= MAX_RECORD)
     record, rows = json.loads(await stream.readexactly(length))
@@ -135,7 +135,8 @@ async def receive(stream, root, allowed, *, prefix=(), private=(), durable=False
         total += size
         check(total <= MAX_TOTAL and (kind, name) not in seen)
         seen.add((kind, name))
-        with media.directory(root / kind, [*prefix, *path[:-1]], create=True) as fd:
+        base = output_prefix if kind == 'output' and output_prefix is not None else prefix
+        with media.directory(root / kind, [*base, *path[:-1]], create=True) as fd:
             tmp = '.' + secrets.token_hex(16)
             handle = os.open(tmp, os.O_EXCL | os.O_CREAT | os.O_NOFOLLOW | os.O_WRONLY, 0o600, dir_fd=fd)
             try:
@@ -161,23 +162,24 @@ async def receive(stream, root, allowed, *, prefix=(), private=(), durable=False
     return record
 
 
-def published(value, job):
+def published(value, job, output_prefix=None):
     """Preserve ComfyUI descriptors and provider preview links, even for equal filenames."""
     if type(value) is list:
-        return [published(v, job) for v in value]
+        return [published(v, job, output_prefix) for v in value]
     if type(value) is not dict:
         return value
-    result = {k: published(v, job) for k, v in value.items()}
+    result = {k: published(v, job, output_prefix) for k, v in value.items()}
     if value.get('type') in ('output', 'temp') and type(value.get('filename')) is str:
         folder = value.get('subfolder') or ''
-        result['subfolder'] = job + ('/' + folder if folder else '')
+        base = output_prefix if output_prefix and value['type'] == 'output' else job
+        result['subfolder'] = base + ('/' + folder if folder else '')
     if type(value.get('video_url')) is list:
         links = []
         for link in value['video_url']:
             if type(link) is str and link.startswith('/api/view?'):
                 query = dict(parse_qsl(link.split('?', 1)[1], keep_blank_values=True))
                 if query.get('type') in ('output', 'temp') and 'filename' in query:
-                    link = '/api/view?' + urlencode(published(query, job))
+                    link = '/api/view?' + urlencode(published(query, job, output_prefix))
             links.append(link)
         result['video_url'] = links
     return result

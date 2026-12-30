@@ -19,7 +19,7 @@ ETC = Path('/etc/systemd/system')
 RUN = Path('/run/systemd/system')
 PORTS = tuple(range(8180, 8188))
 PROVIDERS = 'llm wan seedance kling gpt banana dream'.split()
-MODULES = ('business_nodes canvas_114 canvas_events canvas_media canvas_workspace pool_home pool_media pool_worker pool_calls pool_checkpoint '
+MODULES = ('business_nodes canvas_114 canvas_events canvas_media canvas_workspace native_media pool_home pool_media pool_worker pool_calls pool_checkpoint '
            'provider_client provider_faults provider_fields provider_methods provider_video provider_wire provider_worker').split()
 PIN = 'cba888018d4538e87f7bd5ba6884ae8740f1fc1624550f27ef49a3dcb6072336'
 

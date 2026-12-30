@@ -3,6 +3,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
 from pathlib import Path
+if __package__:
+    from . import native_media
+else:
+    import native_media
 import re
 
 
@@ -68,6 +72,8 @@ def install(server, state: Path):
 
     def directory(kind):
         token = current()
+        if native_media.enabled() and type(token) is not _Run:
+            return str(native_media.Account(token) / kind)
         path = root
         area = 'executions' if type(token) is _Run else 'workspaces'
         for part in (area, token, kind):
@@ -106,6 +112,14 @@ def install(server, state: Path):
     folder_paths.get_save_image_path = get_save_image_path
 
     _install_queue(server.prompt_queue, MAXIMUM_HISTORY_SIZE)
+    if native_media.enabled():
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(state/'pending.sqlite3')) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS media_history(job TEXT PRIMARY KEY,token TEXT,record TEXT)')
+            native_media.restore(server.prompt_queue, _owners, db.execute(
+                'SELECT job,token,record FROM media_history ORDER BY rowid DESC LIMIT ?',
+                (MAXIMUM_HISTORY_SIZE,)).fetchall()[::-1])
     execute = PromptExecutor.execute
     execute_async = PromptExecutor.execute_async
 

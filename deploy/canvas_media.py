@@ -244,6 +244,12 @@ async def view(request, directories):
     if filename.startswith('/') or '//' in filename or not safe(name) or (prefix and q.get('subfolder')):
         raise web.HTTPForbidden()
     folder = prefix or q.get('subfolder','')
+    if kind == 'output' and os.environ.get('AM114_NATIVE_ACCOUNTS'):
+        if __package__:
+            from . import canvas_workspace as workspace
+        else:
+            import canvas_workspace as workspace
+        workspace.native_media.Account(workspace.current()).authorize_output(folder)
     job, _, rel = folder.partition('/')
     if kind in ('temp','output') and re.fullmatch(r'[a-f0-9]{32}',job):
         parts = [job, *folders(rel)]

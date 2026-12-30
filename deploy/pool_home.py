@@ -143,6 +143,8 @@ class Home:
     def root(self, job):
         token = workspace.owner(job)
         require(token is not None)
+        if workspace.native_media.enabled():
+            return workspace.native_media.Account(token)
         root = self.state / 'workspaces' / token
         require(root.resolve(strict=True) == root)
         for kind in ('input', 'output', 'temp'):
@@ -187,19 +189,24 @@ class Home:
                 self.server.send_sync(event, data, sid)
         return web.json_response({})
 
-    def finish(self, job, data):
+    def finish(self, job, data, output_prefix=None):
         key, item = self.start(job)
         sid = item[5].get('client_id')
         status = data['status']
         require(status['status_str'] in ('error', 'success'))
         for _, message in status['messages']:
             require(message.get('prompt_id') == job)
-        result = dict(outputs=media.published(data['outputs'], check_id(job)), meta=data.get('meta', {}))
+        result = dict(outputs=media.published(data['outputs'], check_id(job), output_prefix), meta=data.get('meta', {}))
         receipt = canvas_114.history_status({'status': status})
         with closing(sqlite3.connect(self.path)) as db, db:
             changed = db.execute('UPDATE pending SET item=NULL,token=NULL,receipt=?,at=? WHERE job=? AND item IS NOT NULL',
                                  (json.dumps(receipt), time.time(), job))
             require(changed.rowcount == 1)
+            if workspace.native_media.enabled():
+                # Same transaction as the delivery receipt. Never persist sensitive slot 5.
+                record = dict(prompt=item[:5], status=status, **result)
+                db.execute('INSERT INTO media_history VALUES(?,?,?)',
+                           (job, workspace.owner(job), json.dumps(record, allow_nan=False)))
             self.queue.task_done(key, result, self.queue.ExecutionStatus(**status), process_item=lambda p: p[:5])
         if sid:
             require(sid.startswith(workspace.owner(job) + '_'))
@@ -245,13 +252,18 @@ class Home:
                 if sid and sid.startswith(workspace.owner(job) + '_'):
                     self.server.send_sync('execution_waiting', dict(prompt_id=job, wait_round=status['round']), sid)
             return web.json_response(status)
+        output_prefix = None
         if op == 'deliver':
-            data = await media.receive(request.content, self.root(job), ('temp', 'output'), prefix=[check_id(job)])
+            root = self.root(job)
+            if workspace.native_media.enabled():
+                output_prefix = root.prefix(workspace.native_media.day(time.time()), check_id(job))
+            data = await media.receive(request.content, root, ('temp', 'output'), prefix=[check_id(job)],
+                                       output_prefix=output_prefix, durable=True)
             require(data.get('job') == job)
         elif op == 'failed':
             data = error(job, 'unknown')
         else:
             raise web.HTTPNotFound()
-        receipt = self.finish(job, data)
+        receipt = self.finish(job, data, "/".join(output_prefix) if output_prefix else None)
         await asyncio.to_thread(self.ledger.discard, job)
         return web.json_response(receipt)
