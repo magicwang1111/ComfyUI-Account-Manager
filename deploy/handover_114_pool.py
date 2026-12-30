@@ -3,11 +3,7 @@ from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
-import shutil
 import sqlite3
-import subprocess as sp
-import tempfile
-import time
 
 APP = Path('/opt/am114-monitor/monitor')
 INDEX = Path('/var/lib/am114-monitor/monitor.sqlite3')
@@ -19,13 +15,6 @@ ORIGINAL = {'source.py':'7aba2d3b19c7ec44c386c5d184c3674e9436b1523aa3938e03d72ee
 def query(path, sql):
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=4)) as db:
         return db.execute(sql).fetchall()
-
-
-def backup(path, dest):
-    with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db, closing(sqlite3.connect(dest)) as target:
-        db.backup(target, pages=512)
-        if target.execute('PRAGMA quick_check').fetchall()!=[('ok',)]:
-            raise RuntimeError('Invalid database snapshot')
 
 
 def handover(release, kit, apply=False):

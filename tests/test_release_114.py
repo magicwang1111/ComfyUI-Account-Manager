@@ -71,8 +71,9 @@ def test_single_instance_recovery(monkeypatch,tmp_path,fault):
 def test_batch_stops_on_first_failure_and_rejects_drift(monkeypatch,tmp_path):
     db = sqlite3.connect(':memory:')
     db.execute('create table scheduler_draining_workers(port primary key)')
-    before = dict(workers={str(p):dict(source='old',files={'a':'old'},bootstrap='x',newer=[]) for p in driver.live.PORTS}, shared={})
-    plan = dict(previous={'a':'old'},worker={'a':'new'},bootstrap='x',shared=driver.live.fingerprint({}))
+    before = dict(workers={str(p):dict(source='old',files={'a':'old'},bootstrap='x',newer=[]) for p in driver.live.PORTS}, shared={'folder_paths_sha256':'x'})
+    plan = dict(previous={'a':'old'},worker={'a':'new'},bootstrap='x',folder_paths_sha256='x',
+                shared=driver.live.fingerprint(before['shared']))
     monkeypatch.setattr(driver.live,'tree',lambda path:plan['worker'])
     monkeypatch.setattr(driver.live,'inventory',lambda:before)
     switched = Mock(side_effect=RuntimeError('rolled back'))
@@ -203,3 +204,76 @@ async def test_trial_http_contract_and_privacy():
             nodes,http = await trial.native(client,client,other,'synthetic')
     assert set(http)==gate.HTTP-{'POST /am/api/prompt','POST /upload/mask'}
     assert 'private-' not in str(http) and next(iter(history)) not in str(http)
+
+@pytest.mark.parametrize('fail_at',[None,8182])
+def test_real_unit_files_in_temporary_pool(tmp_path,monkeypatch,fail_at):
+    import os
+    if os.name!='posix':
+        pytest.skip('Linux systemd unit file semantics')
+    from deploy import install_114_pool as kit
+    from types import SimpleNamespace
+    old, new, backup = tmp_path/'old',tmp_path/'new',tmp_path/'backup'
+    backup.mkdir()
+    for folder in (old,new):
+        (folder/'worker').mkdir(parents=True)
+        (folder/'worker/module.py').write_text('version='+repr(folder.name))
+    ports = list(driver.live.PORTS)
+    pids = dict.fromkeys(ports,100)
+    stopped = []
+    def unit(port):
+        return tmp_path/f'comfyui@{port}.service'
+    for port in ports:
+        unit(port).write_text(kit.worker_unit(old,port,False,1,2))
+    # Exercise real atomic writes as an unprivileged user. Fake only the systemd, proc and service boundary.
+    original_stat = Path.stat
+    def stat(path,*args,**kwargs):
+        data = original_stat(path,*args,**kwargs)
+        if path.parent==tmp_path and path.suffix=='.service':
+            return os.stat_result((*data[:4],0,*data[5:]))
+        return data
+    monkeypatch.setattr(Path,'stat',stat)
+    def state(port):
+        path = unit(port)
+        target = new if str(new/'worker')+':/pool' in path.read_text() else old
+        return dict(source=str(target/'worker'),files=driver.live.tree(target/'worker'),
+                    bootstrap='same',newer=[],pid=pids[port],unit=driver.live.sha(path))
+    shared = dict(folder_paths_sha256='x')
+    def inventory():
+        return dict(workers={str(p):state(p) for p in ports},shared=shared)
+    db = sqlite3.connect(':memory:')
+    db.execute('create table scheduler_draining_workers(port primary key)')
+    def systemctl(cmd,**kwargs):
+        assert cmd[0]=='systemctl'
+        port=int(cmd[2].split('@')[1])
+        assert db.execute('select port from scheduler_draining_workers').fetchall()==[(port,)]
+        if cmd[1]=='stop':
+            stopped.append(port)
+        else:
+            assert cmd[1]=='start'
+            pids[port]+=1
+    def probe(slot):
+        port=slot+8179
+        if port==fail_at and pids[port]==101:
+            raise RuntimeError('injected PNG failure')
+        return pids[port]
+    monkeypatch.setattr(driver.live,'inventory',inventory)
+    monkeypatch.setattr(driver.live,'worker',state)
+    monkeypatch.setattr(driver.live,'show',lambda name,key:str(tmp_path/name) if key=='FragmentPath' else '')
+    monkeypatch.setattr(roll,'idle',lambda *a:True)
+    monkeypatch.setattr(roll.sp,'run',systemctl)
+    monkeypatch.setattr(roll,'probe',probe)
+    monkeypatch.setattr(roll,'heartbeat',Mock())
+    service=SimpleNamespace(ETC=tmp_path,write=kit.write,system=Mock(),wait_ready=Mock())
+    plan=dict(previous=driver.live.tree(old/'worker'),worker=driver.live.tree(new/'worker'),bootstrap='same',
+              shared=driver.live.fingerprint(shared),folder_paths_sha256='x')
+    if fail_at:
+        with pytest.raises(RuntimeError,match='injected'):
+            driver.batch(service,new,plan,db,backup)
+        assert stopped==[8180,8181,8182,8182]
+        assert unit(8182).read_bytes()==(backup/unit(8182).name).read_bytes()
+    else:
+        driver.batch(service,new,plan,db,backup)
+        assert stopped==ports and (backup/'completed.json').is_file()
+    assert db.execute('select * from scheduler_draining_workers').fetchall()==[]
+    for port in ports:
+        assert state(port)['files']==plan['previous' if fail_at and port>=fail_at else 'worker']

@@ -1,4 +1,4 @@
-"""114 compatibility gates. Only inspect committed Git objects and offline artifacts."""
+"""114 compatibility gates for committed Git objects, isolated probes and reviewed artifacts."""
 import argparse
 import asyncio
 import ast
@@ -268,8 +268,9 @@ def validate_review(old, new, approval, read):
         evidence_114.validate(check,evidence,old['ref'],new['ref'])
         if digest(evidence) != record:
             raise ValueError('Invalid acceptance: '+check)
-    if 'folder_paths_sha256' in new['versions'] and read('evidence/'+approval['checks']['comfy_helpers']+'.json')['results']['folder_paths_sha256'] != new['versions']['folder_paths_sha256']:
-        raise ValueError('Helper tests used another ComfyUI')
+        if check=='comfy_helpers' and 'folder_paths_sha256' in new['versions']:
+            if evidence['results']['folder_paths_sha256'] != new['versions']['folder_paths_sha256']:
+                raise ValueError('Helper tests used another ComfyUI')
     actual = differences(old, new)
     allowed = approval['approved_changes']
     if any(not reason.strip() or change not in actual for change, reason in allowed.items()):
@@ -323,7 +324,7 @@ def release(ref, comfy):
     errors = validate_review(old,new,approval,read)
     if old['versions'] != new['versions'] and not approval.get('dependency_reason','').strip():
         errors.append('Unreviewed environment change')
-    if old['versions']['shared']!=new['versions']['shared'] or old['versions']['bootstrap']!=new['versions']['bootstrap']:
+    if any(old['versions'][k]!=new['versions'][k] for k in ('shared','bootstrap','folder_paths_sha256')):
         errors.append('Shared services require a separate migration')
     for data in (old,new):
         versions = data['versions']
@@ -332,7 +333,7 @@ def release(ref, comfy):
         if versions['worker']!=worker_files(data['ref']):
             errors.append('Worker manifest differs from reviewed source')
     plan = dict(ref=ref,baseline=old['ref'],review=review,previous=old['versions']['worker'],
-                **{key:new['versions'][key] for key in ('worker','bootstrap','shared')})
+                **{key:new['versions'][key] for key in ('worker','bootstrap','shared','folder_paths_sha256')})
     oracle = commit(approval['oracle'])
     if oracle != approval['oracle']:
         raise ValueError('Expected immutable test revision')

@@ -15,8 +15,12 @@ def guard(event, args):
         raise PermissionError('Offline regression')
     if event == 'subprocess.Popen' and args and os.getenv('AM114_TEST_GIT') == '1':
         exe, command, cwd, env = args
+        allowed = (['init'], ['add','deploy'],
+                   ['-c','user.name=Test','-c','user.email=test@example.invalid','commit','-m','test'])
+        archive = command[1:4] == ['archive','HEAD','--'] and all(
+            name.startswith('deploy/') and name.endswith('.py') and '..' not in name for name in command[4:])
         if (exe == 'git' and cwd and Path(cwd).resolve().is_relative_to(Path(os.environ['HOME']))
-                and env is None and command[1] in ('init','add','-c','archive')):
+                and env is None and (command[1:] in allowed or archive)):
             return
     if event in ('subprocess.Popen', 'os.system', 'os.exec', 'os.posix_spawn'):
         raise PermissionError('Offline regression')

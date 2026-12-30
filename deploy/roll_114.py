@@ -96,8 +96,8 @@ def roll(db,port,maintenance=None,*,resume=False,verify=None,rollback=None):
         db.execute('BEGIN IMMEDIATE')
         held = bool(db.execute('select 1 from scheduler_draining_workers where port=?',(port,)).fetchone())
         check(held==resume,'unexpected drain state')
-        if not held:
-            check(not db.execute('select 1 from scheduler_draining_workers').fetchone(),'other maintenance')
+        check(not db.execute('select 1 from scheduler_draining_workers where port<>?',(port,)).fetchone(),
+              'other maintenance')
         if not idle(db,port):
             print(port,'busy, skipped',flush=True)
             return False
@@ -108,6 +108,7 @@ def roll(db,port,maintenance=None,*,resume=False,verify=None,rollback=None):
             with db:
                 db.execute('delete from scheduler_draining_workers where port=?',(port,))
         return False
+
     def restart(switch, reverting):
         sp.run(['systemctl','stop',unit],check=True,timeout=125)
         if switch:

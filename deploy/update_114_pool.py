@@ -14,9 +14,9 @@ if __name__ == '__main__':
             or not re.fullmatch('[0-9a-f]{40}',release_path.name) or release_path.stat().st_uid!=0 or os.getuid()!=0):
         raise RuntimeError('Invalid release root')
     sys.path.insert(0,str(release_path/'deploy'))
-    from handover_114_pool import APP, INDEX, JOBS, backup, query
+    from handover_114_pool import APP, INDEX, JOBS, query
 else:
-    from .handover_114_pool import APP, INDEX, JOBS, backup, query
+    from .handover_114_pool import APP, INDEX, JOBS, query
 
 # Reviewed pre-bridge files from de3005a and the independent 77da3f3 resource monitor.
 BASELINE = {

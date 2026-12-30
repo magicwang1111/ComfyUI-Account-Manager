@@ -56,7 +56,8 @@ def batch(kit, release, plan, db, backup):
     target = str(release/'worker')
     check(live.tree(release/'worker')==plan['worker'], 'Candidate package mismatch')
     before = live.inventory()
-    check(live.fingerprint(before['shared'])==plan['shared'], 'Shared dependency drift')
+    check(live.fingerprint(before['shared'])==plan['shared'] and
+          before['shared']['folder_paths_sha256']==plan['folder_paths_sha256'], 'Shared dependency drift')
     check(not db.execute('select 1 from scheduler_draining_workers').fetchone(),'Maintenance active')
     for row in before['workers'].values():
         require_version(row, plan['worker'] if row['source']==target else plan['previous'],plan['bootstrap'])
