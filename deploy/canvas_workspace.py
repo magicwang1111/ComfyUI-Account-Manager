@@ -64,11 +64,36 @@ def _execution(extra_data):
     return str(binding), data
 
 
+def check_run_path(root, token, path):
+    # File-oriented plugins can use Python I/O directly instead of folder_paths.
+    # An executing node may only see the job copy of account data.
+    import os
+    if not isinstance(path, (str, bytes, os.PathLike)):
+        return
+    target = Path(os.fsdecode(path)).resolve()
+    if target.is_relative_to(root / 'executions' / token):
+        return
+    if (target.is_relative_to(root) or target.is_relative_to('/home/ubuntu/work/ComfyUI')
+            or target.is_relative_to('/etc/am114-native') or target.is_relative_to('/proc')):
+        raise PermissionError('Foreign workspace path')
+
+
 def install(server, state: Path):
     import folder_paths
     from execution import MAXIMUM_HISTORY_SIZE, PromptExecutor
 
     root = state.resolve(strict=True)
+
+    if native_media.enabled():
+        import sys
+        def audit(event, args):
+            if event in ('open', 'os.scandir', 'os.listdir', 'os.remove', 'os.rename', 'os.mkdir', 'os.rmdir'):
+                token = active()
+                if type(token) is _Run:
+                    check_run_path(root, token, args[0])
+                    if event == 'os.rename':
+                        check_run_path(root, token, args[1])
+        sys.addaudithook(audit)
 
     def directory(kind):
         token = current()

@@ -352,6 +352,6 @@ def install(registry, enabled, *, deferred=None):
             def split(self, text):
                 return super().split(segment_text(text))
         registry[split] = Segments
-    replacements = {name: adapter(registry[name], name, jobs, deferred) for name in enabled}
+    replacements = {name: adapter(registry[name], name, jobs, deferred) for name in enabled if name in registry}
     registry.update(replacements)
     return jobs

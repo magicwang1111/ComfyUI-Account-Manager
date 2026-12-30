@@ -167,7 +167,7 @@ def dump(value, file, *, roots=()):
             require(math.isfinite(x))
             write(b'D'+struct.pack('>d', x))
         elif type(x) is str:
-            if not PROSE.search(field) and len(x) <= 4096 and Path(x).is_absolute():
+            if (field is None or not PROSE.search(field)) and len(x) <= 4096 and Path(x).is_absolute():
                 send_video(x, b'P')
                 return
             require(len(x) <= MAX_TEXT)
@@ -185,7 +185,7 @@ def dump(value, file, *, roots=()):
                     send(val, depth+1, key)
             else:
                 for val in x:
-                    send(val, depth+1, 'text' if type(x) is tuple else field)
+                    send(val, depth+1, None if type(x) is tuple else field)
         elif type(x).__name__ == 'VideoFromFile' and type(x) is video_type():
             # Accessing computed trim/crop can open a path before ownership checks.
             require(x._VideoFromFile__start_time == 0 and x._VideoFromFile__duration == 0
@@ -244,7 +244,7 @@ def load(file, *, media_dir=None):
                     result[key] = receive(depth+1, key)
                 check_audio(result)
                 return result
-            values = [receive(depth+1, 'text' if tag == b'R' else field) for _ in range(count)]
+            values = [receive(depth+1, None if tag == b'R' else field) for _ in range(count)]
             return tuple(values) if tag == b'R' else values
         if tag == b'A':
             rank = read(1)[0]

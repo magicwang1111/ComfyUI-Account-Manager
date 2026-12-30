@@ -121,3 +121,12 @@ def test_native_video(tmp_path):
         result = wire.load(io.BytesIO(encoded), media_dir=tmp_path)
         assert type(result) is media and result.get_dimensions() == (32, 32)
         assert Path(result.get_stream_source()) != src
+
+
+def test_prose_is_data_not_configuration():
+    prompt = r'Use https://example.org/a and \alpha /beta C:\examples'
+    for data in ({'prompt':prompt,'negative_prompt':prompt}, (prompt,)):
+        assert wire.load(io.BytesIO(encode(data))) == data
+    for data in ({'endpoint':prompt},{'source_url':prompt},{'prompt':'https://x/?token=private'}):
+        with pytest.raises(ValueError):
+            encode(data)

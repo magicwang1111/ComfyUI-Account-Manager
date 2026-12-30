@@ -109,3 +109,30 @@ def test_foreign_job_and_rewritten_method_rejected(tmp_path):
     with pytest.raises(RuntimeError, match='AM114:media'):
         plan.invoke(job,'16',QWEN,{'text':'/unsafe/path'},roots=(),media_dir=tmp_path)
     assert not plan.pending
+
+
+@pytest.mark.asyncio
+async def test_mapped_and_repeated_calls_replay_once(tmp_path, monkeypatch):
+    home = calls.Ledger(tmp_path)
+    job, claim = str(uuid.uuid4()), uuid.uuid4().hex
+    ids = [calls.call_id('16', i, n) for i,n in ((0,0),(1,0),(0,1))]
+    assert ids[0] == '16' and len(set(ids)) == 3
+    assert calls.call_id(ids[1],0,0) not in ids
+    sent = []
+    def exchange(prompt,node,name,src,dst):
+        sent.append(node)
+        calls.rpc.wire.dump((node,),dst)
+    monkeypatch.setattr(calls.rpc,'exchange',exchange)
+    first = resume(home,job,0,tmp_path/'first')
+    for node in ids:
+        assert invoke(first,QWEN,node) is None
+    with pytest.raises(ValueError):
+        invoke(first,QWEN,calls.call_id('20',1,0))
+    assert stage(home,first,claim) == 1
+    home.advance(job,claim)
+    await home.active[job]
+    recovered = resume(home,job,1,tmp_path/'next')
+    for node in reversed(ids):
+        calls.deliver(home.path(job),job,node,QWEN)
+        assert invoke(recovered,QWEN,node) == (node,)
+    assert sorted(sent) == sorted(ids) and not recovered.pending

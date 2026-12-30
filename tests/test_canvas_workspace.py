@@ -265,3 +265,11 @@ def test_pool_execution_never_uses_an_account_directory(shared, tmp_path):
         executor.execute({}, A, {'_am_workspace': str(binding['_am_workspace'])})
     with pytest.raises(ValueError):
         workspace.run_binding('../'+A)
+
+
+def test_direct_file_access_is_scoped(tmp_path):
+    workspace.check_run_path(tmp_path, A, tmp_path/'executions'/A/'input'/'ok.png')
+    for name in [tmp_path/'pending.sqlite3',tmp_path/'executions'/B/'input'/'other.png',
+                 '/etc/am114-native/1/accounts.json','/home/ubuntu/work/ComfyUI/input/other']:
+        with pytest.raises(PermissionError):
+            workspace.check_run_path(tmp_path, A, name)

@@ -52,7 +52,7 @@ def setup(tmp_path, monkeypatch):
     def invoke(prompt, node, name, params, *, roots, media_dir):
         calls.append((prompt, node, name, params))
         assert media_dir in roots
-        target = media_dir/'demo.mp4'
+        target = media_dir/f'demo-{len(calls)}.mp4'
         sample(target)
         return str(target), '', ''
     monkeypatch.setitem(sys.modules, 'provider_client', SimpleNamespace(invoke=invoke))

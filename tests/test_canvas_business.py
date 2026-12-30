@@ -103,3 +103,25 @@ def test_video_frame_cap_is_unchanged(tmp_path):
         out=clean_prompt(graph(node('VHS_LoadVideo',video='clip.mp4',frame_load_cap=cap)))['prompt']
         check_prompt(out,tmp_path)
         assert out['1']['inputs']['frame_load_cap']==cap
+
+
+def test_partial_execution_and_links(tmp_path):
+    from deploy.business_nodes import check_prompt, install
+    from deploy.pool_media import inputs
+    from types import SimpleNamespace
+    registry = {'NewPlugin':object(),'CR Text':object()}
+    original = registry.copy()
+    install(SimpleNamespace(NODE_CLASS_MAPPINGS=registry))
+    assert all(registry[k] is v for k,v in original.items())
+    body = graph(node('CR Text',text='title'),node('SaveImage',filename_prefix=['1',0]),
+                 node('LoadImage',image='missing.png'),node('PreviewImage',images=['3',0]),
+                 node('NewPlugin',skill=['1',0],skill_override=['1',0],prompt_name=['1',0],model_override='original'))
+    for targets in (['2'], [], ['unknown']):
+        out = clean_prompt(dict(body,partial_execution_targets=targets))
+        assert out['partial_execution_targets']==targets and out['prompt']==body['prompt']
+        check_prompt(out['prompt'],tmp_path,targets)
+        assert inputs(out['prompt'],tmp_path,targets)==[]
+    from aiohttp import web
+    with pytest.raises(web.HTTPBadRequest) as error:
+        check_prompt(body['prompt'],tmp_path,['4'])
+    assert error.value.status == 400

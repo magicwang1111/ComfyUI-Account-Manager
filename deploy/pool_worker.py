@@ -324,6 +324,12 @@ def install(server, args):
     dispatcher_uid = int(os.environ['AM114_DISPATCH_UID'])
     require(args.cache_none and args.listen == '127.0.0.1' and 8180 <= args.port <= 8187
             and args.max_concurrent_workflows == 1 and gateway_uid != dispatcher_uid)
+    # Fail startup on incomplete deployments, before advertising a healthy worker.
+    import inspect
+    inspect.signature(business_nodes.check_prompt).bind({}, state, [])
+    inspect.signature(media.inputs).bind({}, state, [])
+    inspect.signature(provider_client.wire.text).bind('', field='prompt')
+    require(pool_calls.call_id('1', 0, 0) == '1')
     business_nodes.install(nodes)
     from am_pool import checkpoint
     worker = Worker(server.prompt_queue, state, args.port)

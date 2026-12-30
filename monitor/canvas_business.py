@@ -4,7 +4,7 @@ import json
 import re
 
 # Only server-owned inputs are reserved. Do not match ordinary fields such as max_tokens.
-PRIVATE = re.compile(r'api_?key|authorization|password|secret|credential|cookie|(?:access_|auth_)?token|base_url|callback_url|input_path|endpoint|api_url|private_key|auth_token_comfy_org|api_key_comfy_org|extra_pnginfo|dynprompt|unique_id|__.*',re.I)
+PRIVATE = re.compile(r'api_?key|authorization|password|secret|credential|cookie|(?:access_|auth_)?token|base_url|callback_url|input_path|endpoint|api_url|private_key|auth_token_comfy_org|api_key_comfy_org|_am_workspace|extra_pnginfo|dynprompt|unique_id|__.*',re.I)
 LOAD = {'LoadImageMask':('image','png'), 'LoadAudio':('audio','wav'), 'LoadImage':('image','png'), 'LoadVideo':('file','mp4'), 'VHS_LoadVideo':('video','mp4')}
 MEDIA = {'image':'png','video':'mp4','audio':'wav'}
 
@@ -97,7 +97,8 @@ def clean_fields(name,fields,graph=None,parents=None,*,node_id=''):
             continue
         if value is not None and not linked(value):
             try:
-                if key in ('filename_prefix','output_base_name') or (key=='output_dir' and value):
+                if key in ('filename_prefix','output_base_name') or (value and isinstance(value,str) and
+                        (key in ('file','path','directory','root','filename') or key.endswith(('_path','_dir')))):
                     relative(value)
                 if key=='folder':
                     require(isinstance(value,str) and not value.endswith((' [output]',' [temp]')))
