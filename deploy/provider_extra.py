@@ -51,7 +51,7 @@ def decode_image(source):
     from PIL import Image, ImageOps
     if source.startswith('https://'):
         raw = bytearray()
-        # The installed transport checks the exact result host and forbids redirects.
+        # The installed transport checks HTTPS and forbids redirects.
         with httpx.Client(timeout=90, trust_env=False, follow_redirects=False) as client:
             with client.stream('GET', source) as response:
                 require(response.status_code == 200)

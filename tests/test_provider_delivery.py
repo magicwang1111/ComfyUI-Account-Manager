@@ -36,7 +36,7 @@ def test_headers():
 def test_asr_result():
     host = 'dashscope-a717.oss-accelerate.aliyuncs.com'
     assert provider_runtime.asr_result('https://'+host+'/transcript.json?signature=test').host == host
-    for value in (None, 'http://'+host+'/x.json', 'https://'+host+'.example.org/x.json',
+    for value in (None, 'http://'+host+'/x.json', 'https://127.0.0.1/x.json',
                   'https://'+host+':444/x.json', 'https://user@'+host+'/x.json', 'https://'+host+'/x.mp4'):
         with pytest.raises(provider_faults.Failure):
             provider_runtime.asr_result(value)

@@ -74,51 +74,53 @@ def oss_host(credential):
     endpoint = str(options.get('oss_endpoint') or 'oss-cn-hangzhou.aliyuncs.com').strip()
     endpoint = endpoint.removeprefix('https://').rstrip('/')
     host = bucket + '.' + endpoint
-    return host if re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\.oss-cn-[a-z0-9-]+\.aliyuncs\.com',host) else None
+    return host.lower() if valid_domain(host.lower()) else None
+
+
+def valid_domain(host):
+    return bool(host and len(host.rstrip('.')) <= 253 and re.fullmatch(
+        r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}\.?', host))
 
 
 def video_target(plugin, request, storage, dash=DASH):
     url = request.url
-    host, path, method = url.host, url.path, request.method
-    if storage and host == storage:
-        check(method in ('PUT','DELETE') and not url.query and path != '/')
+    path, method = url.path, request.method
+    if method in ('PUT', 'DELETE'):
+        check(storage and not url.query and path != '/')
         check(request.headers.get('authorization','').startswith('OSS '))
         return
     if plugin == SEED:
-        if host == 'ark.cn-beijing.volcengineapi.com':
+        if path == '/':
             check(method == 'POST' and path == '/' and len(url.params.multi_items()) == 2)
             check(url.params.get('Action') in ('CreateAssetGroup','CreateAsset','GetAsset'))
             check(url.params.get('Version') == '2024-01-01')
             return
         check(not url.query)
-        if host == 'operator.las.cn-shanghai.volces.com':
+        if path.startswith('/api/v1/'):
             if path.startswith('/api/v1/open/'):
                 check(method == 'POST' and path in ('/api/v1/open/CreateAssetGroup','/api/v1/open/CreateAsset','/api/v1/open/GetAsset'))
                 return
             prefix = '/api/v1'
         else:
-            check(host == 'ark.cn-beijing.volces.com')
             prefix = '/api/v3'
         submit = prefix + '/contents/generations/tasks'
         poll = submit + '/'
-    elif plugin in (WAN, KLING) and host == 'vod.tencentcloudapi.com':
+    elif plugin in (WAN, KLING) and path == '/':
         check(path == '/' and method == 'POST' and not url.query)
         check(request.headers.get('x-tc-action') in ('CreateAigcVideoTask','DescribeTaskDetail'))
         return
     elif plugin == WAN:
-        if host == VAPEUR:
+        if path.startswith('/qwen/api/v1/'):
             submit, poll = '/qwen/api/v1/services/aigc/video-generation/generation', '/qwen/api/v1/tasks/video/'
-        elif host == 'model-router.edu-aliyun.com':
+        elif path.startswith('/v1/'):
             submit, poll = '/v1/videos/generations', '/v1/tasks/'
         else:
-            check(host in (dash,'aiopenapi.kuaizi.cn'))
             submit, poll = '/api/v1/services/aigc/video-generation/video-synthesis', '/api/v1/tasks/'
     else:
         check(plugin == KLING)
-        if host == VAPEUR:
+        if path.startswith('/v1/kling/'):
             check(method == 'POST' and not url.query and re.fullmatch(r'/v1/kling/(text|image)-to-video/(submit|describe)',path))
             return
-        check(host in ('api-beijing.klingai.com','api-singapore.klingai.com'))
         if method == 'GET' and path == '/tasks':
             check(len(url.params.multi_items()) == 1 and set(url.params) <= {'task_ids','external_task_ids'})
             return
@@ -131,36 +133,35 @@ def video_target(plugin, request, storage, dash=DASH):
 
 
 def target(plugin, request, storage=None, dash=DASH):
-    """Reject unreviewed HTTP operations, even those originating from responses."""
+    """Validate operations independently of the provider domain. The jail blocks private networks."""
     url = request.url
-    host, path, method = url.host, url.path, request.method
+    host, path, method = url.raw_host.decode('ascii'), url.path, request.method
     check(url.scheme == 'https' and url.port in (443, None) and not url.userinfo and not url.fragment)
+    check(valid_domain(host))
     check(request.headers.get('host') in (host, host+':443') and 'cookie' not in request.headers)
     if plugin in VIDEO:
         return video_target(plugin,request,storage,dash)
-    if plugin == LLM and host in UPLOAD | RESULT:
-        check(not {'authorization','x-api-key','x-goog-api-key'}.intersection(request.headers.keys()))
-        check((host in UPLOAD and method == 'POST' and path == '/') or
-              (host in RESULT and method == 'GET' and path.lower().endswith(('.json','.jpg','.jpeg','.png','.webp'))))
-        return
-    if plugin == LLM and host == dash and method == 'GET':
+    if plugin == LLM and method == 'GET' and path.startswith(('/api/v1/uploads', '/api/v1/tasks/')):
         check((path == '/api/v1/uploads' and url.params.get('action') == 'getPolicy') or
               re.fullmatch(r'/api/v1/tasks/[a-zA-Z0-9_-]{1,128}', path))
         return
+    if plugin == LLM and ((method == 'POST' and path == '/') or
+                          (method == 'GET' and path.lower().endswith(('.json','.jpg','.jpeg','.png','.webp')))):
+        check(not {'authorization','x-api-key','x-goog-api-key'}.intersection(request.headers.keys()))
+        return
     check(method == 'POST' and not url.query)
     if plugin == GPT:
-        check(host in ('aihubmix.com', VAPEUR, 'api.openai.com') and path == '/v1/images/edits')
+        check(path == '/v1/images/edits')
     elif plugin == DREAM:
-        check(host == 'ark.cn-beijing.volces.com' and path == '/api/v3/images/generations')
+        check(path == '/api/v3/images/generations')
     elif plugin == BANANA:
-        check(host in ('aihubmix.com', VAPEUR) and
-              re.fullmatch(r'/(?:gemini/)?v1beta/models/[a-zA-Z0-9._-]+:generateContent', path))
-    elif plugin == LLM and host == dash:
+        check(re.fullmatch(r'/(?:gemini/)?v1beta/models/[a-zA-Z0-9._-]+:generateContent', path))
+    elif plugin == LLM and path.startswith(('/compatible-mode/', '/api/v1/')):
         check(path in ('/compatible-mode/v1/chat/completions', '/compatible-mode/v1/responses',
                        '/compatible-mode/v1/images/generations', '/api/v1/services/aigc/multimodal-generation/generation',
                        '/api/v1/services/audio/asr/transcription'))
     else:
-        check(plugin == LLM and host == VAPEUR and (
+        check(plugin == LLM and (
             path in ('/v1/chat/completions','/v1/responses','/claude/v1/messages',
                      '/qwen/api/v1/services/aigc/multimodal-generation/generation') or
             re.fullmatch(r'/gemini/v1beta/models/[a-zA-Z0-9._-]+:generateContent', path)))
@@ -186,8 +187,7 @@ def asr_result(value):
         raise faults.Failure('Missing transcription', 'result')
     url = httpx.URL(value)
     if (url.scheme != 'https' or url.port not in (None, 443) or url.fragment or url.userinfo
-            or url.host not in RESULT | {'dashscope-a717.oss-accelerate.aliyuncs.com',
-                                         'dashscope-result-wlcb.oss-cn-wulanchabu.aliyuncs.com'}
+            or not valid_domain(url.raw_host.decode('ascii'))
             or not url.path.lower().endswith('.json')):
         raise faults.Failure('Unapproved transcription', 'result')
     return url
@@ -225,12 +225,12 @@ def guard_http(plugin, storage=None, dash=DASH):
             kwargs['follow_redirects'] = False
             if transcription is not None and url == transcription:
                 transcription = None
-                check(request.method == 'GET' and request.headers.get('host') == url.host)
+                check(request.method == 'GET' and request.headers.get('host') == url.raw_host.decode('ascii'))
                 check(not {'authorization','cookie','x-api-key','x-goog-api-key'}.intersection(request.headers.keys()))
                 return await super().send(request, **kwargs)
             target(plugin, request, storage, dash)
             response = await super().send(request, **kwargs)
-            if (plugin == LLM and url.host == dash and request.method == 'GET'
+            if (plugin == LLM and request.method == 'GET'
                     and url.path.startswith('/api/v1/tasks/') and response.status_code == 200):
                 output = response.json().get('output', {})
                 transcription = asr_status(output)
@@ -264,7 +264,11 @@ def setup_tts(module, credential):
             self.trust_env = False
 
         def send(self, request, **kwargs):
-            check(request.method == 'POST' and request.url == 'https://api.minimaxi.com/v1/t2a_v2')
+            from urllib.parse import urlsplit
+            url = urlsplit(request.url)
+            check(request.method == 'POST' and url.scheme == 'https' and valid_domain(url.hostname)
+                  and url.port in (None, 443) and url.username is None and url.path == '/v1/t2a_v2'
+                  and not url.query and not url.fragment)
             kwargs.update(allow_redirects=False, proxies={}, verify=True)
             return super().send(request, **kwargs)
 

@@ -112,7 +112,6 @@ for key; do
         network=$'RestrictAddressFamilies=AF_UNIX AF_INET\nBindReadOnlyPaths=/etc/ssl/certs/ca-certificates.crt /etc/nsswitch.conf /etc/resolv.conf\nIPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10\nIPAddressAllow=127.0.0.53/32'
     fi
     [[ -f $credential && ! -L $credential && $(stat -c %u:%a "$credential") == 0:600 ]]
-    hosts=ark-content-generation-cn-beijing.tos-cn-beijing.volces.com,v1-kling.klingai.com,v2-kling.klingai.com,dashscope-result-bj.oss-cn-beijing.aliyuncs.com,dashscope-result-wlcb.oss-cn-wulanchabu.aliyuncs.com,dashscope-result.oss-cn-beijing.aliyuncs.com
     cat >"$units/$unit.socket" <<EOF
 [Unit]
 Description=ComfyUI $key local provider socket ($stage)
@@ -139,7 +138,7 @@ BindReadOnlyPaths=$base/plugins/$plugin:/provider/plugin $base/deps/worker-deps:
 BindReadOnlyPaths=$base/bin/ffmpeg:/usr/bin/ffmpeg $base/bin/ffprobe:/usr/bin/ffprobe
 LoadCredential=config.local.json:$credential
 Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt PATH=/runtime/bin:/usr/bin PYTHONPATH=$paths LANG=C.UTF-8 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2 IMAGEIO_FFMPEG_EXE=/usr/bin/ffmpeg
-Environment=AM114_WORKERS=$workers AM114_VIDEO_HOSTS=$hosts
+Environment=AM114_WORKERS=$workers
 $network
 ProtectSystem=strict
 ProtectHome=tmpfs

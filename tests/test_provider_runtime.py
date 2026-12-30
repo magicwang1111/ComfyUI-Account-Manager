@@ -56,7 +56,7 @@ for plugin in runtime.PLUGINS:
             config.write_text(json.dumps({'BAILIAN_BASE_URL': llm, 'bailian_base_url': wan}))
             self.assertEqual(runtime.model_studio_host(runtime.LLM, config), llm)
             self.assertEqual(runtime.model_studio_host(runtime.WAN, config), wan)
-            config.write_text('{"bailian_base_url":"https://example.invalid"}')
+            config.write_text('{"bailian_base_url":"http://example.invalid"}')
             with self.assertRaises(ValueError):
                 runtime.model_studio_host(runtime.WAN, config)
             self.assertEqual(runtime.model_studio_host(runtime.SEED, config), runtime.DASH)
@@ -66,7 +66,7 @@ for plugin in runtime.PLUGINS:
         base = 'https://' + name
         for path in ('', '/api/v1', '/compatible-mode/v1/'):
             self.assertEqual(provider_bailian.host(base+path), name)
-        for url in (base+'/another', base+'.invalid', 'http://'+name, base+':8443', 'x.'+name):
+        for url in (base+'/another', base+'@', 'http://'+name, base+':8443', '127.0.0.1'):
             with self.assertRaises(ValueError):
                 provider_bailian.host(url)
         for plugin, method, path in [(runtime.LLM,'POST','/compatible-mode/v1/responses'),
@@ -75,29 +75,37 @@ for plugin in runtime.PLUGINS:
                 (runtime.WAN,'GET','/api/v1/tasks/ok')]:
             req = httpx.Request(method, base+path)
             runtime.target(plugin,req,dash=name)
-            with self.assertRaises(ValueError):
-                runtime.target(plugin,req,dash='another.cn-beijing.maas.aliyuncs.com')
+            runtime.target(plugin,req,dash='another.cn-beijing.maas.aliyuncs.com')
 
     def test_allowlist(self):
         good = 'https://ark.cn-beijing.volces.com/api/v3/images/generations'
         runtime.target(runtime.DREAM, httpx.Request('POST', good))
         for method, url in [('GET',good), ('POST',good+'?key=x'), ('POST',good.replace('https:', 'http:')),
-                            ('POST',good.replace('.com/','.com.example.invalid/')), ('POST',good.replace('.com/','.com:8443/')),
+                            ('POST',good.replace('ark.cn-beijing.volces.com','127.0.0.1')), ('POST',good.replace('.com/','.com:8443/')),
                             ('POST',good.replace('ark.', 'user@ark.')), ('POST','https://api.vapeur.ai/v1/responses')]:
             with self.assertRaises(ValueError):
                 runtime.target(runtime.DREAM, httpx.Request(method, url))
         with self.assertRaises(ValueError):
             runtime.target(runtime.LLM,httpx.Request('POST','https://'+sorted(runtime.UPLOAD)[0]+'/',
                                                      headers={'Authorization':'synthetic'}))
+        runtime.target(runtime.LLM,httpx.Request('GET','https://arbitrary.oss-cn-beijing.aliyuncs.com/data.json'))
         with self.assertRaises(ValueError):
-            runtime.target(runtime.LLM,httpx.Request('GET','https://arbitrary.oss-cn-beijing.aliyuncs.com/data.json'))
+            runtime.target(runtime.LLM,httpx.Request('GET','https://cdn.example.org/data.json',headers={'Authorization':'synthetic'}))
+
+    def test_new_provider_origins(self):
+        for plugin,path in [(runtime.GPT,'/v1/images/edits'),(runtime.DREAM,'/api/v3/images/generations'),
+                (runtime.BANANA,'/v1beta/models/new:generateContent'),(runtime.LLM,'/v1/responses'),
+                (runtime.SEED,'/api/v3/contents/generations/tasks'),(runtime.WAN,'/v1/videos/generations'),
+                (runtime.KLING,'/image-to-video/kling-4.5-preview')]:
+            runtime.target(plugin,httpx.Request('POST','https://new.provider.example.org'+path))
+        self.assertEqual(provider_bailian.host('https://new.gateway.example.org'), 'new.gateway.example.org')
 
     def test_omni_upload(self):
         url = 'https://dashscope-file-mgr.oss-cn-beijing.aliyuncs.com'
         runtime.target(runtime.LLM, httpx.Request('POST',url))
         for req in [httpx.Request('GET',url), httpx.Request('POST',url+'/foreign'),
                     httpx.Request('POST',url,headers={'Authorization':'example'}),
-                    httpx.Request('POST',url.replace('file-mgr','other-bucket'))]:
+                    httpx.Request('POST',url,headers={'x-api-key':'synthetic'})]:
             with self.assertRaises(ValueError):
                 runtime.target(runtime.LLM,req)
 
@@ -114,7 +122,7 @@ for plugin in runtime.PLUGINS:
             (runtime.WAN, 'PUT', url, {}),
             (runtime.WAN, 'PUT', url, {'Authorization': 'Bearer synthetic'}),
             (runtime.WAN, 'GET', url, signed),
-            (runtime.SEED, 'PUT', url.replace('synthetic.', 'other.'), signed),
+            (runtime.SEED, 'PUT', url.replace('https:', 'http:'), signed),
             (runtime.SEED, 'POST', 'https://tmpfiles.org/api/v1/upload', {}),
             (runtime.SEED, 'POST', ark + '&Action=CreateAsset', {}),
             (runtime.SEED, 'POST', ark.replace('CreateAsset', 'ListAssets'), {}),
@@ -242,7 +250,7 @@ def sandbox(plugin):
         if plugin in runtime.VIDEO:
             from provider_methods import provider_video
             async def download(url,root,hosts):
-                assert url==video_url and root==task and 'result.example.invalid' in hosts
+                assert url==video_url and root==task and hosts is None
                 return '/sample.mp4'
             provider_video.download_result = download
             os.environ['AM114_VIDEO_HOSTS'] = 'result.example.invalid'

@@ -156,7 +156,7 @@ def happy(registry, root, state, recover):
         url = cls().generate(**inputs)[0]
     host = urlsplit(url).hostname or ''
     print('result_host', host if video.HOST.fullmatch(host) and host.endswith('.aliyuncs.com') else 'other',
-          'registered', host in hosts, flush=True)
+          'valid_url', video.result_host(url, hosts) == host, flush=True)
     local = asyncio.run(video.download_result(url, root, hosts))
     preview = roundtrip((local, '', ''), root)[0]
     import av

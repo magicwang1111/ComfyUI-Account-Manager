@@ -74,7 +74,7 @@ async def test_fetch_saves_once_and_never_overwrites(monkeypatch,tmp_path,capsys
         p.write_bytes(b'movie')
         return p
     monkeypatch.setattr(recovery.video,'download_result',download)
-    for bad in [dict(output,task_status='RUNNING'),dict(output,video_url=URL.replace('a717','unapproved'))]:
+    for bad in [dict(output,task_status='RUNNING'),dict(output,video_url=URL.replace('https:', 'http:'))]:
         with pytest.raises(ValueError):
             await recovery.fetch(bad,dest)
     await recovery.fetch(output,dest)

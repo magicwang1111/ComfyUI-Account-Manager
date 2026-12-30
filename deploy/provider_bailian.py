@@ -1,4 +1,4 @@
-"""Resolve only the operator-configured official Model Studio origin, never workflow input."""
+"""Resolve only the operator-configured Model Studio origin, never workflow input."""
 import json
 import re
 
@@ -11,8 +11,9 @@ def host(base):
         if base.endswith(path):
             base = base[:-len(path)]
             break
-    name = base.removeprefix('https://')
-    if name != DEFAULT and not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cn-beijing\.maas\.aliyuncs\.com', name):
+    name = base.lower().removeprefix('https://')
+    if len(name.rstrip('.')) > 253 or not re.fullmatch(
+            r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}\.?', name):
         raise ValueError('Invalid Model Studio origin')
     return name
 

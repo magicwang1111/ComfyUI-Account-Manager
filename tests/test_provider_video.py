@@ -64,12 +64,11 @@ async def test_invalid_media(tmp_path, monkeypatch):
 
 def test_result_policy(monkeypatch):
     monkeypatch.delenv('AM114_VIDEO_HOSTS', raising=False)
-    with pytest.raises(ValueError):
-        video.approved_hosts()
+    assert video.approved_hosts() is None
     monkeypatch.setenv('AM114_VIDEO_HOSTS', 'cdn.example.org')
     approved = video.approved_hosts()
     assert video.result_host('https://cdn.example.org/v.mp4?sig=test', approved) == 'cdn.example.org'
-    for url in ['http://cdn.example.org/file', 'https://sub.cdn.example.org/v', 'https://user@cdn.example.org/v',
+    for url in ['http://cdn.example.org/file', 'https://10.0.0.1/v', 'https://localhost/v', 'https://user@cdn.example.org/v',
                 'https://cdn.example.org:8443/v', 'https://cdn.example.org/v#text', 'file:///tmp/a',
                 'https://cdn.example.org\\bad/v', 'https://127.0.0.1/v']:
         with pytest.raises(ValueError):
@@ -103,58 +102,22 @@ def test_video_methods(name, tmp_path, monkeypatch):
                               generate=generate))
     registry = {name: cls}
     monkeypatch.delenv('AM114_VIDEO_HOSTS', raising=False)
-    with pytest.raises(ValueError):
-        methods.invoke(registry, name, {'prompt': 'test'}, tmp_path)
-    assert not calls
     async def offline(url, root, hosts):
         assert video.result_host(url, hosts) == 'cdn.example.org'
         return str(root/'result.mp4')
     monkeypatch.setattr(video, 'download_result', offline)
-    monkeypatch.setenv('AM114_VIDEO_HOSTS', 'cdn.example.org')
     result = methods.invoke(registry, name, {'prompt': 'test'}, tmp_path)
     assert calls == ['test']
     assert result[0] == str(tmp_path/'result.mp4') and len(result) == len(layout)
     assert all(v in ('', '{}') for v in result[1:])
 
 
-def test_happywan_accelerator_is_specific_to_configured_bailian(monkeypatch):
-    known = 'dashscope-result-bj.oss-cn-beijing.aliyuncs.com'
-    accelerate = 'dashscope-a717.oss-accelerate.aliyuncs.com'
-    target = 'https://'+accelerate+'/video.mp4?sig=synthetic'
-    name = 'HappyWan Preview Reference To Video'
-    monkeypatch.setenv('AM114_VIDEO_HOSTS', known)
-    assert video.result_host(target, video.approved_hosts(name)) == accelerate
-    assert video.result_host(target, video.approved_hosts(video.WAN)) == accelerate
-    for other in [None, video.SEED+'First-Frame-to-Video', video.KLING+'Kling 4.5 Image2Video']:
-        with pytest.raises(ValueError):
-            video.result_host(target, video.approved_hosts(other))
-    for bad in [target.replace('a717','other'), target.replace('.com/', '.com.example.org/'),
-                target.replace('https:', 'http:')]:
-        with pytest.raises(ValueError):
-            video.result_host(bad, video.approved_hosts(name))
-    monkeypatch.setenv('AM114_VIDEO_HOSTS', 'cdn.example.org')
-    assert accelerate not in video.approved_hosts(name)
-
-
-@pytest.mark.parametrize('name,base,host', [
-    (video.SEED+'2.5 Omni-to-Video', 'ark-content-generation-cn-beijing.tos-cn-beijing.volces.com',
-     'ark-acg-cn-beijing.tos-cn-beijing.volces.com'),
-    *((video.KLING+'Kling 4.5 '+mode, 'v1-kling.klingai.com', 'v4-fdl.kechuangai.com')
-      for mode in ('Image2Video', 'Reference2Video', 'Text2Video')),
-])
-def test_authenticated_result_aliases_have_exact_node_and_origin_scope(monkeypatch,name,base,host):
-    monkeypatch.setenv('AM114_VIDEO_HOSTS',base)
-    url='https://'+host+'/synthetic.mp4'
-    assert video.result_host(url,video.approved_hosts(name))==host
-    scope = {name} if name.startswith(video.SEED) else {video.KLING+'Kling 4.5 '+mode for mode in ('Image2Video', 'Reference2Video', 'Text2Video')}
-    for node in video.VIDEO_NAMES-scope:
-        assert host not in video.approved_hosts(node)
-    for other in (url.replace('https:', 'http:'),url.replace(host,host+'.example.com'),
-                  url.replace(host,'alt.'+host),url.replace(host,host+':444')):
-        with pytest.raises(ValueError):
-            video.result_host(other,video.approved_hosts(name))
-    monkeypatch.setenv('AM114_VIDEO_HOSTS','cdn.example.org')
-    assert host not in video.approved_hosts(name)
+@pytest.mark.parametrize('name', sorted(video.VIDEO_NAMES))
+def test_result_cdn_is_not_a_fixed_list(monkeypatch, name):
+    monkeypatch.setenv('AM114_VIDEO_HOSTS', 'legacy.example.org')
+    for host in ('v2-fdl.kechuangai.com', 'v4-fdl.kechuangai.com', 'new.cdn.example.org',
+                 'dashscope-a717.oss-accelerate.aliyuncs.com', 'xn--fsq.xn--fiqs8s'):
+        assert video.result_host('https://'+host+'/v.mp4?sig=test',video.approved_hosts(name)) == host
 
 
 def test_kling45_reference_route_and_ports(monkeypatch):

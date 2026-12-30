@@ -114,7 +114,7 @@ class DramaTests(unittest.TestCase):
                        {drama.IMAGES[4]:torch.zeros(2,8,8,3)}, {'reference_images.image16':torch.zeros(1,8,8,3)}]:
             with self.assertRaises(ValueError):
                 self.run_node(**update)
-        self.config['base_url'] = 'https://example.invalid'
+        self.config['base_url'] = 'http://example.invalid'
         with self.assertRaises(ValueError):
             self.run_node()
         self.client.post.assert_not_called()

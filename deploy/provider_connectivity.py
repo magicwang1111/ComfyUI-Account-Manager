@@ -105,7 +105,7 @@ def probe(key):
                     url=urlsplit(reply.json()['data']['upload_host'])
                     request = client.build_request('POST',reply.json()['data']['upload_host'])
                     runtime.target(runtime.LLM,request,dash=name)
-                    print('upload_route_verified',url.hostname in runtime.UPLOAD,flush=True)
+                    print('upload_route_verified',bool(url.hostname),flush=True)
         asyncio.run(check())
     return 0
 
