@@ -293,7 +293,7 @@ def deployment(ref, observed):
     rows = {port:dict(files=mismatches(w['files']),source_differences=mismatches(w['normalized']),
                       changed_since_start=w['newer']) for port,w in workers.items()}
     shared = observed['shared']
-    return dict(ref=ref,workers=rows,shared=runtime.fingerprint(shared),folder_paths_sha256=shared['folder_paths_sha256'],
+    return dict(ref=ref,workers=rows,expected_worker=expected,shared=runtime.fingerprint(shared),folder_paths_sha256=shared['folder_paths_sha256'],
                 bootstrap=sorted({w['bootstrap'] for w in workers.values()}),
                 passed=len({w['bootstrap'] for w in workers.values()})==1 and
                        all(not any(row.values()) for row in rows.values()))
