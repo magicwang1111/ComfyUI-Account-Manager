@@ -107,6 +107,48 @@ def provision(accounts, dates):
             tmpfile.replace(file)
 
 
+def repair_read_access():
+    # A rename retains the old ACL. New private writes also mask inherited ACLs
+    # with 0600/0700. Only the host operator needs read access upon delivery.
+    import stat
+    workers = {pwd.getpwnam(f'amcanvas{i}').pw_uid for i in range(1,9)}
+    roots = [BASE/'input',BASE/'output']
+    for port in range(8180,8188):
+        parent = BASE/'temp'/str(port)/'temp'
+        ensure(parent)
+        if parent.stat().st_mode & 0o050 != 0o050:
+            grant(parent,'ubuntu','rx')
+        roots.append(parent)
+    changed = 0
+    for root in roots:
+        ensure(root)
+        for _,dirs,files,fd in os.fwalk(root,follow_symlinks=False):
+            for name in dirs+files:
+                if name.startswith('.'):
+                    continue
+                try:
+                    st = os.stat(name,dir_fd=fd,follow_symlinks=False)
+                    directory = stat.S_ISDIR(st.st_mode)
+                    if st.st_uid not in workers or st.st_mode & 0o070:
+                        continue
+                    if not directory and (not stat.S_ISREG(st.st_mode) or st.st_nlink!=1):
+                        continue
+                    handle = os.open(name,os.O_PATH|os.O_NOFOLLOW,dir_fd=fd)
+                except FileNotFoundError:
+                    continue
+                try:
+                    if not os.path.samestat(st,os.fstat(handle)):
+                        continue
+                    # Pin the inode even if the file is replaced mid-scan.
+                    mode = 'rx' if directory else 'r'
+                    sp.run(['setfacl','-m',f'u:ubuntu:{mode}',f'/proc/self/fd/{handle}'],
+                           pass_fds=(handle,),check=True)
+                    changed += 1
+                finally:
+                    os.close(handle)
+    return changed
+
+
 def inventory(path):
     result = {}
     ensure(path)
@@ -247,6 +289,7 @@ if __name__=='__main__':
         if not stamp.exists() or stamp.read_text()!=version:
             provision(accounts,{day(time.time()),day(time.time()+86400)})
             stamp.write_text(version)
+        repair_read_access()
     elif args.backup:
         migrate(args.backup,args.apply)
     else:
