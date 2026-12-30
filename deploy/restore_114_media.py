@@ -87,7 +87,7 @@ def provision(accounts, dates):
         tmp = BASE/'temp'/str(8179+slot)/'temp'
         ensure(tmp)
         for folder in (BASE/'input',BASE/'output',tmp.parent,tmp,*(BASE/'output'/d for d in dates)):
-            grant(folder,user,'rx' if folder==BASE/'output' or folder.parent==BASE/'output' else 'x')
+            grant(folder,user,'rx' if folder in (BASE/'input',BASE/'output') or folder.parent==BASE/'output' else 'x')
         for name in mapping.values():
             for folder in (BASE/'input'/name,tmp/name,*(BASE/'output'/d/name for d in dates)):
                 ensure(folder)
