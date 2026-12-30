@@ -54,6 +54,17 @@ CANVAS_NODES = CANVAS_NODES | {
     'Comfyui-Kling-Wrapper Kling 4.5 Reference2Video','Comfyui-Kling-Wrapper Kling Video History',
 }
 FAILURES = {
+    'arkratio': ('workflow_parameters', '视频编辑或延长要求自适应比例', '请把 ratio 设为 adaptive，核对提示词和任务类型。'),
+    'arkmode': ('workflow_parameters', '提示词与所选视频任务类型不匹配', '请核对 reference、edit、extend 和提示词中的操作。'),
+    'arkface': ('workflow_parameters', '方舟拒绝了人像素材', '请检查人像授权和素材库状态。'),
+    'arkreview': ('workflow_parameters', '方舟内容审核未通过', '请检查提示词和参考素材是否符合平台要求。'),
+    'arkasset': ('workflow_parameters', '方舟未找到引用素材', '请检查素材所属项目及素材状态。'),
+    'arklimit': ('workflow_parameters', '方舟输入超出限制', '请核对模型允许的参考数量、大小与总时长。'),
+    'arkformat': ('workflow_parameters', '方舟不支持当前输入或设置', '请核对所选模型、输入格式与输出规格。'),
+    'arkparam': ('workflow_parameters', '方舟参数校验失败', '请核对节点参数，管理员可按任务编号查询错误码和参数。'),
+    'arkref': ('workflow_parameters', '参考素材处理失败', '请检查素材状态、项目及授权。'),
+    'arkcreate': ('workflow_parameters', '方舟创建视频任务请求被拒绝', '请联系管理员核对创建阶段的错误码。'),
+    'arkpoll': ('workflow_parameters', '方舟已受理，后续处理失败', '请先让管理员查询原厂任务状态，避免重复提交。'),
     'imm': ('service_error','IMM 人脸脱敏未开通','使用本地人脸遮挡或等待开通 IMM。'),
     'ims': ('service_error','IMS 云端擦除未接入','可选择 blur 本地模糊或 none 透传。'),
     'history': ('service_error','可灵工作区历史查询失败','请检查筛选条件。'),

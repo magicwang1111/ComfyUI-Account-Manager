@@ -91,6 +91,108 @@ def capture_submission(native, fd, name=HAPPY):
         native.create_video = create
 
 
+
+def ark_event(stage, status, data, request_id=''):
+    """Private diagnostic projection. Never persist inputs, URLs or free-form error text."""
+    data = data if isinstance(data, dict) else {}
+    meta = data.get('ResponseMetadata') or {}
+    error = data.get('error') or meta.get('Error') or {}
+    code = error.get('code') or error.get('Code') or ''
+    msg = str(error.get('message') or error.get('Message') or '')[:4096]
+    rid = request_id or data.get('request_id') or meta.get('RequestId') or ''
+    if not rid:
+        match = re.search(r'(?i)request[ _-]?id\s*[:=]\s*([a-z0-9_-]{12,100})', msg)
+        rid = match[1] if match else ''
+    record = {'stage':stage}
+    if type(status) is int and 100 <= status <= 599:
+        record['http'] = status
+    if isinstance(code, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_.-]{1,95}', code):
+        record['code'] = code
+    if isinstance(rid,str) and re.fullmatch(r'[a-zA-Z0-9_-]{12,100}',rid):
+        record['request_id'] = rid
+    if data.get('status') in ('queued','running','failed','succeeded','cancelled','expired'):
+        record['status'] = data['status']
+    usage = data.get('usage') or {}
+    for key in ('completion_tokens','total_tokens'):
+        if type(usage.get(key)) is int:
+            record[key] = usage[key]
+    if error:
+        text = (str(code)+' '+msg).lower()
+        record['fields'] = [k for k in ('duration','ratio','resolution','model','asset','image','audio','video','prompt','content','omni_reference_task_type','watermark','generate_audio','output_format') if re.search(r'(?<![a-z])'+k+r'(?![a-z])',text)]
+        index = re.search(r'content\[([0-9]{1,3})\]',text)
+        if index:
+            record['content_index'] = int(index[1])
+        for pattern, reason in [(r'video editing.*duration.*must be -1','editduration'),
+                (r'ratio.*adaptive','adaptive_ratio'),(r'tasktypemismatch','task_type_mismatch'),
+                (r'face|real.person|portrait','portrait'),(r'sensitive|moderation|riskcontrol','moderation'),
+                (r'not found|notfound|does not exist','not_found'),(r'permission|accessdenied','permission'),
+                (r'exceed|too many|maximum','limit'),(r'unsupported|not support','unsupported'),
+                (r'invalidparameter|invalid parameter','invalid_parameter')]:
+            if re.search(pattern,text):
+                record['reason'] = reason
+                break
+    return record
+
+
+
+
+def ark_failure(row):
+    if row.get('http') not in (400,422) and row.get('status') != 'failed':
+        return None
+    fallback = 'arkpoll' if row['stage']=='poll' else 'arkcreate'
+    return {'editduration':'editduration','adaptive_ratio':'arkratio','task_type_mismatch':'arkmode',
+            'portrait':'arkface','moderation':'arkreview','limit':'arklimit','unsupported':'arkformat',
+            'invalid_parameter':'arkparam','not_found':'arkasset' if 'asset' in row.get('fields',[]) else fallback}.get(row.get('reason'),fallback)
+
+
+def observe_ark(native, fd):
+    import json
+    def record(*args):
+        try:
+            row = ark_event(*args)
+            os.write(fd, (json.dumps(row, separators=(',',':'))+'\n').encode())
+            os.fsync(fd)
+            return ark_failure(row)
+        except Exception:
+            # An observation failure must never retry a paid operation.
+            pass
+    request = native.Client.request
+    def observed(client, method, path, **kwargs):
+        stage = 'create' if method == 'POST' else 'poll'
+        try:
+            result = request(client, method, path, **kwargs)
+        except Exception as exc:
+            code = record(stage, getattr(exc,'status_code',None), getattr(exc,'payload',None), getattr(exc,'am114_request_id',''))
+            if code:
+                raise rpc.faults.Failure('Ark request failed', code) from None
+            raise
+        if stage == 'create' or (isinstance(result,dict) and result.get('status') not in ('queued','running')):
+            code = record(stage, 200, result)
+            if code:
+                raise rpc.faults.Failure('Ark generation failed', code)
+        return result
+    native.Client.request = observed
+    errors = request.__globals__.get('VideoAPIError')
+    if errors is not None:
+        original = errors.from_response
+        def from_response(cls, response):
+            exc = original(response)
+            exc.am114_request_id = response.headers.get('x-request-id') or response.headers.get('x-tt-logid','')
+            return exc
+        errors.from_response = classmethod(from_response)
+    collect = native._collect_seedance_25_reference_content
+    def references(*args, **kwargs):
+        try:
+            return collect(*args, **kwargs)
+        except Exception as exc:
+            err = exc.__cause__ or exc
+            record('references',getattr(err,'status_code',None),getattr(err,'response',None))
+            if rpc.faults.classify(exc) in ('unknown','request'):
+                raise rpc.faults.Failure('Asset lookup failed','arkref') from None
+            raise
+    native._collect_seedance_25_reference_content = references
+
+
 def saved_receipt(fd, name):
     try:
         if name == HAPPY:
@@ -181,6 +283,7 @@ def child(plugin, name, directory):
         elif name == OMNI:
             require(plugin == provider_runtime.SEED)
             native = sys.modules[provider_runtime.PACKAGE + '.nodes']
+            observe_ark(native, int(os.environ['AM114_DIAG_FD']))
             capture_submission(native, int(os.environ['AM114_RECEIPT_FD']), name)
         if name in rpc.EXTRA:
             import provider_extra
@@ -209,6 +312,17 @@ def execute(key, name, directory, source, target, receipt_fd=None):
         require((key, name) in (('wan', HAPPY), ('seedance', OMNI)))
         env['AM114_RECEIPT_FD'] = str(receipt_fd)
         fds += (receipt_fd,)
+    if name == OMNI:
+        path = Path(os.readlink('/proc/self/fd/'+str(receipt_fd)))
+        require(path.parent == Path(os.environ['STATE_DIRECTORY']) and path.suffix == '.task')
+        with path.with_suffix('.jsonl').open('xb') as audit:
+            os.fchmod(audit.fileno(),0o600)
+            env['AM114_DIAG_FD'] = str(audit.fileno())
+            return run_child(key,name,directory,source,env,fds+(audit.fileno(),),testing)
+    return run_child(key,name,directory,source,env,fds,testing)
+
+
+def run_child(key,name,directory,source,env,fds,testing):
     source.seek(0)
     subprocess.run([sys.executable, '-B', '-s', str(Path(__file__).resolve()), 'invoke', rpc.PLUGINS[key], name, directory],
                    stdin=source, stdout=subprocess.DEVNULL, stderr=None if testing else subprocess.DEVNULL, env=env,
