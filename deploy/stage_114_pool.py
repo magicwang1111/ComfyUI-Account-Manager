@@ -8,6 +8,7 @@ import re
 import runpy
 import subprocess
 import tarfile
+import sys
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,8 @@ FILES = [f'deploy/{n}.py' for n in ('business_nodes canvas_114 canvas_events can
 FILES += ['utils/checkpoint.py','utils/executor_compat.py','utils/scheduler_store.py', 'monitor/pool_gateway.py', 'monitor/staff_114.py', 'monitor/source.py']
 
 PORTAL = ['monitor/canvas_extensions.py','monitor/canvas_media.py','monitor/canvas_114.py','monitor/static/app.js']
+NATIVE = ['deploy/'+name+'.py' for name in (
+    'pool_worker','provider_worker','canvas_media','roll_114','rename_114_videos','recover_114_wan')]
 BINARY = ('.wasm','.tflite')
 
 REMOTE = r'''
@@ -48,6 +51,9 @@ for name,data in json.loads(zlib.decompress(base64.b64decode(bundle))).items():
         with path.open('xb') as f:
             f.write(raw)
 print('release',revision,flush=True)
+if action == 'stage-native':
+    # Staging is immutable. No live writes or service restarts here.
+    sys.exit(0)
 if action in ('check-update','update'):
     # Management code and the tested application revision advance independently.
     print('installer',installer_rev,flush=True)
@@ -57,8 +63,15 @@ if action != 'stage':
 '''
 
 
-def package(rev, web=False):
-    files = list(FILES)
+def require_main(rev):
+    remote = subprocess.check_output(['git','ls-remote','--exit-code','origin','refs/heads/main'],
+                                     cwd=ROOT,text=True).split()
+    if remote != [rev,'refs/heads/main']:
+        raise ValueError('Stage only the tested commit at the current origin/main tip')
+
+
+def package(rev, web=False, *, native=False):
+    files = list(NATIVE if native else FILES)
     if web:
         assets = runpy.run_path(str(ROOT/'monitor/canvas_extensions.py'))['ASSETS']
         files.extend([*PORTAL, *('web/'+name for name in sorted(assets))])
@@ -74,7 +87,7 @@ def package(rev, web=False):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('host',help='SSH config alias for the managed 114 server')
-    parser.add_argument('action',choices=('stage','trial','stop-trial','status','preflight','activate','check-update','update'))
+    parser.add_argument('action',choices=('stage-native','stage','trial','stop-trial','status','preflight','activate','check-update','update'))
     parser.add_argument('--rev',default='HEAD')
     args=parser.parse_args()
     if args.host.startswith('-') or args.rev.startswith('-'):
@@ -83,7 +96,13 @@ def main():
     subprocess.run(['git','merge-base','--is-ancestor',rev,'origin/main'],cwd=ROOT,check=True)
     if not re.fullmatch('[0-9a-f]{40}',rev):
         raise ValueError('Invalid revision')
-    bundle = package(rev, web=args.action in ('check-update','update'))
+    if args.action in ('activate','update'):
+        subprocess.run([sys.executable,'-I',str(ROOT/'scripts/compatibility.py'),
+                        'release-check','--ref',rev],cwd=ROOT,check=True)
+    native = args.action=='stage-native'
+    if native:
+        require_main(rev)
+    bundle = package(rev, web=args.action in ('check-update','update'), native=native)
     installer, installer_rev = '', ''
     if args.action in ('check-update','update'):
         installer_rev=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
