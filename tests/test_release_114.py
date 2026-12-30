@@ -1,6 +1,5 @@
 from pathlib import Path
 import sqlite3
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -106,3 +105,101 @@ def test_resume_rejects_invalid_metrics(key,value):
     values[key]=value
     with pytest.raises(ValueError):
         evidence.measure('cross_worker_resume',values,'old','new')
+
+
+def test_evidence_collection_is_repeatable_and_rejects_incomplete_matrix(tmp_path):
+    from test_compatibility_114 import sample
+    from scripts import compatibility as gate
+    import json
+    dest = tmp_path/'review'
+    for check in gate.REQUIRED:
+        record = dict(ref='new',check=check,paid_calls=0,target='isolated',results=sample(check))
+        path = tmp_path/(check+'.json')
+        path.write_text(json.dumps(record))
+    accepted = evidence.collect(tmp_path,dest,'old','new')
+    assert len(accepted)==15 and accepted==evidence.collect(tmp_path,dest,'old','new')
+    for digest in accepted.values():
+        assert gate.digest(json.loads((dest/(digest+'.json')).read_bytes()))==digest
+    path = tmp_path/'mixed_version_resume.json'
+    record = json.loads(path.read_bytes())
+    record['results']['cases'][0]['creator']='new'
+    path.write_text(json.dumps(record))
+    with pytest.raises(ValueError,match='matrix'):
+        evidence.collect(tmp_path,dest,'old','new')
+
+
+def test_classify_reports_unregistered(monkeypatch):
+    from scripts import compatibility as gate
+    names = ['tests/test_'+n+'.py' for n in gate.FULL+gate.CANDIDATE]
+    monkeypatch.setattr(gate,'git',lambda cmd,*args:b'[]' if cmd=='show' else '\n'.join(names).encode())
+    gate.classify('new')
+    names.append('tests/sub/test_new.py')
+    with pytest.raises(ValueError,match='test_new.py'):
+        gate.classify('new')
+
+
+def test_deployment_checks_raw_and_normalized_versions(monkeypatch):
+    from scripts import compatibility as gate
+    monkeypatch.setattr(gate,'worker_files',lambda ref:{'a':'ok'})
+    rows = {str(p):dict(files={'a':'ok'},normalized={'a':'ok'},bootstrap='same',newer=[])
+            for p in driver.live.PORTS}
+    data = dict(workers=rows,shared=dict(folder_paths_sha256='x'))
+    assert gate.deployment('new',data)['passed']
+    rows['8184']['newer']=['a']
+    assert not gate.deployment('new',data)['passed']
+    rows['8184'].update(newer=[],files={'a':'crlf'})
+    result = gate.deployment('new',data)
+    assert not result['passed'] and result['workers']['8184']['source_differences']==[]
+    del rows['8184']
+    with pytest.raises(ValueError):
+        gate.deployment('new',data)
+
+
+@pytest.mark.asyncio
+async def test_trial_http_contract_and_privacy():
+    from scripts import trial_114 as trial, compatibility as gate
+    from aiohttp import web, ClientSession
+    from aiohttp.test_utils import TestServer
+    image, history = {}, {}
+    async def handler(request):
+        path = request.path
+        if path=='/ws':
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            await ws.send_json(dict(type='status',data=dict(sid='private-id')))
+            await ws.close()
+            return ws
+        if request.headers.get('other'):
+            if path=='/api/view':
+                raise web.HTTPForbidden()
+            return web.json_response({})
+        if path=='/api/upload/image':
+            form = await request.post()
+            image['png'] = form['image'].file.read()
+            return web.json_response(dict(type='input',name='private-name',subfolder=''))
+        if path=='/api/view':
+            return web.Response(body=image['png'])
+        if path=='/api/prompt':
+            payload = await request.json()
+            assert payload['partial_execution_targets']==['2'] and payload['number']==-5
+            job = payload['prompt_id']
+            history[job]=dict(status=dict(completed=True),outputs={'2':dict(images=['private-name'])})
+            return web.json_response(dict(prompt_id=job,node_errors={}))
+        if path=='/enqueue':
+            return web.json_response(dict(job=(await request.json())['job']))
+        if path.startswith('/api/history'):
+            return web.json_response(history)
+        if path.startswith('/am114/job/'):
+            return web.json_response(dict(status='completed'))
+        if path=='/api/queue':
+            return web.json_response(dict(queue_pending=[],queue_running=[]))
+        assert path=='/api/object_info'
+        return web.json_response({k:dict(input={},output=[]) for k in ('EmptyImage','PreviewImage')})
+    app = web.Application()
+    app.router.add_route('*','/{tail:.*}',handler)
+    async with TestServer(app) as server, ClientSession() as client, ClientSession(headers={'other':'1'}) as other:
+        from unittest.mock import patch
+        with patch.object(trial,'BASE',str(server.make_url('')).rstrip('/')):
+            nodes,http = await trial.native(client,client,other,'synthetic')
+    assert set(http)==gate.HTTP-{'POST /am/api/prompt','POST /upload/mask'}
+    assert 'private-' not in str(http) and next(iter(history)) not in str(http)

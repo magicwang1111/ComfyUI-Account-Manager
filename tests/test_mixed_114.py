@@ -21,6 +21,8 @@ def modules(prefix):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('creator,resumer', [('old','old'),('old','new'),('new','new'),('new','old')])
 async def test_mixed(creator,resumer,monkeypatch,tmp_path):
+    if not (Path.cwd()/'previous/deploy/pool_calls.py').is_file():
+        pytest.skip('Use regression --offline --suite candidate --oracle <stable> for two Git trees')
     versions = {'old':modules('previous.'), 'new':modules('')}
     a, dispatch, db = versions[creator]
     b, recovery, reopened = versions[resumer]

@@ -1,5 +1,6 @@
 """114 compatibility gates. Only inspect committed Git objects and offline artifacts."""
 import argparse
+import asyncio
 import ast
 import hashlib
 import io
@@ -21,7 +22,7 @@ CANDIDATE = 'compatibility_114 roll_114 stage_native 114_native release_114 mixe
 if not __package__:
     sys.path.insert(0, str(ROOT))
 from scripts import evidence_114
-from deploy import stage_114_pool as stage
+from deploy import stage_114_pool as stage, runtime_114 as runtime
 REQUIRED = tuple(evidence_114.RULES)
 
 
@@ -155,7 +156,10 @@ def regression(ref, oracle, suite, cases=None, comfy=None):
         if comfy:
             (base/'folder_paths.py').write_bytes((comfy/'folder_paths.py').read_bytes())
         for revision, testing in ((ref, False), (ref if suite == 'candidate' else oracle, True)):
-            for name, data in files(revision, '*.py'):
+            patterns = ['*.py']
+            if suite=='candidate' and not testing:
+                patterns.extend(['monitor/static/app.js','monitor/static/business/migrate.js'])
+            for name, data in files(revision, *patterns):
                 if name.startswith('tests/') != testing:
                     continue
                 path = root/name
@@ -231,7 +235,7 @@ def incidents():
 def snapshot(ref, observations=None):
     result = inventory(ref)
     if observations:
-        raw = json.loads(observations.read_bytes())
+        raw = observations if isinstance(observations,dict) else json.loads(observations.read_bytes())
         if raw['ref'] != ref or not raw['versions'] or not HTTP <= raw['http'].keys():
             raise ValueError('Incomplete or mismatched runtime evidence')
         result['nodes'] = node_contract(raw['object_info'])
@@ -249,10 +253,12 @@ def validate_review(old, new, approval, read):
         raise ValueError('Missing stable runtime contract')
     if not new.get('nodes') or not new.get('versions') or not HTTP <= new.get('http', {}).keys():
         raise ValueError('Missing candidate runtime contract')
+    if not new['registry'] or not set(new['registry']) <= new['nodes'].keys():
+        raise ValueError('Candidate registration coverage incomplete')
     if not old['registry'] or not set(old['registry']) <= old['nodes'].keys():
         raise ValueError('Stable registration coverage incomplete')
     if (approval['baseline'] != digest(old) or approval['candidate'] != digest(new) or
-            approval['paid_calls'] != 0 or not approval['reviewer'].strip() or approval['rollback'] != old['ref']):
+            not evidence_114.valid(approval['paid_calls'],0) or not approval['reviewer'].strip() or approval['rollback'] != old['ref']):
         raise ValueError('Approval does not match these snapshots')
     for check in REQUIRED:
         record = approval['checks'][check]
@@ -260,14 +266,36 @@ def validate_review(old, new, approval, read):
             raise ValueError('Missing acceptance: '+check)
         evidence = read('evidence/'+record+'.json')
         evidence_114.validate(check,evidence,old['ref'],new['ref'])
-        if (digest(evidence) != record or evidence['ref'] != new['ref'] or evidence['check'] != check
-                or evidence['passed'] is not True or not evidence['results'] or evidence['paid_calls'] != 0):
+        if digest(evidence) != record:
             raise ValueError('Invalid acceptance: '+check)
+    if 'folder_paths_sha256' in new['versions'] and read('evidence/'+approval['checks']['comfy_helpers']+'.json')['results']['folder_paths_sha256'] != new['versions']['folder_paths_sha256']:
+        raise ValueError('Helper tests used another ComfyUI')
     actual = differences(old, new)
     allowed = approval['approved_changes']
     if any(not reason.strip() or change not in actual for change, reason in allowed.items()):
         raise ValueError('Stale or unexplained exception')
     return [diff for diff in actual if diff not in allowed]
+
+
+def worker_files(ref):
+    src = {k:v.decode().replace('\r\n','\n') for k,v in files(ref,'deploy/*.py','utils/*.py')}
+    return stage.worker_manifest(src)
+
+
+def deployment(ref, observed):
+    expected = worker_files(ref)
+    workers = observed['workers']
+    if set(workers)!={str(i) for i in runtime.PORTS}:
+        raise ValueError('Expected all eight workers')
+    def mismatches(actual):
+        return sorted(k for k in set(actual)|set(expected) if actual.get(k)!=expected.get(k))
+    rows = {port:dict(files=mismatches(w['files']),source_differences=mismatches(w['normalized']),
+                      changed_since_start=w['newer']) for port,w in workers.items()}
+    shared = observed['shared']
+    return dict(ref=ref,workers=rows,shared=runtime.fingerprint(shared),folder_paths_sha256=shared['folder_paths_sha256'],
+                bootstrap=sorted({w['bootstrap'] for w in workers.values()}),
+                passed=len({w['bootstrap'] for w in workers.values()})==1 and
+                       all(not any(row.values()) for row in rows.values()))
 
 
 def release(ref, comfy):
@@ -301,8 +329,7 @@ def release(ref, comfy):
         versions = data['versions']
         if not all(evidence_114.valid(versions[k],'hash') for k in ('shared','bootstrap','folder_paths_sha256')):
             errors.append('Missing reviewed component fingerprints')
-        src = {k:v.decode().replace('\r\n','\n') for k,v in files(data['ref'],'deploy/*.py','utils/*.py')}
-        if versions['worker']!=stage.worker_manifest(src):
+        if versions['worker']!=worker_files(data['ref']):
             errors.append('Worker manifest differs from reviewed source')
     plan = dict(ref=ref,baseline=old['ref'],review=review,previous=old['versions']['worker'],
                 **{key:new['versions'][key] for key in ('worker','bootstrap','shared')})
@@ -326,11 +353,16 @@ def release(ref, comfy):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action',required=True)
-    for name in ('inventory','baseline','compare','regression','incidents','release-check','collect-evidence'):
+    for name in ('inventory','baseline','compare','regression','incidents','release-check','collect-evidence','inspect-deployment','collect-runtime'):
         p = sub.add_parser(name)
         p.add_argument('--out',type=Path)
         if name != 'incidents':
             p.add_argument('--ref', default='main' if name=='compare' else 'HEAD',required=name=='baseline')
+        if name == 'collect-runtime':
+            p.add_argument('--target',choices=['isolated'],required=True)
+            p.add_argument('--gateway',type=Path,required=True)
+        if name == 'inspect-deployment':
+            p.add_argument('--observations',type=Path,required=True)
         if name == 'collect-evidence':
             p.add_argument('--stable',required=True)
             p.add_argument('--source',type=Path,required=True)
@@ -354,6 +386,12 @@ def main():
             ref = commit(args.ref)
         if args.action == 'incidents':
             report = incidents()
+        elif args.action == 'collect-runtime':
+            from scripts import trial_114
+            raw = asyncio.run(trial_114.collect(ref,json.loads(args.gateway.read_bytes())))
+            report = snapshot(ref,raw)
+        elif args.action == 'inspect-deployment':
+            report = deployment(ref,json.loads(args.observations.read_bytes()))
         elif args.action == 'collect-evidence':
             report = dict(ref=ref,checks=evidence_114.collect(args.source,args.dest,commit(args.stable),ref))
         elif args.action == 'regression':

@@ -1,7 +1,7 @@
 """Read-only 114 deployment fingerprints. No credentials, task rows or service arguments are exported."""
 import hashlib
 import json
-import os
+import time
 from pathlib import Path
 import re
 import sqlite3
@@ -49,12 +49,15 @@ def worker(port):
     if not mount.samefile(source) or Path(source).resolve() != Path(source):
         raise ValueError('Runtime/config mount mismatch')
     files = tree(mount)
-    started = int(Path('/proc/stat').read_text().split('btime ')[1].split()[0]) + float(
-        (proc/'stat').read_text().rsplit(')', 1)[1].split()[19])/os.sysconf('SC_CLK_TCK')
-    changed = [name for name in files if (mount/name).stat().st_ctime >= started-1]
+    # /proc/stat btime rounds down to a whole second. A freshly installed file can
+    # otherwise look newer than the service that was started just after installation.
+    started = int(show(unit,'ExecMainStartTimestampMonotonic'))/1e6 + time.time()-time.monotonic()
+    changed = [name for name in files if (mount/name).stat().st_ctime >= started-.01]
+    normalized = {name:hashlib.sha256((mount/name).read_bytes().replace(b'\r\n',b'\n')).hexdigest()
+                  for name in files}
     if int(show(unit,'MainPID')) != pid:
         raise ValueError('Worker changed during inspection')
-    return dict(pid=pid, source=source, files=files, newer=sorted(changed),
+    return dict(pid=pid, source=source, files=files, normalized=normalized, newer=sorted(changed),
                 bootstrap=sha(root/'ComfyUI/main.py'), unit=sha(Path(show(unit,'FragmentPath'))))
 
 
