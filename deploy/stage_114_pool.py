@@ -20,7 +20,8 @@ FILES = [f'deploy/{n}.py' for n in ('business_nodes canvas_114 canvas_events can
          'provider_video provider_wire provider_worker pool_dispatch install_114_pool handover_114_pool rolling_114 roll_114 runtime_114').split()]
 FILES += ['utils/checkpoint.py','utils/executor_compat.py','utils/scheduler_store.py', 'monitor/pool_gateway.py', 'monitor/staff_114.py', 'monitor/source.py']
 
-PORTAL = ['monitor/canvas_extensions.py','monitor/canvas_media.py','monitor/canvas_114.py','monitor/static/app.js']
+PORTAL = ['monitor/canvas_extensions.py','monitor/canvas_media.py','monitor/canvas_114.py','monitor/static/app.js',
+          'monitor/static/business/migrate.js']
 PROVIDER = ['deploy/provider_'+name+'.py' for name in (
     'client faults fields methods video wire worker native native_check runtime service audit bailian drama extra').split()]
 NATIVE = sorted(set(PROVIDER + ['deploy/'+name+'.py' for name in (
@@ -38,7 +39,8 @@ for folder in (root.parent.parent, root.parent, root):
     if folder.resolve()!=folder or folder.stat().st_uid or folder.stat().st_mode & 0o022:
         raise RuntimeError('Untrusted release path')
 for name,data in json.loads(zlib.decompress(base64.b64decode(bundle))).items():
-    if not (re.fullmatch('(deploy|monitor|utils)/[a-z0-9_]+[.]py',name) or name=='monitor/static/app.js'
+    if not (re.fullmatch('(deploy|monitor|utils)/[a-z0-9_]+[.]py',name)
+            or name in ('monitor/static/app.js','monitor/static/business/migrate.js')
             or re.fullmatch('web/((video/(vision/)?)|js/)[A-Za-z0-9_-]+[.](mjs|js|wasm|txt|tflite)',name)):
         raise ValueError('Unexpected release member')
     path=root/name
