@@ -22,6 +22,7 @@ PLUGINS = {
 }
 PREVIEW = {'ComfyUI-Seedance Preview Video':'seedance', 'Comfyui-Kling-Wrapper Preview Video':'kling',
            'Wan 3.0 API Preview Video':'wan'}
+TASK = 'ComfyUI-LLM Agent Task'
 AGENT = 'ComfyUI-LLM Qwen Agent'
 CONCAT = 'ComfyUI-LLM Timestamp Concat'
 # Each extension has its own socket, UID and a single systemd credential.
@@ -137,6 +138,7 @@ def dispatch_routes(graph, pending):
 
 PLUGINS.update(EXTENSIONS)
 EXTRA = dict(EXTRA, **{name: (key,len(layout)) for name,(key,_,layout) in HANDLERS.items()})
+EXTRA[TASK] = EXTRA['ComfyUI-LLM Agent SDK']
 REMOTE = methods.SUPPORTED | {AGENT} | frozenset(EXTRA)
 HEADER_LIMIT = 65536
 TIMEOUT = 3900
@@ -208,6 +210,8 @@ def transfer(source, target, size):
 def exchange(prompt_id, node_id, name, source, target):
     """One exchange only, with private seekable files. The owner decides how to persist it."""
     wire.require(name in REMOTE)
+    if name == TASK:
+        name = 'ComfyUI-LLM Agent SDK'
     size = source.seek(0, 2)
     wire.require(0 < size <= wire.MAX_BYTES)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:

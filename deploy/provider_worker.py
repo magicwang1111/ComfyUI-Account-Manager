@@ -21,9 +21,9 @@ else:
     from provider_fields import AGENT, V3, CAPTIONS, QIMAGE, ADVANCED, SDK, GEMINI, CONCAT, GROUP, OMNI, UPLOAD, dynamic, slot
 
 if __package__:
-    from .provider_client import NATIVE
+    from .provider_client import NATIVE, TASK
 else:
-    from provider_client import NATIVE
+    from provider_client import NATIVE, TASK
 
 AUDIO_PREVIEW = 'Comfyui-Kling-Wrapper Preview Audio'
 WAN_IMAGE = 'Wan27ImageAPI'
@@ -102,6 +102,8 @@ class Ports(dict):
 
 
 def public_schema(original, name):
+    if name == TASK:
+        name = SDK
     schema = original.GET_NODE_INFO_V1()['input'] if name in V3 else original.INPUT_TYPES()
     # No original execution, lazy dispatch hook or hidden workflow data is required.
     result = {}
@@ -170,6 +172,8 @@ def concatenate(refs, one, two):
 
 
 def parameters(schema, inputs, name):
+    if name == TASK:
+        name = SDK
     allowed = set(schema.get('required', {})) | set(schema.get('optional', {}))
     hidden = {'dynprompt','unique_id','extra_pnginfo'} - allowed
     allowed.update(k for k in inputs if dynamic(QIMAGE if name == WAN_IMAGE else name, k))
@@ -396,6 +400,10 @@ def adapter(original, name, jobs, deferred=None):
                 if result is None:
                     from comfy_execution.graph import ExecutionBlocker
                     return tuple(ExecutionBlocker(None) for _ in self.RETURN_TYPES)
+            if name == TASK:
+                require(type(result) is tuple and len(result)==3 and isinstance(result[1],str))
+                # The private queue parks the parent job. Its ID remains the lookup key.
+                return {'ui':{'agent_task_id':[context.prompt_id], 'text':[result[1]]}, 'result':(context.prompt_id,)}
             require(type(result) is tuple and len(result) == len(self.RETURN_TYPES))
             if name == CAPTIONS:
                 return finish(result)
@@ -437,7 +445,14 @@ def adapter(original, name, jobs, deferred=None):
     for attr in METADATA:
         if hasattr(original, attr):
             setattr(Remote, attr, getattr(original, attr))
-    if name in (QIMAGE, WAN_IMAGE):
+    if name == TASK:
+        Remote.OUTPUT_NODE = True
+        Remote.RETURN_TYPES = ('STRING',)
+        Remote.RETURN_NAMES = ('task_id',)
+        Remote.OUTPUT_IS_LIST = (False,)
+        Remote.IS_CHANGED = staticmethod(lambda **kwargs: float('nan'))
+        Remote.DESCRIPTION = '114 · 复用当前任务 ID，等待时释放执行实例。支持文本与图片分析，结果在当前任务历史中查看。'
+    elif name in (QIMAGE, WAN_IMAGE):
         Remote.RETURN_TYPES = ('IMAGE', 'MASK', 'STRING')
         Remote.OUTPUT_IS_LIST = (True, True, False)
     elif name == ADVANCED:
