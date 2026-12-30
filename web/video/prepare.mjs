@@ -1,4 +1,4 @@
-import { image, fitImage } from './image.mjs?v=2';
+import { image, fitImage } from './image.mjs?v=3';
 const video = file => file instanceof File && (file.type.startsWith('video/') ||
     /\.(mp4|m4v|mov|webm|mkv|avi|mts|m2ts|flv|wmv|3gp|mpg|mpeg|ts)$/i.test(file.name));
 const durations = new WeakMap();

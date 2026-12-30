@@ -109,13 +109,20 @@ async def worker_media_problem(response,graph):
         return None
     try:
         data=await response.json()
-        if not isinstance(data,dict) or data.get('error')!='media_missing':
+        if not isinstance(data,dict) or data.get('error') not in ('media_missing','reference_budget'):
             return None
         key,field=data['node_id'],data['field']
         if not isinstance(key,str) or key not in graph or not isinstance(field,str):
             return None
         from .canvas_business import LOAD
         kind=graph[key]['class_type']
+        if data['error']=='reference_budget':
+            if (not re.fullmatch(r'image_[0-9]{1,2}|reference_images',field) or field not in graph[key]['inputs']
+                    or not re.fullmatch(r'[0-9:]+',key)):
+                return None
+            message=f'节点 {key} 的参考图解码后超过传输限制（单张 256 MiB，合计 512 MiB）。请刷新画布后重新运行，或减少参考图。'
+            error=dict(type='reference_budget',message=message,details='',extra_info={'input_name':field})
+            return web.json_response({'error':error,'node_errors':{key:{'errors':[error],'dependent_outputs':[]}}},status=400)
         if ((kind in LOAD and field==LOAD[kind][0]) or
                 (kind=='MediaInput.Files' and re.fullmatch(r'manifest\.items\[[0-9]+\]\.file',field))):
             return media_problem(key,field,True)
@@ -144,8 +151,9 @@ async def dispatch(request, sock, policy, validate, *, business=False, workspace
         if request.path == '/am/uploads/limits' and request.method == 'GET':
             if not policy.get('web_upload'):
                 raise web.HTTPForbidden()
-            # Match the classic PortLeases defaults and the 114 decoder budget.
-            return web.json_response(dict(image=3<<20, video=15<<20, pixels=4096**2, still=True))
+            # 1K is an area target. Reserve 64 MiB of the RPC envelope for non-image inputs.
+            return web.json_response(dict(image=3<<20, video=15<<20, pixels=1024**2, still=True,
+                                          targetPixels=1024**2, referenceBytes=448<<20))
         if canvas_media.supports(request):
             try:
                 async with connect() as session:

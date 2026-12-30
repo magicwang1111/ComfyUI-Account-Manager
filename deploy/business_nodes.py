@@ -1,9 +1,16 @@
 """Load the installed business plugins. ComfyUI validates node schemas at submission."""
+import asyncio
 import json
 from pathlib import Path
 import re
 
 from aiohttp import web
+from PIL import Image
+
+if __package__:
+    from .provider_wire import MAX_BYTES, MAX_TENSOR
+else:
+    from provider_wire import MAX_BYTES, MAX_TENSOR
 
 
 # (installed repository, native class names)
@@ -415,10 +422,46 @@ def check_file(directory,node_id,field,value,ext):
         fail()
 
 
+REFERENCE_NODES = {'HappyWan Preview Reference To Video', 'ComfyUI-Seedance 2.5 Omni-to-Video',
+                   'ComfyUI-Seedance Multimodal-to-Video', 'Wan 3.0 API Reference To Video'}
+
+
+def check_references(graph, directory):
+    # Only statically known LoadImage outputs. Dynamic nodes remain subject to the wire limits.
+    sizes = {}
+    for node_id, node in graph.items():
+        if (not isinstance(node, dict) or not isinstance(node.get('inputs'), dict)
+                or not isinstance(node.get('class_type'), str) or node['class_type'] not in REFERENCE_NODES):
+            continue
+        total = 0
+        for field, link in node['inputs'].items():
+            if not re.fullmatch(r'image_[0-9]{1,2}|reference_images', field) or not linked(link) or link[1] != 0:
+                continue
+            source = graph.get(link[0])
+            if (not isinstance(source, dict) or source.get('class_type') != 'LoadImage'
+                    or not isinstance(source.get('inputs'), dict)):
+                continue
+            name = source['inputs'].get('image')
+            if not isinstance(name, str):
+                continue
+            if name not in sizes:
+                # check_file has already verified this account's input path. Read headers only.
+                try:
+                    with Image.open(directory/name, formats=['PNG','JPEG','WEBP','BMP','GIF']) as image:
+                        sizes[name] = image.width * image.height * 12
+                except (OSError, ValueError, Image.DecompressionBombError):
+                    continue  # Native loader handles unreadable images.
+            total += sizes[name]
+            if total >= MAX_BYTES or sizes[name] > MAX_TENSOR:
+                raise web.HTTPBadRequest(content_type='application/json',text=json.dumps({
+                    'error':'reference_budget', 'node_id':node_id, 'field':field}))
+
+
 def check_prompt(graph,directory,targets=None):
     if not isinstance(graph,dict):
         raise web.HTTPBadRequest()
-    for node_id,node in active_graph(graph,targets).items():
+    active = active_graph(graph,targets)
+    for node_id,node in active.items():
         if not isinstance(node,dict) or not isinstance(node.get('inputs'),dict) or not isinstance(node.get('class_type'),str):
             continue  # Let ComfyUI report malformed nodes.
         name, fields = node['class_type'], node['inputs']
@@ -455,6 +498,8 @@ def check_prompt(graph,directory,targets=None):
                     raise web.HTTPBadRequest()
                 fields['folder']=rel+' [input]'
 
+    check_references(active, directory)
+
 
 def unsafe_path(value):
     return ('\0' in value or value.startswith(('/', '\\')) or '..' in value.replace('\\','/').split('/')
@@ -476,6 +521,7 @@ async def business(request, handler):
         body=await request.json()
         if not isinstance(body,dict):
             raise web.HTTPBadRequest()
-        check_prompt(body.get('prompt'),Path(folder_paths.get_input_directory()),body.get('partial_execution_targets'))
+        await asyncio.to_thread(check_prompt, body.get('prompt'), Path(folder_paths.get_input_directory()),
+                                body.get('partial_execution_targets'))
         request._read_bytes=json.dumps(body,ensure_ascii=False).encode()
     return await handler(request)
