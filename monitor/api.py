@@ -390,6 +390,10 @@ async def detail(request):
         result.update(await state.metadata())
         return web.json_response(result)
     try:
+        result['provider_audit'] = await state.work(state.source.provider_audit, result['prompt_id'], result['owner_id'])
+    except (OSError, sqlite3.Error, ValueError, RuntimeError):
+        result['provider_audit'] = None
+    try:
         result['cloud_calls'] = await state.work(state.source.cloud_calls, result['prompt_id'], result['owner_id'])
         result['cloud_calls_available'] = True
     except (OSError, sqlite3.Error, ValueError, RuntimeError):

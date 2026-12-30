@@ -260,6 +260,26 @@ class Source:
                     WHERE r.prompt_id=? AND j.owner_id=? ORDER BY r.created_at LIMIT 100""", (prompt_id, owner_id))]
             return {'cancel_requests': requests, 'api_recovery': recovery}
 
+    def provider_audit(self, prompt_id, owner_id):
+        from .provider_evidence import evidence
+        with closing(self.connect()) as db:
+            rows = db.execute("""SELECT a.recorded_at,a.method,a.response_status,a.repeat_count,
+                        substr(a.response_body,1,4096),a.error FROM scheduler_api_logs a
+                        JOIN scheduler_jobs j ON j.prompt_id=a.prompt_id
+                        WHERE a.prompt_id=? AND j.owner_id=? AND a.client='am114.v1'
+                        ORDER BY a.sequence DESC LIMIT 100""", (prompt_id,owner_id)).fetchall()
+        result = []
+        for stamp, method, status, repeats, body, error in rows:
+            try:
+                item = evidence(json.loads(body))
+            except (ValueError, TypeError, AttributeError, RecursionError):
+                continue
+            item.update(recorded_at=safe_timestamp(stamp), method=method, http=status, repeats=repeats)
+            if error and status is None:
+                item['transport'] = error
+            result.append(item)
+        return result
+
     def cloud_calls(self, prompt_id, owner_id):
         with closing(self.connect()) as db:
             columns = self.columns(db, "scheduler_cloud_calls")
