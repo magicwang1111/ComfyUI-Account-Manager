@@ -1,0 +1,29 @@
+{
+  "approved_changes": {
+    "node VHS_LoadImagePath required/image": "复核稳定版与候选的原始节点响应，九个允许的图片扩展名仅排列顺序变化，输入类型、占位符、默认值和允许集合不变，不影响工作流和文件选择。"
+  },
+  "baseline": "6b00ddc9de9b24a3f78573dbd49bc319d7bfeeaf4182b17d030db5843a77ca3f",
+  "candidate": "95beb9be961aeafaa22bd1f4836d7df3256ab30b0178362fe2b8db87c48c3f78",
+  "checks": {
+    "admin_audit": "672b3a1b903ef40c52f430b7d05406fe10f85753741880369ea1bc8f7262272a",
+    "billing": "ccfccd67a8adcaf6e8e99ffc2a3ef5ff7e2b5cc8671e0c09943a4aaa9a0d1207",
+    "browser_canvas": "21a2d3b50cd078b9142d7c268969a9b01a989e6dd39056af8cf7a9541c03fea8",
+    "comfy_helpers": "6bfdf29753b00d6d17a69d8374470a063ff03f2f79ae17c3b5730f83ec55eb8a",
+    "cross_worker_resume": "cff6e193171147a886a905f90dc9cd9d6575c66d3ca8aa5161a1b9f94ee5bb34",
+    "durable_receipts": "1ea8f3e50218b2f45d8ae5a52827987f682826ea369ead0c1a0d9cd403ec6d6b",
+    "history_refill": "6d042838c2bcff4a273be81aa07782c7f84b2c94060109756ef40dbf16b512ed",
+    "linux_transfer": "4e67eee2578e82d6cf29faa720756a4f8bc9cc5b1f62d765c93d3ff25fed7728",
+    "mixed_version_resume": "931753218fe9a0c072517b2e9ba28276996750689175af53c6f927ad7e196168",
+    "preview_download_range": "28188e1a503c03fbec3f81b8df60ea8010be247721d914e667c8be46322835f5",
+    "provider_replay": "06bbc920d8cf660f4f01875b735a0e44ea32d22c52acbd08e7a0a14d6dea33d8",
+    "ubuntu_acl": "eed78245ddc91bf8fbd1b1f07926977789eac229c2eb4e536e61cd6d7890446f",
+    "worker_release": "52f69776782bb4c6de27840e524c72e29ba0ec5144d33f872c5ae1145056137d",
+    "workflow_replay": "dca30ccc1f4b3a1294880430f2de59306b61180baaa09872bc2a04ecb231ef15",
+    "workspace_isolation": "15e6399359982068b4777b6520cd945fd1f031fc3b658367cd393f9689de13d7"
+  },
+  "dependency_reason": "本次 Worker 仅更新 canvas_media.py，允许原图在既有 256 MiB 上限内直传并支持单帧 AVIF，保留像素与长边限制、元数据清理和无损 PNG 存储，新增尺寸超限标记。引导、共享指纹及 ComfyUI 依赖不变。员工网关和浏览器扩展另行核验发布。",
+  "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+  "paid_calls": 0,
+  "reviewer": "Codex independent reviewer /root/review114",
+  "rollback": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa"
+}
