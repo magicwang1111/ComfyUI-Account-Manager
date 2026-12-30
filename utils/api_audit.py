@@ -35,6 +35,7 @@ _fallback_lock = threading.Lock()
 _recorder = None
 _installed = False
 _observer = None
+_projection = None
 _suspended = contextvars.ContextVar("account_manager_audit_suspended", default=False)
 
 
@@ -271,6 +272,11 @@ def _record(client, request, response=None, error: BaseException = None, *, stre
             # Audit and execution must continue even if a checkpoint cannot be saved.
             logging.getLogger("ComfyUI-Account-Manager").error("API recovery checkpoint could not be saved")
     try:
+        if _projection is not None:
+            # Isolated providers must never serialize raw request data, even on errors.
+            _recorder(prompt_id=prompt_id, recorded_at=time.time(), client=client,
+                      **_projection(request, response, error, stream))
+            return
         response_body = None
         # Reading .content consumes the raw stream used by COS and other downloaders.
         if response is not None and not stream:
@@ -313,8 +319,9 @@ def _fallback_request(method, url, kwargs):
     return request
 
 
-def install_api_audit(recorder, observer=None) -> None:
-    global _installed, _recorder, _observer
+def install_api_audit(recorder, observer=None, *, projection=None) -> None:
+    global _installed, _recorder, _observer, _projection
+    _projection = projection
     _recorder = recorder
     _observer = observer
     if _installed:
@@ -365,8 +372,34 @@ def install_api_audit(recorder, observer=None) -> None:
             _record("httpx-async", response.request, response)
             return response
 
-        httpx.Client.request = httpx_request
-        httpx.AsyncClient.request = httpx_async_request
+        if projection is None:
+            httpx.Client.request = httpx_request
+            httpx.AsyncClient.request = httpx_async_request
+        else:
+            # SDKs also call send directly. Hook one layer only, including streaming.
+            send = httpx.Client.send
+            send_async = httpx.AsyncClient.send
+
+            def sync_send(client, request, **kwargs):
+                try:
+                    response = send(client, request, **kwargs)
+                except Exception as exc:
+                    _record("httpx", request, error=exc)
+                    raise
+                _record("httpx", request, response, stream=kwargs.get("stream", False))
+                return response
+
+            async def async_send(client, request, **kwargs):
+                try:
+                    response = await send_async(client, request, **kwargs)
+                except Exception as exc:
+                    _record("httpx-async", request, error=exc)
+                    raise
+                _record("httpx-async", request, response, stream=kwargs.get("stream", False))
+                return response
+
+            httpx.Client.send = sync_send
+            httpx.AsyncClient.send = async_send
     except ImportError:
         pass
 
