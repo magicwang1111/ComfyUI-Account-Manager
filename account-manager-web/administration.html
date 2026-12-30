@@ -15,8 +15,12 @@
 <p id="member-hint"></p><p id="member-error" class="warn" role="alert"></p>
 <div class="member-tools"><button type="button" id="member-cancel">取消</button><button id="member-save" class="primary">保存</button></div>
 </form></dialog></section>
-<section id="ports"><h2>端口访问限制</h2><p>管理员永久豁免。默认先观察，正式启用前通知用户保存工作流。降低额度保留当前端口，阻止新增；释放端口不取消后台任务。</p>
-<form id="port-config"><div id="port-fields" class="fields"></div><button>保存全局配置</button><button type="button" id="cleanup">清理失效租约</button></form>
+<section id="ports"><div id="pool-access" hidden>
+<h2>共享工作区</h2><p>每个账号固定分配一个工作区，多个账号可共用同一端口。在线表示最近 5 分钟有活动。任务可能由其他实例执行。</p>
+<div id="pool-summary" class="cards"></div><div id="pool-ports" aria-label="按工作区端口筛选"></div>
+<label>查找账号 <input type="search" id="pool-search" placeholder="输入用户名"></label>
+</div><div id="lease-access"><h2>端口访问限制</h2><p>管理员永久豁免。默认先观察，正式启用前通知用户保存工作流。降低额度保留当前端口，阻止新增；释放端口不取消后台任务。</p>
+<form id="port-config"><div id="port-fields" class="fields"></div><button>保存全局配置</button><button type="button" id="cleanup">清理失效租约</button></form></div>
 <h2>用户端口管理</h2><div id="accounts" class="scroll"></div><h2>最近操作记录</h2><div id="events" class="scroll"></div></section>
 <section id="direct" hidden><div class="api-heading"><h2>直连 API 资源保护</h2>
 <button id="direct-refresh">刷新状态</button><button id="direct-switch" disabled>暂停直连 API</button></div>
@@ -74,7 +78,7 @@
 <button disabled>保存素材上传限制</button> <output aria-live="polite"></output>
 </form></details>
 </section>
-<section id="uploads" hidden><h2>素材上传监控</h2><p>服务端应用读取速度包含缓冲影响，不等于网卡速率或浏览器发送速率。请求进度包括 multipart 边界；文件字节单独统计。1 MB/s = 8 Mbps。未知值显示 —。</p>
+<section id="uploads" hidden><h2>素材上传监控</h2><p hidden id="gateway-state" role="status"></p><p>服务端应用读取速度包含缓冲影响，不等于网卡速率或浏览器发送速率。请求进度包括 multipart 边界；文件字节单独统计。1 MB/s = 8 Mbps。未知值显示 —。</p>
 <details><summary>监控与告警设置</summary><form id="upload-config"><div id="upload-fields" class="fields"></div><button>保存上传配置</button></form></details>
 <div class="filters"><label>用户 <select id="user"><option value="">全部账号</option></select></label><label>端口 <input id="port" type="number" placeholder="全部"></label>
 <select id="range"><option value="1">最近1小时</option><option value="today" selected>今日</option><option value="24">最近24小时</option><option value="168">最近7天</option><option value="custom">自定义</option></select>

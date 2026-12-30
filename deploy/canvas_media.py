@@ -180,7 +180,10 @@ async def upload(request, directory):
                 if not src.tell() or fields.get('type','input') != 'input':
                     raise ValueError
                 parts = folders(fields.get('subfolder',''))
-                return web.json_response(await asyncio.to_thread(normalize,src,directory,parts,extension,route))
+                # Original file length before normalization. Consumed only on the private socket.
+                size = src.tell()
+                result = await asyncio.to_thread(normalize,src,directory,parts,extension,route)
+                return web.json_response(result, headers={'X-AM-File-Bytes': str(size)})
         except subprocess.TimeoutExpired:
             raise web.HTTPGatewayTimeout() from None
         except (ValueError,TypeError,KeyError,ZeroDivisionError,OverflowError,AssertionError,OSError,SyntaxError,

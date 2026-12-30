@@ -68,6 +68,7 @@
   "tests/test_mounted_credentials.py",
   "tests/test_passkey.py",
   "tests/test_pool_home.py",
+  "tests/test_pool_panel.py",
   "tests/test_pool_resources.py",
   "tests/test_port_upload.py",
   "tests/test_provider_ark.py",

@@ -155,6 +155,9 @@ def application(root, config, monitor_uid):
             raise web.HTTPForbidden()
         data = await request.json()
         kind = request.match_info['kind']
+        if kind == 'upload_config' and pool:
+            settings = await asyncio.to_thread(leases.config)
+            return web.json_response({k:v for k,v in settings.items() if k.startswith('upload_')})
         if kind == 'uploads':
             source = jobs/'upload-monitor'
             if not source.is_dir():

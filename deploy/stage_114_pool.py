@@ -20,7 +20,11 @@ FILES = [f'deploy/{n}.py' for n in ('business_nodes canvas_114 canvas_events can
          'provider_video provider_wire provider_worker pool_dispatch install_114_pool handover_114_pool rolling_114 roll_114 runtime_114').split()]
 FILES += ['utils/checkpoint.py','utils/executor_compat.py','utils/scheduler_store.py', 'monitor/pool_gateway.py', 'monitor/staff_114.py', 'monitor/source.py']
 
-PORTAL = ['monitor/canvas_extensions.py','monitor/canvas_media.py','monitor/canvas_114.py','monitor/static/app.js',
+# Shared-service artifacts are staged with the portal, never installed by rolling-update.
+PANEL = ['monitor/'+name+'.py' for name in ('api','local_policy','pool_panel','policy_service',
+         'gateway_uploads','upload_metrics','upload_storage','connection_storage','canvas_accounts',
+         'reports')] + ['account-manager-web/administration.'+ext for ext in ('html','css','js')]
+PORTAL = PANEL + ['monitor/canvas_extensions.py','monitor/canvas_media.py','monitor/canvas_114.py','monitor/static/app.js',
           'monitor/static/business/migrate.js']
 PROVIDER = ['deploy/provider_'+name+'.py' for name in (
     'client faults fields methods video wire worker native native_check runtime service audit bailian drama extra').split()]
@@ -40,6 +44,7 @@ for folder in (root.parent.parent, root.parent, root):
         raise RuntimeError('Untrusted release path')
 for name,data in json.loads(zlib.decompress(base64.b64decode(bundle))).items():
     if not (re.fullmatch('(deploy|monitor|utils)/[a-z0-9_]+[.]py',name)
+            or name in ('account-manager-web/administration.html','account-manager-web/administration.css','account-manager-web/administration.js')
             or name in ('monitor/static/app.js','monitor/static/business/migrate.js')
             or re.fullmatch('web/((video/(vision/)?)|js/)[A-Za-z0-9_-]+[.](mjs|js|wasm|txt|tflite)',name)):
         raise ValueError('Unexpected release member')

@@ -25,6 +25,7 @@ async def forward(request, session, policy):
     path = '/api/view' if request.path == '/view' else request.path
     headers = {}
     opts = {}
+    observation = None
     if path in UPLOADS and request.method == 'POST' and policy.get('web_upload'):
         if (request.content_type != 'multipart/form-data' or 'Content-Encoding' in request.headers
                 or not request.content_length or len(request.headers.getall('Content-Type', [])) != 1):
@@ -32,7 +33,9 @@ async def forward(request, session, policy):
         if request.content_length > MAX_REQUEST:
             raise web.HTTPRequestEntityTooLarge(max_size=MAX_REQUEST, actual_size=request.content_length)
         headers.update({'Content-Length':str(request.content_length), 'Content-Type':request.headers['Content-Type']})
-        opts['data'] = request.content.iter_chunked(128 << 10)
+        stream = request.content.iter_chunked(128 << 10)
+        observation = request.get('gateway_upload')
+        opts['data'] = observation.stream(stream) if observation else stream
     elif path in VIEWS and request.method in ('GET', 'HEAD') and policy.get('web_view'):
         if any(len(request.query.getall(k, [])) > 1 for k in PARAMETERS):
             raise web.HTTPBadRequest()
@@ -60,7 +63,10 @@ async def forward(request, session, policy):
             if response.content_length is None:
                 raise web.HTTPBadGateway()
             try:
-                return web.json_response(json.loads(await response.read()))
+                data = json.loads(await response.read())
+                if observation:
+                    observation.accepted(response.headers.get('X-AM-File-Bytes'), data)
+                return web.json_response(data)
             except (ValueError, RecursionError):
                 raise web.HTTPBadGateway() from None
         if response.content_type not in MIME or response.content_length is None or 'Content-Encoding' in response.headers:

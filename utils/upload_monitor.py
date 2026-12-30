@@ -10,11 +10,10 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-import uuid
 
 from aiohttp import web, streams
 
-from ..monitor.connection_storage import atomic_json
+from ..monitor.upload_metrics import Upload, UploadStore, client_hint, diagnose
 from ..monitor.upload_storage import read_uploads, report
 from .port_leases import DEFAULTS
 from .port_policy import same_origin, small_json
@@ -23,162 +22,6 @@ from .port_policy import same_origin, small_json
 LOG = logging.getLogger(__name__)
 # Audited local ingress routes. Non-upload multipart APIs are deliberately excluded.
 INGRESS = {'/upload/image', '/upload/mask', '/easyuse/upload/csv', '/assets'}
-
-
-def client_hint(headers):
-    # Only retain a coarse, self-reported hint. Never store raw headers or URLs.
-    agent = headers.get('User-Agent', '').lower()
-    if 'headlesschrome/' in agent:
-        return 'headless_chrome'
-    for prefix in ('python-requests', 'python-httpx', 'curl', 'axios', 'go-http-client'):
-        if agent.startswith(prefix + '/'):
-            return prefix
-    if 'aiohttp/' in agent:
-        return 'aiohttp'
-    if headers.get('Sec-Fetch-Mode') or 'mozilla/' in agent:
-        return 'browser_like'
-    return 'unknown'
-
-
-class Upload:
-    def __init__(self, request, port, config, clock=time.perf_counter):
-        self.clock, self.config = clock, dict(config)
-        self.start = clock()
-        self.first = self.last = self.body_done = None
-        self.file_first = self.file_last = None
-        self.body_bytes = self.file_bytes = 0
-        self.samples = collections.deque(maxlen=64)
-        self.samples.append((self.start, 0, 0))
-        self.curve = []
-        self.peak = self.longest_stall = 0
-        self.low_since = None
-        self.slow = False
-        self.status = None
-        self.error = None
-        self.ended = None
-        self.files = []
-        self.file_count = 0
-        self.files_complete = 0
-        self.file_coverage = False
-        self.encoded_file = False
-        self.row = {'upload_id': uuid.uuid4().hex, 'authenticated_user_id': request.get('user_id'),
-                    'authenticated_username': request.get('user'), 'instance_port': port,
-                    'request_source': request.get('am_source') or 'unknown',
-                    'route': request.path.removeprefix('/api'), 'method': request.method,
-                    'upload_method': request.content_type, 'direction': 'authenticated_ingress',
-                    'started_at': time.time(), 'expected_body_bytes': request.content_length,
-                    'source_ip': request.get('security', {}).get('ip', request.remote), 'target_port': None, 'logical_upload_id': None,
-                    'http_timing': request.get('am_http_timing'),
-                    'client_hint': client_hint(request.headers),
-                    'page_id': None, 'client': None, 'retry': None,
-                    'save_started_at': None, 'save_completed_at': None,
-                    'processing_completed_at': None, 'response_completed_at': None}
-
-    def body(self, count):
-        now = self.clock()
-        if count:
-            if self.first is None: self.first = now
-            if self.last is not None: self.longest_stall = max(self.longest_stall, now-self.last)
-            self.last = now
-            self.body_bytes += count
-
-    def file(self, count):
-        now = self.clock()
-        if count:
-            if self.file_first is None: self.file_first = now
-            self.file_last = now
-            self.file_bytes += count
-
-    def rate(self, seconds, now=None, file=False):
-        now = self.clock() if now is None else now
-        last = self.file_last if file else self.last
-        if last is None or now-last >= seconds: return 0.
-        cutoff = max(self.start, now-seconds)
-        before = self.samples[0]
-        for sample in self.samples:
-            if sample[0] > cutoff: break
-            before = sample
-        total = self.file_bytes if file else self.body_bytes
-        elapsed = now-before[0]
-        return max(0., (total-before[2 if file else 1])/elapsed) if elapsed > 0 else None
-
-    def sample(self):
-        now = self.clock()
-        rate = self.rate(5, now)
-        self.peak = max(self.peak, rate or 0)
-        receiving = self.body_done is None and self.ended is None
-        if receiving:
-            self.longest_stall = max(self.longest_stall, now-(self.last or self.start))
-            if (self.file_bytes if self.file_coverage else self.body_bytes) >= self.config['upload_min_bytes'] and rate < self.config['upload_slow_bytes_per_second']:
-                if self.low_since is None: self.low_since = now
-                if now-self.low_since >= self.config['upload_slow_seconds']: self.slow = True
-            else: self.low_since = None
-        if self.config['upload_keep_curves']:
-            self.curve.append([round(now-self.start, 3), self.body_bytes, self.file_bytes, rate])
-            if len(self.curve) > 360: self.curve = self.curve[::2]
-        self.samples.append((now, self.body_bytes, self.file_bytes))
-
-    def snapshot(self):
-        now = self.ended or self.clock()
-        duration = now-self.start
-        receive_seconds = (self.body_done or now)-self.start
-        average = self.body_bytes/receive_seconds if receive_seconds>0 else None
-        file_seconds = self.file_last-self.file_first if self.file_last is not None else None
-        file_average = self.file_bytes/file_seconds if file_seconds and file_seconds>0 and not self.encoded_file else None
-        rate = self.rate(5, now) if self.body_done is None and self.ended is None else None
-        expected = self.row['expected_body_bytes']
-        idle = now-(self.last or self.start)
-        stalled = self.body_done is None and self.ended is None and idle>=self.config['upload_stall_seconds']
-        stamp = lambda value: self.row['started_at']+value-self.start if value is not None else None
-        stage = ('completed' if self.status and self.status<400 and not self.error else 'failed') if self.ended else (
-            'processing' if self.body_done is not None else 'receiving')
-        data = {**self.row, 'body_bytes':self.body_bytes, 'file_bytes':self.file_bytes if self.file_coverage and not self.encoded_file else None,
-                'file_count':self.file_count if self.file_coverage else None, 'files':self.files,
-                'files_complete':self.files_complete, 'observation':'server_application_read',
-                'first_body_at':stamp(self.first), 'first_file_at':stamp(self.file_first),
-                'last_data_at':stamp(self.last), 'body_completed_at':stamp(self.body_done),
-                'file_completed_at':stamp(self.file_last) if self.files_complete == self.file_count and self.file_count else None,
-                'handler_completed_at':stamp(self.ended), 'duration_seconds':duration,
-                'receive_seconds':receive_seconds, 'file_receive_seconds':file_seconds,
-                'post_receive_seconds':now-self.body_done if self.body_done is not None else None,
-                'body_rate_5s':rate, 'body_rate_30s':self.rate(30, now) if rate is not None else None,
-                'file_rate_5s':self.rate(5, now, file=True) if rate is not None and self.file_coverage and not self.encoded_file else None,
-                'body_average_bps':average, 'file_average_bps':file_average,
-                'server_effective_bps':self.file_bytes/duration if duration>0 and self.file_coverage and not self.encoded_file else None,
-                'peak_body_bps':self.peak, 'longest_stall_seconds':self.longest_stall,
-                'idle_seconds':idle if self.body_done is None else None,
-                'body_progress':min(1, self.body_bytes/expected) if expected else None,
-                'eta_seconds':max(0,expected-self.body_bytes)/rate if expected and rate else None,
-                'stage':stage, 'http_status':self.status, 'error':self.error,
-                'success':False if self.error else self.status<400 if self.status is not None else None,
-                'slow':self.slow, 'stalled':stalled,
-                'alert':self.config['upload_alerts_enabled'] and (self.slow or stalled),
-                'curve':list(self.curve)}
-        data['diagnostics'] = diagnose(data, self.config)
-        return data
-
-
-def diagnose(row, config):
-    result = []
-    def add(code, evidence, confidence='observed'):
-        result.append({'code':code, 'evidence':evidence, 'confidence':confidence})
-    if row.get('slow'): add('slow_receive', f"服务端读取速度持续低于 {config['upload_slow_bytes_per_second']/1e6:g} MB/s；不能据此认定用户网络故障。")
-    if row.get('longest_stall_seconds',0)>=config['upload_stall_seconds']:
-        add('receive_stall', f"接收阶段最长未观察到读取增量 {row['longest_stall_seconds']:.1f} 秒，可能涉及网络或应用未读取。")
-    if (row.get('post_receive_seconds') or 0)>5:
-        add('post_receive_slow', f"请求体读取完成后到处理函数返回 {row['post_receive_seconds']:.1f} 秒；包含保存、校验和后续处理，不能单独归因磁盘。")
-    if row.get('error') == 'cancelled': add('cancelled', '处理协程被取消；无法仅凭服务端证明由用户主动取消。')
-    if row.get('error') in ('connection', 'timeout'): add(row['error'], '读取出现连接异常或超时。')
-    if (row.get('http_status') or 0)>=400: add('server_rejected', f"HTTP {row['http_status']}；具体原因请对照业务日志。")
-    client = row.get('client') or {}
-    if client.get('before_request_ms',0)>5000: add('client_before_request', f"浏览器声明请求前等待 {client['before_request_ms']/1000:.1f} 秒。", 'client_reported')
-    if client.get('send_ms',0)>0 and client.get('file_bytes',0)>=config['upload_min_bytes'] and client['file_bytes']/client['send_ms']*1000<config['upload_slow_bytes_per_second']:
-        add('client_send_slow', '浏览器声明的发送阶段有效速度偏低，发送完成不代表源服务器接收完成。', 'client_reported')
-    if client.get('wait_response_ms',0)>5000: add('client_wait_response', f"浏览器声明发送后等待响应 {client['wait_response_ms']/1000:.1f} 秒。", 'client_reported')
-    if client.get('total_ms',0)/1000 > (row.get('duration_seconds') or 0)+10:
-        add('possible_proxy_wait', '浏览器总耗时显著大于源服务器处理耗时；可能有前端等待、排队或代理缓冲。', 'possible')
-    if not result: add('insufficient_evidence', '当前没有足够证据定位异常。网卡带宽、磁盘、外部转发和客户端阶段未观测时均不推断。', 'unknown')
-    return result
 
 
 class ObservedStream:
@@ -259,59 +102,6 @@ def observe_multipart(reader, upload, guard):
         return part
     reader.next = observed_next
     return reader
-
-
-class UploadStore:
-    def __init__(self, root, port):
-        self.root, self.port = Path(root), port
-        self._keeper = None
-
-    def close(self):
-        if self._keeper is not None:
-            self._keeper.close()
-            self._keeper = None
-
-    def persist(self, active, completed, config):
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        atomic_json(self.root/f'uploads-{self.port}.json', {'at':time.time(), 'port':self.port, 'active':active})
-        path = self.root/f'uploads-{self.port}.sqlite3'
-        with contextlib.closing(sqlite3.connect(path, timeout=.5)) as db:
-            db.execute('PRAGMA journal_mode=WAL')
-            db.execute('PRAGMA max_page_count=65536')  # 256 MiB at default page size; no unbounded archive.
-            db.execute('CREATE TABLE IF NOT EXISTS uploads(id TEXT PRIMARY KEY, at REAL, owner TEXT, updated REAL, data TEXT)')
-            db.execute('CREATE INDEX IF NOT EXISTS uploads_time ON uploads(at)')
-            db.execute('CREATE INDEX IF NOT EXISTS uploads_owner ON uploads(owner,at)')
-            now = time.time()
-            with db:
-                db.execute('DELETE FROM uploads WHERE at<?', (now-config['upload_retention_days']*86400,))
-                reserve=max(0,20000-len(active)-len(completed))
-                db.execute('DELETE FROM uploads WHERE id IN (SELECT id FROM uploads ORDER BY at DESC LIMIT -1 OFFSET ?)', (reserve,))
-                if db.execute('PRAGMA page_count').fetchone()[0]-db.execute('PRAGMA freelist_count').fetchone()[0]>60000:
-                    db.execute('DELETE FROM uploads WHERE id IN (SELECT id FROM uploads ORDER BY at LIMIT 1000)')
-                for row in active+completed:
-                    timing=row.get('http_timing') or {}
-                    row['request_entered_at']=timing.get('request_entered_at')
-                    row['response_completed_at']=timing.get('response_completed_at')
-                db.executemany('INSERT OR REPLACE INTO uploads VALUES(?,?,?,?,?)',
-                    [(r['upload_id'],r['started_at'],r['authenticated_user_id'],now,json.dumps(r,ensure_ascii=False)) for r in active+completed])
-                db.execute('DELETE FROM uploads WHERE at<?', (now-config['upload_retention_days']*86400,))
-                db.execute('DELETE FROM uploads WHERE id IN (SELECT id FROM uploads ORDER BY at DESC LIMIT -1 OFFSET 20000)')
-            if self._keeper is None:
-                # Keep WAL sidecars available to the strictly read-only monitor.
-                # No cursor/transaction is retained; writers can still checkpoint.
-                keeper=sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,check_same_thread=False)
-                try:
-                    keeper.execute('PRAGMA query_only=ON')
-                    with contextlib.closing(keeper.execute('SELECT rootpage FROM sqlite_master LIMIT 1')) as cursor:
-                        cursor.fetchall()
-                except Exception:
-                    keeper.close()
-                    raise
-                self._keeper=keeper
-            os.chmod(path, 0o600)
-
-    def query(self, start, end, owner=None, port=None, limit=2000):
-        return read_uploads(self.root,start,end,owner,port,limit)
 
 
 class UploadMonitor:

@@ -101,11 +101,63 @@ apiLimits.onsubmit=async event=>{
  }catch(e){limitStatus.textContent=e.message;}
  finally{limitSave.disabled=false;for(const input of apiLimits.querySelectorAll('input'))input.readOnly=false;}
 };
+let poolData, selectedPort=null;
+function renderWorkspaces(data){
+ const pool=data.workspace_pool;
+ poolData=pool;
+ $('lease-access').hidden=true;
+ $('pool-access').hidden=false;
+ if(pool.unavailable){
+  for(const id of ['pool-summary','pool-ports','accounts','events'])$(id).replaceChildren();
+  showError(Error('工作区分配数据暂不可读，正在等待重试。'));
+  return;
+ }
+ const rows=pool.rows;
+ const summary=$('pool-summary');summary.replaceChildren();
+ for(const [title,value] of [['已分配账号',rows.filter(r=>r.port).length],['在线账号',rows.filter(r=>r.status==='online').length],['空闲账号',rows.filter(r=>r.status==='idle').length],['有效会话',rows.reduce((n,r)=>n+r.sessions,0)]]){
+  const card=el('div');card.className='card';card.append(el('span',title),el('strong',value));summary.append(card);
+ }
+ const ports=$('pool-ports');ports.replaceChildren();
+ for(const port of [null,...pool.ports]){
+  const own=rows.filter(r=>r.port===port);
+  const title=port===null?'全部端口':`${port} · ${own.filter(r=>r.status==='online').length}/${own.length}`;
+  const item=button(title,()=>{selectedPort=port;renderWorkspaces(data);});
+  item.setAttribute('aria-pressed',String(selectedPort===port));item.title='在线账号 / 已分配账号';ports.append(item);
+ }
+ renderWorkspaceRows();
+ const account=id=>rows.find(r=>r.user_id===id)?.username||users.find(u=>u.id===id)?.username||id;
+ const changes=[...data.events,...pool.events.map(e=>({...e,action:'结束画布会话'}))].sort((a,b)=>b.at-a.at);
+ table('events',['时间','操作者','用户','端口','事件','详情'],changes.map(e=>[time(e.at),account(e.actor),account(e.user_id),e.port,e.action,e.detail]));
+ if(tab==='ports'){
+  $('message').className='';
+  $('message').textContent=`工作区端口 · 在线 / 已分配　更新于 ${time(pool.at)}`;
+ }
+}
+function renderWorkspaceRows(){
+ if(!poolData?.rows)return;
+ const q=$('pool-search').value.trim().toLowerCase();
+ const visible=poolData.rows.filter(r=>(selectedPort===null||r.port===selectedPort)&&r.username.toLowerCase().includes(q));
+ table('accounts',['用户','工作区端口','状态','有效会话','最近活动','操作'],visible.map(r=>{
+  const badge=el('span',({online:'在线',idle:'空闲',offline:'离线'})[r.status]);badge.className='presence '+r.status;
+  const disconnect=button('下线',async()=>{
+   if(!confirm(`结束 ${r.username} 在 ${r.port} 的全部画布会话？未保存的编辑可能丢失。工作区和已提交任务保留。`))return;
+   disconnect.disabled=true;
+   await api('/am/admin/config',{action:'disconnect_workspace',user_id:r.user_id,port:r.port,created:r.created});
+   await loadPorts();
+  });
+  return [r.username,r.port??'待分配',badge,r.sessions,time(r.last),r.sessions&&r.port?disconnect:'—'];
+ }));
+ if(!visible.length)$('accounts').append(el('p','当前筛选下没有匹配的账号。'));
+}
+$('pool-search').oninput=renderWorkspaceRows;
 async function loadPorts(first=false){const data=await api('/am/admin/config');config=data.config;users=data.users;if(first)buildFields();
  const selected=$('user').value;$('user').replaceChildren(new Option('全部账号',''));
- for(const user of users){const o=el('option',user.username);o.value=user.id;$('user').append(o);}
- if(users.some(u=>u.id===selected))$('user').value=selected;
+ const choices=new Map(users.map(u=>[u.id,u.username]));
+ for(const row of data.workspace_pool?.rows||[])choices.set(row.user_id,row.username);
+ for(const [id,name] of choices)$('user').append(new Option(name,id));
+ if(choices.has(selected))$('user').value=selected;
  renderMembers(data);
+ if(data.workspace_pool){renderWorkspaces(data);return;}
  table('accounts',['用户','身份','生效额度','当前占用','活跃端口 / 最近活动','操作'],users.map(u=>{
  const own=data.leases.filter(l=>l.user_id===u.id&&config.frontend_ports.includes(l.port)),maximum=u.admin?0:(data.quotas[u.id]??config.default_max_active_ports),select=el('select');
  for(const [value,label]of [['','跟随全局'],...config.frontend_ports.map((_,i)=>[String(i+1),`${i+1} 个`]),['0','不限制']]){const o=el('option',label);o.value=value;select.append(o);}select.value=data.quotas[u.id]==null?'':String(data.quotas[u.id]);select.disabled=u.admin;
@@ -128,8 +180,18 @@ async function loadUploads(){const data=await api('/am/uploads?'+query()),o=data
  table('live',['用户','来源','端口','素材','文件字节','请求已读 / 预计','请求进度','5秒读取速度','文件平均速度','耗时','预计剩余','阶段','详情'],data.active.map(r=>[r.authenticated_username,uploadSource(r),r.instance_port,r.files.map(f=>f.extension).join(',')||'未知',size(r.file_bytes),`${size(r.body_bytes)} / ${size(r.expected_body_bytes)}`,progress(r),speed(r.body_rate_5s),speed(r.file_average_bps),number(r.duration_seconds)+' s',number(r.eta_seconds)+' s',r.stalled?'停滞':stage(r),button('查看',()=>detail(r))]));
  table('ranking',['用户','成功文件','成功总量','当前请求','当前总读取','最近速率','P50','P10','平均耗时','失败率','慢速占比','最近时间'],data.users.map(r=>[r.username,r.files,size(r.bytes),r.current_uploads,speed(r.current_bps),speed(r.last_bps),speed(r.p50_bps),speed(r.p10_bps),number(r.average_seconds)+' s',r.failure_ratio==null?'—':number(r.failure_ratio*100)+'%',r.slow_ratio==null?'—':number(r.slow_ratio*100)+'%',time(r.last_at)]));
  table('history',['时间','用户','来源','端口','素材','文件大小','平均文件速度','读取耗时','读取后处理','总耗时','状态','详情'],data.history.map(r=>[time(r.started_at),r.authenticated_username,uploadSource(r),r.instance_port,r.files.map(f=>f.extension).join(','),size(r.file_bytes),speed(r.file_average_bps),number(r.receive_seconds)+' s',number(r.post_receive_seconds)+' s',number(r.duration_seconds)+' s',stage(r),button('查看',()=>detail(r))]));
+ const status=$('gateway-state'), g=data.gateway;
+ status.hidden=!g;
+ if(g){
+  status.className=g.online&&g.enabled&&!g.unmeasured?'':'warn';
+  const state=!g.online?'网关采集心跳中断，实时数据可能不完整':g.enabled==null?'等待同步监控设置':g.enabled?'网关采集正常':'上传监控已关闭，仅展示历史';
+  status.textContent=state+'。端口为工作区入口，文件速度按原始文件大小和网关读取请求体的时间计算。'+(g.unmeasured?`有 ${g.unmeasured} 个文件未上报大小，上传量仅计已测部分。`:'');
+ }
+ if(!data.history.length)$('history').append(el('p','当前筛选下暂无已结束的上传。'));
+ if(!data.active.length)$('live').append(el('p','当前筛选下暂无进行中的上传。'));
  $('trend-note').textContent=data.note;chart(data.trend,$('trend'),$('trend-metric').value);$('alerts').replaceChildren();for(const r of [...data.active,...data.history].filter(r=>r.alert||r.error)){const p=el('p',`${r.authenticated_username} · ${r.instance_port} · ${time(r.started_at)}：${r.diagnostics.map(d=>d.evidence).join(' ')}`);$('alerts').append(p);}
- $('message').textContent=`更新 ${new Date().toLocaleTimeString()}${data.partial?' · 结果截断或部分实例不可读，请缩小范围':''} · 监控错误 ${data.failures??'—'} / 丢弃 ${data.dropped??'—'}`;
+ $('message').className='';
+ $('message').textContent=`${!config?'账号与配置服务暂不可用 · ':''}更新 ${new Date().toLocaleTimeString()}${data.partial?' · 结果截断或部分实例不可读，请缩小范围':''} · 监控错误 ${data.failures??'—'} / 丢弃 ${data.dropped??'—'}`;
 }
 let refreshId=0;
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
@@ -139,7 +201,10 @@ async function refresh(){
  try{
   if(tab==='direct')await refreshDirect();
   else if(tab==='uploads'){
-   if(!config)await loadPorts(true);
+   if(!config){
+    try{await loadPorts(true);}catch(e){$('upload-config').hidden=true;}
+    if(config)$('upload-config').hidden=false;
+   }
    if(id===refreshId)await loadUploads();
   }else await loadPorts(!config);
  }catch(e){if(id===refreshId)showError(e);}
@@ -151,6 +216,7 @@ document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
  if(tab==='direct')url.searchParams.set('tab',tab);else url.searchParams.delete('tab');
  history.replaceState(null,'',url);refresh();
 });
+for(const id of ['range','user','port','size','from','to'])$(id).onchange=()=>{offset=0;refresh();};
 $('refresh').onclick=()=>{offset=0;refresh();};$('previous').onclick=()=>{offset=Math.max(0,offset-100);refresh();};$('next').onclick=()=>{offset+=100;refresh();};$('close-detail').onclick=()=>$('detail').close();
 
 
@@ -160,7 +226,7 @@ function stageTable(data) {
         ['观测开始',time(data.started_at)],
         ['HTTP 入口时间（已有连接监控）',time(data.http_timing?.request_entered_at)],
         ['请求体读取阶段',number(data.receive_seconds)+' 秒'],
-        ['文件内容读取区间',number(data.file_receive_seconds)+' 秒'],
+        [data.observation==='gateway_body_interval'?'网关读取区间':'文件内容读取区间',number(data.file_receive_seconds)+' 秒'],
         ['读取后保存/校验/后续处理合计',number(data.post_receive_seconds)+' 秒'],
         ['单独保存耗时','—（当前入口未提供独立保存事件）'],
         ['业务处理总耗时',number(data.duration_seconds)+' 秒'],

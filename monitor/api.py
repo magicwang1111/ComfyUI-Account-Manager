@@ -60,6 +60,11 @@ class Runtime:
         from .sampling import ResourceHistory
         self.config = config
         self.policy_socket = os.getenv('AM_POLICY_SOCKET')
+        self.gateway = None
+        if self.policy_socket and os.getenv('AM114_POOL') == '1':
+            self.gateway = config.database.parent/'gateway-uploads'
+            self.settings_lock = asyncio.Lock()
+            self.upload_settings = None
         self.administration = AdminBridge(config.admin_bridge_key or config.scheduler.parent/'admin_bridge.key',
                                          [p for p in config.ports if p>=8184]+[p for p in config.ports if p<8184])
         self.security = SecurityStore(config.users)
@@ -174,6 +179,9 @@ class Runtime:
             self.audit_task=asyncio.create_task(audit_loop(self.security))
             await asyncio.get_running_loop().run_in_executor(self.sync_pool, self.store.keep_open)
             self.tasks = [asyncio.create_task(self.loop(True)), asyncio.create_task(self.loop(False))]
+            if self.gateway:
+                from .pool_panel import relay
+                self.tasks.append(asyncio.create_task(relay(self)))
 
     async def close(self, app):
         if hasattr(self,'audit_task'):
@@ -583,7 +591,19 @@ async def uploads(request):
     if not math.isfinite(start+end) or start>end or end-start>90*86400 or not 0<=offset<=2000:
         raise ValueError('filter')
     root=state.config.upload_dir or state.config.scheduler.parent/'upload-monitor'
-    if state.policy_socket:
+    if state.gateway:
+        from .pool_panel import health
+        rows,partial=await state.work(read_uploads,state.gateway,start,end,query.get('user_id'),port)
+        heartbeat=await state.work(health,state.gateway)
+        partial = partial or not heartbeat['online']
+        try:
+            old,cut=await local_policy.call(state.policy_socket,'uploads',dict(start=start,end=end,owner=query.get('user_id'),port=port))
+            rows=sorted(rows+old,key=lambda r:r['started_at'],reverse=True)
+            partial=partial or cut or len(rows)>2000
+            rows=rows[:2000]
+        except web.HTTPException:
+            partial=True
+    elif state.policy_socket:
         rows,partial=await local_policy.call(state.policy_socket,'uploads',dict(start=start,end=end,owner=query.get('user_id'),port=port))
     else:
         if not root.is_dir(): return web.json_response({'error':'upload_source_unavailable'},status=503)
@@ -604,6 +624,10 @@ async def uploads(request):
         return web.json_response(row)
     result=await state.work(upload_report,rows,start,end)
     result.update(partial=partial,failures=None,dropped=None,generated_at=time.time())
+    if state.gateway:
+        heartbeat['unmeasured'] = sum(1 for r in rows if r.get('observation')=='gateway_body_interval'
+                                      and r.get('success') and r.get('file_bytes') is None)
+        result.update(gateway=heartbeat,failures=heartbeat['failures'],dropped=heartbeat['dropped'])
     for row in rows: row.pop('curve',None)
     result['history']=[r for r in rows if r['stage'] not in ('receiving','processing')][offset:offset+100]
     return web.json_response(result)

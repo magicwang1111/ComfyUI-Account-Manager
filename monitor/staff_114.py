@@ -51,6 +51,7 @@ class Staff:
         if not uid or record.get('admin') or not record.get('passkey_only'):
             raise Denied('account_changed')
         policy = self.store.validate(ctx, uid, False, cookies, sid, record=record)
+        ctx['staff_name'] = record['username']
         return sid, uid, policy
 
 
@@ -71,7 +72,7 @@ def editor_headers(response, path, business):
     return response
 
 
-def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), tracking=None):
+def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), tracking=None, uploads=None):
     business = canvas in ('business', 'shared')
     if not slots or len(set(slots)) != len(slots) or any(type(i) is not int or not 1 <= i <= 8 for i in slots):
         raise ValueError('Expected employee pool slots 1 to 8')
@@ -142,6 +143,10 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
                 async def send():
                     return await dispatch(request, f'/run/am114-canvas-{slot}/editor.sock', policy,
                                           lambda: auth.validate(request['security'], request.cookies), business=business, workspace=workspace)
+                if uploads and request.method == 'POST':
+                    from .canvas_media import UPLOADS
+                    if request.path in UPLOADS:
+                        return await uploads.observe(request, uid, request['security']['staff_name'], slot, send)
                 if tracking and request.method == 'POST' and request.path == '/api/prompt':
                     return await tracking.submit(request,uid,slot,send)
                 return await send()
@@ -156,6 +161,8 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
     app.router.add_get('/', home)
     app.router.add_post('/logout', home)
     if canvas:
+        if uploads:
+            app.cleanup_ctx.append(uploads.lifecycle)
         if tracking:
             app.cleanup_ctx.append(tracking.run)
         app.router.add_route('*', '/{tail:.*}', home)
@@ -173,14 +180,16 @@ if __name__ == '__main__':
     auth = Staff(Path('/var/lib/am114-monitor/users_db.json'))
     mode = os.environ.get('AM_CANVAS')
     slots = tuple(range(1, 9)) if mode in ('business','shared') else (1,)
-    tracking = None
+    tracking = uploads = None
     if os.getenv('AM114_POOL') == '1':
         if mode != 'shared':
             raise RuntimeError('Shared employee workspaces required')
+        from .gateway_uploads import GatewayUploads
+        uploads = GatewayUploads(Path('/var/lib/am114-monitor/gateway-uploads'))
         from .pool_gateway import PoolTracker
         tracking = PoolTracker(Path('/var/lib/am114-monitor/monitor.sqlite3'), auth)
     elif mode in ('pilot','business','shared'):
         from .canvas_tracking import Tracker
         tracking = Tracker(Path('/var/lib/am114-monitor/monitor.sqlite3'))
-    web.run_app(application(auth, canvas=mode if mode in ('pilot', 'business', 'shared') else False, slots=slots, tracking=tracking),
+    web.run_app(application(auth, canvas=mode if mode in ('pilot', 'business', 'shared') else False, slots=slots, tracking=tracking, uploads=uploads),
                 host=HOST, port=443, ssl_context=tls, access_log=None)

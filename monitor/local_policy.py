@@ -2,6 +2,7 @@
 import asyncio
 from functools import lru_cache
 import json
+import sqlite3
 from pathlib import Path
 from runpy import run_path
 import uuid
@@ -79,6 +80,17 @@ async def call(path, kind, payload):
 
 async def administer(state, actor, ctx, data):
     action = data.get('action')
+    if state.gateway:
+        from . import pool_panel
+        if action == 'disconnect_workspace':
+            accounts = await state.work(read_accounts, state.config.users)
+            if not accounts.get(actor, {}).get('admin'):
+                raise web.HTTPForbidden()
+            await state.work(pool_panel.disconnect, state.security, accounts, actor, ctx, data)
+            return web.json_response({'ok':True})
+        if action in ('quota','release','cleanup') or (action == 'configure' and
+                any(not k.startswith(('upload_', 'api_upload_')) for k in data.get('config', {}))):
+            raise web.HTTPConflict(reason='Shared workspaces have no port leases')
     if action in ('create_user', 'reset_password', 'delete_user'):
         uid = await state.work(change_account, state.config.users, state.security, ctx, actor, data)
         change = {'action':'remove_limits','user_id':uid} if action == 'delete_user' else {'action':'read'}
@@ -98,4 +110,11 @@ async def administer(state, actor, ctx, data):
     if 'users' in result:
         limits = {r['id']: r.get('limit') for r in result['users']}
         result['users'] = [dict(id=uid,limit=limits.get(uid),**record) for uid,record in accounts.items()]
+    if state.gateway:
+        if action == 'configure':
+            await pool_panel.sync_settings(state)
+        try:
+            result['workspace_pool'] = await state.work(pool_panel.overview, state.security, accounts)
+        except (OSError, sqlite3.Error):
+            result['workspace_pool'] = {'unavailable': True}
     return web.json_response(result)

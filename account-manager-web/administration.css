@@ -89,3 +89,10 @@ main:has(#direct:not([hidden])) .warn,#direct-state.warn{color:#872f0b;backgroun
 #direct .api-permissions button{margin:0;padding:5px 9px;font-size:13px;background:#f2f5f8;color:#475569;border:1px solid #bdc9d8;border-radius:6px}
 #direct .api-permissions button[aria-pressed=true]{background:#dcfce7;color:#166534;border-color:#86ceab}
 #direct .api-permissions button:hover{border-color:#2563eb}
+
+#pool-ports{display:flex;flex-wrap:wrap;margin:12px 0}
+#pool-ports button[aria-pressed=true]{background:#15735c;border-color:#15735c;color:white}
+#pool-access .card strong{font-variant-numeric:tabular-nums}
+.presence{display:inline-block;border-radius:20px;padding:2px 11px;font-size:13px;background:#e9eef3;color:#556574}
+.presence.online{background:#d9f3e7;color:#096348}.presence.idle{background:#fef1d4;color:#845113}
+#gateway-state:not(.warn){color:#198568}
