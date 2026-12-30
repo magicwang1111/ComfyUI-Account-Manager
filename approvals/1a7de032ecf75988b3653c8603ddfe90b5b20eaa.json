@@ -1,0 +1,29 @@
+{
+  "approved_changes": {
+    "node VHS_LoadImagePath required/image": "相同的九个扩展名枚举顺序变化，类型、默认值和允许集合不变。"
+  },
+  "baseline": "adbb13caee6e308313ff127e97f1afea8986b2f36c57206aee09956d01233276",
+  "candidate": "ff2059b1f3a0d3498cb3cdfa3ab02d3403830cc86e3ff87011c3bed30929fa79",
+  "checks": {
+    "admin_audit": "2704dbc025f33e72356431b13bfc7c4d0bd543e5713f8715ccf3d05f9c164b4a",
+    "billing": "1f49e214453f2703114f62ebb9dc5ec79ebe2548fea8d0a9482075360e982895",
+    "browser_canvas": "403b5c775ae1cd985be5bc167e2e15cb9107eb6b0baba187d1514ad86bbe87d3",
+    "comfy_helpers": "b59ad6d99ad4e603deb0e6cd912c863acc158061ba82eafd026bf953f9a48dd0",
+    "cross_worker_resume": "6e93749d03105777832e95e2edb9250834ce025ed4e131fd1d69c040c4b37d36",
+    "durable_receipts": "32d1342f4304450576d8838798548225b1f643ce7b4487184c93c58f6b5e5e95",
+    "history_refill": "924de455f7d41ed1c6485381cc038409a91f46b632152bb1b3e0477b724e0b28",
+    "linux_transfer": "49b6cdec612abbf944f0a5e9952e4777d5b9e132d077aadeedd004c5d4aa63c4",
+    "mixed_version_resume": "4067410ec408df724c05f5a58cafdf918ce8f8cca216b2a05d2fbc9b1f8daa0e",
+    "preview_download_range": "325ca42eaf5a08d825d7118e56b200305f417001ca9abb3c704c56cce0f2590e",
+    "provider_replay": "2b074b7f6d8b5f08fc8fbbd6a55ede4e84209ae20f77047eadb33c089154ac49",
+    "ubuntu_acl": "fdc13379313039ba0c40676c5c9d39e6691d2ee5678ab104a26fcd6e2ac4ed8a",
+    "worker_release": "2b0f344dac90e3be879803c260af9f0c23ce0a90a36d29f2e8dc0fd24aabf163",
+    "workflow_replay": "397666e685d4633944c397de3ad17ddeee02994f585cf53d8358b3f0410c1abe",
+    "workspace_isolation": "65a5f8a5c3516efccf1a8348dbe41b7557020d6a799741687af95970639b6b11"
+  },
+  "dependency_reason": "仅升级 Worker。共享组件、入口和核心依赖保持实测值，保留已核实的独立可灵修复与空文件。共享服务另行切换并复验。",
+  "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+  "paid_calls": 0,
+  "reviewer": "Codex independent reviewer /root/review114",
+  "rollback": "aeca30af5543c0c54fcc78dd44b893bafb9fde66"
+}

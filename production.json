@@ -1,5 +1,5 @@
 {
-  "acceptance": "pending",
+  "acceptance": "verified",
   "components": {
     "core": "7a0281752c65c31e04b99184b4478c1936510cda9f451af963fc6859329c8e05",
     "dependencies": "e97a6327af1f0d9684f4e6eecbf86eb54b2550f1291c1b6eda029e586a45062f",
@@ -8,7 +8,7 @@
     "frontend": "486b91f89726d0de40218a5d7a22bb68cfb540e984e6a7dfd4a6738933313c15",
     "gateway": "d2a2a20fb7ff49f9c1dd95e10e521ccf4180886b36a6e601ccad20536d8353f2",
     "plugins": "ebe946838ea7199240007968f019672d63b593fd2dc3ffb6255b830899439604",
-    "providers": "ee253348ca9203a950e7b7d3c1db79bce79ade00fb597e44e1df9f4c58aef7a0",
+    "providers": "28ff61cb53e4992f01b6c2cec3dd5959380dcfaed2ed7c25fd06fe39f8b2c11b",
     "python": "06bed46ef147056d344fd1f4df40043270874eb562950ca178ef902b75e9d02d",
     "schema": "f91d9ae840d876ae3305767ee44007da941a1202b346085d65402a26abf44ffd",
     "services": "462b8c346d5b5e5cdb5dc6b96908d15a073f47a9af1b06f6a766ddf2349be19d"
@@ -52,6 +52,18 @@
     "provider_wire.py": "160350a0e096608fcdd6dd56fe67a89f991bfcc45ededf44a6b4214c13bf1ae5",
     "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
   },
+  "observed_drift": {
+    "root-kvideo/provider_native.py": {
+      "action": "preserve existing V3 Kling io.NodeOutput result projection, external deployment; no provider files changed in this release",
+      "after": "93f2a3ab3512e54dc30c3e5334d5de1630705128ad33b21b8131c37ab6a9b919",
+      "before": "b1846ebadf1558b47631d017728d9b9597be2fefa1693d88983a569fb6d0ea58"
+    },
+    "root-kvideo/read.py": {
+      "action": "preserved; root-owned regular file, no direct references in root-kvideo",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
   "ports": [
     8180,
     8181,
@@ -84,7 +96,7 @@
   "versions": {
     "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
     "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
-    "shared": "504f6531f096a46b78e65c743f6a50ef7af3502557e02424861e409d41226e9f",
+    "shared": "0496591c776f656b7727080dfdf4de9e90871ebee851af2efe72532f2bc5ed3f",
     "worker": {
       "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
