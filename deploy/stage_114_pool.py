@@ -12,12 +12,13 @@ import sys
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = [f'deploy/{n}.py' for n in ('business_nodes canvas_114 canvas_events canvas_media canvas_workspace '
+FILES = [f'deploy/{n}.py' for n in ('business_nodes canvas_114 canvas_events canvas_media canvas_workspace native_media '
          'pool_home pool_media pool_worker pool_calls pool_checkpoint provider_client provider_faults provider_fields provider_methods '
          'provider_video provider_wire provider_worker pool_dispatch install_114_pool handover_114_pool').split()]
 FILES += ['utils/checkpoint.py','utils/executor_compat.py','utils/scheduler_store.py', 'monitor/pool_gateway.py', 'monitor/staff_114.py', 'monitor/source.py']
 
-PORTAL = ['monitor/canvas_extensions.py','monitor/canvas_media.py','monitor/canvas_114.py','monitor/static/app.js']
+PORTAL = ['monitor/canvas_extensions.py','monitor/canvas_media.py','monitor/canvas_114.py','monitor/static/app.js',
+          'monitor/static/business/migrate.js']
 NATIVE = ['deploy/'+name+'.py' for name in (
     'pool_worker','provider_worker','canvas_media','roll_114','rename_114_videos','recover_114_wan')]
 BINARY = ('.wasm','.tflite')
@@ -32,7 +33,8 @@ for folder in (root.parent.parent, root.parent, root):
     if folder.resolve()!=folder or folder.stat().st_uid or folder.stat().st_mode & 0o022:
         raise RuntimeError('Untrusted release path')
 for name,data in json.loads(zlib.decompress(base64.b64decode(bundle))).items():
-    if not (re.fullmatch('(deploy|monitor|utils)/[a-z0-9_]+[.]py',name) or name=='monitor/static/app.js'
+    if not (re.fullmatch('(deploy|monitor|utils)/[a-z0-9_]+[.]py',name)
+            or name in ('monitor/static/app.js','monitor/static/business/migrate.js')
             or re.fullmatch('web/((video/(vision/)?)|js/)[A-Za-z0-9_-]+[.](mjs|js|wasm|txt|tflite)',name)):
         raise ValueError('Unexpected release member')
     path=root/name

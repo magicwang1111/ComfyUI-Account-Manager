@@ -32,3 +32,11 @@ def test_remote_tip(monkeypatch):
     stage.require_main('a'*40)
     with pytest.raises(ValueError):
         stage.require_main('b'*40)
+
+
+def test_upload_release_members():
+    # Both the editor refresh notice and its worker-side media dependency must ship.
+    required = {'monitor/static/business/migrate.js', 'monitor/canvas_114.py',
+                'deploy/business_nodes.py', 'deploy/native_media.py', 'deploy/provider_wire.py'}
+    assert required <= set(stage.FILES + stage.PORTAL)
+    assert all((stage.ROOT / name).is_file() for name in required)
