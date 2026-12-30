@@ -20,8 +20,19 @@ else:
     from provider_wire import text, video_type
     from provider_fields import AGENT, V3, CAPTIONS, QIMAGE, ADVANCED, SDK, GEMINI, CONCAT, GROUP, OMNI, UPLOAD, dynamic, slot
 
+if __package__:
+    from .provider_client import NATIVE
+else:
+    from provider_client import NATIVE
+
+AUDIO_PREVIEW = 'Comfyui-Kling-Wrapper Preview Audio'
+WAN_IMAGE = 'Wan27ImageAPI'
+BUILDER = 'MiniMax H3 Content Builder'
+HORSE = 'ComfyUI-Happyhorse-Wrapper '
+SUB_PREVIEW = {'TencentPreviewVideo', 'Tencent Preview Video'}
+V3 = V3 | {WAN_IMAGE}
 MERGERS = frozenset({CONCAT, 'ComfyUI-LLM Concat Video Files'})
-PREVIEWS = frozenset({'ComfyUI-Seedance Preview Video', 'Comfyui-Kling-Wrapper Preview Video',
+PREVIEWS = SUB_PREVIEW | {HORSE+'Preview Video'} | frozenset({'ComfyUI-Seedance Preview Video', 'Comfyui-Kling-Wrapper Preview Video',
                       'Wan 3.0 API Preview Video', 'MiniMax H3 Preview Video'})
 METADATA = ('RETURN_TYPES', 'RETURN_NAMES', 'OUTPUT_IS_LIST', 'OUTPUT_NODE', 'CATEGORY', 'DESCRIPTION',
             'OUTPUT_TOOLTIPS', 'DEPRECATED', 'EXPERIMENTAL', 'RELATIVE_PYTHON_MODULE', 'SEARCH_ALIASES')
@@ -61,6 +72,7 @@ class Jobs:
                 folder = Path(tempfile.mkdtemp(prefix='.video_', dir=output))
                 refs = VideoRefs(folder)
                 refs.published = set()
+                refs.audio = {}
                 self.pending[job] = (now+10800, {}, refs)
             _, used, refs = self.pending[job]
             occurrence = used.get((node, index), 0)
@@ -106,8 +118,17 @@ def public_schema(original, name):
                 spec = ('STRING', dict(spec[1], tooltip='114 支持文本与参考图分析。输入“联网搜索”可请求供应商搜索。暂不支持成片、脚本和 OSS 发布。'))
             if name in (SDK, GEMINI) and key == 'publish_to_oss':
                 spec = ('BOOLEAN', {'default': False, 'tooltip': '114 文本模式不支持发布到 OSS'})
+            if name in NATIVE and key in ('base_url','api_key'):
+                continue
+            if name in NATIVE and key in ('resume_task_id','task_id','draft_id','identifier'):
+                spec = (spec[0], dict(spec[1] if len(spec)>1 else {}, tooltip='114 · 仅支持本任务内上游节点返回的引用'))
+            if name in NATIVE and key == 'video_url':
+                tip = '114 · 本任务视频引用' if NATIVE[name][0] not in ('mps','las','mediakit','subtitle') else '114 · 公网 HTTPS 视频或本任务视频引用，留空可选择已上传视频'
+                spec = (spec[0], dict(spec[1] if len(spec)>1 else {}, tooltip=tip))
+            if name in NATIVE and key == 'local_video':
+                spec = (spec[0], dict(spec[1] if len(spec)>1 else {}, tooltip='114 · 请选择当前工作区上传的视频'))
             ports[key] = spec
-        result[level] = Ports(name, ports) if level == 'optional' else ports
+        result[level] = Ports(QIMAGE if name == WAN_IMAGE else name, ports) if level == 'optional' else ports
     return result
 
 
@@ -151,7 +172,7 @@ def concatenate(refs, one, two):
 def parameters(schema, inputs, name):
     allowed = set(schema.get('required', {})) | set(schema.get('optional', {}))
     hidden = {'dynprompt','unique_id','extra_pnginfo'} - allowed
-    allowed.update(k for k in inputs if dynamic(name, k))
+    allowed.update(k for k in inputs if dynamic(QIMAGE if name == WAN_IMAGE else name, k))
     require(inputs.keys() <= allowed | hidden)
     clean = {}
     for key, value in inputs.items():
@@ -221,6 +242,7 @@ def caption_inputs(original, params):
 
 
 VIDEO_PREFIX = {
+    HORSE+'Preview Video': 'video/HappyHorse',
     'ComfyUI-Seedance Preview Video': 'Seedance',
     'Comfyui-Kling-Wrapper Preview Video': 'video/Kling',
     'Wan 3.0 API Preview Video': 'video/Wan3',
@@ -231,6 +253,8 @@ VIDEO_PREFIX = {
 def video_prefix(name, params, now):
     if name == CONCAT:
         return 'video/' + now.strftime('%Y%m%d-%H%M%S')
+    if name in SUB_PREVIEW or name in NATIVE:
+        return 'video/' + ('Subtitle' if name in SUB_PREVIEW else NATIVE[name][0]) + now.strftime('_%Y%m%d_%H%M%S')
     if name in VIDEO_PREFIX:
         return VIDEO_PREFIX[name] + now.strftime('_%Y%m%d_%H%M%S')
     require(name in MERGERS)
@@ -274,6 +298,19 @@ def publish_video(refs, ref, name, params, output):
     return dict(type='output', subfolder=sub, filename=target.name)
 
 
+def preview_audio(refs, ref, output):
+    from comfy_extras.nodes_audio import load
+    require(ref in refs.audio)
+    source = refs.audio[ref]
+    wave, rate = load(str(source))
+    dest = output / ('Kling_'+secrets.token_hex(12)+source.suffix)
+    with dest.open('xb') as stream, source.open('rb') as src:
+        shutil.copyfileobj(src, stream)
+    refs.published.add(dest.name)
+    file = dict(type='output', subfolder='', filename=dest.name)
+    return {'ui': {'audio':[file]}, 'result': ({'waveform':wave.unsqueeze(0),'sample_rate':rate},ref)}
+
+
 def adapter(original, name, jobs, deferred=None):
     class Remote:
         FUNCTION = 'call_provider'
@@ -288,13 +325,59 @@ def adapter(original, name, jobs, deferred=None):
             context = get_executing_context()
             output = Path(folder_paths.get_output_directory()).resolve(strict=True)
             refs, invocation = jobs.claim(context, output)
+            route = NATIVE.get(name, ('', '', ''))[0]
+            if name == BUILDER:
+                return (parameters(self.INPUT_TYPES(), inputs, name),)
+            if route in ('mps', 'mediakit', 'las', 'subtitle'):
+                source = inputs.pop('video_url', '') or inputs.pop('video_file', '') or inputs.get('local_video')
+                inputs.pop('vhs_video_info', None)
+                inputs.pop('video_file', None)
+                inputs['local_video'] = ''
+                if route != 'subtitle':
+                    inputs['video_url'] = ''
+                if source:
+                    if isinstance(source, str):
+                        if source.startswith('https://'):
+                            inputs['_remote'] = source
+                            source = None
+                        elif source.startswith('am114-video-'):
+                            source = refs.resolve(source)
+                        else:
+                            source = Path(folder_paths.get_input_directory()) / source
+                        if source is not None:
+                            source = video_type()(str(source))
+                    inputs['_media'] = source
+            if name == AUDIO_PREVIEW:
+                return preview_audio(refs, inputs['audio_url'], output)
+            if route == 'kvideo':
+                for field in ('reference_video','video_url','base_video_url'):
+                    value = inputs.get(field)
+                    if isinstance(value,str) and value.startswith('am114-video-'):
+                        inputs['_media'] = video_type()(str(refs.resolve(value)))
+                        inputs[field] = ''
+                        break
+            if name == HORSE+'Video Edit':
+                inputs['_media'] = video_type()(str(refs.resolve(inputs.pop('video_url'))))
+            media = inputs.pop('_media', None)
+            remote = inputs.pop('_remote', None)
             params = parameters(self.INPUT_TYPES(), inputs, name)
+            if remote:
+                params['remote_source'] = remote
+            if media is not None:
+                params['media'] = media
+            if name == WAN_IMAGE:
+                refs_in = {k.split('.')[1]: params.pop(k) for k in list(params) if k.startswith('reference_images.')}
+                if refs_in:
+                    params['reference_images'] = refs_in
+            if name == 'MiniMax H3 Regenerate 2K' and params.get('base_video_url'):
+                params['base_video'] = video_type()(str(refs.resolve(params.pop('base_video_url'))))
+                params['base_video_url'] = ''
             if name in MERGERS or name in PREVIEWS:
                 if name in MERGERS:
                     outputs = concatenate(refs, params['video_1'], params['video_2'])
                     ref = outputs[1]
                 else:
-                    ref = params['video_url']
+                    ref = params.get('video_url') or params['file_path']
                     outputs = (ref,)
                 file = publish_video(refs, ref, name, params, output)
                 url = '/api/view?' + urlencode(file)
@@ -316,17 +399,45 @@ def adapter(original, name, jobs, deferred=None):
             require(type(result) is tuple and len(result) == len(self.RETURN_TYPES))
             if name == CAPTIONS:
                 return finish(result)
+            if name in NATIVE:
+                layout = NATIVE[name][2]
+                result = list(result)
+                for i, kind in enumerate(layout):
+                    if kind in 'PV' and result[i]:
+                        if isinstance(result[i], list):
+                            result[i] = [refs.register(path) for path in result[i]]
+                        else:
+                            result[i] = refs.register(result[i])
+                    if kind == 'B' and result[i]:
+                        suffix, chunks = result[i]
+                        require(suffix in ('.mp3','.wav') and 0 < len(chunks) <= 64)
+                        ref = 'am114-audio-'+secrets.token_hex(32)
+                        path = refs.root/(ref+suffix)
+                        with path.open('xb') as stream:
+                            for chunk in chunks:
+                                stream.write(bytes.fromhex(chunk))
+                        refs.audio[ref] = path
+                        result[i] = ref
+                if 'P' in layout:
+                    file = publish_video(refs, result[0], name, params, output)
+                    result[2 if route == 'subtitle' else 1] = result[0]
+                    if 'S' in layout and result[1]:
+                        ext, content = result[1]
+                        require(ext in ('.srt', '.ass', '.vtt'))
+                        result[1] = content
+                    return {'ui': {'video': [file], 'video_url': ['/api/view?' + urlencode(file)]}, 'result': tuple(result)}
+                return tuple(result)
             if name in VIDEO_NAMES:
                 result = (refs.register(result[0]), *result[1:])
             return result
 
-    if name in VIDEO_NAMES or name in PREVIEWS or name in MERGERS or name in (GROUP, UPLOAD):
+    if name in (AUDIO_PREVIEW, BUILDER) or name in NATIVE or name in VIDEO_NAMES or name in PREVIEWS or name in MERGERS or name in (GROUP, UPLOAD):
         # A cached reference must never be reused by another job.
         Remote.IS_CHANGED = staticmethod(lambda **kwargs: float('nan'))
     for attr in METADATA:
         if hasattr(original, attr):
             setattr(Remote, attr, getattr(original, attr))
-    if name == QIMAGE:
+    if name in (QIMAGE, WAN_IMAGE):
         Remote.RETURN_TYPES = ('IMAGE', 'MASK', 'STRING')
         Remote.OUTPUT_IS_LIST = (True, True, False)
     elif name == ADVANCED:
@@ -346,7 +457,47 @@ def segment_text(value):
                   r'【\1】\n', value)
 
 
+def horse_schema(name):
+    preview = name == HORSE+'Preview Video'
+    fields, optional = {}, {}
+    if preview:
+        fields.update(video_url=('STRING', {'forceInput': True}), filename_prefix=('STRING', {'default': HORSE.strip()}),
+                      save_output=('BOOLEAN', {'default': True}))
+    else:
+        if name.endswith('Image To Video'):
+            fields['image'] = ('IMAGE',)
+        if name.endswith('Reference To Video'):
+            fields['reference_images'] = ('IMAGE',)
+        if name.endswith('Video Edit'):
+            fields['video_url'] = ('STRING', {'forceInput': True})
+            optional['reference_images'] = ('IMAGE',)
+        fields.update(prompt=('STRING', {'default':'','multiline':True}), resolution=(['720P','1080P'], {'default':'1080P'}))
+        if name.endswith(('Text To Video','Reference To Video')):
+            fields['ratio'] = (['16:9','9:16','1:1','4:3','3:4'], {'default':'16:9'})
+        if 'video_url' not in fields:
+            fields['duration'] = ([str(i) for i in range(3,16)], {'default':'5'})
+        fields['watermark'] = ('BOOLEAN', {'default':True})
+        if 'video_url' in fields:
+            fields['audio_setting'] = (['auto','origin'], {'default':'auto'})
+        fields['seed'] = ('INT', {'default':-1,'min':-1,'max':2147483647})
+
+    class Schema:
+        CATEGORY = HORSE.strip()
+        RELATIVE_PYTHON_MODULE = 'custom_nodes.'+CATEGORY
+        RETURN_NAMES = ('file_path',) if preview else ('video_url','task_id')
+        RETURN_TYPES = ('STRING',)*len(RETURN_NAMES)
+        OUTPUT_NODE = preview
+
+        @staticmethod
+        def INPUT_TYPES():
+            return {'required':fields, 'optional':optional}
+    return Schema
+
+
 def install(registry, enabled, *, deferred=None):
+    for name in enabled:
+        if name.startswith(HORSE):
+            registry.setdefault(name, horse_schema(name))
     jobs = Jobs()
     if CONCAT in enabled:
         enabled = set(enabled) | MERGERS.intersection(registry)

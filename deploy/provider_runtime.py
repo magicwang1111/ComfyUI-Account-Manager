@@ -406,8 +406,8 @@ def setup(plugin, credential, classes):
     return module
 
 
-def inputs(plugin, credential_dir, task_dir):
-    check(plugin in PLUGINS and PACKAGE not in sys.modules and os.geteuid() != 0)
+def inputs(plugin, credential_dir, task_dir, *, allowed=PLUGINS):
+    check(plugin in allowed and PACKAGE not in sys.modules and os.geteuid() != 0)
     credentials, task = Path(credential_dir), Path(task_dir)
     for root in (SOURCE, credentials, task):
         check(root.is_absolute() and root.parent != root and root.resolve(strict=True) == root and root.is_dir())

@@ -209,6 +209,9 @@ class Ledger:
             checked(root/'private'/(key(node)+'.memo'))
         state = dict(job=job, claim=claim, round=previous['round']+1, pending=list(pending), ready=False,
                      calls=calls, cache=previous['cache']+sorted(cache), errors=previous['errors'])
+        routes = rpc.dispatch_routes(graph, pending)
+        if routes:
+            state['routes'] = routes
         persist(root/'state.json', state)
         return state['round']
 
@@ -218,7 +221,7 @@ class Ledger:
         # Keep this work separate from asyncio's shared executor used by the
         # gateway for transfers. Each supplier also enforces its own quota.
         results = await asyncio.gather(*(loop.run_in_executor(self.io, deliver,
-            root, job, node, state['calls'][node]) for node in state['pending']), return_exceptions=True)
+            root, job, node, state.get('routes', {}).get(node, state['calls'][node])) for node in state['pending']), return_exceptions=True)
         for result in results:
             if isinstance(result, BaseException):
                 raise result

@@ -209,16 +209,16 @@ class Assets:
         self.root = Path(folder)
 
     def issue(self, kind, value):
-        require(kind in ('group','asset') and type(value) is str and 0 < len(value) <= 512)
+        require(kind in ('group','asset','ticket','voice','content','request') and type(value) is str and 0 < len(value) <= (128 << 20 if kind in ('request','content') else 512))
         ref = 'am114-' + kind + '-' + secrets.token_hex(32)
         with (self.root/ref).open('x',encoding='utf8') as dest:
             dest.write(value)
         return ref
 
     def resolve(self, kind, ref):
-        require(kind in ('group','asset') and type(ref) is str and re.fullmatch('am114-'+kind+'-[a-f0-9]{64}',ref))
+        require(kind in ('group','asset','ticket','voice','content','request') and type(ref) is str and re.fullmatch('am114-'+kind+'-[a-f0-9]{64}',ref))
         source = self.root/ref
-        require(not source.is_symlink() and source.is_file() and source.stat().st_size<=2048)
+        require(not source.is_symlink() and source.is_file() and source.stat().st_size <= (128 << 20 if kind in ('request','content') else 2048))
         return source.read_text('utf8')
 
 
@@ -276,6 +276,12 @@ def child(plugin, name, directory):
         provider_audit.install(name)
     sys.addaudithook(network_policy)
     with tempfile.TemporaryDirectory(dir='/tmp') as work:
+        if name in rpc.HANDLERS:
+            import provider_native
+            result = provider_native.invoke(name, plugin, Path(work), Assets(directory))
+            with os.fdopen(int(os.environ['AM114_RESULT_FD']), 'wb') as output:
+                rpc.wire.dump(result, output, roots=(work,))
+            return
         registry = rpc.faults.call('setup', 'Initialization failed', provider_runtime.load_registry,
                                    plugin, os.environ['CREDENTIALS_DIRECTORY'], work)
         params = rpc.faults.call('media', 'Invalid media', rpc.wire.load, sys.stdin.buffer, media_dir=work)

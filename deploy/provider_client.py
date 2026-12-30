@@ -24,6 +24,119 @@ PREVIEW = {'ComfyUI-Seedance Preview Video':'seedance', 'Comfyui-Kling-Wrapper P
            'Wan 3.0 API Preview Video':'wan'}
 AGENT = 'ComfyUI-LLM Qwen Agent'
 CONCAT = 'ComfyUI-LLM Timestamp Concat'
+# Each extension has its own socket, UID and a single systemd credential.
+EXTENSIONS = {
+    'mps': 'ComfyUI-Super-Resolution',
+    'las': 'ComfyUI-Super-Resolution',
+    'mediakit': 'ComfyUI-Super-Resolution',
+    'subtitle': 'ComfyUI-Subtitle',
+    'speech': 'ComfyUI-TTS',
+    'qimage': 'ComfyUI-Qwen-Image-Api',
+    'genimage': 'ComfyUI-GPT-image',
+    'nano': 'ComfyUI-Nanobanana',
+    'wanvideo': 'ComfyUI-Wan3.0-API',
+    'ark': 'ComfyUI-Seedance',
+    'minih': 'ComfyUI-MiniMax-H3-API',
+    'kvideo': 'Comfyui-Kling-Wrapper',
+    'horse': 'ComfyUI-Happyhorse-Wrapper',
+    'prep': 'ComfyUI-Video-Preprocess',
+}
+# Fixed class and output projection, never supplied by the caller.
+NATIVE = {
+    'TencentMPSVideoEnhance': ('mps', 'tencent_mps_video_enhance.TencentMPSVideoEnhance', 'P-t'),
+    'LASVideoSuperResolution': ('las', 'video_super_resolution.LASVideoSuperResolution', 'P-t'),
+    'VolcengineVideoEnhance': ('mediakit', 'volcengine_video_enhance.VolcengineVideoEnhance', 'P-t'),
+    'TencentSubtitleBurn': ('subtitle', 'TencentSubtitleBurnNode', 'PS--s-'),
+    'Tencent Subtitle Burn': ('subtitle', 'TencentSubtitleBurnNode', 'PS--s-'),
+    'MiniMaxVoiceClone': ('speech', 'MiniMaxVoiceClone', 's'),
+    'MiniMaxTextToSpeech': ('speech', 'MiniMaxTextToSpeech', 'A'),
+    'Wan27ImageAPI': ('qimage', 'Wan27ImageAPI', 'II-'),
+    'ComfyUI-GPT-image Generate': ('genimage', 'GPTImageGenerateNode', 'I-'),
+    'ComfyUI-Nanobanana Nano Banana': ('nano', 'NanoBanana25Node', 'Is-'),
+    'ComfyUI-Nanobanana Nano Banana 3': ('nano', 'NanoBanana3Node', 'Is-'),
+    'Wan 3.0 API Text To Video': ('wanvideo', 'WanTextToVideo', 'V-t'),
+    'Wan 3.0 API Frame To Video': ('wanvideo', 'WanFrameToVideo', 'V-t'),
+    'Wan 3.0 API Query Task': ('wanvideo', 'WanQueryTask', 'sV-t-'),
+    'HappyWan Preview Text To Video': ('wanvideo', 'happywan_nodes.HappyWanTextToVideo', 'Vt-'),
+    'HappyWan Preview Frame To Video': ('wanvideo', 'happywan_nodes.HappyWanFrameToVideo', 'Vt-'),
+    'HappyWan Preview Query Task': ('wanvideo', 'happywan_nodes.HappyWanQueryTask', 'sV-t-'),
+    'ComfyUI-Seedance Text-to-Video': ('ark', 'SeedanceTextNode', 'Vt-'),
+    'ComfyUI-Seedance First-Last-Frame-to-Video': ('ark', 'SeedanceFirstLastFrameNode', 'Vt-'),
+    'ComfyUI-Seedance Asset Model-to-Video': ('ark', 'SeedanceAssetModelNode', 'Vt-'),
+    'ComfyUI-Seedance Draft-to-Video': ('ark', 'SeedanceDraftToVideoNode', 'Vt-'),
+    'ComfyUI-Seedance Get Asset': ('ark', 'SeedanceGetAssetNode', 'agss-s'),
+    'ComfyUI-Seedance Trusted Person Asset': ('ark', 'SeedanceTrustedPersonAssetNode', 'agts-'),
+    'ComfyUI-Seedance Upload Image Asset': ('ark', 'SeedanceUploadImageAssetNode', 'ats-'),
+    'ComfyUI-Seedance Voice Clone V3 Train': ('ark', 'VoiceCloneV3TrainNode', 'ssnA-'),
+    'ComfyUI-Seedance Voice Clone V3 Query': ('ark', 'VoiceCloneV3QueryNode', 'ssnnnA-'),
+    'ComfyUI-Seedance Voice Clone V3 TTS': ('ark', 'VoiceCloneV3TTSNode', 'An-'),
+    'MiniMax H3 Generate Video': ('minih', 'MiniMaxH3GenerateVideo', 'Vts--'),
+    'MiniMax H3 Fast Generate Video': ('minih', 'MiniMaxH3FastGenerateVideo', 'Vts--'),
+    'MiniMax H3 Max Generate Video': ('minih', 'MiniMaxH3MaxGenerateVideo', 'Vts--'),
+    'MiniMax H3 Max Turbo Generate Video': ('minih', 'MiniMaxH3MaxTurboGenerateVideo', 'Vts--'),
+    'MiniMax H3 Context IR': ('minih', 'MiniMaxH3ContextIR', 'sts-C'),
+    'MiniMax H3 Regenerate 2K': ('minih', 'MiniMaxH3Regenerate2K', 'Vts-'),
+    'MiniMax H3 Query Task': ('minih', 'MiniMaxH3QueryTask', 'Vsss-'),
+    'MiniMax H3 List Tasks': ('minih', 'MiniMaxH3ListTasks', 'sn'),
+    'MiniMax H3 Cancel Delete Task': ('minih', 'MiniMaxH3CancelDeleteTask', 'ss-'),
+    'Comfyui-Kling-Wrapper Kling 4.5 Draft2Video': ('kvideo', 'nodes_v45.Kling45Draft2Video', 'Vtt-'),
+    'Comfyui-Kling-Wrapper Kling 4.0 Text2Video': ('kvideo', 'nodes_v4.Kling4Text2Video', 'Vt'),
+    'Comfyui-Kling-Wrapper Kling 4.0 Image2Video': ('kvideo', 'nodes_v4.Kling4Image2Video', 'Vt'),
+    'Comfyui-Kling-Wrapper Kling 4.0 OmniVideo': ('kvideo', 'nodes_v4.Kling4OmniVideo', 'Vt'),
+    'Comfyui-Kling-Wrapper Kling Video Task Query': ('kvideo', 'nodes_tasks.KlingVideoTaskQuery', 'Vtttsn-'),
+    'Comfyui-Kling-Wrapper Image Generator': ('kvideo', 'ImageGeneratorNode', 'I'),
+    'Comfyui-Kling-Wrapper Image Expander': ('kvideo', 'ImageExpanderNode', 'I'),
+    'Comfyui-Kling-Wrapper Virtual Try On': ('kvideo', 'KolorsVirtualTryOnNode', 'I'),
+    'Comfyui-Kling-Wrapper TextToAudio': ('kvideo', 'TextToAudioNode', 'tB'),
+    'Comfyui-Kling-Wrapper TTS': ('kvideo', 'TTSNode', 'tBn-'),
+    'Comfyui-Kling-Wrapper Custom Voice Create': ('kvideo', 'CustomVoiceCreateNode', 'ss-t-'),
+    'Comfyui-Kling-Wrapper Custom Voice Query': ('kvideo', 'CustomVoiceQueryNode', 'ss-t-'),
+    'Comfyui-Kling-Wrapper Avatar': ('kvideo', 'AvatarNode', 'Vt'),
+    'Comfyui-Kling-Wrapper Video2Audio': ('kvideo', 'Video2AudioNode', 'tVtB'),
+    'Comfyui-Kling-Wrapper Multi Images To Video': ('kvideo', 'MultiImagesToVideoNode', 'Vt'),
+    'Comfyui-Kling-Wrapper Multi Modal Video Edit': ('kvideo', 'MultiModalVideoEditNode', 'Vt'),
+    'Comfyui-Kling-Wrapper Clothing Dupe': ('kvideo', 'ClothingDupeNode', 'V-t-'),
+    'Comfyui-Kling-Wrapper Video Extender': ('kvideo', 'VideoExtendNode', 'Vt'),
+    'Comfyui-Kling-Wrapper Lip Sync': ('kvideo', 'LipSyncNode', 'Vt'),
+    'Comfyui-Kling-Wrapper Effects': ('kvideo', 'EffectNode', 'Vt'),
+    'Comfyui-Kling-Wrapper Advanced Element Create': ('kvideo', 'AdvancedCustomElementCreateNode', 'Et-'),
+    'Comfyui-Kling-Wrapper Advanced Element Query': ('kvideo', 'AdvancedCustomElementQueryNode', 'Et-'),
+    'Comfyui-Kling-Wrapper Advanced Element Delete': ('kvideo', 'AdvancedCustomElementDeleteNode', 't-'),
+    'Comfyui-Kling-Wrapper Motion Control': ('kvideo', 'MotionControlNode', 'Vt'),
+    'Video Preprocess Process Captions': ('prep', 'VideoPrepProcessCaptions', 'Ds'),
+    'Video Preprocess Mask Faces (IMM)': ('prep', 'VideoPrepMaskFacesIMM', 'Dnss'),
+    'ComfyUI-Happyhorse-Wrapper Text To Video': ('horse', 'HappyHorseTextToVideoNode', 'Vt'),
+    'ComfyUI-Happyhorse-Wrapper Image To Video': ('horse', 'HappyHorseImageToVideoNode', 'Vt'),
+    'ComfyUI-Happyhorse-Wrapper Reference To Video': ('horse', 'HappyHorseReferenceToVideoNode', 'Vt'),
+    'ComfyUI-Happyhorse-Wrapper Video Edit': ('horse', 'HappyHorseVideoEditNode', 'Vt'),
+}
+# Only the home ledger selects these internal methods. Keep the original
+# canvas class and job identity for replay and never post a second request.
+BRIDGE = {
+    methods.GROUP: ('ark', 'SeedanceCreateAssetGroupNode', 'gsss'),
+    methods.UPLOAD: ('ark', 'SeedanceUploadAssetNode', 'agtss-'),
+    'ComfyUI-Seedance First-Frame-to-Video': ('ark', 'SeedanceFirstFrameNode', 'Vt-'),
+    'ComfyUI-Seedance Multimodal-to-Video': ('ark', 'SeedanceMultimodalNode', 'Vt-'),
+    'Wan 3.0 API Reference To Video': ('wanvideo', 'WanReferenceToVideo', 'V-t'),
+    **{'Comfyui-Kling-Wrapper Kling 4.5 '+kind+'2Video':
+       ('kvideo','nodes_v45.Kling45'+kind+'2Video','Vttts-') for kind in ('Text','Image','Reference')},
+    **{'Comfyui-Kling-Wrapper '+kind+'2Video': ('kvideo',kind+'2VideoNode','Vt') for kind in ('Text','Image')},
+}
+HANDLERS = {**NATIVE, **{'114 '+name:entry for name,entry in BRIDGE.items()}}
+
+
+def dispatch_routes(graph, pending):
+    kinds = {n['class_type'] for n in graph.values()}
+    needed = {NATIVE[n][0] for n in kinds & NATIVE.keys()}
+    # Existing Omni receipts and assets must stay together on the original service.
+    if methods.OMNI in kinds:
+        needed.discard('ark')
+    return {node:'114 '+name for node,name in pending.items()
+            if name in BRIDGE and BRIDGE[name][0] in needed}
+
+
+PLUGINS.update(EXTENSIONS)
+EXTRA = dict(EXTRA, **{name: (key,len(layout)) for name,(key,_,layout) in HANDLERS.items()})
 REMOTE = methods.SUPPORTED | {AGENT} | frozenset(EXTRA)
 HEADER_LIMIT = 65536
 TIMEOUT = 3900
@@ -48,7 +161,17 @@ def route(name):
 def enabled():
     keys = set(os.environ.get('AM114_PROVIDERS', '').split(',')) - {''}
     wire.require(keys <= PLUGINS.keys())
-    names = frozenset(name for name in REMOTE | PREVIEW.keys() if route(name) in keys)
+    if keys:
+        keys.update(key for key in EXTENSIONS if os.path.exists(endpoint(key)))
+    names = frozenset(name for name in REMOTE | PREVIEW.keys() if not name.startswith('114 ') and route(name) in keys)
+    if 'minih' in keys:
+        names |= {'MiniMax H3 Preview Video', 'MiniMax H3 Content Builder'}
+    if 'kvideo' in keys:
+        names |= {'Comfyui-Kling-Wrapper Preview Audio'}
+    if 'horse' in keys:
+        names |= {'ComfyUI-Happyhorse-Wrapper Preview Video'}
+    if 'subtitle' in keys:
+        names |= {'TencentPreviewVideo', 'Tencent Preview Video'}
     return names | {CONCAT} if keys & {'wan','seedance','kling'} else names
 
 

@@ -1,7 +1,7 @@
 ﻿"""Bounded provider diagnostics shared by capture, scheduler and admin display."""
 import re
 
-PROVIDERS = ('kling', 'wan', 'seedance', 'dream', 'llm', 'gpt', 'banana')
+PROVIDERS = ('kling', 'wan', 'seedance', 'dream', 'llm', 'gpt', 'banana', 'mps', 'las', 'mediakit', 'subtitle', 'speech', 'qimage', 'genimage', 'nano', 'wanvideo', 'ark', 'minih', 'kvideo', 'prep', 'horse')
 STATES = {'pending','queued','submitted','processing','running','succeeded','succeed','success',
           'failed','failure','cancelled','canceled','expired','unknown','completed','rejected'}
 USAGE = ('input_tokens','output_tokens','completion_tokens','prompt_tokens','total_tokens',

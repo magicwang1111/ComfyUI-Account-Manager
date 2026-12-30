@@ -69,6 +69,15 @@ def inputs(graph, root, targets=None):
                     if nodes.valid_upload(candidate, ext) and (root / candidate).is_file():
                         nodes.check_file(root, value[0], field, candidate, ext)
                         names.add(candidate)
+        elif kind in ('TencentMPSVideoEnhance','VolcengineVideoEnhance','LASVideoSuperResolution',
+                      'Tencent Subtitle Burn','TencentSubtitleBurn'):
+            for field in ('local_video','video_file','video_url'):
+                for value in candidates(graph,fields.get(field)):
+                    if isinstance(fields.get(field),list) and not (nodes.valid_upload(value,'mp4') and (root/value).is_file()):
+                        continue
+                    if nodes.valid_upload(value,'mp4') and value.rsplit('.',1)[-1].lower() in nodes.FORMATS['mp4']:
+                        nodes.check_file(root,kind,field,value,'mp4')
+                        names.add(value)
         elif kind == 'MediaInput.Files':
             for raw in candidates(graph,fields.get('manifest')):
                 try:
