@@ -91,3 +91,65 @@ app.registerExtension({
     },
     beforeConfigureGraph: migrate,
 });
+
+import { api } from '/scripts/api.js';
+
+// Bump with a canvas release. This authenticated extension is served with no-store.
+const canvasRevision = '20261230.1';
+app.registerExtension({
+    name: 'AM114.RefreshNotice',
+    setup() {
+        let checking = false;
+        let dismissedUntil = 0;
+        let notice;
+        let reconnect = false;
+        function show(expired) {
+            if (notice || Date.now() < dismissedUntil) return;
+            notice = document.createElement('section');
+            notice.id = 'am114-refresh';
+            notice.setAttribute('role', 'alert');
+            notice.style.cssText = 'position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:2147483646;width:min(440px,90vw);box-sizing:border-box;padding:18px;border:1px solid #62748a;border-radius:12px;background:#1d2633;color:#f7fafc;box-shadow:0 8px 30px #0006;font:14px/1.6 system-ui';
+            const title = document.createElement('strong');
+            title.textContent = expired ? '登录已失效，请刷新页面重新登录' : '画布服务已更新或重新连接，请刷新页面';
+            const detail = document.createElement('p');
+            detail.textContent = '请先保存或导出未保存的工作流。刷新后请查看任务队列，避免重复提交。';
+            const later = document.createElement('button');
+            later.textContent = '稍后提醒';
+            later.onclick = () => {
+                dismissedUntil = Date.now() + 300000;
+                notice.remove();
+                notice = null;
+            };
+            const refresh = document.createElement('button');
+            refresh.textContent = '立即刷新';
+            refresh.onclick = () => window.location.reload();
+            for (const button of [refresh, later]) {
+                button.type = 'button';
+                button.style.cssText = 'cursor:pointer;border:0;border-radius:6px;padding:7px 14px;margin-right:10px;color:white;background:#415066';
+            }
+            refresh.style.background = '#2563cc';
+            notice.append(title, detail, refresh, later);
+            document.body.append(notice);
+        }
+        async function check() {
+            if (checking || notice || document.hidden || Date.now() < dismissedUntil) return;
+            checking = true;
+            try {
+                const response = await fetch(import.meta.url, {cache:'no-store', redirect:'manual', signal:AbortSignal.timeout(8000)});
+                if (response.type === 'opaqueredirect' || response.status === 401) show(true);
+                else if (response.ok) {
+                    const revision = (await response.text()).match(/^const canvasRevision = '([^']+)';/m)?.[1];
+                    if (reconnect || (revision && revision !== canvasRevision)) show(false);
+                }
+            } catch {
+                // Keep the native connection indicator during an outage.
+            } finally {
+                checking = false;
+            }
+        }
+        api.addEventListener('reconnected', () => { reconnect = true; check(); });
+        api.addEventListener('reconnecting', check);
+        document.addEventListener('visibilitychange', check);
+        window.setInterval(check, 60000);
+    },
+});
