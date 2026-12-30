@@ -46,13 +46,33 @@ def test_route_methods():
     assert gate.differences({'routes':['GET /view']},{'routes':['POST /view']})
 
 
+def sample(check):
+    from scripts.evidence_114 import RULES
+    if check=='mixed_version_resume':
+        return dict(cases=[dict(creator=a,resumer=b,checkpoint=True,receipt=True,schema=True,canvas=True,
+                                resume=dict(sample('cross_worker_resume'),job_sha256=str(i)*64))
+                           for i,(a,b) in enumerate((('old','old'),('old','new'),('new','old'),('new','new')))])
+    choices = dict(positive=1,port=8180,hash='a'*64,three=['a'*64,'b'*64,'c'*64])
+    return {k:8181 if k=='resumed_worker' else choices.get(v,v) for k,v in RULES[check].items()}
+
+
+@pytest.mark.parametrize('check',gate.REQUIRED)
+def test_unstructured_or_missing_measurement_fails(check):
+    results = sample(check)
+    gate.evidence_114.measure(check,results,'old','new')
+    results.pop(next(iter(results)))
+    for invalid in (results,['case'],{'passed':True}):
+        with pytest.raises(ValueError):
+            gate.evidence_114.measure(check,invalid,'old','new')
+
+
 def test_evidence_is_bound_to_snapshot_and_revision():
     old = dict(ref='old',routes=['GET /view'],nodes=gate.node_contract(contract()),registry={'Video':'Plugin'},
                http={key:'shape' for key in gate.HTTP},versions={'comfy':'version'})
     new = dict(old,ref='new',routes=[])
     artifacts, checks = {}, {}
     for check in gate.REQUIRED:
-        item = dict(ref='new', check=check, passed=True, results=['case'],paid_calls=0)
+        item = dict(ref='new', check=check, passed=True, results=sample(check),target='isolated',paid_calls=0)
         checks[check] = gate.digest(item)
         artifacts['evidence/'+gate.digest(item)+'.json'] = item
     approval = dict(baseline=gate.digest(old),candidate=gate.digest(new), reviewer='reviewer', rollback='old',
@@ -72,7 +92,17 @@ def test_evidence_is_bound_to_snapshot_and_revision():
 
 
 @pytest.mark.parametrize('action',['update','activate'])
-def test_no_upload_before_gate(monkeypatch, action):
+def test_disabled_whole_pool(monkeypatch, action):
+    monkeypatch.setattr(sys,'argv',['stage','test-alias',action])
+    monkeypatch.setattr(stage.subprocess,'run',lambda *a,**k:pytest.fail('disabled action'))
+    with pytest.raises(SystemExit) as error:
+        stage.main()
+    assert error.value.code==2
+
+
+def test_no_upload_before_gate(monkeypatch):
+    action='rolling-update'
+    monkeypatch.setattr(stage,'require_main',lambda rev:None)
     calls = []
     def run(cmd, **kwargs):
         calls.append(cmd)
@@ -84,7 +114,7 @@ def test_no_upload_before_gate(monkeypatch, action):
     monkeypatch.setattr(stage.subprocess,'run',run)
     monkeypatch.setattr(stage,'package',lambda *a,**k:pytest.fail('packaged despite rejection'))
     with pytest.raises(subprocess.CalledProcessError): stage.main()
-    assert calls[-1][-3:]==['release-check','--ref','1'*40]
+    assert calls[-1][3:6]==['release-check','--ref','1'*40]
 
 
 def test_runtime_snapshots_detect_removed_request_field(tmp_path,monkeypatch):

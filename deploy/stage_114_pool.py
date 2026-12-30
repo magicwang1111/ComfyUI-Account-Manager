@@ -1,5 +1,8 @@
 """Upload only committed, explicitly listed 114 modules. No configuration or user data."""
 import argparse
+import ast
+import hashlib
+import tempfile
 import base64
 import io
 import json
@@ -12,14 +15,17 @@ import sys
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = [f'deploy/{n}.py' for n in ('business_nodes canvas_114 canvas_events canvas_media canvas_workspace '
+FILES = [f'deploy/{n}.py' for n in ('business_nodes canvas_114 canvas_events canvas_media canvas_workspace native_media '
          'pool_home pool_media pool_worker pool_calls pool_checkpoint provider_client provider_faults provider_fields provider_methods '
-         'provider_video provider_wire provider_worker pool_dispatch install_114_pool handover_114_pool').split()]
+         'provider_video provider_wire provider_worker pool_dispatch install_114_pool handover_114_pool rolling_114 roll_114 runtime_114').split()]
 FILES += ['utils/checkpoint.py','utils/executor_compat.py','utils/scheduler_store.py', 'monitor/pool_gateway.py', 'monitor/staff_114.py', 'monitor/source.py']
 
 PORTAL = ['monitor/canvas_extensions.py','monitor/canvas_media.py','monitor/canvas_114.py','monitor/static/app.js']
-NATIVE = ['deploy/'+name+'.py' for name in (
-    'pool_worker','provider_worker','canvas_media','roll_114','rename_114_videos','recover_114_wan')]
+PROVIDER = ['deploy/provider_'+name+'.py' for name in (
+    'client faults fields methods video wire worker native native_check runtime service audit bailian drama extra').split()]
+NATIVE = sorted(set(PROVIDER + ['deploy/'+name+'.py' for name in (
+    'pool_worker','pool_calls','canvas_media','roll_114','rename_114_videos','recover_114_wan')]))
+FILES = sorted(set(FILES + PROVIDER + ['monitor/provider_evidence.py','utils/api_audit.py']))
 BINARY = ('.wasm','.tflite')
 
 REMOTE = r'''
@@ -54,7 +60,12 @@ print('release',revision,flush=True)
 if action == 'stage-native':
     # Staging is immutable. No live writes or service restarts here.
     sys.exit(0)
-if action in ('check-update','update'):
+if action == 'rolling-update':
+    sys.path.insert(0,str(root/'deploy'))
+    import rolling_114, install_114_pool
+    rolling_114.run(install_114_pool,root,plan)
+    sys.exit(0)
+if action == 'check-update':
     # Management code and the tested application revision advance independently.
     print('installer',installer_rev,flush=True)
     sys.exit(sp.run(['/usr/bin/python3','-I','-B','-',str(root),action],input=installer.encode()).returncode)
@@ -70,6 +81,27 @@ def require_main(rev):
         raise ValueError('Stage only the tested commit at the current origin/main tip')
 
 
+def worker_manifest(src):
+    tree = ast.parse(src['deploy/install_114_pool.py'])
+    modules, = [ast.literal_eval(n.value.func.value).split() for n in tree.body
+                if isinstance(n,ast.Assign) and ast.unparse(n.targets[0])=='MODULES']
+    data = {name+'.py':src['deploy/'+name+'.py'] for name in modules}
+    data['am_pool/__init__.py'] = ''
+    for name in ('executor_compat.py','checkpoint.py'):
+        data['am_pool/'+name] = src['utils/'+name]
+    for name,source in data.items():
+        for node in ast.walk(ast.parse(source)):
+            imports = []
+            if isinstance(node,ast.Import) or isinstance(node,ast.ImportFrom) and not node.module:
+                imports = [n.name for n in node.names]
+            elif isinstance(node,ast.ImportFrom):
+                imports = [node.module]
+            for dep in imports:
+                if dep.startswith(('pool_','provider_','canvas_','business_nodes','native_media')) and dep not in modules:
+                    raise ValueError('Missing worker import: '+dep)
+    return {k:hashlib.sha256(v.encode()).hexdigest() for k,v in data.items()}
+
+
 def package(rev, web=False, *, native=False):
     files = list(NATIVE if native else FILES)
     if web:
@@ -81,14 +113,17 @@ def package(rev, web=False, *, native=False):
         for name in files:
             data = archive.extractfile(name).read()
             src[name] = base64.b64encode(data).decode() if name.endswith(BINARY) else data.decode().replace('\r\n','\n')
+    if not native:
+        worker_manifest(src)
     return base64.b64encode(zlib.compress(json.dumps(src,ensure_ascii=False).encode(),3)).decode()
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('host',help='SSH config alias for the managed 114 server')
-    parser.add_argument('action',choices=('stage-native','stage','trial','stop-trial','status','preflight','activate','check-update','update'))
+    parser.add_argument('action',choices=('stage-native','stage','trial','stop-trial','status','preflight','check-update','rolling-update'))
     parser.add_argument('--rev',default='HEAD')
+    parser.add_argument('--comfy',type=Path)
     args=parser.parse_args()
     if args.host.startswith('-') or args.rev.startswith('-'):
         parser.error('Invalid host or revision')
@@ -96,19 +131,38 @@ def main():
     subprocess.run(['git','merge-base','--is-ancestor',rev,'origin/main'],cwd=ROOT,check=True)
     if not re.fullmatch('[0-9a-f]{40}',rev):
         raise ValueError('Invalid revision')
-    if args.action in ('activate','update'):
-        subprocess.run([sys.executable,'-I',str(ROOT/'scripts/compatibility.py'),
-                        'release-check','--ref',rev],cwd=ROOT,check=True)
+    plan = None
+    if args.action=='rolling-update':
+        require_main(rev)
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder)/'gate.json'
+            cmd = [sys.executable,'-I',str(ROOT/'scripts/compatibility.py'),'release-check','--ref',rev,'--out',str(report)]
+            if args.comfy:
+                cmd += ['--comfy',str(args.comfy.resolve())]
+            subprocess.run(cmd,cwd=ROOT,check=True)
+            gate = json.loads(report.read_bytes())
+            if gate['passed'] is not True or gate['ref']!=rev:
+                raise ValueError('Release blocked')
+            plan = gate['plan']
+            review = subprocess.check_output(['git','ls-remote','--exit-code','origin','refs/heads/compatibility-114'],
+                                             cwd=ROOT,text=True).split()
+            if review != [gate['review'],'refs/heads/compatibility-114']:
+                raise ValueError('Review changed or stale')
+        require_main(rev)
     native = args.action=='stage-native'
     if native:
         require_main(rev)
-    bundle = package(rev, web=args.action in ('check-update','update'), native=native)
+    bundle = package(rev, web=args.action=='check-update', native=native)
     installer, installer_rev = '', ''
-    if args.action in ('check-update','update'):
+    if args.action=='check-update':
         installer_rev=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
         subprocess.run(['git','merge-base','--is-ancestor',installer_rev,'origin/main'],cwd=ROOT,check=True)
         installer=subprocess.check_output(['git','show',installer_rev+':deploy/update_114_pool.py'],cwd=ROOT).decode()
-    code=f'installer={installer!r}\ninstaller_rev={installer_rev!r}\nrevision={rev!r}\naction={args.action!r}\nbundle={bundle!r}\n'+REMOTE
+    if plan:
+        source = json.loads(zlib.decompress(base64.b64decode(bundle)))
+        if worker_manifest(source)!=plan['worker']:
+            raise ValueError('Unreviewed worker manifest')
+    code=f'plan={plan!r}\ninstaller={installer!r}\ninstaller_rev={installer_rev!r}\nrevision={rev!r}\naction={args.action!r}\nbundle={bundle!r}\n'+REMOTE
     ssh=['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=8',
          '-o','ClearAllForwardings=yes',args.host,'sudo -n /usr/bin/python3 -I -B -']
     subprocess.run(ssh,input=code.encode(),check=True)

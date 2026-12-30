@@ -32,3 +32,20 @@ jobs:
           python -I scripts/compatibility.py compare --ref "$BASE" --candidate "$MERGE"
           python -I scripts/compatibility.py regression --offline --suite quick --ref "$MERGE"
           python -I scripts/compatibility.py incidents
+  candidate:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated candidate dependencies
+        run: python -m pip install --only-binary=:all: pytest pytest-asyncio aiohttp pillow requests httpx av numpy psutil filelock
+      - name: Check test classification, candidate and both recovery directions
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python -I scripts/compatibility.py regression --offline --suite candidate --oracle "$BASE"

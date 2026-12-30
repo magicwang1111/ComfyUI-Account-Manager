@@ -17,10 +17,21 @@ REVIEW = 'refs/remotes/origin/compatibility-114'
 QUICK = 'business_nodes canvas_business native_media pool_calls provider_worker'.split()
 FULL = QUICK + ('legacy_114 canvas_workspace pool_dispatch pool_gateway pool_media pool_worker '
                 'provider_receipts provider_audit workflow_inventory').split()
-REQUIRED = ('browser_canvas', 'history_refill', 'preview_download_range', 'ubuntu_acl',
-            'workflow_replay', 'provider_replay', 'billing', 'cross_worker_resume',
-            'workspace_isolation', 'admin_audit', 'linux_transfer', 'durable_receipts',
-            'comfy_helpers', 'worker_release')
+CANDIDATE = 'compatibility_114 roll_114 stage_native 114_native release_114 mixed_114'.split()
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+from scripts import evidence_114
+from deploy import stage_114_pool as stage
+REQUIRED = tuple(evidence_114.RULES)
+
+
+def classify(ref):
+    names = {p for p in git('ls-tree','-r','--name-only',ref,'tests').decode().splitlines()
+             if p.endswith('.py') and (Path(p).name.startswith('test_') or p.endswith('_test.py'))}
+    offline = {'tests/test_'+n+'.py' for n in FULL+CANDIDATE}
+    deferred = set(json.loads(git('show',ref+':compatibility/separate-tests.json')))
+    if names != offline | deferred or deferred & offline:
+        raise ValueError('Unclassified, duplicate or missing tests: '+str(sorted((names ^ (offline|deferred)) | (deferred & offline))))
 
 
 def git(*args):
@@ -130,6 +141,11 @@ def differences(old, new):
 
 def regression(ref, oracle, suite, cases=None, comfy=None):
     names = QUICK if suite == 'quick' else FULL
+    if suite == 'candidate':
+        if not sys.platform.startswith('linux'):
+            raise ValueError('Candidate archive tests require Linux network isolation')
+        classify(ref)
+        names = CANDIDATE
     if suite == 'quick' and sys.platform.startswith('linux'):
         names = [*names, 'legacy_114', 'provider_audit']
     selected = cases or ['tests/test_'+s+'.py' for s in names]
@@ -138,7 +154,7 @@ def regression(ref, oracle, suite, cases=None, comfy=None):
         root = base/'custom_nodes'/'account_manager'
         if comfy:
             (base/'folder_paths.py').write_bytes((comfy/'folder_paths.py').read_bytes())
-        for revision, testing in ((ref, False), (oracle, True)):
+        for revision, testing in ((ref, False), (ref if suite == 'candidate' else oracle, True)):
             for name, data in files(revision, '*.py'):
                 if name.startswith('tests/') != testing:
                     continue
@@ -147,9 +163,18 @@ def regression(ref, oracle, suite, cases=None, comfy=None):
                     raise ValueError('Invalid archive path')
                 path.parent.mkdir(exist_ok=True, parents=True)
                 path.write_bytes(data)
+        if suite == 'candidate':
+            for name, data in files(oracle, 'deploy/*.py', 'utils/scheduler_store.py'):
+                path = root/'previous'/name
+                if not path.resolve().is_relative_to(root/'previous'):
+                    raise ValueError('Invalid previous archive')
+                path.parent.mkdir(exist_ok=True,parents=True)
+                path.write_bytes(data)
         env = {k: os.environ[k] for k in ('PATH','SystemRoot','WINDIR','SYSTEMROOT','LANG') if k in os.environ}
         env.update(HOME=folder, USERPROFILE=folder, TEMP=folder, TMP=folder, TMPDIR=folder,
                    PYTEST_DISABLE_PLUGIN_AUTOLOAD='1')
+        if suite == 'candidate':
+            env.update(PATH='/usr/bin:/bin', AM114_TEST_GIT='1', GIT_CONFIG_NOSYSTEM='1')
         report = base/'results.json'
         cmd = [sys.executable,'-I','-B',str(ROOT/'scripts/offline_114.py'),str(report),*selected]
         if sys.platform.startswith('linux'):
@@ -227,13 +252,14 @@ def validate_review(old, new, approval, read):
     if not old['registry'] or not set(old['registry']) <= old['nodes'].keys():
         raise ValueError('Stable registration coverage incomplete')
     if (approval['baseline'] != digest(old) or approval['candidate'] != digest(new) or
-            approval['paid_calls'] != 0 or not approval['reviewer'].strip() or not approval['rollback']):
+            approval['paid_calls'] != 0 or not approval['reviewer'].strip() or approval['rollback'] != old['ref']):
         raise ValueError('Approval does not match these snapshots')
     for check in REQUIRED:
         record = approval['checks'][check]
         if not re.fullmatch('[0-9a-f]{64}', record):
             raise ValueError('Missing acceptance: '+check)
         evidence = read('evidence/'+record+'.json')
+        evidence_114.validate(check,evidence,old['ref'],new['ref'])
         if (digest(evidence) != record or evidence['ref'] != new['ref'] or evidence['check'] != check
                 or evidence['passed'] is not True or not evidence['results'] or evidence['paid_calls'] != 0):
             raise ValueError('Invalid acceptance: '+check)
@@ -249,12 +275,15 @@ def release(ref, comfy):
         raise ValueError('Release checks require isolated Linux tests')
     if ref != commit('refs/heads/main') or ref != commit('HEAD'):
         raise ValueError('Release must run from the exact main commit')
-    git('merge-base','--is-ancestor',ref,'refs/remotes/origin/main')
+    if ref != commit('refs/remotes/origin/main'):
+        raise ValueError('Refresh main before release')
     git('diff','--exit-code','HEAD','--','deploy/stage_114_pool.py','scripts/compatibility.py',
-        'scripts/offline_114.py','monitor/canvas_extensions.py')
+        'scripts/offline_114.py','scripts/evidence_114.py','monitor/canvas_extensions.py','deploy/runtime_114.py')
     review = commit(REVIEW)
     def read(path):
         return json.loads(git('show',review+':'+path))
+    if not git('ls-tree','--name-only',review,'baseline.json').strip():
+        raise ValueError('Independent stable baseline pending verification')
     old = read('baseline.json')
     new = read('snapshots/'+ref+'.json')
     approval = read('approvals/'+ref+'.json')
@@ -266,30 +295,46 @@ def release(ref, comfy):
     errors = validate_review(old,new,approval,read)
     if old['versions'] != new['versions'] and not approval.get('dependency_reason','').strip():
         errors.append('Unreviewed environment change')
+    if old['versions']['shared']!=new['versions']['shared'] or old['versions']['bootstrap']!=new['versions']['bootstrap']:
+        errors.append('Shared services require a separate migration')
+    for data in (old,new):
+        versions = data['versions']
+        if not all(evidence_114.valid(versions[k],'hash') for k in ('shared','bootstrap','folder_paths_sha256')):
+            errors.append('Missing reviewed component fingerprints')
+        src = {k:v.decode().replace('\r\n','\n') for k,v in files(data['ref'],'deploy/*.py','utils/*.py')}
+        if versions['worker']!=stage.worker_manifest(src):
+            errors.append('Worker manifest differs from reviewed source')
+    plan = dict(ref=ref,baseline=old['ref'],review=review,previous=old['versions']['worker'],
+                **{key:new['versions'][key] for key in ('worker','bootstrap','shared')})
     oracle = commit(approval['oracle'])
     if oracle != approval['oracle']:
         raise ValueError('Expected immutable test revision')
     if (not comfy or hashlib.sha256((comfy/'folder_paths.py').read_bytes()).hexdigest()
             != new['versions']['folder_paths_sha256']):
         errors.append('ComfyUI dependency mismatch')
-    report = dict(ref=ref, baseline=old['ref'], review=review, differences=errors,
+    report = dict(ref=ref, baseline=old['ref'], review=review, plan=plan, differences=errors,
                   approved_changes=approval['approved_changes'], rollback=approval['rollback'], passed=False)
     if not errors:
         stable = regression(old['ref'],oracle,'full',comfy=comfy)
         candidate = regression(ref,oracle,'full',comfy=comfy)
-        report.update(stable=stable, candidate=candidate,
-                      passed=stable['passed'] and candidate['passed'] and stable['passed_cases']==candidate['passed_cases'])
+        current = regression(ref,old['ref'],'candidate',comfy=comfy)
+        report.update(stable=stable, candidate=candidate, current=current,
+                      passed=current['passed'] and stable['passed'] and candidate['passed'] and stable['passed_cases']==candidate['passed_cases'])
     return report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action',required=True)
-    for name in ('inventory','baseline','compare','regression','incidents','release-check'):
+    for name in ('inventory','baseline','compare','regression','incidents','release-check','collect-evidence'):
         p = sub.add_parser(name)
         p.add_argument('--out',type=Path)
         if name != 'incidents':
             p.add_argument('--ref', default='main' if name=='compare' else 'HEAD',required=name=='baseline')
+        if name == 'collect-evidence':
+            p.add_argument('--stable',required=True)
+            p.add_argument('--source',type=Path,required=True)
+            p.add_argument('--dest',type=Path,required=True)
         if name == 'inventory':
             p.add_argument('--since',help='Include commit subjects and changed paths since this Git date')
         if name in ('baseline','compare'):
@@ -298,7 +343,7 @@ def main():
             p.add_argument('--candidate',default='HEAD')
             p.add_argument('--baseline',type=Path)
         if name == 'regression':
-            p.add_argument('--suite',choices=('quick','full'),default='quick')
+            p.add_argument('--suite',choices=('quick','full','frozen','candidate'),default='quick')
             p.add_argument('--offline',action='store_true',required=True)
             p.add_argument('--oracle',default=ORACLE)
         if name in ('regression','release-check'):
@@ -309,6 +354,8 @@ def main():
             ref = commit(args.ref)
         if args.action == 'incidents':
             report = incidents()
+        elif args.action == 'collect-evidence':
+            report = dict(ref=ref,checks=evidence_114.collect(args.source,args.dest,commit(args.stable),ref))
         elif args.action == 'regression':
             report = regression(ref,commit(args.oracle),args.suite,comfy=args.comfy)
         elif args.action == 'release-check':

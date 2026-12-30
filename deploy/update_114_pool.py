@@ -1,4 +1,4 @@
-"""Drained in-place release of an existing 114 pool. No core, provider or credential changes."""
+"""Read-only preflight of an existing 114 pool. No core, provider or credential changes."""
 import fcntl
 import sys
 import hashlib
@@ -7,9 +7,6 @@ import os
 from pathlib import Path
 import re
 import runpy
-import shutil
-import subprocess as sp
-import tempfile
 
 if __name__ == '__main__':
     release_path = Path(sys.argv[1])
@@ -116,6 +113,8 @@ def verify_live(kit, current, release, configs):
 
 
 def update(release, kit, apply=False):
+    if apply:
+        raise ValueError('Whole-pool activation disabled. Use rolling-update.')
     system, require = kit.system, kit.require
     scheduler, gateway = 'am114-dispatch.service','am114-staff.service'
     workers = [kit.worker_name(p,False) for p in kit.PORTS]
@@ -131,82 +130,13 @@ def update(release, kit, apply=False):
     verify_live(kit,current,release,configs)
     idle(kit)
     print('Ready to switch',current.name,'->',release.name,len(assets),'assets',flush=True)
-    if not apply:
-        return
-    saved = Path(tempfile.mkdtemp(dir='/var/backups',prefix='am114-pool-upgrade-'))
-    print('Rollback directory',saved,flush=True)
-    for path in [*configs,*(APP/n for n in BASELINE)]:
-        dest = saved/path.relative_to('/')
-        dest.parent.mkdir(parents=True,exist_ok=True)
-        shutil.copy2(path,dest)
-    (saved/'release.json').write_text(json.dumps(dict(before=current.name,after=release.name,assets=assets)))
-    backup(INDEX,saved/'monitor.sqlite3')
-    backup(JOBS/'scheduler.sqlite3',saved/'scheduler.sqlite3')
-    staged = Path(tempfile.mkdtemp(dir=WEB.parent,prefix='.ingest-'))
-    os.chmod(staged,0o750)
-    shutil.chown(staged,group='am114mon')
-    for name,sha in assets.items():
-        file = staged/name
-        file.parent.mkdir(parents=True,exist_ok=True)
-        kit.run('install','-o','root','-g','am114mon','-m','0640',str(release/'web'/name),str(file))
-        require(digest(file)==sha, 'Asset copy failed')
-    kit.run('runuser','-u','am114mon','--','test','-r',str(staged/'video/ffmpeg-core.wasm'))
-    idle(kit)
-    system('stop',gateway)
-    try:
-        idle(kit)
-        verify_live(kit,current,release,configs)
-    except BaseException:
-        system('start',gateway)
-        raise
-    previous = WEB.parent/('.ingest-prior-'+current.name)
-    try:
-        system('stop',scheduler,*workers)
-        for path,data in configs.items():
-            kit.write(path,data)
-        for name in BASELINE:
-            kit.run('install','-o','root','-g','am114mon','-m','0640',str(release/'monitor'/name),str(APP/name))
-        if WEB.exists():
-            WEB.rename(previous)
-        staged.rename(WEB)
-        system('daemon-reload')
-        system('start',*workers,scheduler)
-        kit.wait_ready(False,130)
-        for port in kit.PORTS:
-            info = kit.run('curl','--noproxy','*','--max-time','4','-fsS',f'http://127.0.0.1:{port}/api/prompt')
-            require(json.loads(info)['exec_info']['queue_remaining']==0,'Unexpected worker queue')
-        for key in ('am114-monitor','am114-policy'):
-            system('is-active','--quiet',key)
-        kit.run('runuser','-u','am114mon','--','env','PYTHONPATH=/opt/am114-monitor:/opt/am114-monitor/deps',
-                '/usr/bin/python3','-B','-s','-c','from monitor import staff_114,canvas_extensions as ext; '
-                'assert all((ext.WEB/n).is_file() for n in ext.ASSETS); assert ext.UPLOAD in ext.extension_paths()')
-        system('start',gateway)
-    except BaseException:
-        print('Restoring previous pool and portal before reopening ingress.',flush=True)
-        sp.run(['systemctl','stop',gateway,scheduler,*workers],check=False)
-        for path in configs:
-            kit.write(path,(saved/path.relative_to('/')).read_bytes())
-        for name in BASELINE:
-            kit.run('install','-o','root','-g','am114mon','-m','0640',str(saved/(APP/name).relative_to('/')),str(APP/name))
-        if not staged.exists() and WEB.exists():
-            WEB.rename(staged)
-        if previous.exists() and not WEB.exists():
-            previous.rename(WEB)
-        system('daemon-reload')
-        system('start',*workers,scheduler)
-        kit.wait_ready(False,130)
-        system('start',gateway)
-        raise
-    status = kit.run('curl','-sS','--noproxy','*','--cacert','/etc/comfy114-tls/root.crt','--retry','12',
-                     '--retry-connrefused','--retry-delay','1','--max-time','5','-o','/dev/null','-w','%{http_code}',
-                     'https://172.16.4.114/')
-    require(status=='403','Verify device requirement on employee HTTPS')
-    print('Pool updated. Employee ingress verified. Monitor and supplier processes retained.',flush=True)
 
 
 if __name__ == '__main__':
     import install_114_pool as kit
+    if sys.argv[2] != 'check-update':
+        raise SystemExit('Whole-pool update disabled')
     os.umask(0o022)
     with open('/run/am114-pool-update.lock','a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        update(release_path, kit, sys.argv[2]=='update')
+        update(release_path, kit)

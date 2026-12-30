@@ -61,6 +61,7 @@ def probe(slot):
         call('release',b'')
     check(state()['phase']=='idle','release')
     print(info['port'],'PNG OK',flush=True)
+    return info['pid']
 
 
 def busy(db, port):
@@ -87,7 +88,7 @@ def heartbeat(db, port):
     raise RuntimeError(f'No idle scheduler heartbeat for {port}')
 
 
-def roll(db,port,maintenance=None,*,resume=False):
+def roll(db,port,maintenance=None,*,resume=False,verify=None,rollback=None):
     check(port in range(8180,8188),'invalid port')
     slot = port-8179
     unit = f'comfyui@{port}'
@@ -107,17 +108,30 @@ def roll(db,port,maintenance=None,*,resume=False):
             with db:
                 db.execute('delete from scheduler_draining_workers where port=?',(port,))
         return False
-    # Leave failed instances drained for investigation.
-    sp.run(['systemctl','stop',unit],check=True,timeout=125)
-    try:
-        if maintenance:
-            maintenance(slot)
-    finally:
+    def restart(switch, reverting):
+        sp.run(['systemctl','stop',unit],check=True,timeout=125)
+        if switch:
+            switch(slot)
         sp.run(['systemctl','start',unit],check=True,timeout=125)
-    probe(slot)
-    heartbeat(db,port)
-    with db:
-        db.execute('delete from scheduler_draining_workers where port=?',(port,))
+        pid = probe(slot)
+        heartbeat(db,port)
+        if verify:
+            verify(pid, reverting)
+
+    def release():
+        with db:
+            db.execute('delete from scheduler_draining_workers where port=?',(port,))
+
+    try:
+        restart(maintenance, False)
+    except Exception:
+        # Never restart over a new home job, an execution or a pending delivery.
+        if rollback and idle(db,port):
+            restart(rollback, True)
+            release()
+            print(port,'rollback verified, batch stopped',flush=True)
+        raise
+    release()
     return True
 
 

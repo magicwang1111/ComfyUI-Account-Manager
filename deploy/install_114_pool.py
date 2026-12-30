@@ -54,6 +54,14 @@ def entry(source):
 
 
 def prepare(release):
+    def materialize(path, data):
+        require(path.resolve()==path,'Invalid derived release path')
+        if path.exists():
+            require(path.read_bytes()==data,'Derived release is immutable: '+path.name)
+        else:
+            with path.open('xb') as out:
+                out.write(data)
+
     # All components, including the derived entry point, are private to this immutable revision.
     source = (CORE/'main.py').read_bytes()
     require(hashlib.sha256(source).hexdigest() == PIN, 'Review updated core before deploying')
@@ -61,14 +69,14 @@ def prepare(release):
         (release/group).mkdir(exist_ok=True)
     bridge = release/'worker/am_pool'
     bridge.mkdir(exist_ok=True)
-    write(bridge/'__init__.py', b'')
+    materialize(bridge/'__init__.py', b'')
     for name in ('checkpoint.py','executor_compat.py'):
-        write(bridge/name, (release/'utils'/name).read_bytes())
+        materialize(bridge/name, (release/'utils'/name).read_bytes())
     for name in MODULES:
-        write(release/'worker'/(name+'.py'), (release/'deploy'/(name+'.py')).read_bytes())
+        materialize(release/'worker'/(name+'.py'), (release/'deploy'/(name+'.py')).read_bytes())
     for name in ('deploy/pool_dispatch.py','utils/scheduler_store.py'):
-        write(release/'dispatcher'/Path(name).name, (release/name).read_bytes())
-    write(release/'main.py', entry(source.decode()))
+        materialize(release/'dispatcher'/Path(name).name, (release/name).read_bytes())
+    materialize(release/'main.py', entry(source.decode()).encode())
 
 
 def worker_name(port, trial):
@@ -254,18 +262,18 @@ def trial_stop():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('trial','stop-trial','status','preflight','activate'))
+    parser.add_argument('action', choices=('trial','stop-trial','status','preflight'))
     args = parser.parse_args()
     release = Path(__file__).resolve().parents[1]
     require(os.getuid()==0 and release.parent==BASE/'releases' and re.fullmatch('[0-9a-f]{40}',release.name), 'Wrong release location')
     os.umask(0o022)
     with open('/run/am114-pool-update.lock','a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if args.action in ('preflight','activate'):
+        if args.action=='preflight':
             import sys
             sys.path.insert(0,str(release/'deploy'))
             from handover_114_pool import handover
-            handover(release,sys.modules[__name__],args.action=='activate')
+            handover(release,sys.modules[__name__])
         elif args.action=='trial':
             trial_install(release)
         elif args.action=='stop-trial':

@@ -1,5 +1,6 @@
 """Run the selected synthetic tests without inherited credentials or outbound Python sockets."""
 import ipaddress
+import os
 import json
 from pathlib import Path
 import sys
@@ -12,6 +13,11 @@ def guard(event, args):
         if host == 'localhost' or ipaddress.ip_address(host).is_loopback:
             return
         raise PermissionError('Offline regression')
+    if event == 'subprocess.Popen' and args and os.getenv('AM114_TEST_GIT') == '1':
+        exe, command, cwd, env = args
+        if (exe == 'git' and cwd and Path(cwd).resolve().is_relative_to(Path(os.environ['HOME']))
+                and env is None and command[1] in ('init','add','-c','archive')):
+            return
     if event in ('subprocess.Popen', 'os.system', 'os.exec', 'os.posix_spawn'):
         raise PermissionError('Offline regression')
 

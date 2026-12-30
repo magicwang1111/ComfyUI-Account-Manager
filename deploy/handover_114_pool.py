@@ -1,4 +1,4 @@
-"""One-time drained handover from the legacy 114 canvas services to the enabled ComfyUI units."""
+"""Preflight for handover from the legacy 114 canvas services to the enabled ComfyUI units."""
 from contextlib import closing
 import hashlib
 import json
@@ -29,6 +29,8 @@ def backup(path, dest):
 
 
 def handover(release, kit, apply=False):
+    if apply:
+        raise ValueError('Whole-pool activation disabled. Use rolling-update.')
     run, system, require = kit.run, kit.system, kit.require
     require(not JOBS.exists() and not JOBS.is_symlink(), 'Live scheduler already installed')
     mount = system('show','am114-policy','-p','BindPaths','--value').split(':')[0]
@@ -76,79 +78,3 @@ def handover(release, kit, apply=False):
             require(state=='inactive' or (state=='active' and system('show',unit,'-p','TasksCurrent','--value')=='1'),'Provider busy: '+key)
     idle()
     print('Drained. Trial code, provider interfaces and current monitor verified.',flush=True)
-    if not apply:
-        return
-    saved=Path(tempfile.mkdtemp(dir='/var/backups',prefix='am114-before-pool-'))
-    print('Rollback directory',saved,flush=True)
-    for path in [*oldconf,*(APP/n for n in ORIGINAL)]:
-        dest=saved/path.relative_to('/')
-        dest.parent.mkdir(parents=True,exist_ok=True)
-        shutil.copy2(path,dest)
-    (saved/'manifest.json').write_text(json.dumps(dict(old=str(old),release=str(release),new=list(map(str,configs))),indent=2))
-    inode=(old/'scheduler.sqlite3').stat().st_ino
-    kit.trial_stop()
-    system('stop','am114-staff')
-    try:
-        idle()
-    except BaseException:
-        system('start','am114-staff')
-        raise
-    try:
-        system('stop','am114-monitor',*policy,*legacy,*workers)
-        backup(INDEX,saved/'monitor.sqlite3')
-        backup(old/'scheduler.sqlite3',saved/'scheduler.sqlite3')
-        backup(old/'history.sqlite3',saved/'history.sqlite3')
-        old.rename(JOBS)
-        old.mkdir(mode=0o755)
-        require((JOBS/'scheduler.sqlite3').stat().st_ino==inode,'Source identity changed')
-        run('setfacl','-m','u:am114mon:r-x,d:u:am114mon:r-x',str(JOBS))
-        for path in oldconf:
-            path.unlink()
-        for path,text in configs.items():
-            path.parent.mkdir(mode=0o755,parents=True,exist_ok=True)
-            kit.write(path,text)
-        for name in [*ORIGINAL,'pool_gateway.py']:
-            kit.write(APP/name,(release/'monitor'/name).read_bytes(),0o640)
-            shutil.chown(APP/name,'root','am114mon')
-        system('daemon-reload')
-        system('start',*workers,scheduler,*policy)
-        kit.wait_ready(False,75)
-        for port in kit.PORTS:
-            reply=run('curl','--max-time','4','--noproxy','*','-fsS',f'http://127.0.0.1:{port}/api/prompt')
-            require(json.loads(reply)['exec_info']['queue_remaining']==0,'Unexpected worker load')
-        for path in JOBS.glob('scheduler.sqlite3*'):
-            if path.name in ('scheduler.sqlite3','scheduler.sqlite3-shm','scheduler.sqlite3-wal'):
-                run('setfacl','-m','u:am114mon:r--',str(path))
-        system('start','am114-monitor')
-        system('is-active','--quiet','am114-policy.service')
-        run('runuser','-u','am114mon','--','/usr/bin/python3','-I','-c',
-            'import sqlite3; db=sqlite3.connect("file:/var/lib/am114-jobs/scheduler.sqlite3?mode=ro",uri=True); assert db.execute("SELECT count(*) FROM scheduler_workers").fetchone()[0]==8')
-        run('curl','-sS','--noproxy','*','--cacert','/etc/comfy114-tls/root.crt','--retry','10','--retry-connrefused','--retry-delay','1','--max-time','4','-o','/dev/null','https://172.16.4.114:8191/')
-        system('disable','--no-reload',*legacy)
-        system('enable','--no-reload',*workers,scheduler)
-        system('daemon-reload')
-        system('is-active','--quiet','am114-monitor')
-    except BaseException:
-        print('Restoring previous configuration with ingress closed.',flush=True)
-        sp.run(['systemctl','stop','am114-monitor',*policy,scheduler,*workers],check=False)
-        sp.run(['systemctl','disable','--no-reload',*workers,scheduler],check=False)
-        for path in [*configs,APP/'pool_gateway.py']:
-            path.unlink(missing_ok=True)
-        if JOBS.exists():
-            if old.exists():
-                old.rmdir()
-            JOBS.rename(old)
-        for path in [*oldconf,*(APP/n for n in ORIGINAL)]:
-            path.parent.mkdir(exist_ok=True)
-            kit.write(path,(saved/path.relative_to('/')).read_bytes(),0o640 if path.parent==APP else 0o644)
-            if path.parent==APP:
-                shutil.chown(path,'root','am114mon')
-        system('daemon-reload')
-        system('enable',*legacy)
-        system('start',*legacy,*workers,*policy,'am114-monitor','am114-staff')
-        raise
-    # Never roll back beneath accepted jobs after admission has reopened.
-    system('start','am114-staff')
-    status=run('curl','-sS','--noproxy','*','--cacert','/etc/comfy114-tls/root.crt','--retry','12','--retry-connrefused','--retry-delay','1','--max-time','5','-o','/dev/null','-w','%{http_code}','https://172.16.4.114/')
-    require(status=='403','Check staff gateway device requirement')
-    print('Employee gateway 443 reopened. Device certificate required. Monitor 8191 online.',flush=True)
