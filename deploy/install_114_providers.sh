@@ -74,6 +74,11 @@ if [[ $stage == check ]]; then
         "$base/bin/ffmpeg" -nostdin -v error -f lavfi -i testsrc2=s=384x384:r=12:d=2 -f lavfi -i sine=duration=2 -threads 1 -c:v libx264 -pix_fmt yuv420p -c:a aac "$root/sample.mp4"
     fi
 fi
+if [[ $stage == live ]]; then
+    install -d -m 755 /opt/am114-audit
+    install -m 644 release/{deploy/provider_audit_writer,monitor/provider_evidence,utils/api_log_dedupe,utils/scheduler_store}.py /opt/am114-audit/
+    install -m 644 release/deploy/am114-audit@.{socket,service} "$units/"
+fi
 for key; do
     [[ $key =~ ^[a-z]+$ && -n ${plugins[$key]:-} ]]
     plugin=${plugins[$key]}; unit=$ns-$key; user=am114-$short-$key
@@ -95,6 +100,7 @@ for key; do
     getent passwd "$user" >"$jail/etc/passwd"
     getent group "$user" >"$jail/etc/group"
     install -m 644 "${client_files[@]}" release/deploy/provider_{service,runtime,readiness}.py "$jail/"
+    install -m 644 release/{deploy/provider_audit,monitor/provider_evidence,utils/api_audit}.py "$jail/"
     if [[ $key == llm || $key == wan ]]; then install -m 644 release/deploy/provider_bailian.py "$jail/"; fi
     if [[ $key == llm || $key == banana ]]; then install -m 644 release/deploy/provider_extra.py "$jail/"; fi
     if [[ $key == llm ]]; then install -m 644 release/deploy/provider_drama.py "$jail/"; fi
@@ -182,6 +188,8 @@ fi
 for key; do
     unit=$ns-$key
     if [[ $stage == live ]]; then
+        systemctl enable --now "am114-audit@$key.socket"
+        systemctl restart "am114-audit@$key.service"
         echo "$unit configuration probe"
         journalctl --no-pager -o cat -u "$unit-ready.service" -n 8 | grep '^registry=' | tail -1 || true
         [[ $(systemctl show "$unit-ready.service" -p Result --value) == success ]]

@@ -108,7 +108,8 @@ def test_receipt_survives_download_failure(tmp_path,monkeypatch,capsys):
         assert key == 'wan'
         with service.receipt_path(tmp_path,uid,job,node).open('xb') as output:
             yield output.fileno()
-    def execute(key,name,directory,source,target,fd):
+    def execute(key,name,directory,source,target,fd,audit):
+        assert audit == (111, JOB, "23")
         assert key=='wan' and name==service.HAPPY
         os.write(fd,(REMOTE+'\n').encode())
         raise subprocess.CalledProcessError(service.rpc.faults.CODES['result'][0],'private')

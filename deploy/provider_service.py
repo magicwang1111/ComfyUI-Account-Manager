@@ -271,6 +271,9 @@ def child(plugin, name, directory):
         sys.path.insert(0,'/agent-sdk')
         os.environ['OPENAI_AGENTS_DISABLE_TRACING'] = '1'
     import provider_runtime
+    if 'AM114_API_AUDIT' in os.environ:
+        import provider_audit
+        provider_audit.install(name)
     sys.addaudithook(network_policy)
     with tempfile.TemporaryDirectory(dir='/tmp') as work:
         registry = rpc.faults.call('setup', 'Initialization failed', provider_runtime.load_registry,
@@ -299,13 +302,15 @@ def child(plugin, name, directory):
             rpc.wire.dump(result, output, roots=(work,))
 
 
-def execute(key, name, directory, source, target, receipt_fd=None):
+def execute(key, name, directory, source, target, receipt_fd=None, audit_context=None):
     env = {k:os.environ[k] for k in ('PATH','LANG','PYTHONPATH','SSL_CERT_FILE','CREDENTIALS_DIRECTORY','AM114_TTS_VOICES',
         'AM114_VIDEO_HOSTS','AM114_UPLOAD_HOSTS','OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS',
         'HF_HUB_OFFLINE','TRANSFORMERS_OFFLINE','IMAGEIO_FFMPEG_EXE') if k in os.environ}
     testing = os.environ.get('AM114_ACCEPTANCE') == '1'
     if testing:
         env['AM114_ACCEPTANCE'] = '1'
+    if not testing and audit_context:
+        env['AM114_API_AUDIT'] = ','.join(map(str, audit_context))
     env['AM114_RESULT_FD'] = str(target.fileno())
     fds = (target.fileno(),)
     if receipt_fd is not None:
@@ -347,12 +352,12 @@ def serve(conn, jobs, capacity):
                 if obj['name'] in (HAPPY, OMNI):
                     with reserve_receipt(uid, obj['prompt'], obj['node'], jobs.key) as fd:
                         try:
-                            execute(jobs.key, obj['name'], directory, source, target, fd)
+                            execute(jobs.key, obj['name'], directory, source, target, fd, (uid, obj['prompt'], obj['node']))
                         finally:
                             state = 'saved' if saved_receipt(fd, obj['name']) else 'unconfirmed'
                             print('receipt', obj['prompt'], obj['node'], state, flush=True)
                 else:
-                    execute(jobs.key, obj['name'], directory, source, target)
+                    execute(jobs.key, obj['name'], directory, source, target, None, (uid, obj['prompt'], obj['node']))
                 size = target.seek(0, 2)
                 require(0 < size <= rpc.wire.MAX_BYTES)
                 rpc.send(conn, dict(status='ok',size=size))
