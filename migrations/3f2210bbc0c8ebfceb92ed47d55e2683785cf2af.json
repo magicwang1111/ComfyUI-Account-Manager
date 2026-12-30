@@ -1,0 +1,97 @@
+{
+  "at": "2026-12-30T18:00:58+08:00",
+  "pending": [
+    8184
+  ],
+  "prior_shared": "54fc7010d9765812968cedba3bde8e31e53aee27f0a9cc96a81d3c93085ba5e2",
+  "prior_worker": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa",
+  "reason": "优先上线员工网关和前端，保留 8184 在途供应商结果，完成独立共享迁移后继续滚动。过渡期间该实例仍受旧版图片限制。",
+  "release_check": "0db865448cecd0693c4d4822b2443ea42e8981c257a98577c9f4c04fc0de9a9b",
+  "review": "082fa559569ac1d5fb1250f762ca5371200c39e0",
+  "shared": "401bb3a4c2673e2a4f7282e2204a879d459a4866ca97e33a65a6f09249b941d9",
+  "shared_ref": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
+  "staff": {
+    "backup": "/var/backups/am114-staff-3f2210b-jhpfm3p2",
+    "files": {
+      "/opt/am114-monitor/monitor/canvas_114.py": "684f1f9cf9c3f3197bac26c37eb67872a0b9d05930b7d507c34f1466e3cfbf3e",
+      "/opt/am114-monitor/monitor/canvas_extensions.py": "ade9b83f0ae44c24873cba82de00e63c6ecff181bcf9d5f8b0493be7cf2b96e2",
+      "/opt/am114-monitor/monitor/canvas_media.py": "ce69119c295dda672faf664a3b1a23220e6adbec0e05eb23338ded5318ed5476",
+      "/opt/am114-monitor/monitor/staff_114.py": "e32f4539c78d985249d53ba5a1480a194739430b04310b6fc74918e4e1d72489",
+      "/opt/am114-monitor/monitor/static/business/migrate.js": "947907143dfc9f2c18164f392f8e1215fba1fe0087ada1de623869ebd9391ed5",
+      "/opt/am114-monitor/web/js/requestHooks.mjs": "0df1f89e29e1dc3c60196f0af41e6371b7a8489b50eb20342353985f04fb1ef4",
+      "/opt/am114-monitor/web/js/uploadExperience.js": "8b387baef2cc9eb6dc7c097e571c6e56ef317161c0a83dc468acc5fe60b7338c",
+      "/opt/am114-monitor/web/video/edit-prompt.mjs": "8c7d1c7c8fec5b62f9ec7448531913d8afc78f1429c4086c61c334722606137f",
+      "/opt/am114-monitor/web/video/face-prompt.mjs": "884ca35e5f620a5d08554aa7e7aa1c60e4624ff5e4aa73be76167fff3bed5b0b",
+      "/opt/am114-monitor/web/video/image.mjs": "9f31f4cd94eff51a1c047a7c835dc1246f7b56a1da4580faaa68272cba73398e",
+      "/opt/am114-monitor/web/video/preflight.mjs": "838b49409980848df3bc19d1684f20a140749fdf92e4d82e51b2356b014a3826",
+      "/opt/am114-monitor/web/video/prepare.mjs": "83d55fee7dc21d3c8d33974acb228fe217a9363d2631fa7c092ee9d5b8cede3b"
+    },
+    "health": {
+      "at": 1798624801.7277324,
+      "dropped": 0,
+      "enabled": true,
+      "failures": 0
+    },
+    "pid": 424267
+  },
+  "status": "shared-migrated-workers-in-progress",
+  "verified_png": [
+    8180,
+    8181,
+    8182,
+    8183,
+    8185,
+    8186,
+    8187
+  ],
+  "workers": {
+    "8180": {
+      "manifest": "e9d42486726510bb10c84d04fe035833befe334cf7f007f2ea5c6b318f5df063",
+      "pid": 406286,
+      "ref": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
+      "unit": "cc27deb34d9c7c0df0bb8ef759bba1ada27779cde6dd08e55a6422ec9b842e91"
+    },
+    "8181": {
+      "manifest": "e9d42486726510bb10c84d04fe035833befe334cf7f007f2ea5c6b318f5df063",
+      "pid": 406555,
+      "ref": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
+      "unit": "6d1d789b7364566065851ddfed41af70db2016bf50ef4ee210ad415401bd0318"
+    },
+    "8182": {
+      "manifest": "e9d42486726510bb10c84d04fe035833befe334cf7f007f2ea5c6b318f5df063",
+      "pid": 406780,
+      "ref": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
+      "unit": "7f1d7effd496b26e7d9902177588e4a998a438d3b304e061c93edd5ee4c39f79"
+    },
+    "8183": {
+      "manifest": "e9d42486726510bb10c84d04fe035833befe334cf7f007f2ea5c6b318f5df063",
+      "pid": 416798,
+      "ref": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
+      "unit": "22b93866b1dea5b70c9064a32e5e228b53641addd1c5878b84f480cca46ea22d"
+    },
+    "8184": {
+      "manifest": "a943005c8736f824255e12da2cfa94bbe341ad2650cb6f77a913a997a29b84a5",
+      "pid": 383469,
+      "ref": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa",
+      "unit": "0d30ff6ba37da58b6c6bdf340bc16ea5e64e5a81fc291c58639a739cdae6445d"
+    },
+    "8185": {
+      "manifest": "e9d42486726510bb10c84d04fe035833befe334cf7f007f2ea5c6b318f5df063",
+      "pid": 410906,
+      "ref": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
+      "unit": "df7e8fb028d27f26e4bb10adb9fa57a581ad7bf96e591c20ca90935456900019"
+    },
+    "8186": {
+      "manifest": "e9d42486726510bb10c84d04fe035833befe334cf7f007f2ea5c6b318f5df063",
+      "pid": 409934,
+      "ref": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
+      "unit": "974c52ca5ab87e04418b20610d9fc8fa4505af04bdfad2e65f9d4d85259276b1"
+    },
+    "8187": {
+      "manifest": "e9d42486726510bb10c84d04fe035833befe334cf7f007f2ea5c6b318f5df063",
+      "pid": 407145,
+      "ref": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
+      "unit": "1613b0cbdd9baba0260389db09ad5ecaf907080b16422230a4d91f6c2c39e003"
+    }
+  }
+}

@@ -1,12 +1,12 @@
 {
-  "acceptance": "verified",
+  "acceptance": "mixed-pool-not-promoted",
   "components": {
     "core": "7a0281752c65c31e04b99184b4478c1936510cda9f451af963fc6859329c8e05",
     "dependencies": "e97a6327af1f0d9684f4e6eecbf86eb54b2550f1291c1b6eda029e586a45062f",
     "dispatcher": "bb7d23963149a2ed7f53912b996047424f4c59a928a7acce4bb4868ea96139c4",
     "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
-    "frontend": "8431dd0939acb0e621197410fe3c17452af7db920e99493ccc909b931d593bb7",
-    "gateway": "7c6f8036203bcf7ac35c436101777d3da918603d1b61cc2fecd93cc5bb8db491",
+    "frontend": "4a19a542f296e08145ab3637e84e39ffd633dc54d691c64c973b2eb5a5456f84",
+    "gateway": "2a6c6f68cb534455eb85ce9e9039364504c80fdef8c9971812166b8c4bb4f399",
     "plugins": "ebe946838ea7199240007968f019672d63b593fd2dc3ffb6255b830899439604",
     "providers": "28ff61cb53e4992f01b6c2cec3dd5959380dcfaed2ed7c25fd06fe39f8b2c11b",
     "python": "06bed46ef147056d344fd1f4df40043270874eb562950ca178ef902b75e9d02d",
@@ -24,6 +24,7 @@
   "known_issues": [
     "Employee gateway restarts invalidate existing staff login cookies."
   ],
+  "migration": "f34b686b13cec7fa244ccef3c6102de90d5f8564c099b2078d76aaa0ea82a149",
   "normalized": {
     "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
@@ -50,7 +51,8 @@
   "notes": [
     "6bfc469 dispatcher claim validation installed",
     "Kling V3 provider_native.py equals 1a7de03 and was not overwritten. Empty read.py retained.",
-    "Policy upload_storage.py matches ae4cf9e^ (read_uploads unchanged; merge_archive is monitor-only)."
+    "Policy upload_storage.py matches ae4cf9e^ (read_uploads unchanged; merge_archive is monitor-only).",
+    "Worker rollback baseline only. Live port assignments are in migrations/3f2210bbc0c8ebfceb92ed47d55e2683785cf2af.json. Gateway and browser updated separately."
   ],
   "ports": [
     8180,
@@ -67,7 +69,7 @@
   "scope": "114-workers",
   "source_base": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa",
   "source_overrides": {},
-  "status": "production-recorded",
+  "status": "worker-baseline-during-shared-migration",
   "units": {
     "8180": "ae5ca47fc0fe8edb4774d07a65363d53d5ae15ce1eef0c704d66a53659cdd52e",
     "8181": "9ae21cb2458b2efb68c3b294a5bda55fe5bf13ece47e8415e9a28eed1c963a26",
@@ -81,7 +83,7 @@
   "versions": {
     "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
     "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
-    "shared": "54fc7010d9765812968cedba3bde8e31e53aee27f0a9cc96a81d3c93085ba5e2",
+    "shared": "401bb3a4c2673e2a4f7282e2204a879d459a4866ca97e33a65a6f09249b941d9",
     "worker": {
       "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",

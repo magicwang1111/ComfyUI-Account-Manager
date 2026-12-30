@@ -2,8 +2,8 @@
   "approved_changes": {
     "node VHS_LoadImagePath required/image": "复核稳定版与候选的原始节点响应，九个允许的图片扩展名仅排列顺序变化，输入类型、占位符、默认值和允许集合不变，不影响工作流和文件选择。"
   },
-  "baseline": "6b00ddc9de9b24a3f78573dbd49bc319d7bfeeaf4182b17d030db5843a77ca3f",
-  "candidate": "95beb9be961aeafaa22bd1f4836d7df3256ab30b0178362fe2b8db87c48c3f78",
+  "baseline": "e13b65acb5e3de46c6d31ceb07ad6be31d2a0e612a50d179d3d36d198a2f51df",
+  "candidate": "f625c3cce17c9b40e7c25d4fd506336cb5635f3582d541c73c3f874211e80f70",
   "checks": {
     "admin_audit": "672b3a1b903ef40c52f430b7d05406fe10f85753741880369ea1bc8f7262272a",
     "billing": "ccfccd67a8adcaf6e8e99ffc2a3ef5ff7e2b5cc8671e0c09943a4aaa9a0d1207",
@@ -21,7 +21,8 @@
     "workflow_replay": "dca30ccc1f4b3a1294880430f2de59306b61180baaa09872bc2a04ecb231ef15",
     "workspace_isolation": "15e6399359982068b4777b6520cd945fd1f031fc3b658367cd393f9689de13d7"
   },
-  "dependency_reason": "本次 Worker 仅更新 canvas_media.py，允许原图在既有 256 MiB 上限内直传并支持单帧 AVIF，保留像素与长边限制、元数据清理和无损 PNG 存储，新增尺寸超限标记。引导、共享指纹及 ComfyUI 依赖不变。员工网关和浏览器扩展另行核验发布。",
+  "dependency_reason": "员工网关和浏览器扩展已独立切换，八台进程、挂载及文件在共享切换前后完全相同。以迁移后的实测共享指纹继续推进最后一台，旧 Worker 回退基线与候选仅 canvas_media.py 存在差异。原审批和 15 项验收证据保留，过渡期各端口版本详见 migrations 目录。",
+  "migration": "f34b686b13cec7fa244ccef3c6102de90d5f8564c099b2078d76aaa0ea82a149",
   "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
   "paid_calls": 0,
   "reviewer": "Codex independent reviewer /root/review114",
