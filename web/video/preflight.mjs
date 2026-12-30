@@ -1,7 +1,6 @@
 import { videoRules } from './video-rules.mjs?v=2';
-import { imageDimensions } from './image.mjs?v=3';
 import { app } from '/scripts/app.js';
-import { encodedSeconds, mediaLimits, prepareMedia } from './prepare.mjs?v=7';
+import { staff, encodedSeconds, mediaLimits, prepareMedia } from './prepare.mjs?v=8';
 
 const videoFields = new Map([['LoadVideo', 'file'], ['VHS_LoadVideo', 'video'], ['VHS_LoadVideoFFmpeg', 'video']]);
 const references = new Set(['ComfyUI-Seedance Multimodal-to-Video', 'ComfyUI-Seedance 2.5 Omni-to-Video',
@@ -47,7 +46,7 @@ async function inlineBudgets(graph, signal) {
         const source = Array.isArray(inputs.video) && graph[inputs.video[0]];
         const video = node.class_type === 'ComfyUI-LLM Gemini' && source?.class_type === 'LoadVideo' &&
             typeof source.inputs?.file === 'string' ? source.inputs.file : null;
-        if (!images.length && !video) continue;
+        if (!video && (staff || !images.length)) continue;
         limits ??= await mediaLimits(signal);
         const text = new TextEncoder().encode(JSON.stringify([inputs.system_prompt, inputs.user_prompt])).length;
         // Aim below the 16 MiB transport budget to allow for MP4 remux and JPEG re-encoding.
@@ -56,18 +55,18 @@ async function inlineBudgets(graph, signal) {
         const imagePool = video ? Math.min(available / 2, images.length * 1.5 * MiB) : available;
         const videoBytes = video ? Math.min(limits.video, 10 * MiB, available - imagePool) : 0;
         if (video) cap(video, videoBytes);
-        for (const path of images) cap(path, Math.min(limits.image, (available - videoBytes) / images.length));
+        if (!staff) for (const path of images) cap(path, Math.min(limits.image, (available - videoBytes) / images.length));
     }
     return caps;
 }
 
 // Read file headers from the authenticated input view. No server-side decoding.
 
-async function inspect(api, path, video, signal, inline, range, limits, snapshot = null) {
+async function inspect(api, path, video, signal, inline, range, snapshot = null) {
     const url = view(path);
     const read = (start, count) => api.fetchApi(url, {signal, cache:'no-store',
         headers:{Range:`bytes=${start}-${start + count - 1}`}});
-    const key = `${video}:${inline}:${limits?.targetPixels ? `px${limits.targetPixels}:` : ""}${range ? `${range.min}-${range.max}:` : ""}${path}`;
+    const key = `${video}:${inline}:${range ? `${range.min}-${range.max}:` : ""}${path}`;
     const cached = !snapshot && checked.get(key);
     // Never splice bytes across revisions. Re-analyze one complete response at most once.
     async function restart(response) {
@@ -78,7 +77,7 @@ async function inspect(api, path, video, signal, inline, range, limits, snapshot
             response = await api.fetchApi(url, {signal, cache:'no-store', timeoutMs:300000});
         }
         if (snapshot || response.status !== 200) throw new Error('Input unavailable');
-        return inspect(api, path, video, signal, inline, range, limits, response);
+        return inspect(api, path, video, signal, inline, range, response);
     }
     const first = snapshot || await read(0, cached ? 1 : 65536);
     if (!snapshot && [304, 412, 416].includes(first.status)) return restart(first);
@@ -87,7 +86,7 @@ async function inspect(api, path, video, signal, inline, range, limits, snapshot
     if (cached && (!tag || tag !== cached.tag)) {
         await first.body?.cancel();
         checked.delete(key);
-        return inspect(api, path, video, signal, inline, range, limits);
+        return inspect(api, path, video, signal, inline, range);
     }
     if (tag && cached?.tag === tag) {
         await first.body?.cancel();
@@ -96,7 +95,7 @@ async function inspect(api, path, video, signal, inline, range, limits, snapshot
         await probe.body?.cancel();
         if (probe.ok && cached.resultTag && probe.headers.get('ETag') === cached.resultTag) return cached;
         checked.delete(key);
-        return inspect(api, path, video, signal, inline, range, limits);
+        return inspect(api, path, video, signal, inline, range);
     }
     const head = new Uint8Array(await first.arrayBuffer());
     const size = first.status === 200 ? head.length : Number(first.headers.get('Content-Range')?.split('/')[1]);
@@ -130,10 +129,8 @@ async function inspect(api, path, video, signal, inline, range, limits, snapshot
         throw new Error(`${path} 无法读取时长或不足 ${range.min} 秒，请更换参考视频`);
     }
     const trim = range && seconds > range.max - 0.1;
-    const sizeTarget = !video && limits?.targetPixels && w > 0 && h > 0 && imageDimensions(+w,+h,limits);
-    const fits = video ? Math.max(w,h) <= 1024 && fps > 0 && (mode !== 'VFR' || maxFps > 0) && Math.max(fps,maxFps || 0) <= 24 :
-        sizeTarget ? +w === sizeTarget[0] && +h === sizeTarget[1] : Math.min(w,h) >= 256 && Math.max(w,h) <= 5760;
-    const valid = !trim && (!inline || size <= inline) && w > 0 && h > 0 && fits;
+    const valid = !trim && (!inline || size <= inline) && w > 0 && h > 0 && (video ? Math.max(w,h) <= 1024 && fps > 0 && (mode !== 'VFR' || maxFps > 0) && Math.max(fps,maxFps || 0) <= 24 :
+        Math.min(w,h) >= 256 && Math.max(w,h) <= 5760);
     let result = path, resultTag, outputSeconds = seconds;
     if (!valid) {
         let blob;
@@ -146,7 +143,7 @@ async function inspect(api, path, video, signal, inline, range, limits, snapshot
         const body = new FormData();
         const file = new File([blob],path.split('/').pop(),{type:first.headers.get('Content-Type') || ''});
         body.append('image',file);
-        const budget = inline || range || limits ? {bytes:inline || undefined, seconds, range, limits} : null;
+        const budget = inline || range ? {bytes:inline || undefined, seconds, range} : null;
         const ready = await prepareMedia(body, signal, budget);
         const converted = ready.get('image');
         if (range) outputSeconds = encodedSeconds(converted);
@@ -191,7 +188,6 @@ function checkImages(graph, targets, outputTypes) {
                 Number.isInteger(value[1])) stack.push(value[0]);
         }
     }
-    return seen;
 }
 
 // Only rewrite the execution copy. Preserve the saved graph and unrelated image branches.
@@ -200,13 +196,12 @@ export async function preparePrompt(api, options, outputTypes) {
     const data = JSON.parse(options.body);
     const graph = data?.prompt;
     if (!graph) return options;
-    const staff = new URL(import.meta.url).pathname.startsWith('/extensions/am114/ingest-');
-    const active = options.body.includes('LoadImage') ? checkImages(graph, data.partial_execution_targets, outputTypes) : null;
+    if (options.body.includes('LoadImage')) checkImages(graph, data.partial_execution_targets, outputTypes);
     let edited=false;
     if (!data.partial_execution_targets && !data.partial_execution_list && Object.values(graph).some(n=>['Video Slice','VideoTrim','VideoCrop',
             'Video Preprocess Remove Audio','GetVideoComponents','TrimAudioDuration'].includes(n?.class_type))) {
         const task=pending.then(async()=>{
-            const {prepareEdits}=await import('./edit-prompt.mjs?v=4');
+            const {prepareEdits}=await import('./edit-prompt.mjs?v=5');
             edited=await prepareEdits(api,graph,options.signal,view);
         });
         pending=task.catch(()=>{});
@@ -215,20 +210,20 @@ export async function preparePrompt(api, options, outputTypes) {
     }
     const files = new Map();
     const inlineFiles = await inlineBudgets(graph, options.signal);
-    async function resolve(value, video, range, totals, limits) {
+    async function resolve(value, video, range, totals) {
         if (typeof value !== 'string') return value;
         const path = normalize(value);
         if (!path || path.includes(':') || path.startsWith('/') || path.split('/').includes('..') ||
             !(video ? /\.(mp4|m4v|mov|webm|mkv|avi|mts|m2ts|flv|wmv|3gp|mpg|mpeg|ts)$/i : /\.(png|jpe?g|webp|bmp|avif|gif)$/i).test(path)) return value;
-        const key = JSON.stringify([path, range?.min, range?.max, limits?.targetPixels]);
+        const key = JSON.stringify([path, range?.min, range?.max]);
         if (!files.has(key)) {
-            const task = pending.then(()=>inspect(api,path,video,options.signal,range ? false : inlineFiles.get(path) || false,range,limits));
+            const task = pending.then(()=>inspect(api,path,video,options.signal,range ? false : inlineFiles.get(path) || false,range));
             pending = task.catch(()=>{});
             files.set(key,task);
         }
         const result = await files.get(key);
         if (range) {
-            if (!result.trim && !inlineFiles.has(path)) files.set(JSON.stringify([path,null,null,null]),files.get(key));
+            if (!result.trim && !inlineFiles.has(path)) files.set(JSON.stringify([path,null,null]),files.get(key));
             totals.seconds += result.seconds;
             if (range.total != null && totals.seconds > range.total) throw new Error(`参考视频合计时长超过 ${range.total} 秒，请缩短素材后重试`);
             if (result.notice) notices.add(`${path} 已截取前 ${range.max - 0.1} 秒`);
@@ -277,25 +272,23 @@ export async function preparePrompt(api, options, outputTypes) {
             if (variants.get(file) !== id) node.inputs[key] = [variants.get(file),0];
         }
     }
-    let staffLimits;
-    async function reference(link, limits, visiting = new Set()) {
+    async function reference(link, visiting = new Set()) {
         if (!Array.isArray(link) || link[1] !== 0) return link;
         const id = String(link[0]);
-        const variant = JSON.stringify([id,limits?.targetPixels]);
-        if (clones.has(variant)) return [clones.get(variant), 0];
+        if (clones.has(id)) return [clones.get(id), 0];
         if (visiting.has(id)) return link;
         const source = graph[id];
         if (!source?.inputs) return link;
         let inputs;
         if (source.class_type === 'LoadImage') {
-            const image = await resolve(source.inputs.image, false, undefined, undefined, limits);
+            const image = await resolve(source.inputs.image, false);
             if (image === source.inputs.image) return link;
             inputs = {...source.inputs, image};
         } else if (batchNodes.has(source.class_type)) {
             visiting.add(id);
             for (const [key, child] of Object.entries(source.inputs)) {
                 if (!/image/i.test(key)) continue;
-                const updated = await reference(child, limits, visiting);
+                const updated = await reference(child, visiting);
                 if (updated === child) continue;
                 inputs ??= {...source.inputs};
                 inputs[key] = updated;
@@ -306,7 +299,7 @@ export async function preparePrompt(api, options, outputTypes) {
         while (Object.hasOwn(graph, String(next))) next++;
         const clone = String(next++);
         graph[clone] = {...source, inputs};
-        clones.set(variant, clone);
+        clones.set(id, clone);
         return [clone, 0];
     }
     for (const [id,node] of originalNodes) {
@@ -321,22 +314,14 @@ export async function preparePrompt(api, options, outputTypes) {
         }
         const field = videoFields.get(node?.class_type);
         if (field && node.inputs && !uses.has(id)) node.inputs[field] = await resolve(node.inputs[field],true);
-        if (!references.has(node?.class_type) && !inlineNodes.has(node?.class_type)) continue;
-        if (staff && active && !active.has(id)) continue;
-        const images = Object.entries(node.inputs || {}).filter(([key,link]) => /image/i.test(key) && Array.isArray(link));
-        if (!images.length) continue;
-        let limits;
-        if (staff && references.has(node.class_type)) {
-            staffLimits ??= await mediaLimits(options.signal);
-            // Every connected slot is serialized separately, even when it reuses the same file.
-            const pixels = Math.floor(staffLimits.referenceBytes / (12 * images.length));
-            limits = pixels < staffLimits.targetPixels ? {...staffLimits, targetPixels:pixels} : staffLimits;
+        if (staff || (!references.has(node?.class_type) && !inlineNodes.has(node?.class_type))) continue;
+        for (const [key, link] of Object.entries(node.inputs || {})) {
+            if (/image/i.test(key)) node.inputs[key] = await reference(link);
         }
-        for (const [key,link] of images) node.inputs[key] = await reference(link, limits);
     }
     if (!data.partial_execution_targets && Object.values(graph).some(n=>n?.class_type==='Video Preprocess Mask Faces')) {
         const task=pending.then(async()=>{
-            const {prepareFaces}=await import('./face-prompt.mjs?v=7');
+            const {prepareFaces}=await import('./face-prompt.mjs?v=8');
             await prepareFaces(api,graph,options.signal,view,path=>checked.get(`true:${inlineFiles.get(path) || false}:${path}`));
         });
         pending=task.catch(()=>{});

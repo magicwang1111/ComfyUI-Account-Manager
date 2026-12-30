@@ -131,13 +131,15 @@ def normalize(src, root, parts, extension, route):
             if dst.seek(0,os.SEEK_END) >= MAX_FILE or probe(dst)['duration'] + .5 < meta['duration']:
                 raise ValueError
             return store(root,parts,dst,'mp4' if video else 'wav')
-        if route != 'image' or src.tell()>4<<20:
+        if route != 'image' or src.tell()>MAX_FILE:
             raise ValueError
         src.seek(0)
         with warnings.catch_warnings():
             warnings.simplefilter('error',Image.DecompressionBombWarning)
-            with Image.open(src,formats=['PNG','JPEG','WEBP','BMP']) as image:
-                if max(image.size)>5760 or image.width*image.height>MAX_PIXELS or getattr(image,'n_frames',1)!=1:
+            with Image.open(src,formats=['PNG','JPEG','WEBP','BMP','AVIF']) as image:
+                if max(image.size)>5760 or image.width*image.height>MAX_PIXELS:
+                    raise web.HTTPBadRequest(headers={'X-AM-Image-Error':'dimensions'})
+                if getattr(image,'n_frames',1)!=1:
                     raise ValueError
                 clean = ImageOps.exif_transpose(image).convert('RGBA')
                 clean.info.clear()
@@ -186,8 +188,10 @@ async def upload(request, directory):
                 return web.json_response(result, headers={'X-AM-File-Bytes': str(size)})
         except subprocess.TimeoutExpired:
             raise web.HTTPGatewayTimeout() from None
+        except (Image.DecompressionBombError,Image.DecompressionBombWarning):
+            raise web.HTTPBadRequest(headers={'X-AM-Image-Error':'dimensions'}) from None
         except (ValueError,TypeError,KeyError,ZeroDivisionError,OverflowError,AssertionError,OSError,SyntaxError,
-                subprocess.CalledProcessError,Image.DecompressionBombError,Image.DecompressionBombWarning):
+                subprocess.CalledProcessError):
             raise web.HTTPBadRequest(text='Invalid or oversized media') from None
 
 

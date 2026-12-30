@@ -4,7 +4,8 @@ import re
 import aiohttp
 from aiohttp import web
 
-MAX_REQUEST = (256 << 20) + 16384
+MAX_FILE = 256 << 20
+MAX_REQUEST = MAX_FILE + 16384
 UPLOADS = {'/api/upload/image', '/api/upload/video', '/api/upload/audio'}
 VIEWS = {'/api/view', '/api/viewvideo', '/api/vhs/viewvideo', '/api/vhs/viewaudio',
          '/api/vhs/queryvideo', '/internal/files/input'}
@@ -51,6 +52,8 @@ async def forward(request, session, policy):
                                timeout=aiohttp.ClientTimeout(total=420,connect=8,sock_read=320)) as response:
         if response.status not in (200,206):
             status = response.status if response.status in (400,403,404,413,415,416,429,503,504) else 502
+            if path == '/api/upload/image' and status == 400 and response.headers.get('X-AM-Image-Error') == 'dimensions':
+                return web.json_response({'error':'image_dimensions'},status=400,headers={'X-AM-Image-Error':'dimensions'})
             limited = {}
             if status == 416 and re.fullmatch(r'bytes \*/[0-9]+',response.headers.get('Content-Range','')):
                 limited['Content-Range'] = response.headers['Content-Range']

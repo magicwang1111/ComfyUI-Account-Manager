@@ -163,7 +163,7 @@ def verify_samples(page,folder):
     page.route(view,restrict)
     try:
         result=page.evaluate(PICK,pair)
-        require(result['image']==[1448,724] and result['video'][:2]==[1024,576] and
+        require(result['image']==[2048,1024] and result['video'][:2]==[1024,576] and
                 result['selected']==['image','video'],'Input dimensions or selection')
         result['files']=[]
         for name in pair:
@@ -187,7 +187,7 @@ def verify_samples(page,folder):
             result['files'].append(data)
         for prefix in ('sent','stored'):
             with Image.open(folder/(prefix+'.png')) as im:
-                require(im.size==(1448,724) and im.getpixel((30,30))[3]==119,'Alpha or dimensions changed')
+                require(im.size==(2048,1024) and im.getpixel((30,30))[3]==119,'Alpha or dimensions changed')
             streams=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries',
                 'stream=codec_name,width,height,avg_frame_rate,nb_frames','-of','json',str(folder/(prefix+'.mp4'))]))['streams']
             v,a=streams

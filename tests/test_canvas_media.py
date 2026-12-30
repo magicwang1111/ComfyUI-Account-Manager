@@ -49,7 +49,19 @@ async def send(client, data, name, folder='', kind='input', route='image'):
 
 async def exercise(client, ffmpeg):
     for data in (b'bad',sample_image(5761),sample_image(4097,4096)):
-        assert (await send(client,data,'sample.png')).status==400
+        failure=await send(client,data,'sample.png')
+        assert failure.status==400
+        assert failure.headers.get('X-AM-Image-Error')==(None if data==b'bad' else 'dimensions')
+        assert (await failure.json())['error']==('media_request_failed' if data==b'bad' else 'image_dimensions')
+    raw=io.BytesIO()
+    large=Image.new('RGBA',(2048,1024),(31,2,255,197))
+    large.save(raw,format='PNG',compress_level=0)
+    assert raw.tell()>4<<20
+    uploaded=await send(client,raw.getvalue(),'large.png')
+    assert uploaded.status==200
+    saved=await client.get('/api/view',params=dict(filename=(await uploaded.json())['name'],type='input'))
+    with Image.open(io.BytesIO(await saved.read())) as decoded:
+        assert decoded.size==large.size and decoded.tobytes()==large.tobytes()
     resized=await send(client,sample_image(5760,256),'wide.png')
     assert resized.status==200
     name=(await resized.json())['name']

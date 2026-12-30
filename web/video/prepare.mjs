@@ -1,13 +1,15 @@
-import { image, fitImage } from './image.mjs?v=3';
+import { image, fitImage } from './image.mjs?v=4';
 const video = file => file instanceof File && (file.type.startsWith('video/') ||
     /\.(mp4|m4v|mov|webm|mkv|avi|mts|m2ts|flv|wmv|3gp|mpg|mpeg|ts)$/i.test(file.name));
+export const staff = new URL(import.meta.url).pathname.startsWith('/extensions/am114/ingest-');
+const convertImage = file => !staff && image(file);
 const durations = new WeakMap();
 export const encodedSeconds = file => durations.get(file);
 const prepared = new WeakSet();
 let queue = Promise.resolve();
 
 export function needsMedia(body) {
-    return body instanceof FormData && !prepared.has(body) && [...body.values()].some(f => video(f) || image(f));
+    return body instanceof FormData && !prepared.has(body) && [...body.values()].some(f => video(f) || convertImage(f));
 }
 
 export async function mediaLimits(signal) {
@@ -54,7 +56,7 @@ export function prepareMedia(body, signal, budget) {
                 const ready = await convert(value, signal, {bytes, seconds:budget?.seconds, range:budget?.range});
                 if (ready.size > bytes) throw new Error('视频超过体积上限，请缩短时长后重试');
                 result.append(key, ready);
-            } else if (image(value)) result.append(key, await fitImage(value, Math.min(limits.image, budget?.bytes ?? Infinity), limits));
+            } else if (convertImage(value)) result.append(key, await fitImage(value, Math.min(limits.image, budget?.bytes ?? Infinity), limits));
             else result.append(key, value);
         }
         prepared.add(result);

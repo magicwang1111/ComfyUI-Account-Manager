@@ -2,8 +2,8 @@ import { registerRequestHook } from './requestHooks.mjs';
 import { app } from '/scripts/app.js';
 import { api } from '/scripts/api.js';
 
-import { needsMedia, prepareMedia } from '../video/prepare.mjs?v=7';
-import { preparePrompt } from '../video/preflight.mjs?v=16';
+import { staff, needsMedia, prepareMedia } from '../video/prepare.mjs?v=8';
+import { preparePrompt } from '../video/preflight.mjs?v=17';
 
 const routes = new Set(['/upload/video','/upload/image','/upload/mask','/easyuse/upload/csv','/assets']);
 const selectedAt = new WeakMap();
@@ -32,6 +32,11 @@ function report(upload_id, data) {
     if (!upload_id) return;
     fetch('/am/uploads/client',{method:'POST',headers:{'Content-Type':'application/json','X-AM-Action':'1'},
         body:JSON.stringify({upload_id,page_id:window.__amDiagnosticPageId,...data}),keepalive:true}).catch(()=>{});
+}
+function uploadError(status, reason) {
+    const detail = status === 413 ? '上传文件过大，单个文件不能超过 256 MiB。请减小文件后重新上传。' :
+        reason === 'dimensions' ? '图片分辨率过大，长边不能超过 5760 像素，总像素不能超过 4096 × 4096。请降低分辨率后重新上传。' : null;
+    if (detail) app.extensionManager?.toast?.add({severity:'error',summary:'上传失败',detail,life:10000});
 }
 const outputTypes = new Set();
 app.registerExtension({name:'AccountManager.UploadExperience',
@@ -72,7 +77,6 @@ setup() {
     }
     // The dedicated staff origin checks the device, authenticated account, origin
     // and permission on each POST. Its upload paths do not use a port grant.
-    const staff = new URL(import.meta.url).pathname.startsWith('/extensions/am114/ingest-');
     async function authorize({method,path}, signal) {
         if (staff) return;
         const response = await nativeFetch.call(window, '/am/uploads/authorize', {
@@ -114,7 +118,11 @@ setup() {
                 init = {...init, headers, redirect:'error'};
             }
         }
-        return nativeFetch.call(this, input, init);
+        const response = await nativeFetch.call(this, input, init);
+        if (staff && target?.path === '/upload/image' && !response.ok) {
+            uploadError(response.status, response.headers.get('X-AM-Image-Error'));
+        }
+        return response;
     };
     // VHS uses XHR directly and resolves its promise only on load.
     const metadata = new WeakMap(), open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;
@@ -164,6 +172,9 @@ setup() {
             this.addEventListener('loadend',()=>{
                 this.upload.removeEventListener('load',sentListener);
                 this.upload.removeEventListener('progress',progressListener);
+                if (staff && data.target.path === '/upload/image' && this.status >= 400) {
+                    uploadError(this.status, this.getResponseHeader('X-AM-Image-Error'));
+                }
                 report(this.getResponseHeader('X-AM-Upload-ID'),{transport:'xhr',file_bytes:fileBytes(body),
                     before_request_ms:beforeRequest(body,start),sent_body_bytes:sentBytes,
                     total_ms:performance.now()-start,send_ms:sent===null?null:sent-start,

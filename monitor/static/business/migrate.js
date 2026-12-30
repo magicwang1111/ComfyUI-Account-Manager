@@ -95,7 +95,7 @@ app.registerExtension({
 import { api } from '/scripts/api.js';
 
 // Bump with a canvas release. This authenticated extension is served with no-store.
-const canvasRevision = '20261230.2';
+const canvasRevision = '20261230.3';
 app.registerExtension({
     name: 'AM114.RefreshNotice',
     setup() {
