@@ -3,40 +3,35 @@
   "components": {
     "core": "7a0281752c65c31e04b99184b4478c1936510cda9f451af963fc6859329c8e05",
     "dependencies": "e97a6327af1f0d9684f4e6eecbf86eb54b2550f1291c1b6eda029e586a45062f",
-    "dispatcher": "aafeb8516a1eb3a592fcc57aa40de44f62ae6fe9a68b86e8d77a242be8a5aa84",
+    "dispatcher": "bb7d23963149a2ed7f53912b996047424f4c59a928a7acce4bb4868ea96139c4",
     "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
-    "frontend": "486b91f89726d0de40218a5d7a22bb68cfb540e984e6a7dfd4a6738933313c15",
-    "gateway": "d2a2a20fb7ff49f9c1dd95e10e521ccf4180886b36a6e601ccad20536d8353f2",
+    "frontend": "8431dd0939acb0e621197410fe3c17452af7db920e99493ccc909b931d593bb7",
+    "gateway": "7c6f8036203bcf7ac35c436101777d3da918603d1b61cc2fecd93cc5bb8db491",
     "plugins": "ebe946838ea7199240007968f019672d63b593fd2dc3ffb6255b830899439604",
     "providers": "28ff61cb53e4992f01b6c2cec3dd5959380dcfaed2ed7c25fd06fe39f8b2c11b",
     "python": "06bed46ef147056d344fd1f4df40043270874eb562950ca178ef902b75e9d02d",
     "schema": "f91d9ae840d876ae3305767ee44007da941a1202b346085d65402a26abf44ffd",
-    "services": "462b8c346d5b5e5cdb5dc6b96908d15a073f47a9af1b06f6a766ddf2349be19d"
+    "services": "4b654df1a5f4e8280606e6f04bd6901d2a008334f63d97e45f2f986337f3b828"
   },
-  "crlf_lines": {
-    "canvas_media.py": "all",
-    "native_media.py": [
-      56
-    ]
-  },
+  "crlf_lines": {},
   "frozen": {
     "cases": 122,
     "isolation": "netns",
     "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
     "passed": true,
-    "ref": "aeca30af5543c0c54fcc78dd44b893bafb9fde66"
+    "ref": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa"
   },
   "known_issues": [
-    "隔离池复现过期调度快照将外部等待任务误报失败。线上调度器尚未更新。"
+    "Employee gateway restarts invalidate existing staff login cookies."
   ],
   "normalized": {
     "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
     "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
-    "business_nodes.py": "cbc4c1719c1770d40dddcb10a5e8d6af3e2bd1b70580061fe6490f0af111727e",
+    "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
     "canvas_114.py": "011d67f9a59488054b70017bfc9460b7f3ebc5e64d6533359e674e942575d736",
     "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
-    "canvas_media.py": "11b3781686dfb70a868792c22522bf49b35d2d0910e7e7af020bb38c096cb0c0",
+    "canvas_media.py": "92638c302031d57ec09235a58e691828f00228e85bda8d483e37e84b3b2e1cf5",
     "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
     "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
     "pool_calls.py": "b14c6a7f4d0076b077d78eceeb15e83168e909ec068a37b6b5f9a9710bfd8e37",
@@ -47,23 +42,16 @@
     "provider_client.py": "c15b267adb96b9d8f4e0d00d071ac5fbb96ac39b7538475b7852f437bc449ba2",
     "provider_faults.py": "0b7938295d63ea1d76abb9cfcbe51470800e905acd7901580e4ce1284b747fed",
     "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
-    "provider_methods.py": "5550f04ed25299005b6fd132a6918b12bebb3a470ff2d6abc785f34e93c5adbb",
-    "provider_video.py": "8f2d9b2d78b642fe1d94c9d01ba8ad799a054c909627b18793fc86a1a4630b60",
+    "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+    "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
     "provider_wire.py": "160350a0e096608fcdd6dd56fe67a89f991bfcc45ededf44a6b4214c13bf1ae5",
     "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
   },
-  "observed_drift": {
-    "root-kvideo/provider_native.py": {
-      "action": "preserve existing V3 Kling io.NodeOutput result projection, external deployment; no provider files changed in this release",
-      "after": "93f2a3ab3512e54dc30c3e5334d5de1630705128ad33b21b8131c37ab6a9b919",
-      "before": "b1846ebadf1558b47631d017728d9b9597be2fefa1693d88983a569fb6d0ea58"
-    },
-    "root-kvideo/read.py": {
-      "action": "preserved; root-owned regular file, no direct references in root-kvideo",
-      "bytes": 0,
-      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    }
-  },
+  "notes": [
+    "6bfc469 dispatcher claim validation installed",
+    "Kling V3 provider_native.py equals 1a7de03 and was not overwritten. Empty read.py retained.",
+    "Policy upload_storage.py matches ae4cf9e^ (read_uploads unchanged; merge_archive is monitor-only)."
+  ],
   "ports": [
     8180,
     8181,
@@ -75,38 +63,35 @@
     8187
   ],
   "recorded_date": "2026-12-30",
-  "ref": "aeca30af5543c0c54fcc78dd44b893bafb9fde66",
+  "ref": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa",
   "scope": "114-workers",
-  "source_base": "472617df4dea0ef9b294e6f290baaf1a439fdc61",
-  "source_overrides": {
-    "deploy/provider_methods.py": "43f672c20f29bcd41ab6ad8b24f99dcf924d6ffe",
-    "deploy/provider_video.py": "43f672c20f29bcd41ab6ad8b24f99dcf924d6ffe"
-  },
+  "source_base": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa",
+  "source_overrides": {},
   "status": "production-recorded",
   "units": {
-    "8180": "31574b9e8f87da0ca8e9af510ef39b02a3aebece5390f99ec934f572bf8e1c10",
-    "8181": "e7ebcc47f6d952f563fe16da94605a10438d9b5565275e25eec0d7f9b933ccdc",
-    "8182": "b88b4e34cc6b317ccbee674a92feb6d845dfbcbda6c20b072be40dd00a0f057d",
-    "8183": "91a904427d8a52939ad842eccd228e3e73f9eaa897fb6b1878df65271a3ab80e",
-    "8184": "c26e8ee912095d23bdace08e130fbbb0f79a98cb677d60685c57d2d3e3d625de",
-    "8185": "cf327a545de0b672ecbf4d5dab5ae76cf23149a18dab23242404ea397682baf2",
-    "8186": "3e11e1b3116b8a7575e42e37af78c8cbda697c1b7cece21e18aacfb050057510",
-    "8187": "1edffaf2bd02eb94d5204840702259d4764c9336c4e5882ef8f205322415da69"
+    "8180": "ae5ca47fc0fe8edb4774d07a65363d53d5ae15ce1eef0c704d66a53659cdd52e",
+    "8181": "9ae21cb2458b2efb68c3b294a5bda55fe5bf13ece47e8415e9a28eed1c963a26",
+    "8182": "8c8a2a5c410dbfc776710c05fe79c7ec9dd9f5288ba3cba8a2f56f9e58f73c1a",
+    "8183": "8770f360b16f30736061a20803dbd726fc5344bb102e43d9f9b6c33e2e65ab64",
+    "8184": "0d30ff6ba37da58b6c6bdf340bc16ea5e64e5a81fc291c58639a739cdae6445d",
+    "8185": "ea5a6b447d34fca046181a65b65f4ca077121e0a3f47f02ad4b56b276fb5854e",
+    "8186": "328830d50623c9c7888000fd3feea3ef7b159a16aa69abc650fcb1c55f73a713",
+    "8187": "8c771925ed0d210da2b973ea9f81a936f77157d8e067b4bec615c0bc710ad7a9"
   },
   "versions": {
     "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
     "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
-    "shared": "0496591c776f656b7727080dfdf4de9e90871ebee851af2efe72532f2bc5ed3f",
+    "shared": "54fc7010d9765812968cedba3bde8e31e53aee27f0a9cc96a81d3c93085ba5e2",
     "worker": {
       "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
       "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
-      "business_nodes.py": "cbc4c1719c1770d40dddcb10a5e8d6af3e2bd1b70580061fe6490f0af111727e",
+      "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
       "canvas_114.py": "011d67f9a59488054b70017bfc9460b7f3ebc5e64d6533359e674e942575d736",
       "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
-      "canvas_media.py": "b36569bb9f5347ebcf60837fa9dcde0a7fe8363f67bac00ee651a8b6ba53ec7d",
+      "canvas_media.py": "92638c302031d57ec09235a58e691828f00228e85bda8d483e37e84b3b2e1cf5",
       "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
-      "native_media.py": "75e74c8a69a000a281b75fb9c8db0171f06ac6e4f22dbce4e0408808d50d9825",
+      "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
       "pool_calls.py": "b14c6a7f4d0076b077d78eceeb15e83168e909ec068a37b6b5f9a9710bfd8e37",
       "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
       "pool_home.py": "b23dd1007f08525b37279ff6bf1fe664de58816598ea7d02ce0393df4f9fdd47",
@@ -115,8 +100,8 @@
       "provider_client.py": "c15b267adb96b9d8f4e0d00d071ac5fbb96ac39b7538475b7852f437bc449ba2",
       "provider_faults.py": "0b7938295d63ea1d76abb9cfcbe51470800e905acd7901580e4ce1284b747fed",
       "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
-      "provider_methods.py": "5550f04ed25299005b6fd132a6918b12bebb3a470ff2d6abc785f34e93c5adbb",
-      "provider_video.py": "8f2d9b2d78b642fe1d94c9d01ba8ad799a054c909627b18793fc86a1a4630b60",
+      "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+      "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
       "provider_wire.py": "160350a0e096608fcdd6dd56fe67a89f991bfcc45ededf44a6b4214c13bf1ae5",
       "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
     }

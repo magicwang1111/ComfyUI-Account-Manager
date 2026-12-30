@@ -17635,7 +17635,7 @@
       "output_node": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
       "required/custom_height": "dd33def6add97e717f8c12cf92071f820ed487682c37005a5648489cc23a1d6f",
       "required/custom_width": "dd33def6add97e717f8c12cf92071f820ed487682c37005a5648489cc23a1d6f",
-      "required/image": "7059f699dc95dae8da2388a255e1b5d3596f98e0f6c06ff6796a4e802f895f88",
+      "required/image": "844b63ae9547768ddc2c34d27ad86537fe7d8ba5e77d13f07924ee523c4568cf",
       "required/order": "3afb6a1b5339aa8f50b6388f82f894130700763221c4941865d9179c908f09df"
     },
     "VHS_LoadImages": {
@@ -31442,8 +31442,8 @@
       "required/order": "a4226181b332f1e7cbc54d4dda0cf4e3b97144f956dae03d821293807132132d"
     }
   },
-  "production": "5bc9f76c4c17e60c515aab28ff6474ec2a9a5cd1a3a5b1ef6218b47d63a398aa",
-  "ref": "aeca30af5543c0c54fcc78dd44b893bafb9fde66",
+  "production": "da2eedb65282383745854c75b701e92ad67ef228f4595efb2304b64fdaf9b0d3",
+  "ref": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa",
   "registry": {
     "Audio Cut (mtb)": "am114-compat",
     "BatchImagesNode": "comfy_extras",
@@ -31714,7 +31714,7 @@
     "utils/web_grants.py POST API_PROMPT"
   ],
   "tests": {
-    "tests/test_114_native.py": 6,
+    "tests/test_114_native.py": 7,
     "tests/test_agent_children.py": 4,
     "tests/test_agent_tasks.py": 15,
     "tests/test_agent_workflow.py": 27,
@@ -31744,7 +31744,7 @@
     "tests/test_cloud_archive.py": 34,
     "tests/test_cloud_calls.py": 31,
     "tests/test_cloud_poller.py": 6,
-    "tests/test_compatibility_114.py": 6,
+    "tests/test_compatibility_114.py": 9,
     "tests/test_connection_resources.py": 15,
     "tests/test_db_storage_report.py": 2,
     "tests/test_delivery_retry.py": 13,
@@ -31775,6 +31775,7 @@
     "tests/test_local_policy.py": 1,
     "tests/test_manage_frontend_revision.py": 5,
     "tests/test_mfa.py": 4,
+    "tests/test_mixed_114.py": 2,
     "tests/test_monitor_administration.py": 4,
     "tests/test_monitor_data_review.py": 8,
     "tests/test_monitor_deploy.py": 2,
@@ -31794,6 +31795,7 @@
     "tests/test_pool_gateway.py": 3,
     "tests/test_pool_home.py": 3,
     "tests/test_pool_media.py": 5,
+    "tests/test_pool_panel.py": 4,
     "tests/test_pool_resources.py": 1,
     "tests/test_pool_worker.py": 2,
     "tests/test_port_upload.py": 29,
@@ -31818,6 +31820,7 @@
     "tests/test_recover_114_happywan.py": 4,
     "tests/test_recovery_providers.py": 4,
     "tests/test_reference_archive.py": 6,
+    "tests/test_release_114.py": 10,
     "tests/test_remote_download.py": 6,
     "tests/test_resource_observer.py": 3,
     "tests/test_resource_operations.py": 11,
@@ -31831,9 +31834,9 @@
     "tests/test_shared_scan.py": 2,
     "tests/test_sqlite_metrics.py": 5,
     "tests/test_staff_114.py": 1,
-    "tests/test_staff_media.py": 2,
+    "tests/test_staff_media.py": 3,
     "tests/test_staff_review.py": 1,
-    "tests/test_stage_native.py": 2,
+    "tests/test_stage_native.py": 3,
     "tests/test_storage_rates.py": 2,
     "tests/test_submission_faults.py": 8,
     "tests/test_task_sessions.py": 9,
@@ -31854,17 +31857,17 @@
   "versions": {
     "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
     "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
-    "shared": "0496591c776f656b7727080dfdf4de9e90871ebee851af2efe72532f2bc5ed3f",
+    "shared": "54fc7010d9765812968cedba3bde8e31e53aee27f0a9cc96a81d3c93085ba5e2",
     "worker": {
       "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
       "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
-      "business_nodes.py": "cbc4c1719c1770d40dddcb10a5e8d6af3e2bd1b70580061fe6490f0af111727e",
+      "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
       "canvas_114.py": "011d67f9a59488054b70017bfc9460b7f3ebc5e64d6533359e674e942575d736",
       "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
-      "canvas_media.py": "b36569bb9f5347ebcf60837fa9dcde0a7fe8363f67bac00ee651a8b6ba53ec7d",
+      "canvas_media.py": "92638c302031d57ec09235a58e691828f00228e85bda8d483e37e84b3b2e1cf5",
       "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
-      "native_media.py": "75e74c8a69a000a281b75fb9c8db0171f06ac6e4f22dbce4e0408808d50d9825",
+      "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
       "pool_calls.py": "b14c6a7f4d0076b077d78eceeb15e83168e909ec068a37b6b5f9a9710bfd8e37",
       "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
       "pool_home.py": "b23dd1007f08525b37279ff6bf1fe664de58816598ea7d02ce0393df4f9fdd47",
@@ -31873,8 +31876,8 @@
       "provider_client.py": "c15b267adb96b9d8f4e0d00d071ac5fbb96ac39b7538475b7852f437bc449ba2",
       "provider_faults.py": "0b7938295d63ea1d76abb9cfcbe51470800e905acd7901580e4ce1284b747fed",
       "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
-      "provider_methods.py": "5550f04ed25299005b6fd132a6918b12bebb3a470ff2d6abc785f34e93c5adbb",
-      "provider_video.py": "8f2d9b2d78b642fe1d94c9d01ba8ad799a054c909627b18793fc86a1a4630b60",
+      "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+      "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
       "provider_wire.py": "160350a0e096608fcdd6dd56fe67a89f991bfcc45ededf44a6b4214c13bf1ae5",
       "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
     }

@@ -1,0 +1,279 @@
+{
+  "approved_changes": {
+    "node VHS_LoadImagePath required/image": "相同的九个扩展名枚举顺序变化，类型、默认值和允许集合不变。"
+  },
+  "at": "2026-12-30T16:37:08+08:00",
+  "baseline": "adbb13caee6e308313ff127e97f1afea8986b2f36c57206aee09956d01233276",
+  "candidate": "ff2059b1f3a0d3498cb3cdfa3ab02d3403830cc86e3ff87011c3bed30929fa79",
+  "checks": {
+    "admin_audit": "2704dbc025f33e72356431b13bfc7c4d0bd543e5713f8715ccf3d05f9c164b4a",
+    "billing": "1f49e214453f2703114f62ebb9dc5ec79ebe2548fea8d0a9482075360e982895",
+    "browser_canvas": "403b5c775ae1cd985be5bc167e2e15cb9107eb6b0baba187d1514ad86bbe87d3",
+    "comfy_helpers": "b59ad6d99ad4e603deb0e6cd912c863acc158061ba82eafd026bf953f9a48dd0",
+    "cross_worker_resume": "6e93749d03105777832e95e2edb9250834ce025ed4e131fd1d69c040c4b37d36",
+    "durable_receipts": "32d1342f4304450576d8838798548225b1f643ce7b4487184c93c58f6b5e5e95",
+    "history_refill": "924de455f7d41ed1c6485381cc038409a91f46b632152bb1b3e0477b724e0b28",
+    "linux_transfer": "49b6cdec612abbf944f0a5e9952e4777d5b9e132d077aadeedd004c5d4aa63c4",
+    "mixed_version_resume": "4067410ec408df724c05f5a58cafdf918ce8f8cca216b2a05d2fbc9b1f8daa0e",
+    "preview_download_range": "325ca42eaf5a08d825d7118e56b200305f417001ca9abb3c704c56cce0f2590e",
+    "provider_replay": "2b074b7f6d8b5f08fc8fbbd6a55ede4e84209ae20f77047eadb33c089154ac49",
+    "ubuntu_acl": "fdc13379313039ba0c40676c5c9d39e6691d2ee5678ab104a26fcd6e2ac4ed8a",
+    "worker_release": "2b0f344dac90e3be879803c260af9f0c23ce0a90a36d29f2e8dc0fd24aabf163",
+    "workflow_replay": "397666e685d4633944c397de3ad17ddeee02994f585cf53d8358b3f0410c1abe",
+    "workspace_isolation": "65a5f8a5c3516efccf1a8348dbe41b7557020d6a799741687af95970639b6b11"
+  },
+  "health": {
+    "at": 1798619723.146872,
+    "dropped": 0,
+    "enabled": true,
+    "failures": 0
+  },
+  "operations": {
+    "date": "2026-12-30",
+    "dispatch_verified_waiting": 5,
+    "staff_gateway": "16:31:55 to 16:33:25. Old gateway exceeded the 90 s stop timeout and was killed by systemd. New gateway verified. Re-login required.",
+    "timezone": "Asia/Shanghai",
+    "web_submit_paused": [
+      [
+        "16:00:41",
+        "16:06:49",
+        "global"
+      ],
+      [
+        "16:15:21",
+        "16:31:20",
+        "8184 two workspaces"
+      ],
+      [
+        "16:34:57",
+        "16:35:18",
+        "global"
+      ]
+    ],
+    "web_submit_restored": true,
+    "worker_rollback_ports": {
+      "/var/backups/am114-workers-1bgttvly": [
+        8186
+      ],
+      "/var/backups/am114-workers-enpm_l0j": [
+        8180,
+        8181,
+        8182,
+        8183,
+        8185,
+        8187
+      ],
+      "/var/backups/am114-workers-i78598gf": [],
+      "/var/backups/am114-workers-j69rbw7c": [
+        8184
+      ]
+    }
+  },
+  "paid_calls": 0,
+  "production": {
+    "acceptance": "verified",
+    "components": {
+      "core": "7a0281752c65c31e04b99184b4478c1936510cda9f451af963fc6859329c8e05",
+      "dependencies": "e97a6327af1f0d9684f4e6eecbf86eb54b2550f1291c1b6eda029e586a45062f",
+      "dispatcher": "bb7d23963149a2ed7f53912b996047424f4c59a928a7acce4bb4868ea96139c4",
+      "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
+      "frontend": "8431dd0939acb0e621197410fe3c17452af7db920e99493ccc909b931d593bb7",
+      "gateway": "7c6f8036203bcf7ac35c436101777d3da918603d1b61cc2fecd93cc5bb8db491",
+      "plugins": "ebe946838ea7199240007968f019672d63b593fd2dc3ffb6255b830899439604",
+      "providers": "28ff61cb53e4992f01b6c2cec3dd5959380dcfaed2ed7c25fd06fe39f8b2c11b",
+      "python": "06bed46ef147056d344fd1f4df40043270874eb562950ca178ef902b75e9d02d",
+      "schema": "f91d9ae840d876ae3305767ee44007da941a1202b346085d65402a26abf44ffd",
+      "services": "4b654df1a5f4e8280606e6f04bd6901d2a008334f63d97e45f2f986337f3b828"
+    },
+    "crlf_lines": {},
+    "frozen": {
+      "cases": 122,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": true,
+      "ref": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa"
+    },
+    "known_issues": [
+      "Employee gateway restarts invalidate existing staff login cookies."
+    ],
+    "normalized": {
+      "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
+      "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
+      "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
+      "canvas_114.py": "011d67f9a59488054b70017bfc9460b7f3ebc5e64d6533359e674e942575d736",
+      "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
+      "canvas_media.py": "92638c302031d57ec09235a58e691828f00228e85bda8d483e37e84b3b2e1cf5",
+      "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
+      "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
+      "pool_calls.py": "b14c6a7f4d0076b077d78eceeb15e83168e909ec068a37b6b5f9a9710bfd8e37",
+      "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
+      "pool_home.py": "b23dd1007f08525b37279ff6bf1fe664de58816598ea7d02ce0393df4f9fdd47",
+      "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
+      "pool_worker.py": "c06c0c147008eb315c47851bee75c6d5f8aaf04f4da02dcfc0afbdc41ab7ebe1",
+      "provider_client.py": "c15b267adb96b9d8f4e0d00d071ac5fbb96ac39b7538475b7852f437bc449ba2",
+      "provider_faults.py": "0b7938295d63ea1d76abb9cfcbe51470800e905acd7901580e4ce1284b747fed",
+      "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
+      "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+      "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
+      "provider_wire.py": "160350a0e096608fcdd6dd56fe67a89f991bfcc45ededf44a6b4214c13bf1ae5",
+      "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
+    },
+    "notes": [
+      "6bfc469 dispatcher claim validation installed",
+      "Kling V3 provider_native.py equals 1a7de03 and was not overwritten. Empty read.py retained.",
+      "Policy upload_storage.py matches ae4cf9e^ (read_uploads unchanged; merge_archive is monitor-only)."
+    ],
+    "ports": [
+      8180,
+      8181,
+      8182,
+      8183,
+      8184,
+      8185,
+      8186,
+      8187
+    ],
+    "recorded_date": "2026-12-30",
+    "ref": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa",
+    "scope": "114-workers",
+    "source_base": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa",
+    "source_overrides": {},
+    "status": "production-recorded",
+    "units": {
+      "8180": "ae5ca47fc0fe8edb4774d07a65363d53d5ae15ce1eef0c704d66a53659cdd52e",
+      "8181": "9ae21cb2458b2efb68c3b294a5bda55fe5bf13ece47e8415e9a28eed1c963a26",
+      "8182": "8c8a2a5c410dbfc776710c05fe79c7ec9dd9f5288ba3cba8a2f56f9e58f73c1a",
+      "8183": "8770f360b16f30736061a20803dbd726fc5344bb102e43d9f9b6c33e2e65ab64",
+      "8184": "0d30ff6ba37da58b6c6bdf340bc16ea5e64e5a81fc291c58639a739cdae6445d",
+      "8185": "ea5a6b447d34fca046181a65b65f4ca077121e0a3f47f02ad4b56b276fb5854e",
+      "8186": "328830d50623c9c7888000fd3feea3ef7b159a16aa69abc650fcb1c55f73a713",
+      "8187": "8c771925ed0d210da2b973ea9f81a936f77157d8e067b4bec615c0bc710ad7a9"
+    },
+    "versions": {
+      "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
+      "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
+      "shared": "54fc7010d9765812968cedba3bde8e31e53aee27f0a9cc96a81d3c93085ba5e2",
+      "worker": {
+        "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
+        "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
+        "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
+        "canvas_114.py": "011d67f9a59488054b70017bfc9460b7f3ebc5e64d6533359e674e942575d736",
+        "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
+        "canvas_media.py": "92638c302031d57ec09235a58e691828f00228e85bda8d483e37e84b3b2e1cf5",
+        "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
+        "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
+        "pool_calls.py": "b14c6a7f4d0076b077d78eceeb15e83168e909ec068a37b6b5f9a9710bfd8e37",
+        "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
+        "pool_home.py": "b23dd1007f08525b37279ff6bf1fe664de58816598ea7d02ce0393df4f9fdd47",
+        "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
+        "pool_worker.py": "c06c0c147008eb315c47851bee75c6d5f8aaf04f4da02dcfc0afbdc41ab7ebe1",
+        "provider_client.py": "c15b267adb96b9d8f4e0d00d071ac5fbb96ac39b7538475b7852f437bc449ba2",
+        "provider_faults.py": "0b7938295d63ea1d76abb9cfcbe51470800e905acd7901580e4ce1284b747fed",
+        "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
+        "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+        "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
+        "provider_wire.py": "160350a0e096608fcdd6dd56fe67a89f991bfcc45ededf44a6b4214c13bf1ae5",
+        "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
+      }
+    }
+  },
+  "ref": "1a7de032ecf75988b3653c8603ddfe90b5b20eaa",
+  "release_check": "8eb4650f1b62120d0a25f9b19ea3d2dde73ac42c66e3aadd65e94e7d9e12c23b",
+  "review": "6df64abc5616ae23e866346957f73005dccebee7",
+  "reviewer": "Codex independent reviewer /root/review114",
+  "rollback": "aeca30af5543c0c54fcc78dd44b893bafb9fde66",
+  "service_files": {
+    "/etc/systemd/system/am114-dispatch.service": "3ba6d3b7c5f0cd2167cfb0d67d17225e1b3d1c11d525a6a88ddf1882626092d5",
+    "/etc/systemd/system/am114-monitor.service.d/98-enable-pool.conf": "3530efaaf351425a52bf1cc30529c2d84ec617e71e6bd6d075d9f8b03a453eb2",
+    "/opt/am114-monitor/account-manager-web/administration.css": "8132b2332055be1cf5f8b634232728b15f228057126b5584381923c9c2d5ee53",
+    "/opt/am114-monitor/account-manager-web/administration.html": "2d97ba01da4349216c2be763bddf3fe6878a783b2798015889fc97069bd37fd5",
+    "/opt/am114-monitor/account-manager-web/administration.js": "77c5c5100577a7f37b0aaffbbec388847d73482dfefd3556a82940eabf807fbe",
+    "/opt/am114-monitor/monitor/api.py": "902f5dcd3bde1e65c213e2aa0a38fd83bd91bd83ca3415f0aab45a4f879ecb49",
+    "/opt/am114-monitor/monitor/canvas_114.py": "663715cc357a7071c685a77fd4d43fbd2eae247d68ffcccdc36d0fc0e72217a5",
+    "/opt/am114-monitor/monitor/canvas_accounts.py": "56905faf6e19ac4585b7451f462f3acde7fc8470460ef797359c5a74ef61c8a5",
+    "/opt/am114-monitor/monitor/canvas_extensions.py": "ade9b83f0ae44c24873cba82de00e63c6ecff181bcf9d5f8b0493be7cf2b96e2",
+    "/opt/am114-monitor/monitor/canvas_media.py": "4b488aeb876d786b43c41f210c881894eac8c60395a81be52c5cc78106bd9ba9",
+    "/opt/am114-monitor/monitor/connection_storage.py": "62eb4cd298ebd44b0fcac1157e9c1a537a3df68906fd7b0c441dbf0a258da489",
+    "/opt/am114-monitor/monitor/gateway_uploads.py": "ed9a215e85e46e054a3be962d59ad8e55a0b70ae7de1c83c33a57931ac476139",
+    "/opt/am114-monitor/monitor/local_policy.py": "16da26e7301e6c294086f4b30f41f683068537a897309a84d288219d259e43b9",
+    "/opt/am114-monitor/monitor/pool_gateway.py": "d9725f4045c0c980e6114ce2d252dad692ce7d5f0fb53c8aeaf83e59167709f4",
+    "/opt/am114-monitor/monitor/pool_panel.py": "88ab73040f5bc6db6a2493e58f1ecc19d1a622a6267ecfccba253962d126ae6d",
+    "/opt/am114-monitor/monitor/reports.py": "25dc82b24811490b33f36d648ac29c95f3ff60f009c27a46f67d9567749c8b94",
+    "/opt/am114-monitor/monitor/staff_114.py": "e32f4539c78d985249d53ba5a1480a194739430b04310b6fc74918e4e1d72489",
+    "/opt/am114-monitor/monitor/static/app.js": "a16f676619028021f77e8ceb413d36d81d3516febeca2295802f2852985e4d01",
+    "/opt/am114-monitor/monitor/static/business/migrate.js": "116053bfc311e77e7c9c4d9392647d181210a45ae1dae54cefaa0a7e7ebec757",
+    "/opt/am114-monitor/monitor/upload_metrics.py": "54e5127cd898c6b05dc8b096ed1a891b581509b79169240bf61394b87926123d",
+    "/opt/am114-monitor/monitor/upload_storage.py": "8b7ffb87735db6f603669e42533ccd8bd6fbaa30740085d19a928f0e6eed399b",
+    "/opt/am114-monitor/web/js/uploadExperience.js": "a4253a208f8db97dd888b302432a153bae323c4f8e39a1d7f9a30affd519a95d",
+    "/opt/am114-monitor/web/video/image.mjs": "35274572a014ce074f42eb5d342632701389b8d168b79e0fb16eafa217d8bc8c",
+    "/opt/am114-monitor/web/video/preflight.mjs": "eb7e3a1dd35fb43292cc26f3eda6b34a3c7b20e45a22ed934f2bc8ca0eb30a45",
+    "/opt/am114-monitor/web/video/prepare.mjs": "559c2d7375f5673b78c89f8a4d76d2fa011e316a0bc9238df062628dcdecf733",
+    "/opt/am114-policy/monitor/connection_storage.py": "62eb4cd298ebd44b0fcac1157e9c1a537a3df68906fd7b0c441dbf0a258da489",
+    "/opt/am114-policy/monitor/policy_service.py": "6fa0698a2d17b204d9fa5d641fb16feb16b9d1ef12ad53b9f1f415a2bb0de2f7",
+    "/opt/am114-policy/monitor/upload_storage.py": "26b87b6745edd33b831115a26a6d18222d6b711acb0eaa54b98e269cab4fcbf2",
+    "/opt/am114-pool/releases/1a7de032ecf75988b3653c8603ddfe90b5b20eaa/dispatcher/pool_dispatch.py": "880ac59d7cc4cdeaa18f3b140715345367b6ecb40b55fb833ba7f1da9af4a803",
+    "/opt/am114-pool/releases/1a7de032ecf75988b3653c8603ddfe90b5b20eaa/dispatcher/scheduler_store.py": "511745d07baf1c3d3930c50007da047911e5db332dd5052bbc2939d46b967e40"
+  },
+  "shared_services": {
+    "dispatch": {
+      "backup": "/var/backups/am114-dispatch-1a7de03-run_cbk6",
+      "pid": 387102
+    },
+    "monitor": {
+      "backup": "/var/backups/am114-monitor-1a7de03-wvxvib6y",
+      "pid": 384466
+    },
+    "policy": {
+      "backup": "/var/backups/am114-policy-1a7de03-bq_wpdrk",
+      "pid": 384204
+    },
+    "staff": {
+      "backup": "/var/backups/am114-staff-1a7de03-57kcvmot",
+      "pid": 384925
+    }
+  },
+  "suites": {
+    "candidate": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": 122,
+      "skipped": 0,
+      "suite": "full"
+    },
+    "current": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "aeca30af5543c0c54fcc78dd44b893bafb9fde66",
+      "passed": 76,
+      "skipped": 0,
+      "suite": "candidate"
+    },
+    "stable": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": 122,
+      "skipped": 0,
+      "suite": "full"
+    }
+  },
+  "worker_backups": [
+    "/var/backups/am114-workers-enpm_l0j",
+    "/var/backups/am114-workers-i78598gf",
+    "/var/backups/am114-workers-1bgttvly",
+    "/var/backups/am114-workers-j69rbw7c"
+  ],
+  "worker_probes": [
+    8180,
+    8181,
+    8182,
+    8183,
+    8184,
+    8185,
+    8186,
+    8187
+  ]
+}
