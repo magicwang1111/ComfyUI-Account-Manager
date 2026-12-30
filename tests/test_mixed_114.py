@@ -88,3 +88,38 @@ async def test_mixed(creator,resumer,monkeypatch,tmp_path):
     assert original.get_job(job)['status']=='completed'
     assert not recovery.snapshot(current)[0]
     restored.io.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('resume', [False, True])
+async def test_stale_dispatch_snapshot_cannot_fail_parked_job(tmp_path, resume):
+    # inspect() awaits the worker after reading a running snapshot. By the time
+    # it schedules reconciliation, the original settle task can have released it.
+    from unittest.mock import AsyncMock
+    _, dispatch, db = modules('')
+    store = db.SchedulerStore(tmp_path/'scheduler.sqlite3', resource_concurrency_limits={'api':2})
+    ready = {p:dict(pid=os.getpid(), epoch=uuid.uuid4().hex, started=time.time()) for p in (8180,8183)}
+    for port,state in ready.items():
+        dispatch.enroll(store,port,state)
+    job = str(uuid.uuid4())
+    dispatch.admit(store,job,'synthetic',1,False)
+    args = dispatch.next_job(store,ready,0)
+    port,_,claim,_ = args
+    active,_ = dispatch.snapshot(store)
+    assert active[port]['claim_id'] == claim
+    store.suspend(job,port,claim_id=claim,keep_last_port=True)
+    if resume:
+        assert store.resume(job,expected_round=1)
+        assert dispatch.next_job(store,ready,3)[0] == 8183
+    driver = dispatch.Dispatch(store,{})
+    driver.state = AsyncMock(return_value=dict(phase='idle',current=None))
+
+    async def home(port, path, **kwargs):
+        if path == 'home/receipt/'+job:
+            return {'receipt':None}
+        raise AssertionError('stale claim attempted '+path)
+
+    driver.call = AsyncMock(side_effect=home)
+    await driver.settle(*args,fresh=False)
+    driver.call.assert_not_awaited()
+    assert store.get_job(job)['status'] == ('running' if resume else 'waiting')

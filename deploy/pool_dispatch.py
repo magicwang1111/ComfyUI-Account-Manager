@@ -174,11 +174,17 @@ class Dispatch:
             await self.call(home, 'home/progress/'+job, post=True, body=body)
 
     async def settle(self, port, job, claim, home, *, fresh):
+        # tick() reads running jobs before awaiting worker state. Another settle
+        # may park and release this claim in between. Never report home/failed
+        # against a waiting job or one already running on a different worker.
+        current = await asyncio.to_thread(self.store.get_job, job)
+        if not (current and current['status'] == 'running' and current['claim_id'] == claim
+                and current['worker_port'] == port and home_port(current) == home):
+            if fresh:
+                raise ValueError('Invalid execution claim')
+            return
         if fresh:
-            # Only the process that won the SQLite transaction can enter this branch.
-            # On any ambiguous response, subsequent attempts only inspect existing work.
-            current = await asyncio.to_thread(self.store.get_job, job)
-            check(current['claim_id'] == claim and current['status'] == 'running')
+            # Only the process that won the SQLite transaction can export a job.
             await self.relay(home, port, 'home/export/'+job, 'worker/execute/'+job, claim,
                              generation=current['wait_round'] or 0)
         while True:
