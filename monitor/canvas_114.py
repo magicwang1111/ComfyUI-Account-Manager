@@ -239,8 +239,6 @@ async def dispatch(request, sock, policy, validate, *, business=False, workspace
                         raise web.HTTPBadGateway()
                     return web.Response(body=await result.read(), content_type='image/png')
                 data = await result.json()
-                if business and workspace and path.startswith(('/api/jobs', '/api/history')):
-                    await canvas_media.project_results(session, workspace, path, data)
                 if path == '/api/object_info':
                     if singled is not None and singled not in data:
                         raise web.HTTPNotFound()
