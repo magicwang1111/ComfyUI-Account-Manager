@@ -79,6 +79,7 @@ def test_adapter_and_preview(setup, tmp_path):
     assert link.path == '/api/view' and not link.netloc
     query = parse_qs(link.query)
     assert query['type'] == ['output']
+    assert rendered['ui']['video'] == [{k: v[0] for k,v in query.items()}]
     assert (tmp_path/query['subfolder'][0]/query['filename'][0]).is_file()
     assert rendered['result'] == (ref,)
     context.prompt_id = 'other'

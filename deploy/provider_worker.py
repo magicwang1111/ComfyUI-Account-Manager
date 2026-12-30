@@ -225,8 +225,10 @@ def adapter(original, name, jobs, deferred=None):
                     ref = params['video_url']
                     outputs = (ref,)
                 path = refs.resolve(ref)
-                url = '/api/view?' + urlencode(dict(type='output', subfolder=path.parent.name, filename=path.name))
-                return {'ui': {'video_url': [url]}, 'result': outputs}
+                file = dict(type='output', subfolder=path.parent.name, filename=path.name)
+                url = '/api/view?' + urlencode(file)
+                # Keep the widget URL and give ComfyUI jobs a native media descriptor.
+                return {'ui': {'video_url': [url], 'video': [file]}, 'result': outputs}
             import provider_client
             roots = tuple(root for root in (folder_paths.get_input_directory(), folder_paths.get_temp_directory(),
                                              refs.root) if Path(root).is_dir())
