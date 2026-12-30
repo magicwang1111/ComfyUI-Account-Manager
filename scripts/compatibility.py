@@ -283,20 +283,58 @@ def worker_files(ref):
     return stage.worker_manifest(src)
 
 
-def deployment(ref, observed):
-    expected = worker_files(ref)
+def production_files(record, ref, normalized):
+    # Only reconstruct line endings, never substitute source or trust recorded hashes.
+    if record['ref'] != ref or record['normalized'] != normalized:
+        raise ValueError('Production source mismatch')
+    expected = normalized.copy()
+    for name, lines in record['crlf_lines'].items():
+        if name not in normalized or '/' in name:
+            raise ValueError('Unknown production module')
+        raw = git('show',ref+':deploy/'+name).replace(b'\r\n',b'\n')
+        if hashlib.sha256(raw).hexdigest() != normalized[name]:
+            raise ValueError('Production module mismatch')
+        if lines == 'all':
+            raw = raw.replace(b'\n',b'\r\n')
+        else:
+            parts = raw.split(b'\n')
+            if (not isinstance(lines,list) or not lines or
+                    any(type(i)!=int or not 1<=i<len(parts) for i in lines) or sorted(set(lines))!=lines):
+                raise ValueError('Invalid CRLF line list')
+            for i in lines:
+                parts[i-1] += b'\r'
+            raw = b'\n'.join(parts)
+        expected[name] = hashlib.sha256(raw).hexdigest()
+    if expected != record['versions']['worker']:
+        raise ValueError('Production byte manifest mismatch')
+    return expected
+
+
+def deployment(ref, observed, production=None):
+    normalized = worker_files(ref)
+    expected = normalized if production is None else production_files(production,ref,normalized)
     workers = observed['workers']
     if set(workers)!={str(i) for i in runtime.PORTS}:
         raise ValueError('Expected all eight workers')
-    def mismatches(actual):
-        return sorted(k for k in set(actual)|set(expected) if actual.get(k)!=expected.get(k))
-    rows = {port:dict(files=mismatches(w['files']),source_differences=mismatches(w['normalized']),
+    def mismatches(actual, target):
+        return sorted(k for k in set(actual)|set(target) if actual.get(k)!=target.get(k))
+    rows = {port:dict(files=mismatches(w['files'],expected),source_differences=mismatches(w['normalized'],normalized),
                       changed_since_start=w['newer']) for port,w in workers.items()}
     shared = observed['shared']
-    return dict(ref=ref,workers=rows,expected_worker=expected,shared=runtime.fingerprint(shared),folder_paths_sha256=shared['folder_paths_sha256'],
-                bootstrap=sorted({w['bootstrap'] for w in workers.values()}),
-                passed=len({w['bootstrap'] for w in workers.values()})==1 and
-                       all(not any(row.values()) for row in rows.values()))
+    bootstrap = sorted({w['bootstrap'] for w in workers.values()})
+    result = dict(ref=ref,workers=rows,expected_worker=expected,shared=runtime.fingerprint(shared),
+                  folder_paths_sha256=shared['folder_paths_sha256'],bootstrap=bootstrap,
+                  passed=len(bootstrap)==1 and all(not any(row.values()) for row in rows.values()))
+    if production is not None:
+        versions = production['versions']
+        result['production'] = digest(production)
+        result['component_drift'] = [key for key in ('shared','folder_paths_sha256') if result[key]!=versions[key]]
+        if bootstrap != [versions['bootstrap']]:
+            result['component_drift'].append('bootstrap')
+        if {port:w['unit'] for port,w in workers.items()} != production['units']:
+            result['component_drift'].append('units')
+        result['passed'] = result['passed'] and not result['component_drift']
+    return result
 
 
 def release(ref, comfy):
@@ -311,9 +349,20 @@ def release(ref, comfy):
     review = commit(REVIEW)
     def read(path):
         return json.loads(git('show',review+':'+path))
+    production = None
+    if git('ls-tree','--name-only',review,'production.json').strip():
+        production = read('production.json')
+        if not isinstance(production,dict) or commit(production['ref']) != production['ref']:
+            raise ValueError('Invalid production ref')
+        production_files(production,production['ref'],worker_files(production['ref']))
     if not git('ls-tree','--name-only',review,'baseline.json').strip():
+        if production is not None:
+            raise ValueError('Production '+production['ref']+' recorded. Independent runtime acceptance pending')
         raise ValueError('Independent stable baseline pending verification')
     old = read('baseline.json')
+    if production is not None and (production['ref']!=old['ref'] or old['production']!=digest(production)
+            or any(old['versions'][key]!=value for key,value in production['versions'].items())):
+        raise ValueError('Stable snapshot differs from production record')
     new = read('snapshots/'+ref+'.json')
     approval = read('approvals/'+ref+'.json')
     if new['ref'] != ref or commit(old['ref']) != old['ref']:
@@ -330,7 +379,10 @@ def release(ref, comfy):
         versions = data['versions']
         if not all(evidence_114.valid(versions[k],'hash') for k in ('shared','bootstrap','folder_paths_sha256')):
             errors.append('Missing reviewed component fingerprints')
-        if versions['worker']!=worker_files(data['ref']):
+        expected = worker_files(data['ref'])
+        if data is old and production is not None:
+            expected = production_files(production,old['ref'],expected)
+        if versions['worker']!=expected:
             errors.append('Worker manifest differs from reviewed source')
     plan = dict(ref=ref,baseline=old['ref'],review=review,previous=old['versions']['worker'],
                 **{key:new['versions'][key] for key in ('worker','bootstrap','shared','folder_paths_sha256')})
@@ -363,6 +415,7 @@ def main():
             p.add_argument('--target',choices=['isolated'],required=True)
             p.add_argument('--gateway',type=Path,required=True)
         if name == 'inspect-deployment':
+            p.add_argument('--production',type=Path)
             p.add_argument('--observations',type=Path,required=True)
         if name == 'collect-evidence':
             p.add_argument('--stable',required=True)
@@ -392,7 +445,10 @@ def main():
             raw = asyncio.run(trial_114.collect(ref,json.loads(args.gateway.read_bytes())))
             report = snapshot(ref,raw)
         elif args.action == 'inspect-deployment':
-            report = deployment(ref,json.loads(args.observations.read_bytes()))
+            record = json.loads(args.production.read_bytes()) if args.production else None
+            if args.production and not isinstance(record,dict):
+                raise ValueError('Missing production record')
+            report = deployment(ref,json.loads(args.observations.read_bytes()),record)
         elif args.action == 'collect-evidence':
             report = dict(ref=ref,checks=evidence_114.collect(args.source,args.dest,commit(args.stable),ref))
         elif args.action == 'regression':

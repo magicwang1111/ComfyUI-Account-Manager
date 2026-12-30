@@ -138,3 +138,30 @@ def test_python_offline_guard():
     guard('socket.connect',(None,('127.0.0.1',1234)))
     with pytest.raises(PermissionError): guard('socket.connect',(None,('192.0.2.1',443)))
     with pytest.raises(PermissionError): guard('subprocess.Popen',())
+
+
+def test_production_exact_bytes_and_drift(monkeypatch):
+    import hashlib
+    def files(raw):
+        return {'old.py':hashlib.sha256(raw).hexdigest()}
+    raw = b'first\nlast\n'
+    exact = files(b'first\nlast\r\n')
+    monkeypatch.setattr(gate,'git',lambda *args:raw)
+    monkeypatch.setattr(gate,'worker_files',lambda ref:files(raw))
+    versions = dict(worker=exact,bootstrap='boot',shared=gate.runtime.fingerprint({'folder_paths_sha256':'f'}),
+                    folder_paths_sha256='f')
+    units = {str(port):str(port) for port in gate.runtime.PORTS}
+    prod = dict(ref='old',normalized=files(raw),crlf_lines={'old.py':[2]},versions=versions,units=units)
+    obs = dict(shared={'folder_paths_sha256':'f'},workers={port:dict(unit=port,bootstrap='boot',files=exact,
+               normalized=files(raw),newer=[]) for port in units})
+    assert gate.deployment('old',obs,prod)['passed']
+    assert not gate.deployment('old',obs)['passed']
+    for key,other in [('files',files(raw)),('unit','new'),('bootstrap','new'),('newer',['old.py'])]:
+        with monkeypatch.context() as m:
+            m.setitem(obs['workers']['8182'],key,other)
+            assert not gate.deployment('old',obs,prod)['passed']
+    for invalid in ([1],[2,2],[0],[True],'all',[]):
+        with pytest.raises(ValueError):
+            gate.production_files(dict(prod,crlf_lines={'old.py':invalid}),'old',files(raw))
+    with pytest.raises(ValueError):
+        gate.production_files(prod,'other',files(raw))
