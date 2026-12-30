@@ -249,12 +249,26 @@ async def view(request, directories):
             from . import canvas_workspace as workspace
         else:
             import canvas_workspace as workspace
-        workspace.native_media.Account(workspace.current()).authorize_output(folder)
-    job, _, rel = folder.partition('/')
-    if kind == 'output' and os.environ.get('AM114_NATIVE_ACCOUNTS'):
+        account_root = workspace.native_media.Account(workspace.current())
+        try:
+            account_root.authorize_output(folder)
+        except PermissionError:
+            raise web.HTTPForbidden() from None
+        if re.fullmatch(r'tmp[\w-]{8}\.mp4', name):
+            # Old widget URLs stay valid after the audited one-time migration.
+            from pathlib import Path
+            aliases = Path(os.environ['AM114_NATIVE_ACCOUNTS']).with_name('video_aliases.json')
+            if aliases.exists():
+                mapped = json.loads(aliases.read_bytes()).get(folder+'/'+name)
+                if mapped:
+                    new_folder, _, name = mapped.rpartition('/')
+                    if new_folder.split('/')[:3] != folder.split('/')[:3] or not safe(name):
+                        raise web.HTTPForbidden()
+                    folder = new_folder
         date, account, task, *rest = folder.split('/')
         parts = [date, account, task, *folders('/'.join(rest))]
-    elif kind in ('temp','output') and re.fullmatch(r'[a-f0-9]{32}',job):
+    elif kind in ('temp','output') and re.fullmatch(r'[a-f0-9]{32}',folder.partition('/')[0]):
+        job, _, rel = folder.partition('/')
         parts = [job, *folders(rel)]
     else:
         parts = folders(folder)
