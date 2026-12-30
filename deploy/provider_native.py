@@ -231,6 +231,12 @@ def prepare(name, cls, params, work, assets):
 def project(name, result, work, assets):
     if type(result) is dict:
         result = result['result']
+    # V3 Kling nodes use EXECUTE_NORMALIZED, which returns io.NodeOutput.
+    # Project only its result tuple through the same media and ticket checks.
+    if rpc.route(name) == 'kvideo' and not isinstance(result, (tuple, list)):
+        from comfy_api.latest import io
+        require(isinstance(result, io.NodeOutput))
+        result = result.result
     if name.endswith('Kling 4.5 Draft2Video'):
         require(all(len(column)==1 for column in result))
         result = [column[0] for column in result]

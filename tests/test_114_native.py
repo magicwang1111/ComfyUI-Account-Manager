@@ -73,3 +73,23 @@ def test_route_preserves_omni_receipts_and_legacy_inputs():
     assert rpc.dispatch_routes(graph,{'1':group})=={'1':'114 '+group}
     graph['3'] = dict(class_type=rpc.methods.OMNI,inputs={'asset_01':['2',0]})
     assert rpc.dispatch_routes(graph,{'1':group})=={}
+
+@pytest.mark.parametrize('kind', ['OmniVideo','Image2Video','Text2Video'])
+def test_kling_v4_nodeoutput(native,monkeypatch,tmp_path,kind):
+    from types import SimpleNamespace
+    name = 'Comfyui-Kling-Wrapper Kling 4.0 '+kind
+    class NodeOutput:
+        result = ('https://example.invalid/clip.mp4','opaque-id')
+    monkeypatch.setitem(sys.modules,'comfy_api.latest',SimpleNamespace(io=SimpleNamespace(NodeOutput=NodeOutput)))
+    calls = []
+    async def download(url,work,hosts):
+        calls.append(url)
+        return str(work/'result.mp4')
+    monkeypatch.setattr(native.video,'download_result',download)
+    assets = Assets(tmp_path)
+    for result in (NodeOutput(),NodeOutput.result,{'result':NodeOutput.result}):
+        path,ref = native.project(name,result,tmp_path,assets)
+        assert path==str(tmp_path/'result.mp4') and assets.resolve('ticket',ref)=='opaque-id'
+    assert calls==[NodeOutput.result[0]]*3
+    with pytest.raises((ValueError,TypeError)):
+        native.project(name,SimpleNamespace(result=NodeOutput.result),tmp_path,assets)
