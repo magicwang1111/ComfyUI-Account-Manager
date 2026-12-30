@@ -5,6 +5,7 @@ network access. Only reviewed public inputs and result positions cross this laye
 """
 import asyncio
 import inspect
+import math
 import os
 import re
 from pathlib import Path
@@ -48,7 +49,7 @@ METHODS = {
 }
 SUPPORTED = frozenset(METHODS)
 FUNCTIONS = {GROUP: 'create', UPLOAD: 'upload', 'ComfyUI-LLM Bailian ASR': 'transcribe', 'MiniMaxTextToSpeech': 'synthesize'}
-INTEGER_FIELDS = {'pitch', 'n', 'parallel_requests', 'seed', 'max_images'}
+LIMITS = {'pitch': (-12, 12), 'n': (1, 10), 'parallel_requests': (1, 8), 'seed': (0, 2**64-1), 'max_images': (1, 15)}
 
 
 def image(value):
@@ -69,6 +70,7 @@ def handle(kind, value):
 def clean_inputs(cls, allowed, params, directory, *, name='', assets=None):
     require(type(params) is dict)
     extra = {key: slot(name, key) for key in params if dynamic(name, key)}
+    require(params.keys() <= set(allowed.split()) | extra.keys())
     params = dict(params)
     if name in (GROUP, UPLOAD):
         require(assets is not None)
@@ -94,6 +96,8 @@ def clean_inputs(cls, allowed, params, directory, *, name='', assets=None):
             require(value == 'AIGC')
         elif key == 'project_name':
             require(type(value) is str and value in ('ailookora', spec[1].get('default')))
+        elif key in ('name', 'description'):
+            require(kind == 'STRING' and type(value) is str and len(text(value)) <= 1024)
         elif kind == 'IMAGE':
             image(value)
         elif kind == 'AUDIO':
@@ -104,29 +108,41 @@ def clean_inputs(cls, allowed, params, directory, *, name='', assets=None):
             source = value.get_stream_source()
             require(type(source) is str)
             # The wire decoder has already verified the container in this task directory.
-            with video_source(source, (directory,)) as stream:
-                if name == 'ComfyUI-LLM Bailian ASR':
-                    import av
-                    with av.open(stream, format='mov' if source.endswith('.mp4') else 'matroska',
-                                 options={'protocol_whitelist': 'none', 'enable_drefs': '0',
-                                          'use_absolute_path': '0'}) as media:
-                        if not media.streams.audio:
-                            raise faults.Failure('No audio stream', 'noaudio')
+            with video_source(source, (directory,)):
+                pass
         elif key == 'voice_id':
             require(kind == 'STRING' and type(value) is str and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value))
             require(value in os.environ.get('AM114_TTS_VOICES', '').split(','))
-        elif key in ('model','model_version') and type(kind) in (tuple,list):
-            # The account service controls the billed model and destination.
-            require(value in kind)
-        elif key in ('n','parallel_requests','max_images'):
-            require(type(value) is int and value > 0)
-            if len(spec)>1:
-                require(value <= spec[1].get('max',value))
-        elif key not in allowed.split() and key not in extra:
-            # New ordinary widgets come from the installed plugin. Never infer
-            # permission for file, network or credential controls from kwargs.
-            require(not re.search(r'(^|_)(path|files?|dir|directory|urls?|uri|host|endpoint|key|token|credential|secret|password|auth|headers?|cookie|proxy|callback|config|publish|upload|oss|webhook|account|workspace|project|provider)($|_)',key,re.I))
-            require(kind in ('STRING','FLOAT','INT','BOOLEAN') or type(kind) in (tuple,list))
+        elif key in ('speed', 'volume'):
+            low, high = (0.5, 2) if key == 'speed' else (0, 10)
+            require(kind == 'FLOAT' and type(value) in (int, float) and math.isfinite(value) and low <= value <= high)
+        elif key in ('camera_control_value', 'cfg_scale'):
+            require(kind == 'FLOAT' and type(value) in (int, float) and math.isfinite(value))
+            require(spec[1]['min'] <= value <= spec[1]['max'])
+        elif key in ('prompt', 'system_prompt', 'user_prompt', 'text', 'negative_prompt'):
+            require(kind == 'STRING' and type(value) is str and len(value.encode('utf8')) <= 131072)
+            text(value)
+        elif key in LIMITS:
+            low, high = LIMITS[key]
+            if key == 'seed' and cls.__name__ == 'WanReferenceToVideo':
+                low, high = -1, 2147483647
+            require(kind == 'INT' and type(value) is int and low <= value <= high)
+            if len(spec) > 1:
+                require(spec[1].get('min', low) <= value <= spec[1].get('max', high))
+        elif key == 'duration' and type(value) is int:
+            require(type(kind) in (tuple, list) and value in kind)
+        elif key == 'generate_audio' and name == OMNI:
+            require(type(kind) in (tuple, list) and type(value) is str and text(value) in kind)
+        elif key in ('web_search', 'include_thoughts', 'timestamps', 'diarization', 'wait_for_active',
+                     'watermark', 'audio', 'return_last_frame', 'generate_audio'):
+            require(kind == 'BOOLEAN' and type(value) is bool)
+            require(key != 'web_search' or not value)
+        else:
+            # The trusted plugin, never the caller, defines model and enum choices.
+            require(type(value) is str and len(value) <= 256 and type(kind) in (tuple, list))
+            require(text(value) in kind)
+    if name == OMNI and params.get('omni_reference_task_type') == 'edit' and params.get('duration') not in ('-1', -1):
+        raise faults.Failure('Seedance task constraint', 'editduration')
     return dict(params)
 
 

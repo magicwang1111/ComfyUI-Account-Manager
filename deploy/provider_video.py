@@ -21,7 +21,7 @@ else:
 
 
 MAX_VIDEO = 256 << 20
-HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}\.?')
+HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}')
 WAN = 'Wan 3.0 API Reference To Video'
 SEED = 'ComfyUI-Seedance '
 KLING = 'Comfyui-Kling-Wrapper '
@@ -85,17 +85,24 @@ class VideoRefs:
 
 
 def approved_hosts(name=None):
-    """Legacy call signature. The authenticated result chooses its public CDN."""
-    return None
+    hosts = frozenset(x.strip().lower() for x in os.getenv('AM114_VIDEO_HOSTS', '').split(',') if x.strip())
+    require(hosts and len(hosts) <= 64 and all(len(h) <= 253 and HOST.fullmatch(h) for h in hosts))
+    # Exact result hosts returned by the corresponding authenticated task APIs.
+    # Keep private overrides and unrelated providers independent of these aliases.
+    if name in (WAN, 'HappyWan Preview Reference To Video') and 'dashscope-result-bj.oss-cn-beijing.aliyuncs.com' in hosts:
+        return hosts | {'dashscope-a717.oss-accelerate.aliyuncs.com'}
+    if name == SEED+'2.5 Omni-to-Video' and 'ark-content-generation-cn-beijing.tos-cn-beijing.volces.com' in hosts:
+        return hosts | {'ark-acg-cn-beijing.tos-cn-beijing.volces.com'}
+    if name in {KLING+'Kling 4.5 '+mode for mode in ('Image2Video', 'Reference2Video', 'Text2Video')} and 'v1-kling.klingai.com' in hosts:
+        return hosts | {'v4-fdl.kechuangai.com'}
+    return hosts
 
 
 def result_host(url, hosts):
     require(type(url) is str and 1 <= len(url) <= 16384 and url.isascii())
     require(not re.search(r'[\x00-\x20\x7f\\#]', url))
     parsed = urlsplit(url)
-    require(parsed.scheme == 'https' and parsed.hostname and parsed.path.startswith('/'))
-    # Numeric hosts can bypass aiohttp's resolver. Only accept DNS names here.
-    require(len(parsed.hostname.rstrip('.')) <= 253 and HOST.fullmatch(parsed.hostname))
+    require(parsed.scheme == 'https' and parsed.hostname in hosts and parsed.path.startswith('/'))
     require(parsed.netloc.lower() in (parsed.hostname, parsed.hostname+':443'))
     return parsed.hostname
 
