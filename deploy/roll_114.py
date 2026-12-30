@@ -1,6 +1,6 @@
 """114 single-instance maintenance. Run as root after staging a verified git archive."""
 import argparse
-
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -68,32 +68,54 @@ def busy(db, port):
                for a,p,v in db.execute("select status,worker_port,payload from scheduler_jobs where status in ('queued','waiting','running')"))
 
 
-def roll(db,port,maintenance=None,*,resume=False,verify_only=False):
+def idle(db, port):
+    root = Path(f'/var/lib/am114-canvas-{port-8179}')
+    if busy(db,port) or (root/'executions/current.json').exists():
+        return False
+    with closing(sqlite3.connect((root/'pending.sqlite3').as_uri()+'?mode=ro', uri=True)) as q:
+        return not q.execute('select 1 from pending where item is not null limit 1').fetchone()
+
+
+def heartbeat(db, port):
+    pid = int(sp.check_output(['systemctl','show',f'comfyui@{port}','-p','MainPID','--value'],timeout=10))
+    for _ in range(15):
+        if pid and db.execute('select 1 from scheduler_workers where port=? and pid=? '
+                              'and active_prompt_id is null and last_heartbeat>?',
+                              (port,pid,time.time()-10)).fetchone():
+            return
+        time.sleep(1)
+    raise RuntimeError(f'No idle scheduler heartbeat for {port}')
+
+
+def roll(db,port,maintenance=None,*,resume=False):
+    check(port in range(8180,8188),'invalid port')
     slot = port-8179
     unit = f'comfyui@{port}'
     with db:
         db.execute('BEGIN IMMEDIATE')
         held = bool(db.execute('select 1 from scheduler_draining_workers where port=?',(port,)).fetchone())
         check(held==resume,'unexpected drain state')
-        if not verify_only and (busy(db,port) or Path(f'/var/lib/am114-canvas-{slot}/executions/current.json').exists()):
+        if not held:
+            check(not db.execute('select 1 from scheduler_draining_workers').fetchone(),'other maintenance')
+        if not idle(db,port):
             print(port,'busy, skipped',flush=True)
             return False
         if not held:
             db.execute('insert into scheduler_draining_workers(port) values(?)',(port,))
+    if not idle(db,port):
+        if not held:
+            with db:
+                db.execute('delete from scheduler_draining_workers where port=?',(port,))
+        return False
     # Leave failed instances drained for investigation.
-    if not verify_only:
-        if busy(db,port):
-            if not held:
-                with db:
-                    db.execute('delete from scheduler_draining_workers where port=?',(port,))
-            return False
-        sp.run(['systemctl','stop',unit],check=True,timeout=125)
-        try:
-            if maintenance:
-                maintenance(slot)
-        finally:
-            sp.run(['systemctl','start',unit],check=True,timeout=125)
+    sp.run(['systemctl','stop',unit],check=True,timeout=125)
+    try:
+        if maintenance:
+            maintenance(slot)
+    finally:
+        sp.run(['systemctl','start',unit],check=True,timeout=125)
     probe(slot)
+    heartbeat(db,port)
     with db:
         db.execute('delete from scheduler_draining_workers where port=?',(port,))
     return True
@@ -105,8 +127,9 @@ if __name__=='__main__':
     parser.add_argument('port',type=int,choices=range(8180,8188))
     parser.add_argument('--resume',action='store_true',help='recover an already drained instance')
     args = parser.parse_args()
-    with open('/run/am114-roll.lock','a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    with open('/run/am114-roll.lock','a') as lock, open('/run/am114-pool-update.lock','a') as pool:
+        for handle in (lock,pool):
+            fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
         db = sqlite3.connect('/var/lib/am114-jobs/scheduler.sqlite3',timeout=10)
         if not roll(db,args.port,resume=args.resume):
             raise SystemExit(2)
