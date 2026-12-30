@@ -74,8 +74,10 @@ def test_adapter_and_preview(setup, tmp_path):
     assert calls == [('job', '1', GEN, {'prompt': 'test'})]
     ref = result[0]
     assert ref.startswith('am114-video-') and str(tmp_path) not in ref
-    with pytest.raises(ValueError):
-        node.call_provider(prompt='test')
+    node.call_provider(prompt='test')
+    context.list_index = 1
+    node.call_provider(prompt='test')
+    assert len({row[1] for row in calls}) == 3
     context.node_id = '2'
     context.list_index = None
     preview = registry[SHOW]()
@@ -91,12 +93,12 @@ def test_adapter_and_preview(setup, tmp_path):
     context.prompt_id = 'other'
     with pytest.raises(ValueError):
         preview.call_provider(video_url=ref)
-    assert len(calls) == 1
+    assert len(calls) == 3
 
 
 def test_rejected_before_rpc(setup):
     registry, context, calls = setup
-    context.list_index = 1
+    context.list_index = -1
     with pytest.raises(ValueError):
         registry[GEN]().call_provider(prompt='test')
     context.list_index = 0

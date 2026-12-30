@@ -156,7 +156,7 @@ class Home:
     async def export(self, request, job):
         _, item = self.start(job)
         root = self.root(job)
-        files = await asyncio.to_thread(media.inputs, item[2], root / 'input')
+        files = await asyncio.to_thread(media.inputs, item[2], root / 'input', item[4])
         generation = int(request.headers.get('X-Round', '0'))
         previous, extra = self.ledger.export(job, generation)
         continuation = self.ledger.path(job) if previous else None
@@ -164,8 +164,10 @@ class Home:
             files.extend(extra)
             files.extend(media.outputs(continuation))
             self.queue.waiting_rounds.pop(job, None)
-        # Never pass the real websocket ID, workspace identifier or browser metadata.
+        # Never pass the real websocket ID, workspace identifier or credentials.
         payload = dict(job=job, graph=item[2], outputs=item[4], created=item[3]['create_time'])
+        if 'extra_pnginfo' in item[3]:
+            payload['extra_pnginfo'] = item[3]['extra_pnginfo']
         if any(n.get('class_type') == HISTORY for n in item[2].values()):
             payload['kling'] = self.kling_rows(job)
         payload['replay'] = previous

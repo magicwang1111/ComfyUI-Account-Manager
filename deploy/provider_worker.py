@@ -46,7 +46,9 @@ class Jobs:
             return self.pending[job][2].published.copy() if job in self.pending else set()
 
     def claim(self, context, output):
-        require(context is not None and context.list_index in (None, 0))
+        require(context is not None)
+        index = 0 if context.list_index is None else context.list_index
+        require(type(index) is int and index >= 0)
         job, node = context.prompt_id, context.node_id
         require(type(job) is str and job and type(node) is str and node)
         with self.lock:
@@ -59,11 +61,15 @@ class Jobs:
                 folder = Path(tempfile.mkdtemp(prefix='.video_', dir=output))
                 refs = VideoRefs(folder)
                 refs.published = set()
-                self.pending[job] = (now+10800, set(), refs)
+                self.pending[job] = (now+10800, {}, refs)
             _, used, refs = self.pending[job]
-            require(node not in used and len(used) < 256)
-            used.add(node)
-            return refs
+            occurrence = used.get((node, index), 0)
+            used[node, index] = occurrence + 1
+            if __package__:
+                from .pool_calls import call_id
+            else:
+                from pool_calls import call_id
+            return refs, call_id(node, index, occurrence)
 
 
 class Ports(dict):
@@ -163,7 +169,7 @@ def parameters(schema, inputs, name):
             if len(found) == 1:
                 clean['public_video'] = found[0]
                 value = value.replace('https://www.tiktok.com/@'+found[0], '[TikTok]')
-        clean[key] = text(value) if type(value) is str else value
+        clean[key] = text(value, field=key) if type(value) is str else value
     return clean
 
 
@@ -277,7 +283,7 @@ def adapter(original, name, jobs, deferred=None):
             from comfy_execution.utils import get_executing_context
             context = get_executing_context()
             output = Path(folder_paths.get_output_directory()).resolve(strict=True)
-            refs = jobs.claim(context, output)
+            refs, invocation = jobs.claim(context, output)
             params = parameters(self.INPUT_TYPES(), inputs, name)
             if name in MERGERS or name in PREVIEWS:
                 if name in MERGERS:
@@ -296,10 +302,10 @@ def adapter(original, name, jobs, deferred=None):
             if name == CAPTIONS:
                 params, finish = caption_inputs(original, params)
             if deferred is None:
-                result = provider_client.invoke(context.prompt_id, context.node_id, name, params,
+                result = provider_client.invoke(context.prompt_id, invocation, name, params,
                                                 roots=roots, media_dir=refs.root)
             else:
-                result = deferred(context.prompt_id, context.node_id, name, params, roots=roots, media_dir=refs.root)
+                result = deferred(context.prompt_id, invocation, name, params, roots=roots, media_dir=refs.root)
                 if result is None:
                     from comfy_execution.graph import ExecutionBlocker
                     return tuple(ExecutionBlocker(None) for _ in self.RETURN_TYPES)

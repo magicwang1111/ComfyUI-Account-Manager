@@ -201,11 +201,13 @@ class Worker:
         require(int(request.headers.get('X-Round', '0') if hasattr(request, 'headers') else 0)
                 == (previous['round'] if previous else 0))
         require(record.get('job') == job and type(record.get('outputs')) is list)
-        business_nodes.check_prompt(record['graph'], root / 'input')
+        business_nodes.check_prompt(record['graph'], root / 'input', record['outputs'])
         self.plan = pool_calls.Plan(job, root, record['graph'], previous)
         self.plan.kling = record.get('kling', [])
         item = (0, job, record['graph'], dict(client_id='pool.' + job, create_time=record['created']),
                 record['outputs'], workspace.run_binding(check_id(job)))
+        if 'extra_pnginfo' in record:
+            item[3]['extra_pnginfo'] = record['extra_pnginfo']
         # An uncertain handoff is reconciled using this marker, never a second queue.put.
         with (root / 'started').open('xb') as f:
             f.write(claim.encode())

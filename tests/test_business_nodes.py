@@ -25,12 +25,12 @@ def test_media(tmp_path):
         relative = 'folder/' + 'b'*32 + '.' + ext
         (tmp_path/relative).touch(exist_ok=True)
         nodes.check_prompt(graph(name, **{key:relative}), tmp_path)
-        for bad in ('missing', str(tmp_path/relative), ['2',0]):
+        for bad in ('missing', str(tmp_path/relative), '../other.png'):
             with pytest.raises(web.HTTPBadRequest):
                 nodes.check_prompt(graph(name, **{key:bad}), tmp_path)
     nodes.check_prompt(graph('SaveVideo', filename_prefix='视频/片段（1）'), tmp_path)
-    with pytest.raises(web.HTTPBadRequest):
-        nodes.check_prompt(graph('SaveVideo', filename_prefix=['3',0]), tmp_path)
+    nodes.check_prompt(graph('SaveVideo', filename_prefix=['3',0]), tmp_path)
+    nodes.check_prompt(graph('LoadImage', image=['2',0]), tmp_path)
 
 
 def test_sanitized_schema():

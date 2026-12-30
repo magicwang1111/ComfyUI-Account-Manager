@@ -41,13 +41,23 @@ def parts(name, *, private=()):
     return path
 
 
-def inputs(graph, root):
+def inputs(graph, root, targets=None):
     """Use only references accepted by business_nodes.check_prompt, never the whole input tree."""
     names = set()
-    for node in graph.values():
+    for node in nodes.active_graph(graph, targets).values():
         kind, fields = node['class_type'], node['inputs']
         if kind in nodes.LOADERS:
-            names.add(fields[nodes.LOADERS[kind][0]])
+            field, ext = nodes.LOADERS[kind]
+            value = fields[field]
+            if not nodes.linked(value):
+                names.add(value)
+                continue
+            # Only stage concrete filenames supplied by upstream nodes.
+            for source_node in nodes.active_graph(graph, [value[0]]).values():
+                for candidate in source_node['inputs'].values():
+                    if nodes.valid_upload(candidate, ext) and (root / candidate).is_file():
+                        nodes.check_file(root, value[0], field, candidate, ext)
+                        names.add(candidate)
         elif kind == 'MediaInput.Files' and 'manifest' in fields:
             names.update(i['file'] for i in json.loads(fields['manifest'])['items'] if i['file'])
         elif kind == 'Load Image Batch':

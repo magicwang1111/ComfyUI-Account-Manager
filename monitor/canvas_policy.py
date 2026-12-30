@@ -7,7 +7,6 @@ import math
 import re
 
 MAX_SIDE = 2048
-MAX_NODES = 32
 MAX_PIXELS = 32 * 1024 * 1024
 OUTPUTS = {'SaveImage', 'PreviewImage'}
 SOURCES = {'EmptyImage', 'LoadImage'}
@@ -42,7 +41,7 @@ def _matches(value, pattern):
 
 
 def _graph(prompt):
-    _require(isinstance(prompt, dict) and 1 <= len(prompt) <= MAX_NODES)
+    _require(isinstance(prompt, dict) and bool(prompt))
     graph, parents = {}, {}
     for key, node in prompt.items():
         _require(_matches(key, r'[1-9][0-9]{0,7}') and isinstance(node, dict))
@@ -100,7 +99,7 @@ def _workflow(graph, source):
     """Reconstruct LiteGraph data, keeping bounded positions only. No extension state."""
     _require(isinstance(source, dict))
     nodes = source.get('nodes', [])
-    _require(isinstance(nodes, list) and len(nodes) <= MAX_NODES)
+    _require(isinstance(nodes, list))
     positions = {}
     for node in nodes:
         _require(isinstance(node, dict) and type(node.get('id')) is int)

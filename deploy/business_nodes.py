@@ -313,21 +313,31 @@ COMPAT = {'CR Text':Text,'Show any [Crystools]':Show,'Get resolution [Crystools]
           'Audio Cut (mtb)':AudioCut,'easy mathInt':Integer,'easy showAnything':EasyShow}
 
 
-def origin(cls):
-    module = getattr(cls, 'RELATIVE_PYTHON_MODULE', 'nodes')
-    kind,_,plugin = module.partition('.')
-    return plugin if kind=='custom_nodes' else kind
-
-
 def install(nodes):
-    registry = nodes.NODE_CLASS_MAPPINGS
-    registry.update(COMPAT)
-    for name in list(registry):
-        if origin(registry[name]) != PROVIDERS.get(name):
-            del registry[name]
-    missing = sorted(PROVIDERS.keys()-registry.keys())
-    if missing:
-        raise RuntimeError(f'Missing reviewed classes: {missing}')
+    # Installed classes take precedence. TABLE is a compatibility inventory only.
+    for name, cls in COMPAT.items():
+        nodes.NODE_CLASS_MAPPINGS.setdefault(name, cls)
+
+
+def linked(value):
+    return (isinstance(value, list) and len(value) == 2 and isinstance(value[0], str)
+            and type(value[1]) is int)
+
+
+def active_graph(graph, targets):
+    # Limit media preflight and transfers to dependencies of the requested outputs.
+    # ComfyUI still validates the original graph and selects executable outputs.
+    if targets is None:
+        return graph
+    pending, active = list(targets), {}
+    while pending:
+        key = pending.pop()
+        if key in active or key not in graph:
+            continue
+        node = active[key] = graph[key]
+        if isinstance(node, dict) and isinstance(node.get('inputs'), dict):
+            pending.extend(v[0] for v in node['inputs'].values() if linked(v))
+    return active
 
 
 SENSITIVE = re.compile(r'api.?key|secret|credential|password|authorization|access.?token|bearer|endpoint|base.?url|api.?url|private.?key|cookie|^token$|output_dir|input_path',re.I)
@@ -360,7 +370,7 @@ def sanitize(info):
     return public
 
 
-LOADERS = {'LoadImage':('image','png'), 'LoadAudio':('audio','wav'), 'LoadVideo':('file','mp4'),
+LOADERS = {'LoadImageMask':('image','png'), 'LoadImage':('image','png'), 'LoadAudio':('audio','wav'), 'LoadVideo':('file','mp4'),
            'VHS_LoadVideo':('video','mp4')}
 
 
@@ -402,10 +412,10 @@ def check_file(directory,node_id,field,value,ext):
         fail()
 
 
-def check_prompt(graph,directory):
-    if not isinstance(graph,dict) or not 1 <= len(graph) <= 256:
+def check_prompt(graph,directory,targets=None):
+    if not isinstance(graph,dict):
         raise web.HTTPBadRequest()
-    for node_id,node in graph.items():
+    for node_id,node in active_graph(graph,targets).items():
         if not isinstance(node,dict) or not isinstance(node.get('inputs'),dict):
             raise web.HTTPBadRequest()
         name, fields = node.get('class_type'), node['inputs']
@@ -413,12 +423,13 @@ def check_prompt(graph,directory):
             raise web.HTTPBadRequest()
         if name in LOADERS:
             key,ext=LOADERS[name]
-            check_file(directory,node_id,key,fields.get(key),ext)
+            if not linked(fields.get(key)):
+                check_file(directory,node_id,key,fields.get(key),ext)
         if name=='MediaInput.Files' and 'manifest' in fields:
             try:
                 data=json.loads(fields['manifest'])
                 items=data['items']
-                if not isinstance(items,list) or len(items)>100:
+                if not isinstance(items,list):
                     raise ValueError
                 for index,item in enumerate(items):
                     filename=item['file']
@@ -431,15 +442,8 @@ def check_prompt(graph,directory):
                 raise web.HTTPBadRequest() from None
         if 'filename_prefix' in fields:
             prefix=fields['filename_prefix']
-            if (not isinstance(prefix,str) or len(prefix)>200 or not re.fullmatch(r'[\w()（） .,-]+(?:/[\w()（） .,-]+){0,5}',prefix)
-                    or any(part!=part.strip(' .') for part in prefix.split('/'))):
-                raise web.HTTPBadRequest()
-        if name=='ImageResizeKJv2' and fields.get('device','cpu')!='cpu':
-            raise web.HTTPBadRequest()
-        if name=='VHS_VideoCombine':
-            if (fields.get('format') not in ('video/h264-mp4','image/gif','image/webp') or fields.keys()-{
-                    'images','frame_rate','loop_count','filename_prefix','format','pingpong','save_output','audio',
-                    'pix_fmt','crf','save_metadata','trim_to_audio','dither','lossless','quality'}):
+            if not linked(prefix) and (not isinstance(prefix,str) or prefix.startswith(('/', '\\'))
+                    or '..' in prefix.replace('\\','/').split('/') or re.match(r'^[A-Za-z]:',prefix)):
                 raise web.HTTPBadRequest()
         if name=='Load Image Batch':
             folder,pattern = fields.get('folder'),fields.get('pattern','*')
@@ -451,10 +455,6 @@ def check_prompt(graph,directory):
                     or not (directory/rel).resolve().is_relative_to(directory.resolve()) or not (directory/rel).is_dir()):
                     raise web.HTTPBadRequest()
                 fields['folder']=rel+' [input]'
-        if name=='SimpleCalculatorKJ':
-            expr = fields.get('expression')
-            if not isinstance(expr,str) or not re.fullmatch(r'[a-k0-9 ()+*./%-]{1,128}',expr) or '**' in expr:
-                raise web.HTTPBadRequest()
 
 
 @web.middleware
@@ -472,6 +472,6 @@ async def business(request, handler):
         body=await request.json()
         if not isinstance(body,dict):
             raise web.HTTPBadRequest()
-        check_prompt(body.get('prompt'),Path(folder_paths.get_input_directory()))
+        check_prompt(body.get('prompt'),Path(folder_paths.get_input_directory()),body.get('partial_execution_targets'))
         request._read_bytes=json.dumps(body,ensure_ascii=False).encode()
     return await handler(request)

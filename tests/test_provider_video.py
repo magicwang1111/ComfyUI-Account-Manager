@@ -155,7 +155,7 @@ def test_both_mergers_use_job_references_and_preview(monkeypatch, tmp_path, name
     (tmp_path/'inside').mkdir()
     (tmp_path/'inside'/'joined.mp4').write_bytes(b'joined')
     refs = SimpleNamespace(published=set(),resolve={'merged': tmp_path/'inside'/'joined.mp4'}.__getitem__)
-    monkeypatch.setattr(jobs, 'claim', lambda *_: refs)
+    monkeypatch.setattr(jobs, 'claim', lambda *_: (refs, '1'))
     monkeypatch.setattr(worker, 'concatenate', lambda r, a, b: {(id(refs), 'a', 'b'): ('video', 'merged')}[id(r), a, b])
     result = registry[name]().call_provider(video_1='a', video_2='b', filename_prefix='unused')
     assert result['result'] == ('video', 'merged')

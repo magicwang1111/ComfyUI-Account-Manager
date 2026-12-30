@@ -1,6 +1,6 @@
 """Private continuations for 114. No provider socket is held by a ComfyUI execution thread.
 
-An attempt is unique per (account workspace, prompt, node). The dispatcher sees
+An attempt is unique per (account workspace, prompt, node, list index, occurrence). The dispatcher sees
 only the round and claim. Opaque requests, replies and local node checkpoints
 never enter the scheduler, public input directories or published history.
 """
@@ -21,7 +21,15 @@ else:
 
 require = rpc.wire.require
 NODE = re.compile(r'[a-zA-Z0-9_-]{1,64}(?::[a-zA-Z0-9_-]{1,64}){0,12}')
-MAX_CALLS = 256
+MAX_CALLS = 512  # Match the provider receipt store.
+MAPPED = re.compile(r'm:([a-f0-9]{64}):([0-9]+):([0-9]+)')
+
+
+def call_id(node, index, occurrence):
+    # Re-execution after a lease change starts at the same per-index ordinal.
+    if not index and not occurrence and not MAPPED.fullmatch(node) and len(node) <= 160 and NODE.fullmatch(node):
+        return node
+    return f'm:{hashlib.sha256(node.encode()).hexdigest()}:{index}:{occurrence}'
 
 
 def persist(path, data):
@@ -63,9 +71,18 @@ def checked(path):
 
 def validate_calls(calls, graph):
     require(type(calls) is dict and len(calls) <= MAX_CALLS)
+    owners = None
     for node, name in calls.items():
         key(node)
-        require(name in rpc.REMOTE and graph.get(node, {}).get('class_type') == name)
+        mapped = MAPPED.fullmatch(node)
+        if mapped:
+            if owners is None:
+                owners = {hashlib.sha256(k.encode()).hexdigest(): k for k in graph}
+            source = owners.get(mapped[1])
+            require(source is not None and call_id(source, int(mapped[2]), int(mapped[3])) == node)
+        else:
+            source = node
+        require(name in rpc.REMOTE and graph.get(source, {}).get('class_type') == name)
 
 
 class Plan:

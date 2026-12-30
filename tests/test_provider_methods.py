@@ -20,7 +20,7 @@ def fixture(name, root=None):
     for key in fields.split():
         if key in ('image', 'images'):
             values[key], specs[key] = image, ('IMAGE',)
-        elif key in methods.LIMITS:
+        elif key in methods.INTEGER_FIELDS:
             values[key], specs[key] = 1, ('INT',)
         elif key == 'video':
             source = root/'sample.mp4'
@@ -88,8 +88,8 @@ def test_reject_before_invocation(tmp_path):
     name = 'ComfyUI-GPT-image Edit'
     registry, params, called = fixture(name)
     for key, value in [('model_override', 'custom'), ('api_key', 'test'), ('endpoint', 'test'),
-                       ('model', 'custom'), ('images', 'file.mp4'), ('prompt', 'https://example.invalid'),
-                       ('n', True), ('n', 12), ('prompt', '/tmp/other')]:
+                       ('model', 'custom'), ('images', 'file.mp4'), ('prompt', 'https://example.invalid?token=private'),
+                       ('n', True), ('prompt', '/tmp/other')]:
         with pytest.raises(ValueError):
             methods.invoke(registry, name, dict(params, **{key: value}), tmp_path)
     for other in ('ComfyUI-LLM Agent SDK', 'unknown', 'ComfyUI-LLM GPT'):
@@ -100,9 +100,8 @@ def test_reject_before_invocation(tmp_path):
     assert not called
     name = 'ComfyUI-Seedream 5.0 Lite'
     registry, params, called = fixture(name)
-    with pytest.raises(ValueError):
-        methods.invoke(registry, name, dict(params, web_search=True), tmp_path)
-    assert not called
+    methods.invoke(registry, name, dict(params, web_search=True), tmp_path)
+    assert called[0]['web_search'] is True
 
 
 def test_private_errors_and_outputs(tmp_path):

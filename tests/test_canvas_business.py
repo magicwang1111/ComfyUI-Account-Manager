@@ -39,7 +39,7 @@ def test_browser_subgraph():
                       '7:2':node('BatchImagesNode',**{'images.image0':['7:1',0]}),
                       '3':node('PreviewImage',images=['7:2',0])})
     out=clean_prompt(body)
-    assert set(out)=={'client_id','prompt'} and 'private' not in json.dumps(out)
+    assert out['front'] and out['number']==-5 and out['extra_data']=={'extra_pnginfo':{'workflow':{}}}
     assert 'extra_data' in body and out['prompt']['7:2']['inputs']=={'images.image0':['7:1',0]}
 
 
@@ -48,7 +48,7 @@ def test_media_preflight():
     body=graph(node('MediaInput.Files',manifest=raw), node('MediaInput.Bind',media=['1',0],prompt='图1',stage='both'),
                node('QwenImageAPI',prompt=['2',0],api_key='',base_url='',protocol='dashscope'))
     clean=clean_prompt(body)
-    assert 'discard' not in json.dumps(clean) and 'api_key' not in clean['prompt']['3']['inputs']
+    assert clean['prompt']['1']['inputs']['manifest']==raw and 'api_key' not in clean['prompt']['3']['inputs']
 
 
 @pytest.mark.parametrize('body',[
@@ -67,29 +67,39 @@ def test_cpu_graph(body):
 
 
 @pytest.mark.parametrize('body',[
-    {},graph(node('')), graph(node('CR Text',text='x',extra_pnginfo='hidden')),
+    {}, graph(node('CR Text',text='x',extra_pnginfo='hidden')),
     graph(node('QwenImageAPI',api_key='private')), graph(node('QwenImageAPI',base_url='https://example.org')),
-    graph(node('CR Text',text='https://example.org/test')),
     graph(node('LoadImage',image='image.mp3')), graph(node('LoadImage',image='/test.png')),
     graph(node('Load Image Batch',folder='output [output]')), graph(node('SaveImage',filename_prefix='../other')),
     graph(node('MediaInput.Files',manifest=json.dumps(dict(version=1,items=[dict(file='test.wav',kind='image')])))),
-    graph(node('VHS_VideoCombine',format='other')),graph(node('ImageResizeKJv2',device='cuda',width=256,height=256)),
-    graph(node('EmptyImage',width=4096,height=4096,batch_size=8)),graph(node('EmptyImage',width=True,height=100)),
-    graph(node('PreviewImage',images=['2',0])),graph(node('ImagePass',image=['2',0]),node('ImagePass',image=['1',0])),
-    graph(node('SimpleCalculatorKJ',expression='a**b')), graph(node('Audio Cut (mtb)',length=float('nan'))),
 ])
-def test_reject_outside_policy(body):
+def test_protected_inputs(body):
     with pytest.raises(ValueError):
         clean_prompt(body)
 
 
-def test_gemini_public_video_page():
-    name='ComfyUI-LLM Gemini 4 Agent'
-    link='https://www.tiktok.com/@demo/video/1234567890123456789'
-    prompt='Read this public page '+link
-    assert clean_prompt(graph(node(name,prompt=prompt)))['prompt']['1']['inputs']['prompt']==prompt
-    for bad in (link+'?tracking=1',link+' '+link,link.replace('.com/', '.com.invalid/'),link+'/more'):
-        with pytest.raises(ValueError):
-            clean_prompt(graph(node(name,prompt=bad)))
-    with pytest.raises(ValueError):
-        clean_prompt(graph(node('ComfyUI-LLM Agent SDK',prompt=prompt)))
+@pytest.mark.parametrize('body',[
+    graph(node('CR Text',text='https://example.org/test '+('a'*70000))),
+    graph(node('ComfyUI-LLM Gemini 4 Agent',prompt='https://example.org/video')),
+    graph(node('VHS_VideoCombine',format='video/other',frame_rate=144,meta_batch=['1',0])),
+    graph(node('ImageResizeKJv2',device='cuda',width=['2',0],height=5000),node('Int',value=1920)),
+    graph(node('EmptyImage',width=4096,height=4096,batch_size=9)),
+    graph(node('PreviewImage',images=['2',0])),graph(node('ImagePass',image=['2',0]),node('ImagePass',image=['1',0])),
+    graph(node('SimpleCalculatorKJ',expression='a**b')),
+    graph(node('ComfyUI-Seedance 2.5 Omni-to-Video',prompt='镜头 /转场',duration=15,asset_01=['2',0])),
+    graph(*(node('CR Text',text='x') for _ in range(257))),
+])
+def test_native_parameters_pass_both_layers(body,tmp_path):
+    from deploy.business_nodes import check_prompt
+    out=clean_prompt(body)['prompt']
+    check_prompt(out,tmp_path)
+    assert out==body['prompt']
+
+
+def test_video_frame_cap_is_unchanged(tmp_path):
+    from deploy.business_nodes import check_prompt
+    (tmp_path/'clip.mp4').touch()
+    for cap in (0,500):
+        out=clean_prompt(graph(node('VHS_LoadVideo',video='clip.mp4',frame_load_cap=cap)))['prompt']
+        check_prompt(out,tmp_path)
+        assert out['1']['inputs']['frame_load_cap']==cap

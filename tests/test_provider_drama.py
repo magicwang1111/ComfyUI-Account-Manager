@@ -37,6 +37,7 @@ class DramaTests(unittest.TestCase):
         self.media = Mock(analyze_media=AsyncMock(return_value=('观察结果', {})))
         modules = {'llm':SimpleNamespace(encode_single_image=lambda x:str(int(x[0,0,0,0]*8))),
                    'bailian':SimpleNamespace(resolve_bailian_config=lambda:self.config),
+                   'skills_runtime':SimpleNamespace(route_with_rules=lambda *a, **kw:SimpleNamespace(skill_name='')),
                    'skill_prompt_nodes':self.skills, 'segment_nodes':self.segments, 'qwen_media':self.media}
         module_patch = patch.dict(sys.modules, {PACKAGE+'.'+k:v for k,v in modules.items()})
         module_patch.start()
@@ -86,7 +87,7 @@ class DramaTests(unittest.TestCase):
         self.assertIn('观察结果', self.client.post.call_args.kwargs['json']['input'][0]['content'][6]['text'])
 
         self.assertEqual(self.client.post.call_args.kwargs['json']['max_output_tokens'], 32768)
-        self.segments.validate_segment_delivery.assert_called_once()
+        self.segments.validate_segment_delivery.assert_not_called()
 
     def test_dynamic(self):
         for key in drama.IMAGES[:6]:
@@ -99,7 +100,7 @@ class DramaTests(unittest.TestCase):
         self.reply(DOUBLE)
         self.run_node(skill_override='自动选择', prompt=DOUBLE, images=torch.zeros((4,8,8,3)))
         self.assertEqual(self.client.post.call_args.kwargs['json']['max_output_tokens'], 32768)
-        self.segments.validate_segment_delivery.assert_called_once()
+        self.segments.validate_segment_delivery.assert_not_called()
 
     def test_acceptance_only(self):
         with patch.dict('os.environ', AM114_ACCEPTANCE='1'):
@@ -107,11 +108,25 @@ class DramaTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'fixture'):
                 self.run_node()
 
+    def test_workflow_choices(self):
+        for model in ('qwen4-max', 'qwen3.8-max', 'qwen3.8-flash'):
+            self.run_node(agent_model=model, skill_override='world-buyer', output_dir='legacy',
+                          publish_to_oss=True, images=torch.zeros(2,8,8,3), prompt='衣服'*40000)
+            body = self.client.post.call_args.kwargs['json']
+            self.assertEqual(body['model'],model)
+            self.assertEqual(len(body['input'][0]['content']),9)
+            self.skills.SkillRegistry.return_value.get.assert_called_with('world-buyer')
+        self.run_node(skill_override='短剧复刻', prompt='')
+        self.run_node(skill_override='auto', prompt='hello')
+        self.assertIn('Follow the user', self.client.post.call_args.kwargs['json']['instructions'])
+
+    def test_audio(self):
+        audio = dict(waveform=torch.zeros(1,1,480), sample_rate=24000)
+        self.run_node(audio=audio)
+        self.media.stage_media.assert_called_once_with(self.root, None, '', audio, 0)
+
     def test_invalid_input(self):
-        for update in [dict(agent_model='x'), dict(skill_override='other'), dict(skill_override='短剧复刻'),
-                       dict(output_dir='other'), dict(original_mp4='x'), dict(input_path='x'), dict(prompt=''),
-                       dict(publish_to_oss=True), dict(video_fps=16), dict(prompt='/tmp/input.mp4'),
-                       {drama.IMAGES[4]:torch.zeros(2,8,8,3)}, {'reference_images.image16':torch.zeros(1,8,8,3)}]:
+        for update in [dict(original_mp4='x'), dict(input_path='x'), dict(prompt='/tmp/input.mp4')]:
             with self.assertRaises(ValueError):
                 self.run_node(**update)
         self.config['base_url'] = 'http://example.invalid'

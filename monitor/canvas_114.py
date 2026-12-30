@@ -117,7 +117,7 @@ async def worker_media_problem(response,graph):
         from .canvas_business import LOAD
         kind=graph[key]['class_type']
         if ((kind in LOAD and field==LOAD[kind][0]) or
-                (kind=='MediaInput.Files' and re.fullmatch(r'manifest\.items\[[0-9]{1,2}\]\.file',field))):
+                (kind=='MediaInput.Files' and re.fullmatch(r'manifest\.items\[[0-9]+\]\.file',field))):
             return media_problem(key,field,True)
     except (ValueError,TypeError,KeyError,RecursionError):
         pass
@@ -190,17 +190,22 @@ async def dispatch(request, sock, policy, validate, *, business=False, workspace
         try:
             body = await request.json()
             options['json'] = canvas_business.clean_prompt(body)
-            if workspace and 'client_id' in options['json']:
+            if workspace and options['json'].get('client_id'):
                 options['json']['client_id'] = workspace + '_' + options['json']['client_id']
         except canvas_business.MediaError as exc:
             return media_problem(exc.node_id,exc.field,exc.missing)
+        except canvas_business.ProtectedInput as exc:
+            return problem(f'节点 {exc.node_id} 的 {exc.field} 涉及服务端配置或文件访问，请检查该字段。')
         except (ValueError, TypeError, OverflowError, RecursionError, KeyError, LookupError):
-            return problem('工作流格式、节点参数或资源用量不符合要求，请检查后再提交。')
+            return problem('无法读取画布请求，请检查 JSON、客户端标识和 prompt 对象。')
     elif request.method == 'POST' and path == '/api/prompt' and policy['web_submit']:
         if request.content_type != 'application/json':
             raise web.HTTPBadRequest()
         try:
-            options['json'] = clean_prompt(await request.json())
+            body = await request.json()
+            options['json'] = clean_prompt(body)
+            if 'partial_execution_targets' in body:
+                options['json']['partial_execution_targets'] = body['partial_execution_targets']
         except (ValueError, TypeError, RecursionError, KeyError, LookupError):
             return web.json_response({'error':{'type':'policy','message':'试点仅支持已批准的 CPU 图片节点，请检查工作流和图片尺寸。','details':''},'node_errors':{}},status=400)
     elif request.method == 'POST' and path == '/api/upload/image' and policy['web_upload']:

@@ -101,7 +101,9 @@ def install(server, state: Path):
     def get_annotated_filepath(name, default_dir=None):
         if default_dir is not None:
             check_directory(default_dir, _KINDS)
-        return annotated(name, default_dir)
+        path = annotated(name, default_dir)
+        check_directory(path, _KINDS)
+        return path
 
     @wraps(save)
     def get_save_image_path(filename_prefix, output_dir, image_width=0, image_height=0):

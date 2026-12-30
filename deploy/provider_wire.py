@@ -21,9 +21,12 @@ MAX_ITEMS = 8192
 MAGIC = b'AMW1'
 SECRET = re.compile(r'api[ _-]?key|credential|password|passwd|secret|private[ _-]?key|'
                     r'access[ _-]?key|authorization|cookie|(?:^|[_-])token$|base_url|endpoint', re.I)
-UNSAFE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]|://|\\|(?:^|[\s"\'=:,(])(?:/(?![ \t])|[a-z]:/|\.\.?/|~/)|'
-                    r'/(?:home|root|etc|usr|runtime|core|tmp|opt|srv|var|mnt|proc|dev|run)/|[a-z]:/|'
-                    r'(?:^|/)\.\.(?:/|$)|-----BEGIN|\bBearer\s+|\bsk-[\w-]{12,}|'
+PROSE = re.compile(r'(?:^|_)(?:prompt|text|description|instruction|content|caption|message)s?$',re.I)
+LOCATION = re.compile(r'://|\\|(?:^|[\s"\'=:,(])(?:/(?![ \t])|[a-z]:/|\.\.?/|~/)|'
+                      r'/(?:home|root|etc|usr|runtime|core|tmp|opt|srv|var|mnt|proc|dev|run)/|(?:^|/)\.\.(?:/|$)', re.I)
+PRIVATE_PATH = re.compile(r'(?:^|[\s=])(?:/(?:home|root|etc|usr|runtime|core|tmp|opt|srv|var|mnt|proc|dev|run)/|\.\./)|^/[^/\s]+/\S+$|=/[^/\s]+/')
+UNSAFE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]|-----BEGIN|\bBearer\s+|\bsk-[\w-]{12,}|'
+                    r'https?://[^/\s@]+:[^/\s@]+@|'
                     r'\b(?:api[ _-]?key|authorization|access[ _-]?key|password|secret|token|cookie)\s*["\']?\s*[:=]',
                     re.I | re.M)
 
@@ -33,8 +36,10 @@ def require(ok):
         raise ValueError('Unsupported or malformed provider data')
 
 
-def text(value, key=False):
-    require(type(value) is str and not UNSAFE.search(value))
+def text(value, key=False, *, field=None):
+    require(type(value) is str and not UNSAFE.search(value) and not PRIVATE_PATH.search(value))
+    if key or field is not None and not PROSE.search(field):
+        require(not LOCATION.search(value))
     if key:
         require(0 < len(value) <= 128 and not SECRET.search(value) and not value.startswith('__'))
     return value
@@ -149,7 +154,7 @@ def dump(value, file, *, roots=()):
             else:
                 stream.close()
 
-    def send(x, depth=0):
+    def send(x, depth=0, field=''):
         budget.visit(depth)
         if x is None:
             write(b'N')
@@ -162,11 +167,11 @@ def dump(value, file, *, roots=()):
             require(math.isfinite(x))
             write(b'D'+struct.pack('>d', x))
         elif type(x) is str:
-            if len(x) <= 4096 and Path(x).is_absolute():
+            if not PROSE.search(field) and len(x) <= 4096 and Path(x).is_absolute():
                 send_video(x, b'P')
                 return
             require(len(x) <= MAX_TEXT)
-            data = text(x).encode('utf8')
+            data = text(x, field=field).encode('utf8')
             require(len(data) <= MAX_TEXT)
             write(b'S'+struct.pack('>I', len(data)))
             write(data)
@@ -177,10 +182,10 @@ def dump(value, file, *, roots=()):
                 check_audio(x)
                 for key, val in x.items():
                     send(text(key, True), depth+1)
-                    send(val, depth+1)
+                    send(val, depth+1, key)
             else:
                 for val in x:
-                    send(val, depth+1)
+                    send(val, depth+1, 'text' if type(x) is tuple else field)
         elif type(x).__name__ == 'VideoFromFile' and type(x) is video_type():
             # Accessing computed trim/crop can open a path before ownership checks.
             require(x._VideoFromFile__start_time == 0 and x._VideoFromFile__duration == 0
@@ -215,7 +220,7 @@ def load(file, *, media_dir=None):
     def length():
         return int.from_bytes(read(4), 'big')
 
-    def receive(depth=0):
+    def receive(depth=0, field=''):
         budget.visit(depth)
         tag = read(1)
         if tag in (b'N', b'T', b'F'):
@@ -227,7 +232,7 @@ def load(file, *, media_dir=None):
         if tag == b'S':
             count = length()
             require(count <= MAX_TEXT)
-            return text(read(count).decode('utf8'))
+            return text(read(count).decode('utf8'), field=field)
         if tag in (b'M', b'L', b'R'):
             count = length()
             require(count <= budget.items)
@@ -236,10 +241,10 @@ def load(file, *, media_dir=None):
                 for _ in range(count):
                     key = text(receive(depth+1), True)
                     require(key not in result)
-                    result[key] = receive(depth+1)
+                    result[key] = receive(depth+1, key)
                 check_audio(result)
                 return result
-            values = [receive(depth+1) for _ in range(count)]
+            values = [receive(depth+1, 'text' if tag == b'R' else field) for _ in range(count)]
             return tuple(values) if tag == b'R' else values
         if tag == b'A':
             rank = read(1)[0]

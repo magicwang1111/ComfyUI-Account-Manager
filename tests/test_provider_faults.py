@@ -76,10 +76,10 @@ def test_child_failure_redacted_through_service(monkeypatch, capsys):
     sock.close.assert_called_once()
 
 
-def test_slash_is_allowed_between_words_only():
-    for item in ['画面 / 声音', '风格 / lighting', '前景/背景', '分镜 / 节奏 / 对白']:
+def test_prompt_text_and_private_paths():
+    for item in ['画面 / 声音', '风格 / lighting', '前景/背景', r'x https://invalid/a \alpha', '分镜 / 节奏 / 对白']:
         assert client.wire.text(item) == item
-    for item in ['/home/other', '画面 /etc/config', 'path=/private/data', 'x ../test', 'x https://invalid']:
+    for item in ['/home/other', '画面 /etc/config', 'path=/private/data', 'x ../test']:
         with pytest.raises(ValueError):
             client.wire.text(item)
 
@@ -116,12 +116,7 @@ def test_seedance_edit_constraints_do_not_change_auto_or_reference(tmp_path):
     for mode in ('edit', 'auto', 'reference', 'extend'):
         for duration in ('-1', '5'):
             params = dict(omni_reference_task_type=mode, duration=duration)
-            if mode == 'edit' and duration == '5':
-                with pytest.raises(faults.Failure) as error:
-                    methods.clean_inputs(cls, ' '.join(fields), params, tmp_path, name=methods.OMNI)
-                assert error.value.code == 'editduration'
-            else:
-                assert methods.clean_inputs(cls, ' '.join(fields), params, tmp_path, name=methods.OMNI) == params
+            assert methods.clean_inputs(cls, ' '.join(fields), params, tmp_path, name=methods.OMNI) == params
 
 
 def test_seedance_duration_projects_to_pool_and_canvas(tmp_path):

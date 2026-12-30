@@ -31,8 +31,8 @@ def test_page_scope():
     schema={'required':{'prompt':None}}
     p=worker.parameters(schema,{'prompt':'读取 https://www.tiktok.com/@public/video/12345678901234'},f.GEMINI)
     assert p['public_video']=='public/video/12345678901234' and 'https:' not in p['prompt']
-    with pytest.raises(ValueError):
-        worker.parameters(schema,{'prompt':'https://www.tiktok.com.invalid/@public/video/12345678901234'},f.GEMINI)
+    url='https://www.tiktok.com.invalid/@public/video/12345678901234'
+    assert worker.parameters(schema,{'prompt':url},f.GEMINI)=={'prompt':url}
 
 
 def test_qwen_request(monkeypatch):
@@ -47,7 +47,7 @@ def test_qwen_request(monkeypatch):
     monkeypatch.setattr(extra,'import_module',lambda _:SimpleNamespace(resolve_bailian_config=lambda:
         dict(base_url='https://dashscope.aliyuncs.com',api_key='dummy')))
     params=dict(model='qwen-image-3.0',prompt='square',seed=-1,n=1)
-    for invalid in [dict(n=7),dict(size='9x9'),dict(base_url='example'),dict(image_urls='other'),dict(api_key='other')]:
+    for invalid in [dict(n=7),dict(size='invalid'),dict(base_url='example'),dict(image_urls='other'),dict(api_key='other')]:
         with pytest.raises(faults.Failure):
             extra.invoke('test',f.QIMAGE,{**params,**invalid},None)
     images,masks,info=extra.invoke('test',f.QIMAGE,params,None)

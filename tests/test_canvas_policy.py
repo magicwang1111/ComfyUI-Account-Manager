@@ -96,8 +96,7 @@ def test_budget_and_disconnected():
         clean_prompt(body)
     for step in range(3, 34):
         graph[str(step)] = graph['2']
-    with pytest.raises(ValueError):
-        clean_prompt(body)
+    assert clean_prompt(body) == body
     del graph['33']
     assert clean_prompt(body) == body
     graph['1']['inputs'].update(width=2048, height=2048)
