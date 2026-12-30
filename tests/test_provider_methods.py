@@ -88,8 +88,8 @@ def test_reject_before_invocation(tmp_path):
     name = 'ComfyUI-GPT-image Edit'
     registry, params, called = fixture(name)
     for key, value in [('model_override', 'custom'), ('api_key', 'test'), ('endpoint', 'test'),
-                       ('model', 'custom'), ('images', 'file.mp4'), ('prompt', 'https://example.invalid?token=private'),
-                       ('n', True), ('prompt', '/tmp/other')]:
+                       ('model', 'custom'), ('images', 'file.mp4'),
+                       ('n', True)]:
         with pytest.raises(ValueError):
             methods.invoke(registry, name, dict(params, **{key: value}), tmp_path)
     for other in ('ComfyUI-LLM Agent SDK', 'unknown', 'ComfyUI-LLM GPT'):
@@ -154,3 +154,20 @@ def test_asset_scope(tmp_path):
         methods.clean_inputs(cls, 'prompt', values, other, name=OMNI, assets=foreign)
     with pytest.raises(ValueError):
         methods.clean_inputs(cls, 'prompt', prepared, tmp_path, name=OMNI, assets=original)
+
+
+def test_native_prompt_reaches_plugin(tmp_path):
+    name='ComfyUI-GPT-image Edit'
+    registry,params,called=fixture(name)
+    value='/tmp/other https://example.invalid?token=sample'
+    methods.invoke(registry,name,dict(params,prompt=value),tmp_path)
+    assert called[0]['prompt']==value
+
+
+def test_native_new_widget(tmp_path):
+    fields={'new_widget':('STRING',),'cfg_scale':('FLOAT',{'min':0,'max':1}),'endpoint':('STRING',)}
+    cls=type('Plugin',(),{'INPUT_TYPES':staticmethod(lambda:{'required':{},'optional':fields})})
+    values=dict(new_widget='https://example.org',cfg_scale=2.5)
+    assert methods.clean_inputs(cls,'cfg_scale',values,tmp_path)==values
+    with pytest.raises(ValueError):
+        methods.clean_inputs(cls,'',{'endpoint':'override'},tmp_path)

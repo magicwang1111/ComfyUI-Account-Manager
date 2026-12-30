@@ -5,7 +5,6 @@ network access. Only reviewed public inputs and result positions cross this laye
 """
 import asyncio
 import inspect
-import math
 import os
 import re
 from pathlib import Path
@@ -70,7 +69,6 @@ def handle(kind, value):
 def clean_inputs(cls, allowed, params, directory, *, name='', assets=None):
     require(type(params) is dict)
     extra = {key: slot(name, key) for key in params if dynamic(name, key)}
-    require(params.keys() <= set(allowed.split()) | extra.keys())
     params = dict(params)
     if name in (GROUP, UPLOAD):
         require(assets is not None)
@@ -96,8 +94,6 @@ def clean_inputs(cls, allowed, params, directory, *, name='', assets=None):
             require(value == 'AIGC')
         elif key == 'project_name':
             require(type(value) is str and value in ('ailookora', spec[1].get('default')))
-        elif key in ('name', 'description'):
-            require(kind == 'STRING' and type(value) is str)
         elif kind == 'IMAGE':
             image(value)
         elif kind == 'AUDIO':
@@ -119,29 +115,18 @@ def clean_inputs(cls, allowed, params, directory, *, name='', assets=None):
         elif key == 'voice_id':
             require(kind == 'STRING' and type(value) is str and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value))
             require(value in os.environ.get('AM114_TTS_VOICES', '').split(','))
-        elif key in ('speed', 'volume'):
-            require(kind == 'FLOAT' and type(value) in (int, float) and math.isfinite(value))
-        elif key in ('camera_control_value', 'cfg_scale'):
-            require(kind == 'FLOAT' and type(value) in (int, float) and math.isfinite(value))
-            require(spec[1]['min'] <= value <= spec[1]['max'])
-        elif key in ('prompt', 'system_prompt', 'user_prompt', 'text', 'negative_prompt'):
-            require(kind == 'STRING' and type(value) is str)
-            text(value)
-        elif key in INTEGER_FIELDS:
-            require(kind == 'INT' and type(value) is int)
-            if len(spec) > 1:
-                require(spec[1].get('min', value) <= value <= spec[1].get('max', value))
-        elif key == 'duration' and type(value) is int:
-            require(type(kind) in (tuple, list) and value in kind)
-        elif key == 'generate_audio' and name == OMNI:
-            require(type(kind) in (tuple, list) and type(value) is str and text(value) in kind)
-        elif key in ('web_search', 'include_thoughts', 'timestamps', 'diarization', 'wait_for_active',
-                     'watermark', 'audio', 'return_last_frame', 'generate_audio'):
-            require(kind == 'BOOLEAN' and type(value) is bool)
-        else:
-            # The trusted plugin, never the caller, defines model and enum choices.
-            require(type(value) is str and type(kind) in (tuple, list))
-            require(text(value) in kind)
+        elif key in ('model','model_version') and type(kind) in (tuple,list):
+            # The account service controls the billed model and destination.
+            require(value in kind)
+        elif key in ('n','parallel_requests','max_images'):
+            require(type(value) is int and value > 0)
+            if len(spec)>1:
+                require(value <= spec[1].get('max',value))
+        elif key not in allowed.split() and key not in extra:
+            # New ordinary widgets come from the installed plugin. Never infer
+            # permission for file, network or credential controls from kwargs.
+            require(not re.search(r'(^|_)(path|files?|dir|directory|urls?|uri|host|endpoint|key|token|credential|secret|password|auth|headers?|cookie|proxy|callback|config|publish|upload|oss|webhook|account|workspace|project|provider)($|_)',key,re.I))
+            require(kind in ('STRING','FLOAT','INT','BOOLEAN') or type(kind) in (tuple,list))
     return dict(params)
 
 

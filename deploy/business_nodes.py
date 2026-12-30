@@ -382,13 +382,16 @@ FORMATS = {'png':frozenset('png jpg jpeg webp bmp gif'.split()),
            'mp4':frozenset('mp4 mov webm mkv avi'.split())}
 
 
+MEDIA_TYPES = frozenset().union(*FORMATS.values())
+
+
 def valid_upload(value,ext):
     if not isinstance(value,str) or not 1<=len(value)<=300:
         return False
     parts=value.split('/')
     return (len(parts)<=6 and all(re.fullmatch(r'[\w()（） -][\w()（） .,-]{0,189}',p) and p==p.strip(' .')
                                  and len(p.encode('utf8'))<=255 for p in parts)
-            and parts[-1].rpartition('.')[2].lower() in FORMATS[ext] and '.' in parts[-1])
+            and parts[-1].rpartition('.')[2].lower() in MEDIA_TYPES and '.' in parts[-1])
 
 MEDIA = {'image':'png','audio':'wav','video':'mp4'}
 
@@ -416,16 +419,14 @@ def check_prompt(graph,directory,targets=None):
     if not isinstance(graph,dict):
         raise web.HTTPBadRequest()
     for node_id,node in active_graph(graph,targets).items():
-        if not isinstance(node,dict) or not isinstance(node.get('inputs'),dict):
-            raise web.HTTPBadRequest()
-        name, fields = node.get('class_type'), node['inputs']
-        if not isinstance(name,str):
-            raise web.HTTPBadRequest()
+        if not isinstance(node,dict) or not isinstance(node.get('inputs'),dict) or not isinstance(node.get('class_type'),str):
+            continue  # Let ComfyUI report malformed nodes.
+        name, fields = node['class_type'], node['inputs']
         if name in LOADERS:
             key,ext=LOADERS[name]
-            if not linked(fields.get(key)):
+            if isinstance(fields.get(key),str):
                 check_file(directory,node_id,key,fields.get(key),ext)
-        if name=='MediaInput.Files' and 'manifest' in fields:
+        if name=='MediaInput.Files' and isinstance(fields.get('manifest'),str):
             try:
                 data=json.loads(fields['manifest'])
                 items=data['items']
@@ -440,21 +441,24 @@ def check_prompt(graph,directory,targets=None):
                     check_file(directory,node_id,f'manifest.items[{index}].file',filename,MEDIA[item['kind']])
             except (KeyError,TypeError,ValueError,RecursionError):
                 raise web.HTTPBadRequest() from None
-        if 'filename_prefix' in fields:
-            prefix=fields['filename_prefix']
-            if not linked(prefix) and (not isinstance(prefix,str) or prefix.startswith(('/', '\\'))
-                    or '..' in prefix.replace('\\','/').split('/') or re.match(r'^[A-Za-z]:',prefix)):
-                raise web.HTTPBadRequest()
+        if isinstance(fields.get('filename_prefix'),str) and unsafe_path(fields['filename_prefix']):
+            raise web.HTTPBadRequest()
         if name=='Load Image Batch':
             folder,pattern = fields.get('folder'),fields.get('pattern','*')
-            if not isinstance(folder,str) or not isinstance(pattern,str) or not re.fullmatch(r'[\w*?. -]{1,80}',pattern) or '**' in pattern:
+            if isinstance(pattern,str) and unsafe_path(pattern):
                 raise web.HTTPBadRequest()
-            if folder!='input':
-                rel = folder.removesuffix(' [input]')
-                if (not re.fullmatch(r'[\w -]+(?:/[\w -]+){0,4}',rel)
-                    or not (directory/rel).resolve().is_relative_to(directory.resolve()) or not (directory/rel).is_dir()):
+            if isinstance(folder,str) and folder!='input':
+                rel=folder.removesuffix(' [input]')
+                if (unsafe_path(rel) or folder.endswith((' [output]',' [temp]'))
+                        or not (directory/rel).resolve().is_relative_to(directory.resolve())
+                        or not (directory/rel).is_dir()):
                     raise web.HTTPBadRequest()
                 fields['folder']=rel+' [input]'
+
+
+def unsafe_path(value):
+    return ('\0' in value or value.startswith(('/', '\\')) or '..' in value.replace('\\','/').split('/')
+            or bool(re.match(r'^[A-Za-z]:',value)))
 
 
 @web.middleware

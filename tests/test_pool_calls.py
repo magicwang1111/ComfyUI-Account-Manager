@@ -107,7 +107,7 @@ def test_foreign_job_and_rewritten_method_rejected(tmp_path):
     with pytest.raises(ValueError): invoke(plan,QWEN,'../16')
     with pytest.raises(ValueError): plan.invoke('other','16',QWEN,{},roots=(),media_dir=tmp_path)
     with pytest.raises(RuntimeError, match='AM114:media'):
-        plan.invoke(job,'16',QWEN,{'text':'/unsafe/path'},roots=(),media_dir=tmp_path)
+        plan.invoke(job,'16',QWEN,{'source_url':'/unsafe/path'},roots=(),media_dir=tmp_path)
     assert not plan.pending
 
 

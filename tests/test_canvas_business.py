@@ -67,11 +67,8 @@ def test_cpu_graph(body):
 
 
 @pytest.mark.parametrize('body',[
-    {}, graph(node('CR Text',text='x',extra_pnginfo='hidden')),
+    {}, graph(node('CR Text',text='x',_am_workspace='fake')),
     graph(node('QwenImageAPI',api_key='private')), graph(node('QwenImageAPI',base_url='https://example.org')),
-    graph(node('LoadImage',image='image.mp3')), graph(node('LoadImage',image='/test.png')),
-    graph(node('Load Image Batch',folder='output [output]')), graph(node('SaveImage',filename_prefix='../other')),
-    graph(node('MediaInput.Files',manifest=json.dumps(dict(version=1,items=[dict(file='test.wav',kind='image')])))),
 ])
 def test_protected_inputs(body):
     with pytest.raises(ValueError):
@@ -125,3 +122,26 @@ def test_partial_execution_and_links(tmp_path):
     with pytest.raises(web.HTTPBadRequest) as error:
         check_prompt(body['prompt'],tmp_path,['4'])
     assert error.value.status == 400
+
+
+def test_gateway_forwards_native_inputs():
+    values=dict(token=['2',0],endpoint='https://example.org',base_url='user data',
+                audio_file='sample.wav',video_file=7,local_video=False,folder=['7',3],
+                input_path='/tmp/example',root='..',unique_id=5,extra_pnginfo={},
+                custom=[1,2,3],__name='ok',dynamic={'mode':-12345678})
+    body=graph(node('Custom Plugin',**values),node('Load Image Batch',folder=['1',0],pattern=['1',1]),
+               node('MediaInput.Files',manifest=['1',2]),node('LoadImage',image='image.mp3'))
+    body['prompt']['1']['is_changed']=[1]
+    assert clean_prompt(body)==body
+
+
+def test_file_checks_at_owner(tmp_path):
+    from deploy.business_nodes import check_prompt
+    from aiohttp import web
+    for obj in (node('SaveImage',filename_prefix='../outside'),node('Load Image Batch',folder='output [output]'),
+                node('Load Image Batch',folder='input',pattern='../*.png'),node('LoadImage',image='/test.png')):
+        result=clean_prompt(graph(obj))
+        with pytest.raises(web.HTTPBadRequest):
+            check_prompt(result['prompt'],tmp_path)
+    for selector in ('[a-z]*.png',['2',0]):
+        check_prompt(graph(node('Load Image Batch',folder='input',pattern=selector))['prompt'],tmp_path)

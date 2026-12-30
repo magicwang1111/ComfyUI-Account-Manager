@@ -102,7 +102,7 @@ def test_rejected_before_rpc(setup):
     with pytest.raises(ValueError):
         registry[GEN]().call_provider(prompt='test')
     context.list_index = 0
-    for index, params in enumerate([{'prompt': '/tmp/movie.mp4'}, {'callback_url': 'x'},
+    for index, params in enumerate([{'callback_url': 'x'},
                                     {'reference_link_url': 'https://example.invalid'}]):
         context.node_id = str(index)
         with pytest.raises(ValueError):
@@ -184,3 +184,12 @@ def test_concat_prefix():
     assert worker.video_prefix(name,dict(filename_prefix='my/final'),None)=='my/final'
     for bad in ('../evil','/absolute','bad/../name','a//b','bad:','x'*201):
         with pytest.raises(ValueError):worker.video_prefix(name,dict(filename_prefix=bad),None)
+
+
+def test_adapter_controls():
+    from deploy.provider_worker import parameters
+    schema={'required':{'prompt':('STRING',)},'optional':{'api_key':('STRING',),'base_url':('STRING',)}}
+    assert parameters(schema,dict(prompt='/tmp/example',api_key=''),'Remote')=={'prompt':'/tmp/example'}
+    for key in ('api_key','base_url'):
+        with pytest.raises(ValueError):
+            parameters(schema,{key:'override'},'Remote')

@@ -69,3 +69,21 @@ class PoolMedia(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 media.manifest(root, [('output','other.png')])
             self.assertEqual(media.manifest(root, [('output','b/folder/a.png')]), [['output','b/folder/a.png',4]])
+
+
+def test_linked_selectors(tmp_path,monkeypatch):
+    from contextlib import contextmanager
+    @contextmanager
+    def folder(root,parts):
+        assert parts==['images']
+        yield root/'images'
+    monkeypatch.setattr(media.media,'directory',folder)
+    (tmp_path/'images').mkdir()
+    for name in ['a.png','b.png','c.png']:
+        (tmp_path/'images'/name).touch()
+    graph={'1':dict(class_type='CR Text',inputs=dict(text='images')),
+           '2':dict(class_type='CR Text',inputs=dict(text='[ab]*.png')),
+           '3':dict(class_type='Load Image Batch',inputs=dict(folder=['1',0],pattern=['2',0])),
+           '4':dict(class_type='CR Text',inputs=dict(text=json.dumps({'items':[{'file':'other.wav'}]}))),
+           '5':dict(class_type='MediaInput.Files',inputs=dict(manifest=['4',0]))}
+    assert media.inputs(graph,tmp_path)==[('input','images/a.png'),('input','images/b.png'),('input','other.wav')]

@@ -155,6 +155,11 @@ def parameters(schema, inputs, name):
     require(inputs.keys() <= allowed | hidden)
     clean = {}
     for key, value in inputs.items():
+        # Only remote adapters own credentials. Local plugins can use ordinary
+        # fields named token, endpoint, etc. without any gateway filtering.
+        if re.fullmatch(r'api_?key|authorization|password|secret|credential|cookie|(?:access_|auth_)?token|base_url|callback_url|endpoint|api_url|private_key',key,re.I):
+            require(value in ('',None,'{}'))
+            continue
         if key in hidden or value is None:
             continue
         if key not in schema.get('required', {}) and type(value) is str and not value:
@@ -164,7 +169,6 @@ def parameters(schema, inputs, name):
         if key == 'output_format' and 'draft' in schema.get('optional', {}) and value == 'mp4':
             continue
         if name == GEMINI and key == 'prompt' and isinstance(value,str):
-            import re
             found = re.findall(r'https://www\.tiktok\.com/@([A-Za-z0-9_.]{1,32}/video/[0-9]{10,24})(?=\s|$)',value)
             if len(found) == 1:
                 clean['public_video'] = found[0]

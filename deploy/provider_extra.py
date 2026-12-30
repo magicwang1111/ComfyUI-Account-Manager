@@ -68,7 +68,7 @@ def qimage(package, params):
     llm = import_module(package+'.llm')
     config = import_module(package+'.bailian').resolve_bailian_config()
     base = 'https://' + host(config['base_url'])
-    model, prompt = params.pop('model'), text(params.pop('prompt'))
+    model, prompt = params.pop('model'), text(params.pop('prompt'), field='prompt')
     v3 = model.startswith('qwen-image-3.')
     frames = references(params, fields.QIMAGE)
     protocol = params.pop('protocol','openai')
@@ -130,7 +130,7 @@ def banana(package, params):
 
 def captions(package, params):
     llm = import_module(package+'.llm')
-    frames, model, prompt = params['frames'], params['model'], text(params['prompt'])
+    frames, model, prompt = params['frames'], params['model'], text(params['prompt'], field='prompt')
     require(frames)
     if model.startswith('gpt-'):
         key = llm.resolve_runtime_config()['api_key']
@@ -191,7 +191,7 @@ def agent(package, name, params, root):
     """Text and image analysis only. Never execute model-supplied scripts or local paths."""
     import torch
     llm = import_module(package+'.llm')
-    model, prompt = params.pop('agent_model'), text(params.pop('prompt')).strip()
+    model, prompt = params.pop('agent_model'), text(params.pop('prompt'), field='prompt').strip()
     gemini = name == fields.GEMINI
     frames = references(params, name)
     if __package__:

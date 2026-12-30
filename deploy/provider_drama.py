@@ -51,7 +51,7 @@ def skill_rules(package, choice, prompt, count, has_video=False):
 
 def validate(params, root):
     require(type(params) is dict)
-    prompt = text(params.get('prompt', '')).strip()
+    prompt = text(params.get('prompt', ''), field='prompt').strip()
     video = params.get('video')
     if video is not None:
         require(type(video) is video_type())

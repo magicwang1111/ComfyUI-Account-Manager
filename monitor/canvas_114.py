@@ -192,8 +192,6 @@ async def dispatch(request, sock, policy, validate, *, business=False, workspace
             options['json'] = canvas_business.clean_prompt(body)
             if workspace and options['json'].get('client_id'):
                 options['json']['client_id'] = workspace + '_' + options['json']['client_id']
-        except canvas_business.MediaError as exc:
-            return media_problem(exc.node_id,exc.field,exc.missing)
         except canvas_business.ProtectedInput as exc:
             return problem(f'节点 {exc.node_id} 的 {exc.field} 涉及服务端配置或文件访问，请检查该字段。')
         except (ValueError, TypeError, OverflowError, RecursionError, KeyError, LookupError):

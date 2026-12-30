@@ -21,7 +21,15 @@ MAX_ITEMS = 8192
 MAGIC = b'AMW1'
 SECRET = re.compile(r'api[ _-]?key|credential|password|passwd|secret|private[ _-]?key|'
                     r'access[ _-]?key|authorization|cookie|(?:^|[_-])token$|base_url|endpoint', re.I)
-PROSE = re.compile(r'(?:^|_)(?:prompt|text|description|instruction|content|caption|message)s?$',re.I)
+# Only operational arguments can be interpreted as locations. A string in
+# a normal input must never cause the encoder to open a local file.
+LOCATION_FIELD = re.compile(r'(?:^|_)(?:url|uri|path|dir|directory|file|folder|original_mp4)$',re.I)
+
+
+def ordinary(field):
+    return bool(field and not LOCATION_FIELD.search(field) and not SECRET.search(field))
+
+
 LOCATION = re.compile(r'://|\\|(?:^|[\s"\'=:,(])(?:/(?![ \t])|[a-z]:/|\.\.?/|~/)|'
                       r'/(?:home|root|etc|usr|runtime|core|tmp|opt|srv|var|mnt|proc|dev|run)/|(?:^|/)\.\.(?:/|$)', re.I)
 PRIVATE_PATH = re.compile(r'(?:^|[\s=])(?:/(?:home|root|etc|usr|runtime|core|tmp|opt|srv|var|mnt|proc|dev|run)/|\.\./)|^/[^/\s]+/\S+$|=/[^/\s]+/')
@@ -37,8 +45,11 @@ def require(ok):
 
 
 def text(value, key=False, *, field=None):
-    require(type(value) is str and not UNSAFE.search(value) and not PRIVATE_PATH.search(value))
-    if key or field is not None and not PROSE.search(field):
+    require(type(value) is str)
+    if not key and ordinary(field):
+        return value
+    require(not UNSAFE.search(value) and not PRIVATE_PATH.search(value))
+    if key or field is not None:
         require(not LOCATION.search(value))
     if key:
         require(0 < len(value) <= 128 and not SECRET.search(value) and not value.startswith('__'))
@@ -167,7 +178,7 @@ def dump(value, file, *, roots=()):
             require(math.isfinite(x))
             write(b'D'+struct.pack('>d', x))
         elif type(x) is str:
-            if (field is None or not PROSE.search(field)) and len(x) <= 4096 and Path(x).is_absolute():
+            if not ordinary(field) and len(x) <= 4096 and Path(x).is_absolute():
                 send_video(x, b'P')
                 return
             require(len(x) <= MAX_TEXT)

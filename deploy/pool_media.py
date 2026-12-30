@@ -1,6 +1,7 @@
 """Bounded, job-local media transfer between private ComfyUI workspaces on 114."""
 import asyncio
 from contextlib import contextmanager
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
@@ -41,6 +42,16 @@ def parts(name, *, private=()):
     return path
 
 
+def candidates(graph,value):
+    if isinstance(value,str):
+        yield value
+    elif nodes.linked(value):
+        for node in nodes.active_graph(graph,[value[0]]).values():
+            for candidate in node['inputs'].values():
+                if isinstance(candidate,str):
+                    yield candidate
+
+
 def inputs(graph, root, targets=None):
     """Use only references accepted by business_nodes.check_prompt, never the whole input tree."""
     names = set()
@@ -58,18 +69,39 @@ def inputs(graph, root, targets=None):
                     if nodes.valid_upload(candidate, ext) and (root / candidate).is_file():
                         nodes.check_file(root, value[0], field, candidate, ext)
                         names.add(candidate)
-        elif kind == 'MediaInput.Files' and 'manifest' in fields:
-            names.update(i['file'] for i in json.loads(fields['manifest'])['items'] if i['file'])
+        elif kind == 'MediaInput.Files':
+            for raw in candidates(graph,fields.get('manifest')):
+                try:
+                    rows=json.loads(raw)['items']
+                    files=[i['file'] for i in rows if i['file']]
+                except (ValueError,KeyError,TypeError,RecursionError):
+                    continue
+                for filename in files:
+                    if nodes.valid_upload(filename,None):
+                        names.add(filename)
         elif kind == 'Load Image Batch':
-            folder = fields['folder'].removesuffix(' [input]')
-            prefix = [] if folder == 'input' else media.folders(folder)
-            with media.directory(root, prefix) as fd, os.scandir(fd) as entries:
-                for entry in entries:
-                    if (entry.is_file(follow_symlinks=False) and media.safe(entry.name)
-                            and Path(entry.name).match(fields.get('pattern') or '*')
-                            and entry.name.rpartition('.')[2].lower() in media.IMAGE):
-                        names.add('/'.join([*prefix, entry.name]))
-                        check(len(names) <= MAX_FILES)
+            selectors=fields.get('folder'),fields.get('pattern','*')
+            patterns=set(candidates(graph,selectors[1]))
+            for value in set(candidates(graph,selectors[0])):
+                folder=value.removesuffix(' [input]')
+                if not folder or nodes.unsafe_path(folder):
+                    continue
+                try:
+                    prefix=[] if folder=='input' else media.folders(folder)
+                except web.HTTPForbidden:
+                    continue
+                # Resolve only explicitly referenced folders under this account.
+                try:
+                    with media.directory(root,prefix) as fd, os.scandir(fd) as entries:
+                        for entry in entries:
+                            if (entry.is_file(follow_symlinks=False) and media.safe(entry.name)
+                                    and entry.name.rpartition('.')[2].lower() in media.IMAGE
+                                    and any(fnmatchcase(entry.name,p or '*') for p in patterns)):
+                                names.add('/'.join([*prefix,entry.name]))
+                                check(len(names)<=MAX_FILES)
+                except (FileNotFoundError,NotADirectoryError):
+                    if not nodes.linked(selectors[0]):
+                        raise
     return [('input', name) for name in sorted(names)]
 
 

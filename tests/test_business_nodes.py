@@ -46,8 +46,7 @@ def test_sanitized_schema():
     ('LoadAudio','audio','配音 1.MP3'),('LoadVideo','file','短剧.1.mp4'),
     ('VHS_LoadVideo','video','样例(1).MOV')])
 def test_legacy_media(tmp_path,kind,field,filename):
-    from monitor.canvas_business import clean_prompt, FORMATS
-    assert FORMATS==nodes.FORMATS
+    from monitor.canvas_business import clean_prompt
     (tmp_path/filename).touch()
     body=graph(kind,**{field:filename})
     assert clean_prompt({'prompt':body})['prompt']['1']['inputs'][field]==filename

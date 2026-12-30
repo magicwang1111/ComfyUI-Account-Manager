@@ -126,7 +126,7 @@ class DramaTests(unittest.TestCase):
         self.media.stage_media.assert_called_once_with(self.root, None, '', audio, 0)
 
     def test_invalid_input(self):
-        for update in [dict(original_mp4='x'), dict(input_path='x'), dict(prompt='/tmp/input.mp4')]:
+        for update in [dict(original_mp4='x'), dict(input_path='x')]:
             with self.assertRaises(ValueError):
                 self.run_node(**update)
         self.config['base_url'] = 'http://example.invalid'

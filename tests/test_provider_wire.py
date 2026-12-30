@@ -127,6 +127,13 @@ def test_prose_is_data_not_configuration():
     prompt = r'Use https://example.org/a and \alpha /beta C:\examples'
     for data in ({'prompt':prompt,'negative_prompt':prompt}, (prompt,)):
         assert wire.load(io.BytesIO(encode(data))) == data
-    for data in ({'endpoint':prompt},{'source_url':prompt},{'prompt':'https://x/?token=private'}):
+    for data in ({'endpoint':prompt},{'source_url':prompt}):
         with pytest.raises(ValueError):
             encode(data)
+
+
+def test_input_strings_never_open_files(monkeypatch):
+    monkeypatch.setattr(wire,'video_source',lambda *args:pytest.fail('unexpected file access'))
+    for value in ('/tmp/movie.mp4','https://example.org/?token=sample','Bearer placeholder','token=test'):
+        data={'prompt':value,'custom_label':value}
+        assert wire.load(io.BytesIO(encode(data)))==data
