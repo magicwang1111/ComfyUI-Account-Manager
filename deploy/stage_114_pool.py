@@ -8,6 +8,7 @@ import re
 import runpy
 import subprocess
 import tarfile
+import sys
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,6 +96,9 @@ def main():
     subprocess.run(['git','merge-base','--is-ancestor',rev,'origin/main'],cwd=ROOT,check=True)
     if not re.fullmatch('[0-9a-f]{40}',rev):
         raise ValueError('Invalid revision')
+    if args.action in ('activate','update'):
+        subprocess.run([sys.executable,'-I',str(ROOT/'scripts/compatibility.py'),
+                        'release-check','--ref',rev],cwd=ROOT,check=True)
     native = args.action=='stage-native'
     if native:
         require_main(rev)

@@ -1,0 +1,354 @@
+"""114 compatibility gates. Only inspect committed Git objects and offline artifacts."""
+import argparse
+import ast
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+REVIEW = 'refs/remotes/origin/compatibility-114'
+QUICK = 'business_nodes canvas_business native_media pool_calls provider_worker'.split()
+FULL = QUICK + ('legacy_114 canvas_workspace pool_dispatch pool_gateway pool_media pool_worker '
+                'provider_receipts provider_audit workflow_inventory').split()
+REQUIRED = ('browser_canvas', 'history_refill', 'preview_download_range', 'ubuntu_acl',
+            'workflow_replay', 'provider_replay', 'billing', 'cross_worker_resume',
+            'workspace_isolation', 'admin_audit', 'linux_transfer', 'durable_receipts',
+            'comfy_helpers', 'worker_release')
+
+
+def git(*args):
+    return subprocess.check_output(['git', *args], cwd=ROOT)
+
+
+def commit(ref):
+    return git('rev-parse', '--verify', '--end-of-options', ref+'^{commit}').decode().strip()
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def files(ref, *patterns):
+    with zipfile.ZipFile(io.BytesIO(git('archive', '--format=zip', ref, '--', *patterns))) as archive:
+        for entry in archive.infolist():
+            if not entry.is_dir():
+                yield entry.filename, archive.read(entry)
+
+
+def route(call):
+    if not isinstance(call.func, ast.Attribute) or not call.args:
+        return
+    owner = ast.unparse(call.func.value).split('.')[-1]
+    verb = call.func.attr
+    if owner == 'router' and verb.startswith('add_'):
+        verb = verb[4:]
+    elif owner not in ('web', 'routes'):
+        return
+    args = call.args
+    if verb == 'route' and len(args) >= 2:
+        verb, args = ast.unparse(args[0]).strip("'"), args[1:]
+    if verb.lower() in ('get','post','put','patch','delete','head','options','*'):
+        path = args[0]
+        return verb.upper()+' '+(path.value if isinstance(path, ast.Constant) and isinstance(path.value, str)
+                                 else ast.unparse(path))
+
+
+def changes(ref, since):
+    log = git('log','--reverse','--format=%x1e%H%x09%aI%x09%s%x00','--name-only','-z',
+              '--diff-merges=first-parent','--since='+since,ref).decode()
+    rows = []
+    for entry in log.split('\x1e')[1:]:
+        header, paths = entry.split('\0',1)
+        rev, date, subject = header.split('\t', 2)
+        paths = paths.strip('\0\n')
+        rows.append(dict(ref=rev,date=date,subject=subject,files=paths.split('\0') if paths else []))
+    return rows
+
+
+def inventory(ref):
+    routes, nodes, tests, deps = set(), {}, {}, {}
+    for name, raw in files(ref, '*.py', '*requirements.txt', 'pyproject.toml'):
+        if not name.endswith('.py'):
+            deps[name] = hashlib.sha256(raw.replace(b'\r\n',b'\n')).hexdigest()
+            continue
+        if name.startswith('tests/'):
+            if name.startswith('tests/test_'):
+                tests[name] = sum(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and
+                                  n.name.startswith('test_') for n in ast.walk(ast.parse(raw)))
+            continue
+        tree = ast.parse(raw, name)
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call) and (endpoint := route(n)):
+                routes.add(name+' '+endpoint)
+            if name == 'deploy/business_nodes.py' and isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'TABLE':
+                for repo, names in ast.literal_eval(n.value):
+                    for kind in names:
+                        if kind in nodes:
+                            raise ValueError('Duplicate node registration')
+                        nodes[kind] = repo
+    return dict(ref=ref, routes=sorted(routes), registry=nodes, tests=tests, dependencies=deps)
+
+
+def node_contract(info):
+    if not isinstance(info, dict) or not info:
+        raise ValueError('Missing /object_info')
+    result = {}
+    for name, node in info.items():
+        if not isinstance(node['input'], dict) or not isinstance(node['output'], list):
+            raise ValueError('Malformed /object_info')
+        # Preserve widget order even on old backends without input_order. Never export option values.
+        shape = {k: digest(node[k]) for k in ('output','output_name','output_is_list','output_node','input_order') if k in node}
+        for group, ports in node['input'].items():
+            shape[group+'/order'] = digest(list(ports))
+            for port, spec in ports.items():
+                shape[group+'/'+port] = digest(spec)
+        result[name] = shape
+    return result
+
+
+def differences(old, new):
+    errors = ['route removed '+v for v in sorted(set(old['routes'])-set(new['routes']))]
+    for field in ('registry','dependencies','nodes','http'):
+        for key, expected in old.get(field, {}).items():
+            actual = new.get(field, {}).get(key)
+            if actual != expected:
+                if field == 'nodes' and actual is not None:
+                    errors.extend(f'node {key} {p}' for p in sorted(set(expected)|set(actual)) if expected.get(p)!=actual.get(p))
+                else:
+                    errors.append(f'{field} changed or missing {key}')
+    if old.get('dependencies', {}).keys() != new.get('dependencies', {}).keys():
+        errors.append('Dependency manifest set changed')
+    return errors
+
+
+def regression(ref, oracle, suite, cases=None, comfy=None):
+    names = QUICK if suite == 'quick' else FULL
+    if suite == 'quick' and sys.platform.startswith('linux'):
+        names = [*names, 'legacy_114', 'provider_audit']
+    selected = cases or ['tests/test_'+s+'.py' for s in names]
+    with tempfile.TemporaryDirectory(prefix='am114-') as folder:
+        base = Path(folder).resolve()
+        root = base/'custom_nodes'/'account_manager'
+        if comfy:
+            (base/'folder_paths.py').write_bytes((comfy/'folder_paths.py').read_bytes())
+        for revision, testing in ((ref, False), (oracle, True)):
+            for name, data in files(revision, '*.py'):
+                if name.startswith('tests/') != testing:
+                    continue
+                path = root/name
+                if not path.resolve().is_relative_to(root):
+                    raise ValueError('Invalid archive path')
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(data)
+        env = {k: os.environ[k] for k in ('PATH','SystemRoot','WINDIR','SYSTEMROOT','LANG') if k in os.environ}
+        env.update(HOME=folder, USERPROFILE=folder, TEMP=folder, TMP=folder, TMPDIR=folder,
+                   PYTEST_DISABLE_PLUGIN_AUTOLOAD='1')
+        report = base/'results.json'
+        cmd = [sys.executable,'-I','-B',str(ROOT/'scripts/offline_114.py'),str(report),*selected]
+        if sys.platform.startswith('linux'):
+            cmd = ['unshare','--user','--map-current-user','--net','--keep-caps',
+                   'sh','-ec','ip link set lo up && exec "$@"','offline',*cmd]
+        run = subprocess.run(cmd, cwd=root, env=env, timeout=240)
+        stats = json.loads(report.read_bytes()) if report.exists() else {}
+        return dict(ref=ref, oracle=oracle, suite=suite, **stats, exit_code=run.returncode,
+                    isolation='netns' if sys.platform.startswith('linux') else 'python-hook',
+                    passed=run.returncode == 0 and not stats.get('failed') and not stats.get('skipped')
+                    and all(any(case.startswith(item.removeprefix('tests/')) for case in stats.get('passed_cases', []))
+                            for item in selected))
+
+
+
+ORACLE = 'c045462d9276d6495e419927d49bd2101afac4ee'
+HTTP = {'POST /prompt','GET /queue','GET /history','GET /history/{prompt_id}',
+        'GET /view','POST /upload/image','POST /upload/mask','GET /object_info',
+        'GET /ws','POST /am/api/prompt'}
+INCIDENTS = {
+    'f65b1e2':'legacy_114.py::test_native_video_and_widget',
+    '21a4c56':'legacy_114.py::test_public_video_name',
+    '4ccdeb4':'legacy_114.py::test_legacy_video_binding',
+    '85860a1':'canvas_business.py::test_browser_subgraph',
+    '3f998e2':'canvas_business.py::test_gateway_forwards_native_inputs',
+    'bae9884':'provider_audit.py::test_home_audit_across_resume',
+}
+
+
+EXPECTED_FAILURE = {
+    'f65b1e2': "KeyError: 'video'",
+    '21a4c56': "== 'video'",
+    '4ccdeb4': '404 == 206',
+    '85860a1': "KeyError: 'front'",
+    '3f998e2': 'ProtectedInput',
+    'bae9884': 'DID NOT RAISE',
+}
+
+
+def incidents():
+    if not sys.platform.startswith('linux'):
+        raise ValueError('Historical Range replay requires Linux')
+    rows = []
+    for fix, case in INCIDENTS.items():
+        outcomes = [regression(commit(r), ORACLE, 'incident', ['tests/test_'+case]) for r in (fix+'^', fix)]
+        before, after = outcomes
+        expected = EXPECTED_FAILURE[fix]
+        rows.append(dict(parent=before['ref'], fix=after['ref'], test=case, expected=expected,
+                         passed=before.get('failed') == ['test_'+case] and before['exit_code'] == 1
+                         and expected in before.get('failure_messages', {}).get('test_'+case,'') and after['passed']))
+    return dict(incidents=rows, oracle=ORACLE, passed=all(row['passed'] for row in rows))
+
+
+def snapshot(ref, observations=None):
+    result = inventory(ref)
+    if observations:
+        raw = json.loads(observations.read_bytes())
+        if raw['ref'] != ref or not raw['versions'] or not HTTP <= raw['http'].keys():
+            raise ValueError('Incomplete or mismatched runtime evidence')
+        result['nodes'] = node_contract(raw['object_info'])
+        result['http'] = {}
+        for endpoint, response in raw['http'].items():
+            if not (100 <= response['status'] <= 599 and response['request'] and response['response']):
+                raise ValueError('Incomplete HTTP probe')
+            result['http'][endpoint] = digest(response)
+        result['versions'] = raw['versions']
+    return result
+
+
+def validate_review(old, new, approval, read):
+    if not old.get('nodes') or not HTTP <= old.get('http', {}).keys() or not old.get('versions'):
+        raise ValueError('Missing stable runtime contract')
+    if not new.get('nodes') or not new.get('versions') or not HTTP <= new.get('http', {}).keys():
+        raise ValueError('Missing candidate runtime contract')
+    if not old['registry'] or not set(old['registry']) <= old['nodes'].keys():
+        raise ValueError('Stable registration coverage incomplete')
+    if (approval['baseline'] != digest(old) or approval['candidate'] != digest(new) or
+            approval['paid_calls'] != 0 or not approval['reviewer'].strip() or not approval['rollback']):
+        raise ValueError('Approval does not match these snapshots')
+    for check in REQUIRED:
+        record = approval['checks'][check]
+        if not re.fullmatch('[0-9a-f]{64}', record):
+            raise ValueError('Missing acceptance: '+check)
+        evidence = read('evidence/'+record+'.json')
+        if (digest(evidence) != record or evidence['ref'] != new['ref'] or evidence['check'] != check
+                or evidence['passed'] is not True or not evidence['results'] or evidence['paid_calls'] != 0):
+            raise ValueError('Invalid acceptance: '+check)
+    actual = differences(old, new)
+    allowed = approval['approved_changes']
+    if any(not reason.strip() or change not in actual for change, reason in allowed.items()):
+        raise ValueError('Stale or unexplained exception')
+    return [diff for diff in actual if diff not in allowed]
+
+
+def release(ref, comfy):
+    if not sys.platform.startswith('linux'):
+        raise ValueError('Release checks require isolated Linux tests')
+    if ref != commit('refs/heads/main') or ref != commit('HEAD'):
+        raise ValueError('Release must run from the exact main commit')
+    git('merge-base','--is-ancestor',ref,'refs/remotes/origin/main')
+    git('diff','--exit-code','HEAD','--','deploy/stage_114_pool.py','scripts/compatibility.py',
+        'scripts/offline_114.py','monitor/canvas_extensions.py')
+    review = commit(REVIEW)
+    def read(path):
+        return json.loads(git('show',review+':'+path))
+    old = read('baseline.json')
+    new = read('snapshots/'+ref+'.json')
+    approval = read('approvals/'+ref+'.json')
+    if new['ref'] != ref or commit(old['ref']) != old['ref']:
+        raise ValueError('Wrong deployed or candidate revision')
+    for data in (old,new):
+        if any(data[k] != v for k,v in inventory(data['ref']).items()):
+            raise ValueError('Snapshot differs from source')
+    errors = validate_review(old,new,approval,read)
+    if old['versions'] != new['versions'] and not approval.get('dependency_reason','').strip():
+        errors.append('Unreviewed environment change')
+    oracle = commit(approval['oracle'])
+    if oracle != approval['oracle']:
+        raise ValueError('Expected immutable test revision')
+    if (not comfy or hashlib.sha256((comfy/'folder_paths.py').read_bytes()).hexdigest()
+            != new['versions']['folder_paths_sha256']):
+        errors.append('ComfyUI dependency mismatch')
+    report = dict(ref=ref, baseline=old['ref'], review=review, differences=errors,
+                  approved_changes=approval['approved_changes'], rollback=approval['rollback'], passed=False)
+    if not errors:
+        stable = regression(old['ref'],oracle,'full',comfy=comfy)
+        candidate = regression(ref,oracle,'full',comfy=comfy)
+        report.update(stable=stable, candidate=candidate,
+                      passed=stable['passed'] and candidate['passed'] and stable['passed_cases']==candidate['passed_cases'])
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='action',required=True)
+    for name in ('inventory','baseline','compare','regression','incidents','release-check'):
+        p = sub.add_parser(name)
+        p.add_argument('--out',type=Path)
+        if name != 'incidents':
+            p.add_argument('--ref', default='main' if name=='compare' else 'HEAD',required=name=='baseline')
+        if name == 'inventory':
+            p.add_argument('--since',help='Include commit subjects and changed paths since this Git date')
+        if name in ('baseline','compare'):
+            p.add_argument('--observations',type=Path)
+        if name == 'compare':
+            p.add_argument('--candidate',default='HEAD')
+            p.add_argument('--baseline',type=Path)
+        if name == 'regression':
+            p.add_argument('--suite',choices=('quick','full'),default='quick')
+            p.add_argument('--offline',action='store_true',required=True)
+            p.add_argument('--oracle',default=ORACLE)
+        if name in ('regression','release-check'):
+            p.add_argument('--comfy',type=Path,default=os.getenv('AM114_COMFY_ROOT'))
+    args = parser.parse_args()
+    try:
+        if args.action != 'incidents':
+            ref = commit(args.ref)
+        if args.action == 'incidents':
+            report = incidents()
+        elif args.action == 'regression':
+            report = regression(ref,commit(args.oracle),args.suite,comfy=args.comfy)
+        elif args.action == 'release-check':
+            report = release(ref,args.comfy)
+        elif args.action == 'compare':
+            old = json.loads(args.baseline.read_bytes()) if args.baseline else inventory(ref)
+            if args.observations and not old.get('nodes'):
+                raise ValueError('Runtime comparison needs a runtime baseline')
+            if args.baseline and old['ref'] != ref:
+                raise ValueError('Baseline ref mismatch')
+            new = snapshot(commit(args.candidate),args.observations)
+            errors = differences(old,new)
+            report = dict(baseline=ref, ref=new['ref'], differences=errors,
+                          runtime='nodes' in old and 'nodes' in new, passed=not errors)
+        else:
+            report = snapshot(ref,getattr(args,'observations',None))
+            if getattr(args,'since',None):
+                report['changes'] = changes(ref,args.since)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+        report = dict(passed=False, error=str(exc))
+    payload = json.dumps(report,indent=2,sort_keys=True)+'\n'
+    if args.out:
+        try:
+            args.out.parent.mkdir(parents=True,exist_ok=True)
+            with args.out.open('x',encoding='utf8') as stream:
+                stream.write(payload)
+            print(args.out, digest(report))
+        except OSError as exc:
+            print(exc, file=sys.stderr)
+            if args.action == 'release-check':
+                print('RELEASE BLOCKED')
+            return 1
+    elif args.action != 'regression' or 'error' in report:
+        print(payload)
+    if args.action == 'regression' and not report['passed']:
+        print('REGRESSION INCOMPLETE OR FAILED', file=sys.stderr)
+    if args.action == 'release-check':
+        print('RELEASE CHECK PASSED' if report['passed'] else 'RELEASE BLOCKED')
+    return 0 if report.get('passed',True) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

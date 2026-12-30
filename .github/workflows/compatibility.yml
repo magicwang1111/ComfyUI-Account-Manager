@@ -1,0 +1,34 @@
+name: 114 compatibility
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install synthetic test dependencies
+        run: python -m pip install --only-binary=:all: pytest pytest-asyncio aiohttp pillow requests httpx av numpy psutil filelock
+      - name: Check the merge against the target branch
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          MERGE: ${{ github.sha }}
+        run: |
+          set -eu
+          if git cat-file -e "$BASE:scripts/compatibility.py"; then
+            git checkout --detach "$BASE"
+          else
+            echo '::warning::Initial gate installation. Independently review the runner and frozen tests.'
+          fi
+          python -I scripts/compatibility.py compare --ref "$BASE" --candidate "$MERGE"
+          python -I scripts/compatibility.py regression --offline --suite quick --ref "$MERGE"
+          python -I scripts/compatibility.py incidents
