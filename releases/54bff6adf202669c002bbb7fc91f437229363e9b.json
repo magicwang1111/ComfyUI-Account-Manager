@@ -1,0 +1,566 @@
+{
+  "approved_changes": {
+    "node VHS_LoadImagePath required/image": "I compared the original production registration, fresh stable output and candidate output. Only the order of the nine image extensions varies. Sorting this list yields identical full node descriptions. Allowed paths, types, defaults and workflow behavior are preserved."
+  },
+  "at": "2026-12-30T19:03:27+08:00",
+  "baseline": "a3579cb88eb32020c5717ef44a6defe605eb9caf3c7aa1bc1bcf36c815ff6f85",
+  "candidate": "730310afbbd6b4421adeaa1194a9bb8db4e3d53703f0c8137875c5c04efef67f",
+  "checks": {
+    "admin_audit": "4aefb977eed4df33dedef01908c5dbb338177e62353417bb806744013ee38b8f",
+    "billing": "0019a93d27464de2d2e826924b7be6177077bffe7e05a2ed51b28f1e338bf3fb",
+    "browser_canvas": "d1f3940873affe978afccdf9f123f1190ec8cd6c0f6fb6f7aa8437d5cb46de71",
+    "comfy_helpers": "9a80793e818cab75bb49fcf1a8f10f300d90dd6441ba82740499c996d3d139b1",
+    "cross_worker_resume": "497f20682360b47f46eeca111af21d3bb68a24be2534161ea7bc931c87248a87",
+    "durable_receipts": "daed7d1cb33455f5babaa5c571316daf358868363e2d013473aa56da518d0f0a",
+    "history_refill": "3d467c29d77be55b8bf931abccab9d08b1174d2458a9f70582aa9b749f43b64a",
+    "linux_transfer": "09ca27d53ee12d9d139e45a3c74a54298e08bb83c2718685841b13898131d954",
+    "mixed_version_resume": "4a1ff3f9d1c5707f1e968efd3d41d8854d2c606d81920083b56d9905a6a9db32",
+    "preview_download_range": "a15398edb2d8035df83f8fdad8327ca1869f064a0d0d694d010c6ddd883b9c3c",
+    "provider_replay": "443992466984f1a43bd16e4bc718f4cdc715f02e41039c1acd58504ca82ebee3",
+    "ubuntu_acl": "31d591710c84dc71b04dce16825b7d10e8387bf9909c6e73649ea9d8b37dddf3",
+    "worker_release": "1cacb1a0a603c6ef0cf66f25f550680285d6185873133c09225b1db6f85b7830",
+    "workflow_replay": "c7dc8a3f7d02969f26b08b3987b11d51285a109bb079cde11986c73e5d211b8d",
+    "workspace_isolation": "1af971a87e846c8f9d6e685b772567ba113521354c73865ca1783d804b1f1b90"
+  },
+  "health": {
+    "backups": {
+      "changes": {
+        "/etc/systemd/system/am114-dispatch.service": {
+          "after": "5b2a0c76cd56e06dd20d463f4072f93ba7b4d43b0a7516566738219675198308",
+          "before": "3ba6d3b7c5f0cd2167cfb0d67d17225e1b3d1c11d525a6a88ddf1882626092d5",
+          "gid": 0,
+          "mode": 420
+        },
+        "/opt/am114-policy/am_runtime/utils/scheduler_store.py": {
+          "after": "3e5828fc3a998b7e5504ccfbb51c9674e66549165ed839dee7fc93b147b31c28",
+          "before": "e8689ee5cec3ca55599ba5d894a7620383a2eff2a68147799b186b05e48cc293",
+          "gid": 0,
+          "mode": 420
+        },
+        "/opt/am114-policy/monitor/policy_service.py": {
+          "after": "c7f6b8fd7decee854695dce48b2a99615674347be940e11b9f150716361a47a2",
+          "before": "6fa0698a2d17b204d9fa5d641fb16feb16b9d1ef12ad53b9f1f415a2bb0de2f7",
+          "gid": 0,
+          "mode": 420
+        }
+      },
+      "old_pid": {
+        "dispatch": 387102,
+        "policy": 384204
+      },
+      "revision": "54bff6adf202669c002bbb7fc91f437229363e9b"
+    },
+    "healthy_workers": 8,
+    "invalid_enqueue": 400,
+    "queue": {
+      "running": 1,
+      "waiting": 2
+    },
+    "web_submit": true
+  },
+  "isolated_capacity": [
+    {
+      "completed": 8,
+      "elapsed": 46.649,
+      "paid_calls": 0,
+      "ref": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
+      "samples": [
+        [
+          0.0,
+          {}
+        ],
+        [
+          0.65,
+          {
+            "running": 2
+          }
+        ],
+        [
+          0.7,
+          {
+            "queued": 2,
+            "running": 2
+          }
+        ],
+        [
+          1.01,
+          {
+            "queued": 3,
+            "running": 2
+          }
+        ],
+        [
+          1.06,
+          {
+            "queued": 6,
+            "waiting": 2
+          }
+        ],
+        [
+          12.07,
+          {
+            "queued": 6,
+            "running": 2
+          }
+        ],
+        [
+          12.47,
+          {
+            "queued": 4,
+            "running": 2
+          }
+        ],
+        [
+          12.92,
+          {
+            "queued": 4,
+            "running": 1,
+            "waiting": 1
+          }
+        ],
+        [
+          12.97,
+          {
+            "queued": 4,
+            "waiting": 2
+          }
+        ],
+        [
+          22.37,
+          {
+            "queued": 5,
+            "running": 1
+          }
+        ],
+        [
+          22.87,
+          {
+            "queued": 4,
+            "running": 2
+          }
+        ],
+        [
+          23.93,
+          {
+            "queued": 2,
+            "running": 2
+          }
+        ],
+        [
+          24.99,
+          {
+            "queued": 2,
+            "waiting": 2
+          }
+        ],
+        [
+          34.89,
+          {
+            "queued": 2,
+            "running": 2
+          }
+        ],
+        [
+          35.29,
+          {
+            "running": 2
+          }
+        ],
+        [
+          35.65,
+          {
+            "running": 1,
+            "waiting": 1
+          }
+        ],
+        [
+          35.7,
+          {
+            "waiting": 2
+          }
+        ],
+        [
+          45.5,
+          {
+            "running": 2
+          }
+        ],
+        [
+          46.61,
+          {}
+        ]
+      ]
+    },
+    {
+      "completed": 8,
+      "elapsed": 36.253,
+      "paid_calls": 0,
+      "ref": "54bff6adf202669c002bbb7fc91f437229363e9b",
+      "samples": [
+        [
+          0.0,
+          {}
+        ],
+        [
+          0.7,
+          {
+            "queued": 1
+          }
+        ],
+        [
+          0.75,
+          {
+            "queued": 2
+          }
+        ],
+        [
+          1.01,
+          {
+            "queued": 4,
+            "running": 4
+          }
+        ],
+        [
+          1.06,
+          {
+            "queued": 2,
+            "running": 6
+          }
+        ],
+        [
+          1.41,
+          {
+            "queued": 2,
+            "running": 4,
+            "waiting": 2
+          }
+        ],
+        [
+          1.46,
+          {
+            "queued": 2,
+            "running": 1,
+            "waiting": 5
+          }
+        ],
+        [
+          1.61,
+          {
+            "running": 2,
+            "waiting": 6
+          }
+        ],
+        [
+          2.01,
+          {
+            "waiting": 8
+          }
+        ],
+        [
+          13.13,
+          {
+            "queued": 1,
+            "waiting": 7
+          }
+        ],
+        [
+          13.23,
+          {
+            "running": 1,
+            "waiting": 7
+          }
+        ],
+        [
+          13.83,
+          {
+            "running": 2,
+            "waiting": 5
+          }
+        ],
+        [
+          14.39,
+          {
+            "waiting": 5
+          }
+        ],
+        [
+          25.71,
+          {
+            "queued": 1,
+            "waiting": 4
+          }
+        ],
+        [
+          25.76,
+          {
+            "queued": 3,
+            "waiting": 2
+          }
+        ],
+        [
+          25.86,
+          {
+            "running": 3,
+            "waiting": 2
+          }
+        ],
+        [
+          26.57,
+          {
+            "running": 2,
+            "waiting": 2
+          }
+        ],
+        [
+          26.62,
+          {
+            "waiting": 2
+          }
+        ],
+        [
+          34.31,
+          {
+            "queued": 1,
+            "waiting": 1
+          }
+        ],
+        [
+          34.71,
+          {
+            "running": 1,
+            "waiting": 1
+          }
+        ],
+        [
+          35.97,
+          {
+            "running": 1
+          }
+        ],
+        [
+          36.37,
+          {}
+        ]
+      ]
+    }
+  ],
+  "observation": "Six worker reconciliations deferred with OperationalError in a single second at 19:03:41 CST. All eight heartbeats became current and both retained jobs completed with one delivery each. The prior dispatcher also logged this warning.",
+  "paid_calls": 0,
+  "prior_shared": "401bb3a4c2673e2a4f7282e2204a879d459a4866ca97e33a65a6f09249b941d9",
+  "production": {
+    "acceptance": "verified",
+    "components": {
+      "core": "7a0281752c65c31e04b99184b4478c1936510cda9f451af963fc6859329c8e05",
+      "dependencies": "e97a6327af1f0d9684f4e6eecbf86eb54b2550f1291c1b6eda029e586a45062f",
+      "dispatcher": "f3dc27a037332e3e1391e83fc284eb65d063dfefb786b5c76a7d2cd61fa3f860",
+      "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
+      "frontend": "4a19a542f296e08145ab3637e84e39ffd633dc54d691c64c973b2eb5a5456f84",
+      "gateway": "2a6c6f68cb534455eb85ce9e9039364504c80fdef8c9971812166b8c4bb4f399",
+      "plugins": "ebe946838ea7199240007968f019672d63b593fd2dc3ffb6255b830899439604",
+      "providers": "28ff61cb53e4992f01b6c2cec3dd5959380dcfaed2ed7c25fd06fe39f8b2c11b",
+      "python": "06bed46ef147056d344fd1f4df40043270874eb562950ca178ef902b75e9d02d",
+      "schema": "f91d9ae840d876ae3305767ee44007da941a1202b346085d65402a26abf44ffd",
+      "services": "48149ab3bdac0c92e0cc3fb402508f1a52c9979826c477674efbc0ccbc8403c6"
+    },
+    "crlf_lines": {},
+    "frozen": {
+      "cases": 122,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": true,
+      "ref": "54bff6adf202669c002bbb7fc91f437229363e9b"
+    },
+    "known_issues": [
+      "Employee gateway restarts invalidate existing staff login cookies."
+    ],
+    "normalized": {
+      "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
+      "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
+      "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
+      "canvas_114.py": "011d67f9a59488054b70017bfc9460b7f3ebc5e64d6533359e674e942575d736",
+      "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
+      "canvas_media.py": "0bae1fefa423de495806201bc3b47127d5b4973c5c2271af0b588dffb1a14f92",
+      "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
+      "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
+      "pool_calls.py": "b14c6a7f4d0076b077d78eceeb15e83168e909ec068a37b6b5f9a9710bfd8e37",
+      "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
+      "pool_home.py": "b23dd1007f08525b37279ff6bf1fe664de58816598ea7d02ce0393df4f9fdd47",
+      "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
+      "pool_worker.py": "c06c0c147008eb315c47851bee75c6d5f8aaf04f4da02dcfc0afbdc41ab7ebe1",
+      "provider_client.py": "c15b267adb96b9d8f4e0d00d071ac5fbb96ac39b7538475b7852f437bc449ba2",
+      "provider_faults.py": "0b7938295d63ea1d76abb9cfcbe51470800e905acd7901580e4ce1284b747fed",
+      "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
+      "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+      "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
+      "provider_wire.py": "160350a0e096608fcdd6dd56fe67a89f991bfcc45ededf44a6b4214c13bf1ae5",
+      "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
+    },
+    "notes": [
+      "6bfc469 dispatcher claim validation installed",
+      "Kling V3 provider_native.py equals 1a7de03 and was not overwritten. Empty read.py retained.",
+      "Policy upload_storage.py matches ae4cf9e^ (read_uploads unchanged; merge_archive is monitor-only).",
+      "3f2210b updated the eight workers and staff gateway, including browser modules. Dispatcher, monitor, policy and providers unchanged from 1a7de03.",
+      "54bff6a migrated only the dispatcher, policy and their scheduler stores. All eight Worker processes retain their 3f2210b mounts and identical source. The gateway, monitor and providers are unchanged. The policy service files are tracked separately in the release manifest."
+    ],
+    "ports": [
+      8180,
+      8181,
+      8182,
+      8183,
+      8184,
+      8185,
+      8186,
+      8187
+    ],
+    "recorded_date": "2026-12-30",
+    "ref": "54bff6adf202669c002bbb7fc91f437229363e9b",
+    "scope": "114-workers",
+    "source_base": "54bff6adf202669c002bbb7fc91f437229363e9b",
+    "source_overrides": {},
+    "status": "production-recorded",
+    "units": {
+      "8180": "cc27deb34d9c7c0df0bb8ef759bba1ada27779cde6dd08e55a6422ec9b842e91",
+      "8181": "6d1d789b7364566065851ddfed41af70db2016bf50ef4ee210ad415401bd0318",
+      "8182": "7f1d7effd496b26e7d9902177588e4a998a438d3b304e061c93edd5ee4c39f79",
+      "8183": "22b93866b1dea5b70c9064a32e5e228b53641addd1c5878b84f480cca46ea22d",
+      "8184": "b75b9c761acf4901795c246bdc95a3e890f3c24c36d2e6189acf13ce44fea80f",
+      "8185": "df7e8fb028d27f26e4bb10adb9fa57a581ad7bf96e591c20ca90935456900019",
+      "8186": "974c52ca5ab87e04418b20610d9fc8fa4505af04bdfad2e65f9d4d85259276b1",
+      "8187": "1613b0cbdd9baba0260389db09ad5ecaf907080b16422230a4d91f6c2c39e003"
+    },
+    "versions": {
+      "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
+      "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
+      "shared": "146ada98aca7965f9e8b4a0a9dccd697342918c99316efbde8f3d0760ab3c2c6",
+      "worker": {
+        "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
+        "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
+        "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
+        "canvas_114.py": "011d67f9a59488054b70017bfc9460b7f3ebc5e64d6533359e674e942575d736",
+        "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
+        "canvas_media.py": "0bae1fefa423de495806201bc3b47127d5b4973c5c2271af0b588dffb1a14f92",
+        "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
+        "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
+        "pool_calls.py": "b14c6a7f4d0076b077d78eceeb15e83168e909ec068a37b6b5f9a9710bfd8e37",
+        "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
+        "pool_home.py": "b23dd1007f08525b37279ff6bf1fe664de58816598ea7d02ce0393df4f9fdd47",
+        "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
+        "pool_worker.py": "c06c0c147008eb315c47851bee75c6d5f8aaf04f4da02dcfc0afbdc41ab7ebe1",
+        "provider_client.py": "c15b267adb96b9d8f4e0d00d071ac5fbb96ac39b7538475b7852f437bc449ba2",
+        "provider_faults.py": "0b7938295d63ea1d76abb9cfcbe51470800e905acd7901580e4ce1284b747fed",
+        "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
+        "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+        "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
+        "provider_wire.py": "160350a0e096608fcdd6dd56fe67a89f991bfcc45ededf44a6b4214c13bf1ae5",
+        "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
+      }
+    }
+  },
+  "ref": "54bff6adf202669c002bbb7fc91f437229363e9b",
+  "release_check": "64aabc81d034323ee5fcebddc41fb52039e5a809123b5bb1b275ce6441881f5f",
+  "retained_audit": [
+    {
+      "deliveries": 1,
+      "executions": 4,
+      "matched_replies": 3,
+      "rounds": 3,
+      "status": "completed",
+      "tracked_calls": 3
+    },
+    {
+      "deliveries": 1,
+      "executions": 2,
+      "matched_replies": 0,
+      "rounds": 1,
+      "status": "completed",
+      "tracked_calls": 0
+    }
+  ],
+  "review": "9674a9b40ee4aee39c9b17380b7d7bf5c5344e46",
+  "reviewer": "Codex independent reviewer /root/review114",
+  "rollback": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
+  "rollback_scope": "Restore the saved dispatch unit and two private policy files in a safe window, reload systemd and verify both services and all retained jobs. Keep the jobs database and workers intact.",
+  "shared_services": {
+    "at": 1798628607.697469,
+    "backup": "/var/backups/am114-dispatch-policy-54bff6a-9n1dts87",
+    "files": {
+      "/etc/systemd/system/am114-dispatch.service": "5b2a0c76cd56e06dd20d463f4072f93ba7b4d43b0a7516566738219675198308",
+      "/opt/am114-policy/am_runtime/utils/scheduler_store.py": "3e5828fc3a998b7e5504ccfbb51c9674e66549165ed839dee7fc93b147b31c28",
+      "/opt/am114-policy/monitor/policy_service.py": "c7f6b8fd7decee854695dce48b2a99615674347be940e11b9f150716361a47a2",
+      "/opt/am114-pool/releases/1a7de032ecf75988b3653c8603ddfe90b5b20eaa/dispatcher/pool_dispatch.py": "880ac59d7cc4cdeaa18f3b140715345367b6ecb40b55fb833ba7f1da9af4a803",
+      "/opt/am114-pool/releases/1a7de032ecf75988b3653c8603ddfe90b5b20eaa/dispatcher/scheduler_store.py": "511745d07baf1c3d3930c50007da047911e5db332dd5052bbc2939d46b967e40",
+      "/opt/am114-pool/releases/54bff6adf202669c002bbb7fc91f437229363e9b/dispatcher/pool_dispatch.py": "54496f8d65e2d70f8cee4efb2597b06c5874e5b46c9bbf7ceb45574d868a9e6f",
+      "/opt/am114-pool/releases/54bff6adf202669c002bbb7fc91f437229363e9b/dispatcher/scheduler_store.py": "3e5828fc3a998b7e5504ccfbb51c9674e66549165ed839dee7fc93b147b31c28"
+    },
+    "heartbeats": {
+      "8180": 406286,
+      "8181": 406555,
+      "8182": 406780,
+      "8183": 416798,
+      "8184": 426203,
+      "8185": 410906,
+      "8186": 409934,
+      "8187": 407145
+    },
+    "pids": {
+      "dispatch": 443424,
+      "policy": 443429
+    },
+    "retained": 2,
+    "settings": {
+      "base_limit": 2,
+      "burst_limit": 6,
+      "enabled": true,
+      "max_cpu_percent": 80,
+      "max_load_per_cpu": 0.85,
+      "min_available_memory_gib": 6,
+      "reserved_workers": 2,
+      "resume_cpu_percent": 70
+    }
+  },
+  "suites": {
+    "candidate": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": 122,
+      "skipped": 0,
+      "suite": "full"
+    },
+    "current": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
+      "passed": 79,
+      "skipped": 0,
+      "suite": "candidate"
+    },
+    "stable": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": 122,
+      "skipped": 0,
+      "suite": "full"
+    }
+  },
+  "unchanged": [
+    "workers",
+    "monitor",
+    "staff",
+    "providers",
+    "schema"
+  ],
+  "worker_pids_unchanged": {
+    "8180": 406286,
+    "8181": 406555,
+    "8182": 406780,
+    "8183": 416798,
+    "8184": 426203,
+    "8185": 410906,
+    "8186": 409934,
+    "8187": 407145
+  }
+}

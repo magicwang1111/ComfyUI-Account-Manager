@@ -17635,7 +17635,7 @@
       "output_node": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
       "required/custom_height": "dd33def6add97e717f8c12cf92071f820ed487682c37005a5648489cc23a1d6f",
       "required/custom_width": "dd33def6add97e717f8c12cf92071f820ed487682c37005a5648489cc23a1d6f",
-      "required/image": "1c470caca361fa8ae3e26184daf105bed901cb4d3910a54aec07b60b5671a2c3",
+      "required/image": "f946baa34c86cdd67180a00b49b7d589a9cd7cfde95a518ebe751dca6400fa56",
       "required/order": "3afb6a1b5339aa8f50b6388f82f894130700763221c4941865d9179c908f09df"
     },
     "VHS_LoadImages": {
@@ -31442,8 +31442,8 @@
       "required/order": "a4226181b332f1e7cbc54d4dda0cf4e3b97144f956dae03d821293807132132d"
     }
   },
-  "production": "f361edc13ecbb32c6e3e5d817accf7af037b6d88ba755ff0835fa8bdb9093823",
-  "ref": "3f2210bbc0c8ebfceb92ed47d55e2683785cf2af",
+  "production": "dc7caea29bd0b08de5e7b0b7e8c22b567b4b5703fb9364f592b3dcdf11f4c88d",
+  "ref": "54bff6adf202669c002bbb7fc91f437229363e9b",
   "registry": {
     "Audio Cut (mtb)": "am114-compat",
     "BatchImagesNode": "comfy_extras",
@@ -31775,7 +31775,7 @@
     "tests/test_local_policy.py": 1,
     "tests/test_manage_frontend_revision.py": 5,
     "tests/test_mfa.py": 4,
-    "tests/test_mixed_114.py": 2,
+    "tests/test_mixed_114.py": 4,
     "tests/test_monitor_administration.py": 4,
     "tests/test_monitor_data_review.py": 8,
     "tests/test_monitor_deploy.py": 2,
@@ -31857,7 +31857,7 @@
   "versions": {
     "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
     "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
-    "shared": "401bb3a4c2673e2a4f7282e2204a879d459a4866ca97e33a65a6f09249b941d9",
+    "shared": "146ada98aca7965f9e8b4a0a9dccd697342918c99316efbde8f3d0760ab3c2c6",
     "worker": {
       "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
