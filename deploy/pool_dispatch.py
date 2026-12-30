@@ -74,8 +74,10 @@ def next_job(store, ready, cursor):
         if port not in ready:
             continue
         current = ready[port]
+        # Dynamic quotas cover running executions, even when pressure stops borrowing.
+        # Explicitly reverting to the fixed policy restores its in-flight quota.
         result = store.claim(port, current['pid'], 'api', worker_epoch=current['epoch'],
-                             with_claim=True, respect_draining=True, count_inflight=True)
+                             with_claim=True, respect_draining=True, count_inflight=not store.dynamic.enabled)
         if result:
             (item, claim) = result
             return port, item[1], claim, 8179 + item[3]['home']
@@ -359,7 +361,7 @@ def application(store, endpoints, gateway_uid):
 if __name__ == '__main__':
     import pwd
     import subprocess
-    from scheduler_store import SchedulerStore
+    from scheduler_store import SchedulerStore, scheduler_options_114
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     trial = os.getenv('AM114_ACCEPTANCE') == '1'
     prefix = '/run/am114-pool-test-' if trial else '/run/am114-canvas-'
@@ -368,9 +370,8 @@ if __name__ == '__main__':
     gateway_uid = pwd.getpwnam('am114mon').pw_uid
     policy = json.loads(Path('/opt/am114-policy/config.json').read_text())
     db = Path(os.environ['AM114_JOBS']) / 'scheduler.sqlite3'
-    store = SchedulerStore(db, attach_existing=not trial or db.exists(), **{k: policy[k] for k in (
-            'max_concurrent_jobs_per_user', 'admin_concurrency_limit', 'resource_concurrency_limits',
-            'dynamic_concurrency', 'worker_stale_seconds') if k in policy})
+    store = SchedulerStore(db, attach_existing=not trial or db.exists(), **scheduler_options_114(policy, pool=True))
+    LOG.info('API concurrency %s', store.dynamic.settings())
     runtime = Path(os.environ['RUNTIME_DIRECTORY'])
     sock = socket.socket(socket.AF_UNIX)
     sock.bind(str(runtime/'queue.sock'))

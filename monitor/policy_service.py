@@ -120,18 +120,15 @@ def application(root, config, monitor_uid):
     # Deployed as a namespace containing only the required pure Python modules.
     from am_runtime.utils.port_leases import PortLeases, DEFAULTS
     from am_runtime.utils.port_policy import PortPolicy
-    from am_runtime.utils.scheduler_store import SchedulerStore
+    from am_runtime.utils.scheduler_store import SchedulerStore, scheduler_options_114
     from am_runtime.utils.direct_gate import ResourceGate, SharedSampler
 
     jobs = root/'jobs'
     leases = PortLeases(root/'leases.sqlite3', {k: config[k] for k in DEFAULTS if k in config})
     leases.overview()
-    queue = SchedulerStore(jobs/'scheduler.sqlite3', attach_existing=True, **{
-        k: config[k] for k in ('max_concurrent_jobs_per_user','admin_concurrency_limit',
-        'resource_concurrency_limits','dynamic_concurrency','worker_stale_seconds') if k in config})
-    storage = MonitorStorage(jobs/'resource-monitor', 0)
-
     pool = os.getenv('AM114_POOL') == '1'
+    queue = SchedulerStore(jobs/'scheduler.sqlite3', attach_existing=True, **scheduler_options_114(config, pool=pool))
+    storage = MonitorStorage(jobs/'resource-monitor', 0)
 
     def gate_snapshot():
         gate = ResourceGate(leases, queue, root)

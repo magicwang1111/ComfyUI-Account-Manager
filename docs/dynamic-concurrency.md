@@ -32,3 +32,11 @@
 在仓库根目录运行 `python -m unittest tests.test_dynamic_concurrency tests.test_scheduler_store`。管理页的普通账号行显示基础值与最高值，单独设置的账号显示固定总并发。
 
 关闭 `enabled` 并重启实例即可恢复入队时的固定上限。无需清空队列或删除新增的 `api_burst_eligible` 列。
+
+## 114 共享 API 池
+
+114 的共享调度器和设置页策略服务使用 `scheduler_options_114` 读取同一份策略。共享池默认开启动态并发，沿用 `dynamic_concurrency` 的基础值、上限、预留实例数和资源阈值。通用配置的 `enabled` 仍用于非共享池。114 共享池使用独立的顶层布尔值 `pool_dynamic_concurrency_enabled`，避免安装时继承通用节点的关闭默认值。
+
+动态模式只统计正在执行的任务。外部等待和已经回队但尚未领取的恢复任务都不占执行名额。恢复时仍须重新竞争名额。资源紧张时停止借用，等待任务继续释放名额。此策略不限制供应商已受理而尚未返回的请求总量。单独配置的账号和 CPU 临时限制仍优先于动态借用。
+
+共享服务升级时，调度器需同时发布 `deploy/pool_dispatch.py` 和 `utils/scheduler_store.py`，策略服务需同时发布 `monitor/policy_service.py` 和它的 `am_runtime/utils/scheduler_store.py`。两边各自从同一提交取文件。仅切换 Worker 不会使共享策略生效。核对调度器启动记录与管理页，均应显示基础 2、上限 6、预留 2。通过已审查的共享服务变更把 `pool_dynamic_concurrency_enabled` 设为 `false` 并重启两个服务可回退为原固定在途配额，此时新任务重新计入等待及已回队的恢复任务。无需清空队列或重发订单。

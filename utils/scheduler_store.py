@@ -67,6 +67,19 @@ def is_sqlite_busy(error: BaseException) -> bool:
     )
 
 
+def scheduler_options_114(config, *, pool):
+    """Keep the 114 dispatcher and its policy API on the same concurrency settings."""
+    options = {k: config[k] for k in (
+        'max_concurrent_jobs_per_user', 'admin_concurrency_limit', 'resource_concurrency_limits',
+        'dynamic_concurrency', 'worker_stale_seconds') if k in config}
+    if pool:
+        # The generic node config defaults to fixed quotas. Only the shared API pool
+        # opts into borrowing, retaining its CPU, memory and worker reserve thresholds.
+        dynamic = options.get('dynamic_concurrency', {})
+        options['dynamic_concurrency'] = {**dynamic, 'enabled': config.get('pool_dynamic_concurrency_enabled', True)}
+    return options
+
+
 class DynamicConcurrency:
     """Only ordinary API jobs may borrow slots. Sample outside the SQLite writer lock."""
 

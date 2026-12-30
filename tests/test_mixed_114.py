@@ -123,3 +123,74 @@ async def test_stale_dispatch_snapshot_cannot_fail_parked_job(tmp_path, resume):
     await driver.settle(*args,fresh=False)
     driver.call.assert_not_awaited()
     assert store.get_job(job)['status'] == ('running' if resume else 'waiting')
+
+
+@pytest.mark.parametrize('healthy,capacity', [(True, 6), (False, 2)])
+def test_dynamic_dispatch_releases_waiting_slots(tmp_path, healthy, capacity):
+    _, dispatch, db = modules('')
+    store = db.SchedulerStore(tmp_path/'scheduler.sqlite3', resource_concurrency_limits={'api': 2},
+                              dynamic_concurrency={'enabled': True, 'burst_limit': 6, 'reserved_workers': 2})
+    store.dynamic.healthy = lambda: healthy
+    ready = {p: dict(pid=os.getpid(), epoch=uuid.uuid4().hex, started=time.time()) for p in dispatch.PORTS}
+    for port, state in ready.items():
+        dispatch.enroll(store, port, state)
+
+    def submit(owner):
+        job = str(uuid.uuid4())
+        dispatch.admit(store, job, owner, 1, False)
+        return job
+
+    waiting = [submit('alice') for _ in range(2)]
+    for job in waiting:
+        port, actual, claim, _ = dispatch.next_job(store, ready, 0)
+        assert actual == job
+        store.suspend(job, port, claim_id=claim, keep_last_port=True)
+    assert not dispatch.snapshot(store)[0]
+    jobs = [submit('alice') for _ in range(8)]
+    started = []
+    while item := dispatch.next_job(store, ready, 0):
+        started.append(item)
+    assert [item[1] for item in started] == jobs[:capacity]
+    other = submit('bob')
+    assert dispatch.next_job(store, ready, 0)[1] == other
+    assert store.resume(waiting[0], expected_round=1)
+    assert not store.resume(waiting[0], expected_round=1)
+    assert dispatch.next_job(store, ready, 0) is None
+    port, job, claim, _ = started[0]
+    assert store.complete(job, port, True, claim_id=claim)
+    assert dispatch.next_job(store, ready, 7)[:2] == (8187, waiting[0])
+    assert dispatch.next_job(store, ready, 0) is None
+
+
+def test_pool_policy_reopens_existing_queue(tmp_path):
+    _, dispatch, db = modules('')
+    path = tmp_path/'scheduler.sqlite3'
+    policy = dict(max_concurrent_jobs_per_user=6, resource_concurrency_limits={'api': 2},
+                  dynamic_concurrency=dict(enabled=False, base_limit=2, burst_limit=6,
+                                           reserved_workers=2, max_cpu_percent=78))
+    original = db.SchedulerStore(path, **policy)
+    ready = {p: dict(pid=os.getpid(), epoch=uuid.uuid4().hex, started=time.time()) for p in range(8180, 8185)}
+    for port, state in ready.items():
+        dispatch.enroll(original, port, state)
+    jobs = [str(uuid.uuid4()) for _ in range(6)]
+    for job in jobs:
+        dispatch.admit(original, job, 'alice', 1, False)
+    for job in jobs[:2]:
+        port, actual, claim, _ = dispatch.next_job(original, ready, 0)
+        assert actual == job
+        original.suspend(job, port, claim_id=claim, keep_last_port=True)
+    assert dispatch.next_job(original, ready, 0) is None
+
+    def reopen(config, pool=True):
+        return db.SchedulerStore(path, attach_existing=True, **db.scheduler_options_114(config, pool=pool))
+
+    store = reopen(policy)
+    assert store.dynamic.enabled and store.dynamic.max_cpu == 78
+    assert not reopen(policy, pool=False).dynamic.enabled
+    assert not reopen(dict(policy, pool_dynamic_concurrency_enabled=False)).dynamic.enabled
+    assert not policy['dynamic_concurrency']['enabled']
+    store.dynamic.healthy = lambda: True
+    # Five available workers less two reserved. No need to re-enqueue existing jobs.
+    assert [dispatch.next_job(store, ready, 0)[1] for _ in range(3)] == jobs[2:5]
+    assert dispatch.next_job(store, ready, 0) is None
+    assert [row['prompt_id'] for row in dispatch.suspended(store)] == jobs[:2]
