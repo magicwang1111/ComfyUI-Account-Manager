@@ -1,0 +1,1 @@
+{"check": "comfy_helpers", "paid_calls": 0, "passed": true, "ref": "54bff6adf202669c002bbb7fc91f437229363e9b", "results": {"failed": 0, "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2", "passed_cases": 1, "skipped": 0}, "target": "isolated"}

@@ -1,0 +1,1 @@
+{"check": "worker_release", "paid_calls": 0, "passed": true, "ref": "54bff6adf202669c002bbb7fc91f437229363e9b", "results": {"active_jobs": 0, "heartbeat_pid": 430680, "idle": true, "release_confirmed": true, "result_retrieved": true, "worker_pid": 430680}, "target": "isolated"}
