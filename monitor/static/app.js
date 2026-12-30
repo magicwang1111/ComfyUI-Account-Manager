@@ -2,7 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const workbenchViews = {security: ['安全中心', '管理身份验证、登录设备、在线会话和访问策略。'], resources: ['资源与连接监控', '连接、页面与服务器资源状态。'], accounts: ['账户管理', '创建账户、重置密码与调整个人任务并发。'], administration: ['端口访问管理', '管理全局策略、用户额度与端口租约。'], uploads: ['素材上传监控', '查看上传速度、历史记录与异常诊断。'], 'api-management': ['API 管理', '管理普通用户直连请求、资源保护和素材上传限制。']};
-  const views = {overview: ["监控总览", "实例运行、服务器负载与每一次任务结果，一览无余。"], jobs: ["运行记录", "从结果追溯任务，按用户、端口与异常类别查询。"], users: ["用户统计", "以稳定用户 ID 归属，了解每位用户的任务使用情况。"], trends: ["使用趋势", "区分提交批次与结束吞吐，按时间观察变化。"], instances: ["实例详情", "进程、心跳与任务共同确认的实时状态。"]};
+  const views = {overview: ["监控总览", "实例运行、服务器负载与每一次任务结果，一览无余。"], jobs: ["运行记录", "点击每行左侧的「任务详情 · API 审计」，查看供应商响应与失败原因。"], users: ["用户统计", "以稳定用户 ID 归属，了解每位用户的任务使用情况。"], trends: ["使用趋势", "区分提交批次与结束吞吐，按时间观察变化。"], instances: ["实例详情", "进程、心跳与任务共同确认的实时状态。"]};
   const labels = {alive: "线程存活", dead: "线程退出", blocked: "领取已阻断", starting: "尚未观测", startup_timeout: "启动待核对", completed: "成功", failed: "失败", cancelled: "已取消", worker_lost: "实例失联", queued: "排队中", running: "执行中", waiting: "等待恢复", online: "在线", idle: "空闲", busy: "执行中", offline: "离线", heartbeat_timeout: "心跳超时", stale: "心跳超时", process_exited: "进程退出", exited: "进程退出", unknown: "未知", unregistered: "未注册", identity_conflict: "身份待核对", conflict: "待核对", draining: "排空中", maintenance: "维护中", polling: "云端处理中", receiving: "接收结果", succeeded: "调用成功", submitting: "正在提交", submission_unknown: "提交结果待核实", staged: "已记录意图", ready: "待提交", cancel_requested: "请求取消", terminal: "已结束"};
   const reasons = {
     input_moderation: "输入内容审核未通过", output_moderation: "生成结果审核未通过", content_moderation: "内容安全审核未通过",
@@ -145,6 +145,9 @@
     const rows = jobs.map(job => {
       const time = el("div", "nowrap mono", date(active ? job.submitted_at : job.finished_at));
       if (!active && !job.finished_at) time.append(el("span", "table-sub", "未记录结束时间"));
+      const inspect = button("任务详情 · API 审计", () => openDetail(job.prompt_id));
+      inspect.style.display = "block";
+      time.append(inspect);
       const ports = el("div", "nowrap mono", `${safeValue(job.ingress_port)} → ${safeValue(job.worker_port)}`);
       if (releasedPort(job)) ports.append(el("span", "table-sub", `上次执行端口已释放 · 第 ${job.wait_round} 轮`));
       const summary = el("div", "summary-cell"); summary.append(el("span", null, job.summary || (job.status === "completed" ? "执行完成" : active ? "当前调度状态" : "未记录明确原因")));
@@ -536,7 +539,7 @@
     fields.forEach(([key, value]) => { const item = el("div", "detail-item"); item.append(el("dt", null, key)); const dd = el("dd"); if (value instanceof Node) dd.append(value); else dd.textContent = safeValue(value); item.append(dd); grid.append(item); }); section.append(grid); return section;
   }
   async function openDetail(promptId) {
-    state.detailReturn = document.activeElement; state.detailId = promptId; $("task-detail").hidden = false; $("detail-backdrop").hidden = false; document.body.style.overflow = "hidden"; loading($("detail-content")); $("detail-close").focus();
+    state.detailReturn = document.activeElement; state.detailId = promptId; $("task-detail").hidden = false; $("task-detail").scrollTop = 0; $("detail-content").scrollTop = 0; $("detail-backdrop").hidden = false; document.body.style.overflow = "hidden"; loading($("detail-content")); $("detail-close").focus();
     try {
       const result = await api(`jobs/${encodeURIComponent(promptId)}`); if (state.detailId !== promptId) return; const job = result.item || result.job || result;
       const content = $("detail-content"); content.replaceChildren(); const top = el("div", "detail-status"); top.append(badge(job.status), jobSource(job), el("span", "muted", `核对 ${date(job.last_checked_at)}`)); content.append(top, el("p", "detail-id mono", job.prompt_id));
@@ -552,6 +555,34 @@
           if (job.message_state === "redacted") error.append(el("p", "table-sub", "消息中的敏感内容已脱敏。"));
         } else error.append(el("p", null, job.message_note || "未找到可展示的错误消息。"));
         content.append(error);
+      }
+      {
+        const audit = el("section", "detail-section");
+        audit.append(el("h3", null, "供应商 API 审计 · 最近 100 条"));
+        if (!job.provider_audit?.length) {
+          const note = job.diagnostic_source === "legacy" ? "历史归档未导入供应商审计记录。"
+            : job.provider_audit == null ? "暂时无法读取审计记录，请稍后重试。"
+            : "此任务暂无供应商审计记录。审计启用前未保存的响应无法补录，空记录也不能证明供应商未受理。";
+          audit.append(el("p", "evidence-note", note));
+        }
+        const older = el("details");
+        if (job.provider_audit?.length > 3) older.append(el("summary", "link", `查看其余 ${job.provider_audit.length - 3} 条调用记录`));
+        for (const [index, row] of (job.provider_audit || []).entries()) {
+          const card = el("div", "cloud-call");
+          const stage = {request:"请求", poll:"查询", download:"下载", upload:"上传", stream:"流式请求"}[row.stage];
+          card.append(el("b", null, `节点 ${row.node} · ${row.node_type || row.provider} · ${stage || row.method}`));
+          const info = [date(row.recorded_at, true), row.method, row.http ? `HTTP ${row.http}` : row.transport,
+            row.status, row.code && `业务码 ${row.code}`, row.reason, row.fields?.join(", "), row.model,
+            row.repeats && `另有 ${row.repeats} 次相同响应`];
+          card.append(el("p", null, info.filter(Boolean).join(" · ")));
+          if (row.request_id) card.append(el("div", null, `Request ID ${row.request_id}`));
+          if (row.task_id) card.append(el("div", null, `返回 ID ${row.task_id}`));
+          const usage = Object.entries(row).filter(([k]) => k.endsWith("_tokens") || k.endsWith("TokenCount"));
+          if (usage.length) card.append(el("div", null, usage.map(([k,v]) => `${k} ${v}`).join(" · ")));
+          (index < 3 ? audit : older).append(card);
+        }
+        if (older.childElementCount) audit.append(older);
+        content.append(audit);
       }
       content.append(detailSection("任务归属与执行", [["归属账号", ownerLink(job)], ["用户 ID", job.owner_id], ["提交端口", job.ingress_port], [releasedPort(job) ? "上次执行端口（已释放）" : "可确认执行端口", job.worker_port], ["挂起 / 恢复轮次", job.wait_round], ["最终执行结果", labels[job.status] || "未知"]]));
       content.append(el("p", "evidence-note", job.attribution_note || "归属账号可核实，实际操作者未记录。执行端口仅为最新已知记录，不代表多轮执行的完整分布。"));
@@ -573,26 +604,6 @@
       if (job.cloud_calls?.length) job.cloud_calls.forEach(call => { const card = el("div", "cloud-call"); const head = el("div"); head.append(el("b", null, `节点 ${safeValue(call.node_id)} · ${safeValue(call.provider)}`), badge(call.state)); card.append(head, el("div", null, `供应商状态：${labels[call.provider_state] || safeValue(call.provider_state)}`)); if (call.summary || call.suggestion || call.hint) card.append(el("p", null, [call.summary, call.suggestion, call.hint].filter(Boolean).join(" "))); if (["submitting", "submission_unknown"].includes(call.state)) card.append(el("p", null, "先核实云端记录及结果，避免重复提交产生费用。")); cloud.append(card); });
       else cloud.append(el("p", "evidence-note", job.cloud_calls_unavailable || job.cloud_calls_available === false ? "云端调用来源暂不可用，任务调度结果仍可查看。" : "未发现可核实的云端调用记录，不据此推断供应商或失败原因。"));
       cloud.append(el("p", "evidence-note", "节点调用线索与任务最终结果分别展示。早期调用失败不覆盖最终成功；成功不代表用户已经下载结果。")); content.append(cloud);
-      if (job.provider_audit?.length || job.provider_audit === null) {
-        const audit = el("section", "detail-section");
-        audit.append(el("h3", null, "供应商 API 审计 · 最近 100 条"));
-        if (!job.provider_audit) audit.append(el("p", "evidence-note", "审计记录暂时不可用"));
-        for (const row of job.provider_audit || []) {
-          const card = el("div", "cloud-call");
-          const stage = {request:"请求", poll:"查询", download:"下载", upload:"上传", stream:"流式请求"}[row.stage];
-          card.append(el("b", null, `节点 ${row.node} · ${row.node_type || row.provider} · ${stage || row.method}`));
-          const info = [date(row.recorded_at, true), row.method, row.http ? `HTTP ${row.http}` : row.transport,
-            row.status, row.code && `业务码 ${row.code}`, row.reason, row.fields?.join(", "), row.model,
-            row.repeats && `另有 ${row.repeats} 次相同响应`];
-          card.append(el("p", null, info.filter(Boolean).join(" · ")));
-          if (row.request_id) card.append(el("div", null, `Request ID ${row.request_id}`));
-          if (row.task_id) card.append(el("div", null, `返回 ID ${row.task_id}`));
-          const usage = Object.entries(row).filter(([k]) => k.endsWith("_tokens") || k.endsWith("TokenCount"));
-          if (usage.length) card.append(el("div", null, usage.map(([k,v]) => `${k} ${v}`).join(" · ")));
-          audit.append(card);
-        }
-        content.append(audit);
-      }
       if (job.source_missing) content.append(el("div", "notice warning", "该任务在源库中已不可见，当前展示最后一次观测到的记录。"));
     } catch (cause) { if (state.detailId === promptId) empty($("detail-content"), "任务详情暂不可用", cause.message); }
   }
