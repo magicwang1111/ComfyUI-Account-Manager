@@ -1,0 +1,17 @@
+[Unit]
+Description=114 scheduler HTTP audit writer for %i
+[Service]
+User=comfy114
+Environment=PYTHONPATH=/opt/am114-policy/deps
+ExecStart=/usr/bin/python3 -B -s /opt/am114-audit/provider_audit_writer.py %i
+ProtectSystem=strict
+ReadWritePaths=/var/lib/am114-jobs
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+UMask=0007
+Restart=on-failure
+RestartSec=3

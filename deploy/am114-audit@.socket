@@ -1,0 +1,9 @@
+[Unit]
+Description=114 private HTTP audit channel for %i
+[Socket]
+ListenDatagram=/opt/am114-providers/root-%i/api-audit.sock
+SocketGroup=am114-p-%i
+SocketMode=0620
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target
