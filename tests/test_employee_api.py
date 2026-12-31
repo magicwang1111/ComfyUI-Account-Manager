@@ -545,3 +545,39 @@ def test_two_hour_initialization(staff,monkeypatch,elapsed):
         assert api.authorize(auth,ctx,headers,'me')
         monkeypatch.setattr(api,'time',SimpleNamespace(time=lambda:status['issued']+86401))
         assert api.authorize(auth,ctx,headers,'history')
+
+
+def test_device_check_before_otp_and_persistent_restart(staff, tmp_path, monkeypatch):
+    from monitor.staff_114 import pickup_cipher
+    auth, ctx, otp = staff
+    monkeypatch.setenv('AM114_PERSIST_PICKUP','1')
+    monkeypatch.setenv('CREDENTIALS_DIRECTORY',str(tmp_path))
+    with pytest.raises(FileNotFoundError):
+        pickup_cipher()
+    (tmp_path/'employee-pickup.key').write_bytes(Fernet.generate_key())
+    auth.pickup = pickup_cipher()
+    # Keep the device and browser valid beyond the two-hour pickup boundary.
+    with auth.store.db(True) as db:
+        db.execute('UPDATE device_requests SET expires=?',(time.time()+9000,))
+        db.execute('UPDATE sessions SET until=?',(time.time()+9000,))
+    assert api.check_device(auth,ctx)[0]=='u'
+    with auth.store.db() as db:
+        assert not db.execute('SELECT 1 FROM employee_grants').fetchone()
+        assert not db.execute('SELECT 1 FROM employee_binding').fetchone()
+    api.portal(auth,ctx,'s','u','apply',otp.now())
+    issued = api.portal(auth,ctx,'s','u')['issued']
+    auth.pickup = pickup_cipher()
+    assert api.portal(auth,ctx,'s','u')['state']=='pending'
+    with pytest.raises(Denied,match='api_ip_denied'):
+        api.check_device(auth,dict(ctx,peer='127.0.0.2',ip='127.0.0.2'))
+    original=api.pickup(auth,ctx)['credential']
+    auth.pickup=pickup_cipher()
+    assert original==api.pickup(auth,ctx)['credential'] and api.portal(auth,ctx,'s','u')['issued']==issued
+    with monkeypatch.context() as clock:
+        clock.setattr(time,'time',lambda:issued+7200)
+        assert api.portal(auth,ctx,'s','u')['state']=='expired'
+        with pytest.raises(Denied,match='activation_expired'):
+            api.pickup(auth,ctx)
+    auth.user['disabled']=True
+    with pytest.raises(Denied,match='account_restricted'):
+        api.check_device(auth,ctx)

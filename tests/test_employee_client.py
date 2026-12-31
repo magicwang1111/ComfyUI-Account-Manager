@@ -355,3 +355,61 @@ def test_mac_python_transport(tmp_path,monkeypatch):
     with pytest.raises(APIError) as err:
         mac.transport('ACTIVATE','/am/api/me')
     assert err.value.data['error']=='multiple_devices'
+
+
+def test_mac_registered_preflight_zero_identities(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    from comfy_am import mac_keychain as mac
+    monkeypatch.setattr(mac,'sys',SimpleNamespace(platform='darwin'))
+    monkeypatch.setattr(mac.Path,'home',lambda:tmp_path)
+    label='MAC-123456789A'
+    fp='c'*64
+    calls=[]
+    def run(args,stdin=b''):
+        if args[0]=='/usr/bin/security':
+            return b'0 valid identities found'
+        calls.append(args[-1])
+        assert args[args.index('--cert')+1]==label and stdin==b'X-AM-Install: 1\n'
+        assert args[-1]==mac.BASE+'/am/api/device-check'
+        result=dict(asset=label,certificate=fp,account='D'*40)
+        return json.dumps(result).encode()+b'\n200\tapplication/json'
+    monkeypatch.setattr(mac,'_run',run)
+    with pytest.raises(APIError,match='证书'):
+        mac.device_check(label,'a'*64)
+    assert not mac._selector().exists()
+    assert mac.device_check(label,fp)['device_valid']
+    assert mac._identity()==('D'*40,label)
+    assert len(calls)==2 and 'am_live_' not in mac._selector().read_text()
+    for bad in ('CSSMERR_TP_CERT_EXPIRED','CSSMERR_TP_CERT_REVOKED','CSSMERR_TP_TRUST_SETTING_DENY'):
+        monkeypatch.setattr(mac,'_run',lambda args:f'  1) {"D"*40} "{label}" ({bad})'.encode())
+        with pytest.raises(APIError) as err:
+            mac.device_check(label,fp)
+        assert err.value.data['error']=='mac_identity_rejected'
+        with pytest.raises(APIError,match='证书'):
+            mac._identity()
+    entry=f'  1) {"D"*40} "{label}" (CSSMERR_TP_NOT_TRUSTED)\n'.encode()
+    monkeypatch.setattr(mac,'_run',lambda args:entry*2)
+    assert mac._identity()==('D'*40,label)
+    other=entry.replace(b'D'*40,b'E'*40)
+    for listing in (entry+other,other,entry.rstrip()+b' (unknown)'):
+        monkeypatch.setattr(mac,'_run',lambda args:listing)
+        with pytest.raises(APIError) as blocked:
+            mac._identity()
+        assert blocked.value.data['error'] in ('multiple_devices','mac_identity_rejected')
+    import comfy_am as sdk
+    for failure in ('mac_identity_rejected','mac_identity_unavailable','tls_verification_failed'):
+        def denied(*args,**kwargs):
+            raise APIError(failure)
+        with pytest.raises(APIError) as error:
+            ComfyClient(denied,tmp_path/'api.sqlite').doctor()
+        checks=error.value.data['checks']
+        assert not checks['https'] and not checks['local_auth']
+        assert failure in sdk.PRE_ADMISSION
+    for code in [58,60,7]:
+        def failed(args,stdin=b''):
+            if args[0]=='/usr/bin/security':return b''
+            raise mac.subprocess.CalledProcessError(code,args)
+        monkeypatch.setattr(mac,'_run',failed)
+        with pytest.raises(APIError) as err:
+            mac.device_check(label,fp)
+        assert err.value.data['error']=={58:'mac_identity_unavailable',60:'tls_verification_failed',7:'network_error'}[code]

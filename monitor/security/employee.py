@@ -100,8 +100,7 @@ def pending(auth, row, now):
     if not row['pickup'] or row['issued']+PICKUP_SECONDS <= now:
         return False
     try:
-        # The pickup key is deliberately process-local. A restart ends collection,
-        # but an already sealed credential can still finish /me until the deadline.
+        # A rotated or ephemeral pickup key ends collection. Never extend the deadline.
         auth.pickup.decrypt(row['pickup'], ttl=PICKUP_SECONDS)
         return True
     except InvalidToken:
@@ -161,6 +160,19 @@ def portal(auth, ctx, sid, uid, action='status', otp=''):
                     issued=row['issued'] if row else None, last=row['last'] if row else None,
                     state='inactive' if not row else 'active' if row['last'] else
                     'pending' if pending(auth, row, now) else 'expired')
+
+
+def check_device(auth, ctx):
+    """Check only the presented mTLS identity. Never issue, bind or consume a grant."""
+    with auth.store.db(True) as db:
+        reg, policy = device(auth, db, ctx)
+        enabled(policy)
+        require_proof(db, ctx, reg['uid'])
+        bound = db.execute('SELECT * FROM employee_binding WHERE uid=?', (reg['uid'],)).fetchone()
+        if bound:
+            check_binding(bound, reg, ctx)
+        auth.store.log(db, ctx, 'employee_device_check', reg['username'])
+        return reg['uid'], policy, reg['asset']
 
 
 def bootstrap(auth, ctx):

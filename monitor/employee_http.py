@@ -149,6 +149,7 @@ async def portal(request, auth, sid, uid, limits=None):
     # Python edition is an explicit deployment choice. Never infer it from a broken signed archive.
     if result.get('eligible') and result.get('verified') and package_digest('mac_python'):
         result['mac_python'] = True
+        result['certificate'] = request['security']['certificate']
     if (result.get('state') in ('inactive','expired') and result['eligible'] and result['enabled']
             and result['verified'] and result['device_match']):
         # Use the same cached digest check as download. Recheck on application before consuming OTP.
@@ -246,6 +247,20 @@ async def route(request, auth, tracking, uploads, slots):
     path, method, ctx = request.path, request.method, request['security']
     if any(k in request.headers for k in ('Upgrade','Cookie','Origin','X-AM-Web-Grant','Sec-Fetch-Site')):
         raise Denied('api_scope_denied')
+    if path == '/am/api/device-check':
+        if (method != 'GET' or request.query_string or request.can_read_body or 'Authorization' in request.headers
+                or request.headers.getall('X-AM-Install', []) != ['1']):
+            raise Denied('api_scope_denied')
+        cert = request.transport.get_extra_info('ssl_object').getpeercert(binary_form=True)
+        if not cert or hashlib.sha256(cert).hexdigest() != ctx['certificate']:
+            raise Denied('api_device_denied')
+        uid, policy, asset = await asyncio.to_thread(employee.check_device, auth, ctx)
+        request['user_id'] = uid
+        auth.store.traffic.acquire(request, {**policy,'mode':'enforce'}, False, 'am/api/device-check')
+        # The SHA-1 label is only the existing macOS keychain account name.
+        return web.json_response(dict(asset=asset, certificate=ctx['certificate'],
+                                      account=hashlib.sha1(cert, usedforsecurity=False).hexdigest().upper()),
+                                 headers={'Cache-Control':'no-store'})
     if path in CLIENT_ROUTES:
         if (method!='GET' or request.query_string or request.can_read_body or 'Authorization' in request.headers
                 or request.headers.getall('X-AM-Install',[])!=['1']):

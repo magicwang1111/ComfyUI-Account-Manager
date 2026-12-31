@@ -21,12 +21,21 @@ ROOT = Path(__file__).resolve().parent.parent
 COOKIE = '__Host-am_staff'
 
 
+def pickup_cipher():
+    # Only the staff gateway receives this independent systemd credential.
+    # A configured gateway must never silently rotate it on restart.
+    if os.getenv('AM114_PERSIST_PICKUP') == '1':
+        key = Path(os.environ['CREDENTIALS_DIRECTORY']) / 'employee-pickup.key'
+        return Fernet(key.read_bytes())
+    return Fernet(Fernet.generate_key())
+
+
 class Staff:
     def __init__(self, path):
         self.users_db = account_store()(path)
         self.store = Store(path)
         self.store.initialize()
-        self.pickup = Fernet(Fernet.generate_key())
+        self.pickup = pickup_cipher()
         self.codec = Fernet(Fernet.generate_key())
 
     def create_access_token(self, data, expire_minutes):

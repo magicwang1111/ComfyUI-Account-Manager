@@ -223,17 +223,35 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                 sha=hashlib.sha256(win.read_bytes()).hexdigest()
                 monkeypatch.setenv('AM114_MAC_PYTHON_SHA256',sha)
                 await staff.reload()
+                await capture('apply')
                 await staff.get_by_role('button',name='申请 API',exact=True).click()
                 await staff.get_by_text('使用 Mac Python 版',exact=False).wait_for()
+                await capture('verify')
+                await staff.get_by_text('复制设备自检说明',exact=True).click()
+                diagnostic=await staff.evaluate('window.copied')
+                assert '/am/api/device-check' in diagnostic and '/am/api/client/' not in diagnostic
+                assert hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest() in diagnostic
+                assert 'am_live_' not in diagnostic and otp.secret not in diagnostic
+                async with aiohttp.ClientSession() as probe_session:
+                    check=origin+'/am/api/device-check'
+                    headers={'X-AM-Install':'1'}
+                    for bad in ({},{**headers,'Cookie':'x=1'},{**headers,'Authorization':'invalid'}):
+                        assert (await probe_session.get(check,headers=bad,ssl=client)).status==403
+                    r=await probe_session.get(check,headers=headers,ssl=client)
+                    assert r.status==200 and (await r.json())['asset']==req['asset']
+                with store.db() as db:
+                    assert not db.execute('select 1 from employee_grants').fetchone()
                 offset+=30
                 await staff.get_by_label('谷歌动态验证码').fill(otp.at(time.time()+offset))
                 await staff.get_by_text('验证并开通').click()
+                await capture('copy')
                 await staff.get_by_text('复制给 AI 的说明',exact=True).click()
                 note=await staff.evaluate('window.copied')
                 path='/am/api/client/mac_python'
                 assert path in note and sha in note and 'python3 -I -S -B' in note
                 assert req['asset'].startswith('MAC-') and '--cert '+req['asset'] in note
                 assert hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()[-12:] in note
+                assert 'device-check --asset '+req['asset'] in note and '/am/api/device-check' in note
                 assert 'find-identity -p ssl-client' in note and 'login.keychain-db' in note
                 assert 'find-certificate -a -Z' in note and '不修改信任' in note
                 assert all(text not in note for text in ('am_live_',otp.secret,'codesign','/am/api/activate'))
@@ -248,6 +266,7 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                     auth_header={'Authorization':'Bearer '+(await r.json())['credential']}
                     assert (await sdk.get(origin+'/am/api/me',ssl=client,headers=auth_header)).status==200
                     await staff.get_by_text('API 已开通').wait_for()
+                    await capture('active')
                     await staff.get_by_text('验证连接',exact=True).click()
                     await staff.get_by_text('请让本机 AI 执行刚复制',exact=False).wait_for()
                     assert '禁止重新领取' in await staff.evaluate('window.copied')

@@ -59,6 +59,10 @@ function form(s) {
         await show();
     });
     code.onkeydown=e=>{if(e.key==='Enter') verify.click();};
+    if (edition(s)==='mac_python' && macProbe(s)) {
+        button('复制设备自检说明',()=>copyText(macProbe(s)+'仅自检，不下载、不申请、不激活、不提交。'));
+        add('div','首次接入遇到问题，可先把自检说明交给本机 AI，无需验证码。');
+    }
     button('返回',show); button('关闭',()=>panel.close()); code.focus();
 }
 function available(s) {
@@ -107,6 +111,23 @@ async function show(start=false) {
         if (confirm('立即撤销程序授权？重新申请需要新的动态码。')) {await call({action:'revoke'});await show();}
     });
 }
+function macProbe(s) {
+    if (!/^MAC-[0-9A-F]{10}$/.test(s.asset) || !/^[a-f0-9]{64}$/.test(s.certificate) ||
+        s.device!==s.certificate.slice(-12)) return '';
+    return `请在登录网页的同一 macOS 用户下操作，不用 sudo。仅验证连接，不读取或展示任何凭据。设备 ${s.asset}，登记证书 SHA-256 ${s.certificate}。用 /usr/bin/security find-identity -p ssl-client "$HOME/Library/Keychains/login.keychain-db" 和 find-certificate -a -Z -c ${s.asset} 辅助诊断，不打印清单。发现过期、撤销、明确拒绝信任或冲突证书就停止。身份枚举为 0 不能单独判定失败。先实际运行 /usr/bin/curl -q --cert ${s.asset} --noproxy '*' --proto '=https' --connect-timeout 10 --max-time 20 -sS -H 'X-AM-Install: 1' -w ' HTTP%{http_code}' https://172.16.4.114/am/api/device-check 。禁止重定向、代理、Cookie、Bearer，不修改信任，不导出私钥。仅 HTTP 200 且 asset 和 certificate 与上述登记值完全一致才通过。失败立即停止，报告错误码。curl 58 请核对钥匙串私钥访问权限和系统 curl 支持，60 核对 HTTPS 证书，api_ip_denied 请恢复原网络。`;
+}
+async function copyText(note) {
+    try {
+        await navigator.clipboard.writeText(note);
+        add('p','已复制，请粘贴给本机 Codex 或 Claude Code。');
+    } catch {
+        clearTimeout(timer);
+        const field=add('textarea','');
+        field.readOnly=true; field.value=note; field.rows=6; field.style.width='100%';
+        field.setAttribute('aria-label','给 AI 的说明'); field.select();
+        add('p','请复制选中的说明，交给本机 AI。完成后点「刷新」。');
+    }
+}
 function copyInstructions(s) {
     const platform=edition(s);
     const sha=s.client_sha256?.[platform];
@@ -114,12 +135,12 @@ function copyInstructions(s) {
         add('p','暂时无法核验本机工具，请联系管理员检查发布包。');
         return;
     }
-    if (platform==='mac_python' && (!/^MAC-[0-9A-F]{10}$/.test(s.asset) || !/^[a-f0-9]{12}$/.test(s.device))) {
+    if (platform==='mac_python' && !macProbe(s)) {
         add('p','无法核对本机 Mac 证书，请确认设备登记信息后刷新。');
         return;
     }
     const transport=platform==='mac_python'
-        ? `请使用登录网页的同一 macOS 用户，不用 sudo。用 /usr/bin/security find-identity -p ssl-client "$HOME/Library/Keychains/login.keychain-db" 查匹配身份，同一指纹去重。不能仅凭 -v 显示 0 判定未安装。用 /usr/bin/security find-certificate -a -Z -c ${s.asset} "$HOME/Library/Keychains/login.keychain-db" 核对公开证书 SHA-256 尾号 ${s.device}。只允许唯一匹配且在有效期内的 ${s.asset} 客户端身份。仅缺本地签发链时由网关通过 mTLS 校验，过期、吊销、明确拒绝或其他错误须停止。不修改信任，不导出私钥，不打印钥匙串清单。用系统 /usr/bin/curl -q --cert ${s.asset} 访问。`
+        ? `用上述系统 curl 及 --cert ${s.asset} 选择同一证书。`
         : mac ? '用系统 /usr/bin/curl -q（需支持钥匙串身份）和 --cert 选择钥匙串中唯一有效的 MAC- 加十位大写十六进制字符的员工证书，不能导出私钥。'
         : '用 Windows PowerShell 5.1 的 HttpClientHandler，禁用代理、重定向和 Cookie，选择 Cert:\\CurrentUser\\My 中唯一有效、含私钥且 CN 为 WIN- 加十位大写十六进制字符的员工证书。';
     const runtime=platform==='mac_python'
@@ -130,20 +151,8 @@ function copyInstructions(s) {
     const action=s.state==='pending'
         ? '先用 status --json 检查。只在尚无本机授权或旧授权已撤销时执行一次 activate --json。领取响应丢失先查 status，禁止反复申请。'
         : '当前已开通，只用现有授权，禁止重新领取。';
-    const note=`请在这台${mac?' Mac':' Windows 电脑'}上接入公司 ComfyUI，仅检查连接，不上传、不提交。仅复用与本说明版本、摘要均相符的已核验客户端。首次缺少工具时，${transport}仅从 https://172.16.4.114/am/api/client/${platform} 用 mTLS GET 获取公司通用 ZIP，带 X-AM-Install: 1，直连、验证 HTTPS、不跟随重定向、不带网页或 API 凭据，不直接调用领取接口。仅接受 HTTP 200 且 ZIP 的 SHA-256 严格等于 ${sha}。${runtime}${action}最后运行 doctor --json，后续按包内 Skill 操作。任何校验失败、证书不唯一或系统拦截都停止，不绕过安全检查。不要读取或展示密钥、私钥、密码或验证码。`;
-    const copy=async()=>{
-        try {
-            await navigator.clipboard.writeText(note);
-            add('p','已复制，请粘贴给本机 Codex 或 Claude Code。');
-        } catch {
-            // Keep a manual selection intact across the pending-state poll.
-            clearTimeout(timer);
-            const field=add('textarea','');
-            field.readOnly=true; field.value=note; field.rows=6; field.style.width='100%';
-            field.setAttribute('aria-label','给 AI 的说明'); field.select();
-            add('p','请复制选中的说明，交给本机 AI。完成后点「刷新」。');
-        }
-    };
+    const note=`请在这台${mac?' Mac':' Windows 电脑'}上接入公司 ComfyUI，仅检查连接，不上传、不提交。${platform==='mac_python'?macProbe(s):''}仅复用与本说明版本、摘要均相符的已核验客户端。首次缺少工具时，${transport}仅从 https://172.16.4.114/am/api/client/${platform} 用 mTLS GET 获取公司通用 ZIP，带 X-AM-Install: 1，直连、验证 HTTPS、不跟随重定向、不带网页或 API 凭据，不直接调用领取接口。仅接受 HTTP 200 且 ZIP 的 SHA-256 严格等于 ${sha}。${runtime}${platform==='mac_python'?`先执行 device-check --asset ${s.asset} --sha256 ${s.certificate} --json，成功后再继续。`:''}${action}最后运行 doctor --json，后续按包内 Skill 操作。任何校验失败、证书不唯一或系统拦截都停止，不绕过安全检查。不要读取或展示密钥、私钥、密码或验证码。`;
+    const copy=()=>copyText(note);
     button('复制给 AI 的说明',copy);
     return copy;
 }

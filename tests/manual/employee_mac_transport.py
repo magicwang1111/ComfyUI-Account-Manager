@@ -52,11 +52,18 @@ async def test_python_edition_mtls(staff, tmp_path, monkeypatch):
     monkeypatch.setattr(mac,'_run',curl)
     monkeypatch.setattr(mac,'BASE','https://'+host)
     try:
+        check = lambda: mac._http(str(tmp_path/'pair.pem'),'GET','/am/api/device-check')
+        assert (await asyncio.to_thread(check))['certificate']==fp
+        with auth.store.db() as db:
+            assert not db.execute('SELECT 1 FROM employee_grants').fetchone()
         employee.portal(auth,ctx,'s','u','apply',otp.now())
         first=await asyncio.to_thread(mac.transport,'ACTIVATE','/am/api/me')
         assert first['device_valid'] and first['ip_match'] and saved[fp] not in str(first)
         assert (await asyncio.to_thread(mac.transport,'GET','/am/api/me'))['eligible']
         address='127.0.0.2'
+        with pytest.raises(APIError) as mismatch:
+            await asyncio.to_thread(check)
+        assert mismatch.value.data['error']=='api_ip_denied'
         with pytest.raises(APIError) as err:
             await asyncio.to_thread(mac.transport,'GET','/am/api/me')
         assert err.value.data['error']=='api_ip_denied'
