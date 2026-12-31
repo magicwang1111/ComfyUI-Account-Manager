@@ -1,0 +1,33 @@
+{
+  "delivered": false,
+  "images": {
+    "8182": {
+      "dimensions": [
+        1752,
+        2336
+      ],
+      "job_hash": "33c9d01b81a145d5216a19da1c75965f4657b9b9838dcbdd56a2781d9e2a7274",
+      "metadata": false,
+      "png_bytes": 5281361,
+      "private": true,
+      "reply_bytes": 65482815,
+      "verified_pixels": true
+    },
+    "8184": {
+      "dimensions": [
+        1808,
+        2480
+      ],
+      "job_hash": "3a940ec182d1c4253f62c5e5961d1541af6f5838736dbab69dec4f710f835c07",
+      "metadata": false,
+      "png_bytes": 5492533,
+      "private": true,
+      "reply_bytes": 53806107,
+      "verified_pixels": true
+    }
+  },
+  "network": false,
+  "paid_calls": 0,
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "root": "/var/backups/am114-local-8180-m03v_j0z/offline-png"
+}
