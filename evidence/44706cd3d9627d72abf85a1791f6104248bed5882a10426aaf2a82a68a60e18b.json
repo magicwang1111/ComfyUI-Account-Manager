@@ -1,0 +1,13 @@
+{
+  "check": "durable_receipts",
+  "paid_calls": 0,
+  "passed": true,
+  "ref": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+  "results": {
+    "after_sha256": "30e90661efd677061927ddf81d3478b44f55165356eda5377368f2973254cce8",
+    "before_sha256": "30e90661efd677061927ddf81d3478b44f55165356eda5377368f2973254cce8",
+    "restarted": true,
+    "resubmissions": 0
+  },
+  "target": "isolated"
+}

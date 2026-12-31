@@ -1,0 +1,99 @@
+{
+  "approved": false,
+  "baseline_digest": "8f6bfa903b13f43eb088aebcf1f826458432fb67dd3b7f84488e5c180d7d4558",
+  "findings": [
+    "静态 compare 无差异。独立旧判定未变，新增分开执行的员工保护测试已登记。",
+    "定向 141 项通过。四名员工经合成 mTLS、真实准入和领取逻辑验证预留零台时八单、预留四台时四单。时间推进和 Worker 响应为替身。上限约束同时在途员工，不约束获授权总人数。",
+    "回环隔离验证网关丢响应恢复、三笔已确认排队订单跨版本双向交接及 PNG 交付。未证明未确认交接或已付费订单可直接回退。",
+    "员工上传与调度共用 flock。入账和续租先更新标记，策略离线后保守等待 181 秒。标记只覆盖程序上传。",
+    "候选 release-check 因非精确主干被拒。此记录不构成变更审批、发布许可或 API 开放许可。"
+  ],
+  "local_manifest": {
+    "account-manager-web/administration.html": "ae5fd36e538fb88354a8b7e08c078a89001ba1b1b19312866904eb3c4570de2b",
+    "account-manager-web/administration.js": "9f0bb5b4c5ef2d268ac8ce1556df942c49349819f4e9e262940e4421e80b2380",
+    "client/comfy-am.zip": "f8a09815e4e2dcb97d7123dd7a1d21ea6eeeb2550da94db4f8d88d1571904ab0",
+    "deploy/114-admission.conf": "9303f5d76b851fe5bf48d93efbc76743192d71641d3cd9d0c0b1beaf325458b8",
+    "deploy/canvas_media.py": "b55f52dc5abb5e486e83370fd32b80d83e04491bd0af231919c46c46493df83d",
+    "deploy/pool_dispatch.py": "ab6888947700495333af702654e0fb3b74a953a6c312abf678d654d78263c595",
+    "monitor/canvas_114.py": "721c286c6a216717037f40d17ac726efb6076e6e4b5a8ab340c36a1872300f45",
+    "monitor/canvas_media.py": "3285672085db45e463d09d2d7f8b88fe59c2a98f154c0fcec1fec9e13602f9a5",
+    "monitor/canvas_tracking.py": "e14c0c933af7baa6361c381f4d7aa0c946b9c359a7c194c7c4e462653321ae92",
+    "monitor/employee_http.py": "7aa4b1dd70ce0e908aa5ea109aad595a31f35e21be3549d9962cc34ded813bc1",
+    "monitor/employee_jobs.py": "54aa2fcf1cd9fc99d233bf2c1c4be1741cfe3f3912ea9b4237f724fd4d7ef147",
+    "monitor/employee_limits.py": "cb5a1908945be03ee4d5d45ac9d243fe60154baf9827727504d2419d04285b76",
+    "monitor/employee_nodes.py": "8270f58304c78780a99f87e9dad1ee7f4721487fb7fa2af8e653cbc4cd5c2b1b",
+    "monitor/gateway_uploads.py": "649c746868213a574996bff652c6e249583808b563eaaa362192ff5f52d3c64e",
+    "monitor/local_policy.py": "0c6b48648082378d7da2fc02d45577619e9a6ebbe8136443b3934de6941012e3",
+    "monitor/policy_service.py": "4df8ea4e85c7b0ac43a22ed8d886ef8d7a80f4db200a8fa643fb0b5ed66b26c2",
+    "monitor/pool_admission.py": "f7cfeeac1d6c73bc1342760939043b01ea97695b7e2e0ebd17b5ca1b926cc775",
+    "monitor/pool_gateway.py": "23c51d32ad0e354ee022f843a0eef2cfcc8ad763a89e33ea887a4d3c3a50fe4a",
+    "monitor/security/__init__.py": "6fe0dd8889d88af6891f7d187822d065538bfa0a0fa410f1616b043631bc4807",
+    "monitor/security/admin.py": "9533e70f67e7919d9f290e178f5f2578474decd1164a896a5f60e6efbee0972e",
+    "monitor/security/api_keys.py": "629a4a211e8a736c04ee71b8f4a267e6e93010da7e33457bc65082f7149af921",
+    "monitor/security/employee.py": "e0170da2f14329baf5250c0f33fad8659d58134aae3594b29bbb40beb816407f",
+    "monitor/source.py": "07b61f6bb1172d990f80579cdce29945333ec46881b421b2599622a7f76ecc5c",
+    "monitor/staff_114.py": "fc6ae82fb3af7eb979d3f18ae88dbddb5469fb649888f186360bba29a0e9f275",
+    "monitor/static/business/employee.js": "bf583316d609fdbfb1b63c07ebcca70ca493655251d4da54777715a797d56232",
+    "monitor/static/security.js": "978d0abfd811a0c5f7a84002fd15c43abfe65de72dcdb8dab8f6d9e29bbda934",
+    "utils/direct_gate.py": "4c66c54a4a0e032ea78195303a36c8706033045b0e336199b497b6b832eeb7ca",
+    "utils/scheduler_store.py": "480afebe127a738a7c37470cd1fe9dd73ffe46d0f6c486bbbd832fd4b14b3073"
+  },
+  "offline_tests": {
+    "candidate": {
+      "isolation": "netns",
+      "oracle": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
+      "passed": 79,
+      "skipped": 0
+    },
+    "frozen": {
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": 122,
+      "skipped": 0
+    }
+  },
+  "pending": [
+    "正式运行清单、稳定依赖和当前八台身份。验收必须绑定最终精确主干。",
+    "隔离运行契约比对和十五项原始业务测量，逐项复核差异与回退。",
+    "单独核实策略进程、调度、员工与管理网关、静态资产、客户端包指纹。核对新套接字的 UID、ACL、同 inode 锁、锁故障网页让行及隔离子进程依赖。",
+    "核实存量 workers、heavy、user_tasks、employee_inflight、账号额度、开关。核清在途、交接、取消、回执和已交付结果，不因切换重发。",
+    "共享变更另审，未取得新指纹复审前不得复用旧审批。精确主干执行 release-check，Worker 只走逐台 rolling-update。"
+  ],
+  "production_digest": "a67992ea3169a443cc88a2214a256f915b9c78649b1120a245ab843f4dbdef9d",
+  "ref": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+  "release_ready": false,
+  "reports_sha256": {
+    "7f83b2c-candidate.json": "a82aabd1db7ab7ab91da6be0b43fef387612ea173f313dee297d7909725182eb",
+    "7f83b2c-compare.json": "02cea39668d710ee7069cdf1a79833f3a0c76e081331c5c9a4dfc309c8c77587",
+    "7f83b2c-finaltests.log": "7f997865ade3c3c065d7ed141c711bba5fafc8c054cc13c31d763f16c9080fbc",
+    "7f83b2c-frozen.json": "807ce25a009cebc903225712fb0a9f48f412e925fcdb49f09b76b30c35e2fbdc",
+    "7f83b2c-release.json": "5492aff9f7ba2fe608581b35abe3ef958a52f53701b3e8afa6204486a0ff7b2b"
+  },
+  "required_checks": [
+    "browser_canvas",
+    "history_refill",
+    "preview_download_range",
+    "ubuntu_acl",
+    "workflow_replay",
+    "provider_replay",
+    "billing",
+    "cross_worker_resume",
+    "workspace_isolation",
+    "admin_audit",
+    "linux_transfer",
+    "durable_receipts",
+    "comfy_helpers",
+    "worker_release",
+    "mixed_version_resume"
+  ],
+  "review_base": "64aa680bbbda21c84d109aefa8996846b6a77adc",
+  "reviewer": "Codex /root/review114",
+  "scope": "local source and offline evidence only",
+  "stable": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
+  "worker_changed": {
+    "canvas_media.py": {
+      "candidate": "b55f52dc5abb5e486e83370fd32b80d83e04491bd0af231919c46c46493df83d",
+      "previous": "bd66732dea3fe2039f64821c9b57513a91b2ebe78b406f5644d9c10a2d7c08f3"
+    }
+  }
+}

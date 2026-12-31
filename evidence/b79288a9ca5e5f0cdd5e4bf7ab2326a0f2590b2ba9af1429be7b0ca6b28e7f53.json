@@ -1,0 +1,95 @@
+{
+  "check": "mixed_version_resume",
+  "paid_calls": 0,
+  "passed": true,
+  "ref": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+  "results": {
+    "cases": [
+      {
+        "canvas": true,
+        "checkpoint": true,
+        "creator": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
+        "receipt": true,
+        "resume": {
+          "accepted_orders": 1,
+          "deliveries": 1,
+          "duplicate_charges": 0,
+          "duplicate_orders": 0,
+          "initial_worker": 8180,
+          "initial_worker_released": true,
+          "job_sha256": "fe17ba0e70075bc472eef62fc214c9eaa0a02f6540d7273680113e532437add7",
+          "queries": 1,
+          "result_verified": true,
+          "resumed_worker": 8181,
+          "status": "completed"
+        },
+        "resumer": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
+        "schema": true
+      },
+      {
+        "canvas": true,
+        "checkpoint": true,
+        "creator": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
+        "receipt": true,
+        "resume": {
+          "accepted_orders": 1,
+          "deliveries": 1,
+          "duplicate_charges": 0,
+          "duplicate_orders": 0,
+          "initial_worker": 8181,
+          "initial_worker_released": true,
+          "job_sha256": "d27a5bd1be5219e6a5dd78352a1067cca5f91cbbcc4d1bf9b3bdb815c220e48a",
+          "queries": 1,
+          "result_verified": true,
+          "resumed_worker": 8185,
+          "status": "completed"
+        },
+        "resumer": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+        "schema": true
+      },
+      {
+        "canvas": true,
+        "checkpoint": true,
+        "creator": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+        "receipt": true,
+        "resume": {
+          "accepted_orders": 1,
+          "deliveries": 1,
+          "duplicate_charges": 0,
+          "duplicate_orders": 0,
+          "initial_worker": 8185,
+          "initial_worker_released": true,
+          "job_sha256": "2f0e996f6556b35d853a64c9bde1332f4e37fe86c63197f181361fd1d6aa6c9c",
+          "queries": 1,
+          "result_verified": true,
+          "resumed_worker": 8186,
+          "status": "completed"
+        },
+        "resumer": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+        "schema": true
+      },
+      {
+        "canvas": true,
+        "checkpoint": true,
+        "creator": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+        "receipt": true,
+        "resume": {
+          "accepted_orders": 1,
+          "deliveries": 1,
+          "duplicate_charges": 0,
+          "duplicate_orders": 0,
+          "initial_worker": 8186,
+          "initial_worker_released": true,
+          "job_sha256": "3813c6d9c669f8edd6e4b979c881ebe05046687afada014f5509e09ab3ad007d",
+          "queries": 1,
+          "result_verified": true,
+          "resumed_worker": 8182,
+          "status": "completed"
+        },
+        "resumer": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
+        "schema": true
+      }
+    ]
+  },
+  "target": "isolated"
+}

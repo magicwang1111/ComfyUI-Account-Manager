@@ -1,0 +1,20 @@
+{
+  "check": "cross_worker_resume",
+  "paid_calls": 0,
+  "passed": true,
+  "ref": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+  "results": {
+    "accepted_orders": 1,
+    "deliveries": 1,
+    "duplicate_charges": 0,
+    "duplicate_orders": 0,
+    "initial_worker": 8185,
+    "initial_worker_released": true,
+    "job_sha256": "2f0e996f6556b35d853a64c9bde1332f4e37fe86c63197f181361fd1d6aa6c9c",
+    "queries": 1,
+    "result_verified": true,
+    "resumed_worker": 8186,
+    "status": "completed"
+  },
+  "target": "isolated"
+}
