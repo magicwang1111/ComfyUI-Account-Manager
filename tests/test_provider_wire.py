@@ -137,3 +137,88 @@ def test_input_strings_never_open_files(monkeypatch):
     for value in ('/tmp/movie.mp4','https://example.org/?token=sample','Bearer placeholder','token=test'):
         data={'prompt':value,'custom_label':value}
         assert wire.load(io.BytesIO(encode(data)))==data
+
+
+def test_five_image_request(tmp_path):
+    """Replay the actual dimensions through the sender, without a provider call."""
+    from deploy import pool_calls
+    import tempfile
+    torch = pytest.importorskip('torch')
+    name = 'ComfyUI-Seedream 5.5'
+    plan = pool_calls.Plan('test', tmp_path, {'3': {'class_type': name}})
+    image = torch.full((5, 2562, 1920, 3), 0.1234567)
+    image[-1, -1, -1, -1] = 0.9876543
+    params = {'image': image, 'prompt': 'synthetic'}
+    plan.invoke('test', '3', name, params, roots=(), media_dir=tmp_path)
+    assert plan.pending == {'3': name}
+    with (plan.files/(pool_calls.key('3')+'.req')).open('rb') as src, tempfile.TemporaryFile() as dst:
+        import shutil
+        shutil.copyfileobj(src, dst, 1 << 20)
+        assert 295142400 < dst.tell() < 295143000
+        dst.seek(0)
+        result = wire.load(dst)
+    assert result['prompt'] == 'synthetic' and torch.equal(result['image'], image)
+    with pytest.raises(ValueError):  # Old Workers must still be able to read every return value.
+        encode((image,))
+
+
+def test_batch_limits_and_diagnostic(tmp_path):
+    from deploy import pool_calls
+    torch = pytest.importorskip('torch')
+    assert wire.tensor_size((5, 2562, 1920, 3)) == 295142400
+    for shape in ((1, 6000, 6000, 3), (8, 2562, 1920, 3), (2, 40000000)):
+        with pytest.raises(ValueError):
+            wire.tensor_size(shape)
+    name = 'ComfyUI-Seedream 5.5'
+    plan = pool_calls.Plan('test', tmp_path, {'3': {'class_type': name}})
+    image = torch.zeros(1).expand(8, 2562, 1920, 3)
+    with pytest.raises(RuntimeError, match='384 MiB'):
+        plan.invoke('test', '3', name, {'image': image}, roots=(), media_dir=tmp_path)
+    assert not plan.pending and not list(plan.files.iterdir())
+    data = dict(node_id='3', node_type=name)
+    assert plan.project_error(data) == 'tensorlimit'
+    assert all(x in data['exception_message'] for x in ['8 张', '1920×2562', '450.35', '未提交'])
+
+
+def test_private_mapping_and_stream_fallback(monkeypatch, tmp_path):
+    import tempfile
+    import mmap
+    import os
+    import sys
+    import numpy as np
+    torch = pytest.importorskip('torch')
+    monkeypatch.setattr(wire, 'MMAP_MIN', 64)
+    x = torch.rand(2, 8, 11, 3).transpose(1, 2)
+    packed = encode(({'image': x}, 37, x, 'tail'))
+    with tempfile.TemporaryFile() as f:
+        f.write(packed)
+        f.seek(0)
+        tracked = []
+        original = np.empty
+        monkeypatch.setattr(np, 'empty', lambda *a, **kw: tracked.append(a) or original(*a, **kw))
+        a, n, b, tail = wire.load(f)
+        if sys.platform == 'linux' and os.fstat(f.fileno()).st_nlink == 0:
+            assert not tracked
+        assert (n, tail) == (37, 'tail') and torch.equal(a['image'], x)
+        a['image'].zero_()
+        f.seek(0)
+        assert f.read() == packed
+        f.seek(0)
+        monkeypatch.setattr(mmap, 'mmap', lambda *a, **kw: (_ for _ in ()).throw(OSError()))
+        assert torch.equal(wire.load(f)[2], x)
+        assert tracked
+    assert torch.equal(b, x)
+    assert torch.equal(wire.load(io.BytesIO(packed))[2], x)
+
+
+def test_private_mapping_rejects_invalid_data(monkeypatch):
+    import tempfile
+    torch = pytest.importorskip('torch')
+    monkeypatch.setattr(wire, 'MMAP_MIN', 64)
+    data = encode(torch.zeros(1025, 1025))
+    for invalid in (data[:-1], data+b'?', data[:-4]+struct.pack('<f', float('nan'))):
+        with tempfile.TemporaryFile() as f:
+            f.write(invalid)
+            f.seek(0)
+            with pytest.raises(ValueError):
+                wire.load(f)
