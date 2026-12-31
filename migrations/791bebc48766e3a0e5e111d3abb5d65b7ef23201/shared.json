@@ -1,0 +1,238 @@
+{
+  "at": 1798689728.0005207,
+  "face": {
+    "children_maxrss": 70072,
+    "frames": 32,
+    "model": "yunet:2023mar",
+    "paid_calls": 0,
+    "ref": "5ffc7b56d76d0f690ea4636261a972fd334a82db",
+    "seconds": [
+      1.91,
+      0.535,
+      0.507,
+      0.538
+    ],
+    "sha256": "2d17aee64e3e6249f234dac8cda9234d7f89796e9051d2890933de45e3f232a3",
+    "still_faces": 1,
+    "threads": 1
+  },
+  "face_mask": {
+    "children_maxrss": 118388,
+    "frames": 32,
+    "mask": {
+      "cross_check": true,
+      "detector": "yunet:2023mar",
+      "dropped_by_cross_check": 0,
+      "faces_total": 32,
+      "fill": "blur",
+      "frames": 32,
+      "frames_filled": 0,
+      "frames_with_face": 32,
+      "pad": 0.35,
+      "prefer_main": false,
+      "written": 32
+    },
+    "min_roi_delta": 45.92766370699223,
+    "model": "yunet:2023mar",
+    "paid_calls": 0,
+    "ref": "5ffc7b56d76d0f690ea4636261a972fd334a82db",
+    "seconds": [
+      0.504,
+      0.51,
+      0.505,
+      0.505
+    ],
+    "sha256": "2d17aee64e3e6249f234dac8cda9234d7f89796e9051d2890933de45e3f232a3",
+    "still_faces": 1,
+    "threads": 1
+  },
+  "face_merge": {
+    "approved": true,
+    "baseline": "b3a842b16e1c4f7a19faed072825da8456975727",
+    "changed": [
+      "README.md",
+      "tests/test_face_process.py",
+      "video_preprocess/facemask.py"
+    ],
+    "checks": [
+      "Remote main and fix branch tips match baseline and ref. Diff check clean.",
+      "404 tests passed with one pynvml warning, including child timeout, crash and cleanup.",
+      "114 actual tensor num_boxes mismatch. Routing limited to pinned incompatible default model and mediapipe 0.10.31. Four isolated clips, no surviving child, parent thread count stable, one face detected in separate still."
+    ],
+    "evidence": {
+      "face-check.json": "792879c1fb75d5bd8739873324b2bee8bd9d2914295514103e1c099d5b06e281",
+      "face-check.py": "07129939f391f62b4e4960a3f4babc1ab1392a200e906ed3a3f28ba2d2baffeb",
+      "face-final.log": "7c2d0b95fabada28d00342643c6864796bff5d77646ed6bd1e244f0e2d660b6d",
+      "face-stderr.log": "795280eb3e006a5ae843147ceb02d5ddcf35b99e76c1f9bb74141f730323d77b"
+    },
+    "isolated": {
+      "children_maxrss": 70072,
+      "frames": 32,
+      "model": "yunet:2023mar",
+      "paid_calls": 0,
+      "ref": "5ffc7b56d76d0f690ea4636261a972fd334a82db",
+      "seconds": [
+        1.91,
+        0.535,
+        0.507,
+        0.538
+      ],
+      "sha256": "2d17aee64e3e6249f234dac8cda9234d7f89796e9051d2890933de45e3f232a3",
+      "still_faces": 1,
+      "threads": 1
+    },
+    "limits": [
+      "YuNet detection and cross-check may differ. This does not assess a full encoded moving-face clip.",
+      "Do not force restart busy Workers or recover any claim under this approval."
+    ],
+    "old_sha256": "d3a9d6baefc050ba3e3dc730284b70f0afc32b9e4e838a12ba38d68840bf2957",
+    "paid_calls": 0,
+    "production_approved": false,
+    "ref": "5ffc7b56d76d0f690ea4636261a972fd334a82db",
+    "reviewer": "Codex independent reviewer /root/release_review",
+    "scope": "Merge ComfyUI-Video-Preprocess into main only"
+  },
+  "independent_review": {
+    "approved": true,
+    "baseline": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
+    "conditions": [
+      "Run the reviewed go.py with assertions enabled. Require both maintenance locks, exact policy version and digest, no user overrides, quiet traffic and a stable snapshot. Allow only validated waiting continuations plus exactly the three pinned submitted entries on 8181, 8182 and 8184. All three must remain submitted with no active local execution, the same PID, epoch, claim, current marker, started marker, Home round and ready state, and identical reply and checkpoint files. Repeat the checks before the dispatcher restart under the scheduler writer lock and verify all three entries after restart. Reject queued jobs, any other active claim, local execution, unverified handoff, drain, quarantine, recovery or late result.",
+      "Verify parent PID continuity, child imports, all prior Worker PIDs and heartbeats, retained jobs and all shared files. Confirm exact submission policy restoration. Respond to any failure before advancing. Rebind the observed shared fingerprint and repeat independent approval and release-check before rolling Workers.",
+      "This exception only preserves the three existing Worker queues across the shared service restart. It does not authorize Worker restarts, marker changes, job recovery or order submission. Keep the affected execution and Home instances out of the rolling update while busy. If any entry changes, stop and review the new state.",
+      "The two acquisition windows are 16 and 18 seconds. At each required traffic check every established port 443 connection must have empty receive and send queues and a last receive interval of at least 350 ms. Keep the repeated snapshot and quiet checks separated by 0.5 seconds, the final check under BEGIN IMMEDIATE, the submission pause, empty upload and canvas outbox checks, and all previous job guards. Retain the staff gateway process. This is a sampled traffic check and cannot prove the absence of concurrent HTTP activity.",
+      "Verify the same plugin file is visible to every Worker. Current Python objects can retain the previous implementation until the separately reviewed Worker roll. Recheck the exact expected shared fingerprint, retained pins and parent digest before binding release evidence."
+    ],
+    "face_evidence_sha256": {
+      "face-check.json": "792879c1fb75d5bd8739873324b2bee8bd9d2914295514103e1c099d5b06e281",
+      "face-mask.json": "ffda6abc482a109762b9e374b56d807debd30f85fba895c7f77c02809a4062cd",
+      "face-mask.py": "6b9c7c16fe850e7846afbad0b87f519e91eded98a97690022fff44a4b49b4b22",
+      "review/face-merge.json": "7aba281d550d2753e72f96daddff0375a00f81fbdb1f21e8fa376411fea28cef"
+    },
+    "face_ref": "5ffc7b56d76d0f690ea4636261a972fd334a82db",
+    "paid_calls": 0,
+    "preserved_submitted": {
+      "8181": "f07c7b69f7695ef75f26307e39ad69ea688b575823a06919385e9081dd437303",
+      "8182": "69716cbc70b97c025cfd19d2e8eb95b9c5d8932bc2ad53327862ad975eb5d80b",
+      "8184": "e5ebbef3252526b477b2da1aa928989c1e446c1bce504793e1b6559ae2e8983e"
+    },
+    "provider_parent_digest_before": "cc3f48f8364c4a017b2d929eac77c012454d23e30bce217e13db1ac8928df55e",
+    "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+    "release_check": "968a2fc08cb4340fd927ad549d6bfebc776df1576f4734156d0e705f26d5587f",
+    "review": "cd143b1d8214b2cacee4165ace7d692fbd905c20",
+    "reviewer": "Codex independent reviewer /root/release_review",
+    "rollback": "Before enabling any new Worker sender, restore only the reviewed shared files and dispatcher unit from the verified backup at a safe window, preserving all provider parents and receipts. Verify the old imports, inventory, PID continuity, heartbeat, old dispatcher entry, retained work and original submission policy. If safe rollback cannot be verified, stop progression and reconcile live state. After new senders are enabled keep the expanded decoders until all such senders have been safely reverted and all oversized queued, staged or in-flight requests have cleared. Never restore the entire database or resend orders. Include the original plugin source in the verified rollback and recheck process-visible file identity.",
+    "scope": "Approval for the 25 shared file changes on 114 at a verified safe window. This does not authorize Worker rollout or promotion. Keep all eight baseline Workers and all 21 provider parents alive. Change only the 21 provider child codecs, ComfyUI-Video-Preprocess/video_preprocess/facemask.py from the reviewed plugin main, the two reviewed monitor modules and the dispatcher unit pointing to the staged release.",
+    "scripts_sha256_lf": {
+      "accept.py": "8b455add42e15c7761992a704bba3bc5591ea640b66bfc40a201f50ea2f821f9",
+      "apply.py": "b0c6315589124f5908bede068196a8ecb5c652b7835f17fe4fcae74ffb559e89",
+      "dispatch-window.py": "62e099371ef218fa29be92618d6795be8a11ba6ef988eeafd91757cffd18f335",
+      "go.py": "d7740131f040367746be9041461cbc6b51cfaedb9d840fb88be9911b4260c7ec",
+      "shared.py": "fd5cdefb80f3353e90cdb90c9667939eb302490d999186def77cc8c9e0bc3f0b"
+    },
+    "shared_before": "76a3e40181c19beb1eba2891d061e553b609f3c6d6cb4d71e992729f2250f95b",
+    "shared_expected": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2",
+    "supersedes_sha256": "af4f15e44a1cbe2be99920fe96586f47705e52ba43abbdcc2e6337968d329c61",
+    "verification": [
+      "The published candidate approval and all fifteen content-addressed measurements passed validation. The release check passed 122 identical frozen cases on both revisions and 79 candidate cases. No differences remain unreviewed.",
+      "A fresh independent read-only inventory matched the complete saved production inventory and baseline deployment record. The 21 service and socket pairs were active and process-visible codec hashes matched. The staged dispatcher and unchanged scheduler store matched committed source. The expected shared fingerprint was calculated from that inventory and reviewed file changes.",
+      "The five script digests include the approval check before pausing submissions, provider service and socket checks, and post-rollback imports, inventory and health verification. The isolated large-image runs and over-limit rejection were independently matched against the scheduler and journal.",
+      "I independently recomputed both pinned digests from the live database and Home ledger. The 8181 request was on round 3 from Home 8183, and 8182 was on round 1 from Home 8180. Eight reply and checkpoint files matched between the execution directories and Home. The two Homes retain pending items without delivery receipts. The dispatcher resumes its existing claims through settle(fresh=False), which does not repeat the execute handoff. Same-epoch same-PID registration preserves those claims. This cannot unblock the existing stalled execution threads.",
+      "The first two failed acquisitions preceded installation. On the third attempt the post-installation window timed out before service restart. I verified all 24 live files against the backup and the recorded original hashes, unchanged original service PIDs, the full live baseline inventory, the 21 provider parents and active socket pairs, and the exact restored submission policy digest at version 15 with no user overrides. The production port 443 listener is owned by the retained staff process. The restarted monitor listens on 8191. Only the receive interval and two acquisition window durations changed in this revision.",
+      "Independently verified plugin main and both on-host model hashes, process-visible file identity in eight Workers, full prior inventory, all 21 provider parents and active socket pairs. Recomputed the previous 24-file fingerprint and then the 25-file fingerprint using the merged plugin source. Version 15 submission policy remains enabled with zero overrides.",
+      "Recomputed all three independent pinned digests and checked nine file pairs, live queues and ledgers. The added 8184 is round 1 from Home 8180 with a distinct prior claim and no receipt. Its prompt worker stack is waiting in close from __del__ via dispatcher_wrapper. Three submitted and no other unfinished jobs at the time of the independent sample. The number of non-pinned waiting jobs may change.",
+      "Isolated mask_faces for the exact merged plugin source detected, blurred, wrote and decoded 32 frames of one repeated still with minimum face ROI change 45.9276. Dynamic face tracking was not assessed."
+    ]
+  },
+  "policy_restored": true,
+  "prior_shared": "76a3e40181c19beb1eba2891d061e553b609f3c6d6cb4d71e992729f2250f95b",
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "release_check": "968a2fc08cb4340fd927ad549d6bfebc776df1576f4734156d0e705f26d5587f",
+  "review": "cd143b1d8214b2cacee4165ace7d692fbd905c20",
+  "services": {
+    "at": 1798689728.0005207,
+    "backup": "/var/backups/am114-mmap-791bebc-oscnstl3",
+    "files": {
+      "/etc/systemd/system/am114-dispatch.service": "141e489bc22bde4152d9571d7bc1d643ffee86e63009c5058be9976ff74144d4",
+      "/opt/am114-business/plugins/ComfyUI-Video-Preprocess/video_preprocess/facemask.py": "2d17aee64e3e6249f234dac8cda9234d7f89796e9051d2890933de45e3f232a3",
+      "/opt/am114-monitor/monitor/canvas_extensions.py": "ade9b83f0ae44c24873cba82de00e63c6ecff181bcf9d5f8b0493be7cf2b96e2",
+      "/opt/am114-monitor/monitor/canvas_tracking.py": "9d70db2b73c1652e4938b30126a0a3d8f4012eda5d8f7feaece0c994d240a55c",
+      "/opt/am114-monitor/monitor/pool_gateway.py": "d9725f4045c0c980e6114ce2d252dad692ce7d5f0fb53c8aeaf83e59167709f4",
+      "/opt/am114-monitor/monitor/reports.py": "d522597450470e867b6b33003ae8d75bdc403890371d7f7ae508af44408596ea",
+      "/opt/am114-monitor/monitor/source.py": "4f9fc8e6d72f193b34bd9d10112f95c82484af4a5bd2f727526020cfa21421d1",
+      "/opt/am114-monitor/monitor/staff_114.py": "e32f4539c78d985249d53ba5a1480a194739430b04310b6fc74918e4e1d72489",
+      "/opt/am114-pool/releases/69b4b0db108d502e5234c84f594d8de06e79bd1c/dispatcher/pool_dispatch.py": "16cf567481f7dab7c7e33bf3eb7e7f7bf699d56bae7a28fc8863f89f59f00dfe",
+      "/opt/am114-pool/releases/69b4b0db108d502e5234c84f594d8de06e79bd1c/dispatcher/scheduler_store.py": "3e5828fc3a998b7e5504ccfbb51c9674e66549165ed839dee7fc93b147b31c28",
+      "/opt/am114-pool/releases/791bebc48766e3a0e5e111d3abb5d65b7ef23201/dispatcher/pool_dispatch.py": "19f95843df410a63675fe0a24201dd4a407a5922f18cf7ac9b72bba9a0692080",
+      "/opt/am114-pool/releases/791bebc48766e3a0e5e111d3abb5d65b7ef23201/dispatcher/scheduler_store.py": "3e5828fc3a998b7e5504ccfbb51c9674e66549165ed839dee7fc93b147b31c28",
+      "/opt/am114-providers/root-ark/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-banana/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-dream/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-genimage/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-gpt/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-horse/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-kling/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-kvideo/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-las/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-llm/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-mediakit/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-minih/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-mps/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-nano/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-prep/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-qimage/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-seedance/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-speech/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-subtitle/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-wan/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-wanvideo/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3"
+    },
+    "heartbeats": {
+      "8180": 482262,
+      "8181": 482773,
+      "8182": 483115,
+      "8183": 491908,
+      "8184": 494449,
+      "8185": 483397,
+      "8186": 483719,
+      "8187": 483957
+    },
+    "parents": {
+      "root-ark": 290291,
+      "root-banana": 214474,
+      "root-dream": 214483,
+      "root-genimage": 290285,
+      "root-gpt": 214496,
+      "root-horse": 290295,
+      "root-kling": 214440,
+      "root-kvideo": 290296,
+      "root-las": 290276,
+      "root-llm": 222687,
+      "root-mediakit": 290277,
+      "root-minih": 290293,
+      "root-mps": 290274,
+      "root-nano": 290286,
+      "root-prep": 290297,
+      "root-qimage": 290283,
+      "root-seedance": 214507,
+      "root-speech": 290282,
+      "root-subtitle": 290278,
+      "root-wan": 214452,
+      "root-wanvideo": 290287
+    },
+    "pids": {
+      "dispatch": 611142,
+      "monitor": 611147,
+      "policy": 467005,
+      "staff": 467031
+    },
+    "preserved_submitted": {
+      "8181": "f07c7b69f7695ef75f26307e39ad69ea688b575823a06919385e9081dd437303",
+      "8182": "69716cbc70b97c025cfd19d2e8eb95b9c5d8932bc2ad53327862ad975eb5d80b",
+      "8184": "e5ebbef3252526b477b2da1aa928989c1e446c1bce504793e1b6559ae2e8983e"
+    },
+    "retained": 3,
+    "shared": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2"
+  },
+  "shared": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2",
+  "worker_baseline": "69b4b0db108d502e5234c84f594d8de06e79bd1c"
+}

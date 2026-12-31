@@ -1,17 +1,17 @@
 {
-  "acceptance": "verified",
+  "acceptance": "not-promoted",
   "components": {
     "core": "7a0281752c65c31e04b99184b4478c1936510cda9f451af963fc6859329c8e05",
     "dependencies": "e97a6327af1f0d9684f4e6eecbf86eb54b2550f1291c1b6eda029e586a45062f",
-    "dispatcher": "fc19e59fbca529876de924a19680c2d40f4287d6a6dbd127f3534eb2d5e02b5a",
+    "dispatcher": "ca91308dfae9fae2dd93484f8812eaa25115d281293da21c7433c86b8f07f5cb",
     "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
     "frontend": "4a19a542f296e08145ab3637e84e39ffd633dc54d691c64c973b2eb5a5456f84",
-    "gateway": "3f9b26c3d21bc164ce64ee99890c24c5a315571fd13a216f72c2c1b311b8327e",
-    "plugins": "ebe946838ea7199240007968f019672d63b593fd2dc3ffb6255b830899439604",
-    "providers": "28ff61cb53e4992f01b6c2cec3dd5959380dcfaed2ed7c25fd06fe39f8b2c11b",
+    "gateway": "0622ce6a35561cdbffebc02d086b573056d4005fcfdfaf4d3f310538991860f5",
+    "plugins": "74528f85350410eb5c8895553a06730e34b442016585ddf162d46827bebcfaab",
+    "providers": "d633d806c76148e42527ca15770a2264aac8c1885180b9f94d68fbfa91ee4640",
     "python": "06bed46ef147056d344fd1f4df40043270874eb562950ca178ef902b75e9d02d",
     "schema": "f91d9ae840d876ae3305767ee44007da941a1202b346085d65402a26abf44ffd",
-    "services": "49978da4b0c4a81b229290e22ed3589cc09594e29045913b8b97fbc608d8c945"
+    "services": "526e7017f49e6a25b851af682c5e74752142da8643032f41e2db8cba96020ed6"
   },
   "crlf_lines": {},
   "frozen": {
@@ -24,6 +24,7 @@
   "known_issues": [
     "Employee gateway restarts invalidate existing staff login cookies."
   ],
+  "migration": "7cbe8ba1418fa42ee196719409ff2460c673d999176b44568b66af3ed66f399e",
   "normalized": {
     "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
@@ -53,7 +54,8 @@
     "Policy upload_storage.py matches ae4cf9e^ (read_uploads unchanged; merge_archive is monitor-only).",
     "3f2210b updated the eight workers and staff gateway, including browser modules. Dispatcher, monitor, policy and providers unchanged from 1a7de03.",
     "54bff6a migrated only the dispatcher, policy and their scheduler stores. All eight Worker processes retain their 3f2210b mounts and identical source. The gateway, monitor and providers are unchanged. The policy service files are tracked separately in the release manifest.",
-    "69b4b0d updated all eight Workers, dispatcher, monitor and diagnostic browser modules. Employee gateway and policy PIDs retained. No provider update or historical rewrites."
+    "69b4b0d updated all eight Workers, dispatcher, monitor and diagnostic browser modules. Employee gateway and policy PIDs retained. No provider update or historical rewrites.",
+    "The face detector plugin, supplier child codec, dispatcher and monitor advanced before the Worker rollout."
   ],
   "ports": [
     8180,
@@ -70,7 +72,7 @@
   "scope": "114-workers",
   "source_base": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
   "source_overrides": {},
-  "status": "production-recorded",
+  "status": "worker-baseline-during-shared-migration",
   "units": {
     "8180": "1b226501cba3a0c4415970d3cf8bd6b3f1c51c3d407e3530810654c6068223ee",
     "8181": "6456076c89965c6bd8e6ad987ddc96fdeda912a3a96e67e1dccc02626dcd1e6d",
@@ -84,7 +86,7 @@
   "versions": {
     "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
     "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
-    "shared": "76a3e40181c19beb1eba2891d061e553b609f3c6d6cb4d71e992729f2250f95b",
+    "shared": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2",
     "worker": {
       "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",

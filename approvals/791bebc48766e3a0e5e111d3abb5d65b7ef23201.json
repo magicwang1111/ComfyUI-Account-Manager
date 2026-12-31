@@ -2,8 +2,8 @@
   "approved_changes": {
     "node VHS_LoadImagePath required/image": "The prior production registration, a new stable Worker observation and the candidate each list the same nine image extensions. Sorting just vhs_path_extensions makes all 2060 raw node descriptions identical. All ten HTTP observations match without normalization."
   },
-  "baseline": "3212493390fda0810ba599866108762b54ada8a733ff94845694f1d6be5a325a",
-  "candidate": "4bdbac5537856bda8afda16169f955e16d3b9aa4c4c463bbd0b65f8a0939454d",
+  "baseline": "5d7512410da2a1d8715c2e90d96cfb88aca411daba27cf8a21ff25f15d9b00af",
+  "candidate": "6e4b2c48e2e18e66ff92ee2dc4ee05698f2c2c06533417340bba4d8fda342a91",
   "checks": {
     "admin_audit": "f1786b0eb02da35839e75102b851779289cb84a990b57bbfdf3a14a050f04487",
     "billing": "f3f59b8cbcac9561ce0978cc24930f412f1527ed8ef1050a6c2460c37486d70b",
@@ -21,16 +21,19 @@
     "workflow_replay": "2172d49527dee226dc7ec8e1134115065bb51a680bcc8ce97c81a6d3f0fa3f2a",
     "workspace_isolation": "4d1c25cb8ea19402ef2fcfb3bf06ea421530e009187d9b43c8aa54b97d3f97c6"
   },
-  "dependency_reason": "The five Worker changes affect canvas_114.py, pool_calls.py, provider_client.py, provider_faults.py and provider_wire.py. The candidate can send multi-image RGB and RGBA requests through 384 MiB. Single-image requests and replies retain 256 MiB and the total stays at 512 MiB. The bootstrap, ComfyUI helper, dependency manifests and scheduler schema are unchanged. The initial plan binds the current production shared fingerprint for release-check. It requires a separate approval and a verified shared migration before any Worker rollout. Upgrade the decoders on all 21 provider roots first, preserving parent processes, sockets and receipts. Apply the dispatcher and monitor diagnostics, verify retained jobs, restore the exact submission policy, rebind both snapshots and rerun release-check before switching Workers.",
+  "dependency_reason": "The five Worker changes affect canvas_114.py, pool_calls.py, provider_client.py, provider_faults.py and provider_wire.py. The candidate can send multi-image RGB and RGBA requests through 384 MiB. Single-image requests and replies retain 256 MiB and the total stays at 512 MiB. The bootstrap, ComfyUI helper, dependency manifests and scheduler schema are unchanged. All 21 child decoders and the dispatcher, monitor and face plugin source advanced in the verified shared migration. The old and candidate snapshots now bind that shared state. The 15 measurements remain from the previous isolated approval. The paired face plugin tests are separate migration evidence. Existing processes can retain their previous Python objects until restarted.",
+  "migration": "7cbe8ba1418fa42ee196719409ff2460c673d999176b44568b66af3ed66f399e",
   "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
   "paid_calls": 0,
-  "prior_review": "0d8358815135a18f6c186747f5c4418f4e4a988e",
+  "prior_review": "cd143b1d8214b2cacee4165ace7d692fbd905c20",
   "reviewer": "Codex independent reviewer /root/release_review",
   "rollback": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
   "rollback_plan": "Use only the reviewed rolling-update entrypoint for Workers. Skip busy owners and executing instances. Verify PID, mount, file hashes, heartbeat, PNG, retrieval, release and dispatch restoration at each step. On failure stop, isolate the affected instance and restore its saved unit only when safely drained. Stop new large senders first and keep the expanded child decoders while oversized queued, staged or in-flight requests remain. Before any new senders the old shared files may be restored from the verified backups at a safe window. Preserve all provider parents, receipts and scheduler state. Never restore the entire database or resubmit orders.",
   "verification": [
     "Reconstructed both snapshots from raw runtime observations and committed source. Verified all fifteen measurements and content digests. Four cross-Worker paths include both version directions, each with a single create, poll and delivery. Receipts matched across a test provider restart. The billing ledger used a simulated provider.",
     "The same 122 frozen cases passed on both revisions. All 79 candidate cases passed. Supplemental Windows tests covered private mapping fallback, invalid data, large requests and diagnostic propagation. Actual Linux Torch tests confirmed private unaligned mappings and unchanged source bytes. Anonymous memory decreased in that comparison, with comparable peak RSS.",
-    "Checked the isolated scheduler and provider journal independently for five jobs. The four five-image jobs succeeded, each with one invoke and one delivery. The eight-image editor request failed locally with tensorlimit, 461160 KiB against 393216 KiB. It had no wait, invoke or delivery. These were isolated tests without paid supplier calls."
+    "Checked the isolated scheduler and provider journal independently for five jobs. The four five-image jobs succeeded, each with one invoke and one delivery. The eight-image editor request failed locally with tensorlimit, 461160 KiB against 393216 KiB. It had no wait, invoke or delivery. These were isolated tests without paid supplier calls.",
+    "Independently matched the live inventory to the new production record, verified the on-host report and all 25 backups and installed files, all eight baseline Worker PIDs and heartbeats, all 21 provider parents and socket pairs, and unchanged staff and policy PIDs. The submission policy returned to its original digest at version 17 without overrides. The three pinned claims on 8181, 8182 and 8184 still matched the live scheduler, execution queues and Home state.",
+    "The prior evidence and source inventories revalidated. Only the production binding and shared fingerprints changed in the snapshots. Re-run the formal release check against this approval before rolling any eligible Workers. No promotion, forced restart or job recovery is authorized here."
   ]
 }
