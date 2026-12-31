@@ -437,6 +437,11 @@ function employeePanel() {
   toggle('programmatic_api_enabled','开启程序访问','关闭程序访问');
   toggle('employee_submit','开启专用提交','关闭专用提交');
   toggle('pause_api_submit','暂停新增提交','恢复新增提交');
+  const cap=el(el(page,'label','每人 API 在途上限（1 至 7）'),'input');
+  Object.assign(cap,{type:'number',min:1,max:7,step:1,required:true,value:global.employee_inflight});
+  btn(page,'保存上限',()=>{
+    if(cap.reportValidity()) return save('',{employee_inflight:cap.valueAsNumber},'更新 API 在途上限？已受理任务将继续处理。');
+  });
   btn(page,'刷新',load);
   const people=Object.entries(data.accounts).filter(([,u])=>!u.admin && u.staff).map(([id,u])=>{
     const p={...global,...policy(id).body}, g=data.employee_grants.find(r=>r.uid===id);

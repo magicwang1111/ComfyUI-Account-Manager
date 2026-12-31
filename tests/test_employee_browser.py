@@ -145,6 +145,17 @@ async def test_employee_browser(tmp_path,monkeypatch):
                 await staff.reload()
                 await staff.get_by_role('button',name='API 访问').click()
                 await staff.get_by_text('绑定 IP',exact=False).wait_for()
+                offset+=30
+                await panel.get_by_label('每人 API 在途上限',exact=False).fill('3')
+                async with panel.expect_response(lambda r:r.request.method=='POST') as updated:
+                    await panel.get_by_text('保存上限').click()
+                assert (await updated.value).status==200
+                assert (await (await sdk.get(origin+'/am/api/capabilities',headers=h,ssl=client)).json())['inflight']==3
+                offset+=30
+                await user.get_by_text('暂停提交',exact=True).click()
+                await user.get_by_text('恢复提交',exact=True).wait_for()
+                assert (await sdk.post(origin+'/am/api/prompt',headers=h,ssl=client,json={})).status==403
+                assert not (await (await sdk.get(origin+'/am/api/me',headers=h,ssl=client)).json())['submit']
                 staff.on('dialog',lambda d:d.accept())
                 await staff.get_by_text('撤销当前授权').click()
                 await staff.get_by_text('申请 API').wait_for()

@@ -87,7 +87,7 @@ def reconciliation(state,code):
 
 
 def totals(path):
-    # Count the whole persisted request index. The task table below is intentionally paginated separately.
+    # Count the whole persisted request index. The task table below is limited to recent entries.
     result=dict(queued=0,running=0,waiting=0,failed=0,reconciliation_required=0,hits=0)
     with closing(connect(path)) as db:
         for row in db.execute("""SELECT coalesce(j.status,e.state) AS phase,j.error_code,
