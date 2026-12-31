@@ -71,6 +71,7 @@ FAILURES = {
     'happyedit': ('workflow_parameters', 'HappyWan 编辑或延长参数不符合要求', '请连接参考视频，设置 ratio 为 adaptive，编辑模式还须将 duration 设为 -1。'),
     'wanmissing': ('workflow_parameters', '缺少参考素材', '请连接参考图片、视频或音频。'),
     'wanres': ('workflow_parameters', '当前模型不支持该分辨率', '请更换分辨率或模型版本。'),
+    'tensorlimit': ('workflow_parameters', '输入张量超过传输上限', '请减少批次或降低分辨率。'),
     'localmedia': ('workflow_parameters', '输入素材未能通过本地检查', '请核对格式、文件大小、编码和节点连接。'),
     'localparam': ('workflow_parameters', '节点参数无效', '请检查必填输入、参数范围及素材连接。'),
     'localfile': ('workflow_parameters', '找不到输入文件', '请重新选择或上传素材。'),
@@ -124,6 +125,17 @@ def failure_fields(data):
     code = code if type(code) is str and code in FAILURES else 'unknown'
     reason, summary, suggestion = FAILURES[code]
     details = data.get('details')
+    if type(details) is dict and code == 'tensorlimit':
+        actual, limit, count, w, h, channels = (details.get(k) for k in
+            ('actual', 'limit', 'count', 'width', 'height', 'channels'))
+        if (all(type(v) is int for v in (actual, limit, count, w, h, channels))
+                and 0 < w <= 16384 and 0 < h <= 16384 and channels in (1, 3, 4)
+                and 0 < count <= 64000000 and limit < actual <= 100000000
+                and limit == (384 if count > 1 and channels in (3, 4) else 256)*1024
+                and actual == (count*w*h*channels*4+1023)//1024):
+            summary = f'{count} 张 {w}×{h} 图片约 {actual/1024:.2f} MiB，超过 {limit//1024} MiB 上限'
+            maximum = limit*1024//(w*h*channels*4)
+            suggestion = (f'请将此批次减至 {maximum} 张以内，或降低分辨率。' if maximum else '请降低图片分辨率。')
     if type(details) is dict and kind in ('Wan 3.0 API Reference To Video','HappyWan Preview Reference To Video'):
         n, limit, out = (details.get(k) for k in ('actual','limit','output'))
         if type(n) is int and 0<=n<=100000000 and type(limit) is int:

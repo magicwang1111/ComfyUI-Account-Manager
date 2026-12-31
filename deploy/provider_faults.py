@@ -40,6 +40,7 @@ CODES = {
     'happyedit': (80, 'HappyWan 编辑或延长参数不符合要求。请连接参考视频，设置 ratio 为 adaptive，编辑模式还须将 duration 设为 -1'),
     'wanmissing': (81, '缺少参考素材。请连接参考图片、视频或音频'),
     'wanres': (82, '当前模型不支持该分辨率。请更换分辨率或模型版本'),
+    'tensorlimit': (97, '输入张量超过传输上限。请减少批次或降低分辨率'),
     'localmedia': (83, '输入素材未能通过本地检查。请核对格式、文件大小、编码和节点连接'),
     'localparam': (84, '节点参数无效。请检查必填输入、参数范围及素材连接'),
     'localfile': (85, '找不到输入文件。请重新选择或上传素材'),
@@ -146,7 +147,7 @@ def call(default, message, function, *args, **kwargs):
 # These classifications describe a single invocation, never every node in a graph.
 LOCAL = frozenset(('klingrefs', 'klingframe', 'klingprompt', 'seededit', 'imagecount', 'agentprompt', 'asraudio',
                    'wantotal','refvideo','refaudio','refimages','promptlimit','happyedit',
-                   'wanmissing','wanres','localmedia','localparam','localfile'))
+                   'wanmissing','wanres','tensorlimit','localmedia','localparam','localfile'))
 
 
 def disposition(code):
@@ -178,7 +179,13 @@ def public_message(code, details=None):
     text = CODES[code][1].rstrip('。') + '。'
     if details:
         actual, limit = details['actual'], details['limit']
-        if code == 'wantotal':
+        if code == 'tensorlimit':
+            prefix = '输入张量'
+            if 'count' in details:
+                prefix = f"{details['count']} 张 {details['width']}×{details['height']} 图片合批后"
+            text = (f'{prefix}约 {actual/1024:.2f} MiB，超过 {limit//1024} MiB 上限。'
+                    '请减少批次或降低分辨率。')
+        elif code == 'wantotal':
             output = details['output']
             alternative = f'，或将参考视频裁至 {30-output} 秒以内' if output <= 28 else ''
             text = (f'参考视频 {actual/1000:g} 秒 + 生成 {output} 秒 = {actual/1000+output:g} 秒，超过 30 秒。'

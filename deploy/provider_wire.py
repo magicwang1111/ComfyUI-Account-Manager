@@ -290,7 +290,7 @@ def load(file, *, media_dir=None, request=None):
     source = private_file(file)
     # Legacy provider launchers pass the completed temporary file as stdin.
     if request is None:
-        request = source is not None or file is getattr(sys.stdin, 'buffer', None)
+        request = file is getattr(sys.stdin, 'buffer', None)
     budget = Budget()
     created = []
 

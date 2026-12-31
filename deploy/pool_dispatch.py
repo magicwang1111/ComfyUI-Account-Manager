@@ -46,8 +46,10 @@ def diagnostics(job, receipt):
         if type(value) is str and re.fullmatch(pattern, value):
             fields[key] = value
     details = receipt.get('details')
-    if type(details) is dict and fields.get('error_code') in ('wantotal','refvideo','refaudio','refimages','promptlimit'):
+    if type(details) is dict and fields.get('error_code') in ('tensorlimit','wantotal','refvideo','refaudio','refimages','promptlimit'):
         keys = ('actual','limit','output') if fields['error_code']=='wantotal' else ('actual','limit')
+        if fields['error_code']=='tensorlimit' and 'count' in details:
+            keys += ('count', 'width', 'height', 'channels')
         if all(type(details.get(k)) is int and 0<=details[k]<=100000000 for k in keys):
             fields['details'] = {k:details[k] for k in keys}
     return 'pool.v1 ' + json.dumps(fields, separators=(',', ':'))

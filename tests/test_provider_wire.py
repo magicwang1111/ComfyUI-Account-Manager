@@ -177,6 +177,16 @@ def test_batch_limits_and_diagnostic(tmp_path):
     assert not plan.pending and not list(plan.files.iterdir())
     data = dict(node_id='3', node_type=name)
     assert plan.project_error(data) == 'tensorlimit'
+    from deploy import canvas_114, pool_dispatch
+    from monitor import canvas_tracking
+    import json
+    event = {'status': dict(status_str='error', messages=[['execution_error', data]])}
+    receipt = canvas_114.history_status(event)
+    evidence = json.loads(pool_dispatch.diagnostics('test', receipt)[8:])
+    info = canvas_tracking.failure_fields(evidence)
+    assert '450.35' in info['summary'] and '6 张' in info['suggestion']
+    evidence['details']['width'] = 'private'
+    assert 'private' not in str(canvas_tracking.failure_fields(evidence))
     assert all(x in data['exception_message'] for x in ['8 张', '1920×2562', '450.35', '未提交'])
 
 

@@ -92,7 +92,7 @@ def owner_label(uid, accounts):
 # Derive from validated pool codes only. Old unknown rows never acquire a guessed order status.
 def failure_context(code):
     if code in ('wantotal','refvideo','refaudio','refimages','promptlimit','happyedit','wanmissing','wanres',
-                'localmedia','localparam','localfile','klingrefs','klingframe','klingprompt','seededit','imagecount','agentprompt','asraudio'):
+                'tensorlimit','localmedia','localparam','localfile','klingrefs','klingframe','klingprompt','seededit','imagecount','agentprompt','asraudio'):
         return '提交前校验', '本次节点调用未提交', '修正输入后运行'
     if code in ('received','persist'):
         return '结果交付', '已返回结果', '优先恢复已有结果'

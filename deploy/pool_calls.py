@@ -140,6 +140,10 @@ class Plan:
         try:
             with request.open('xb') as dst:
                 rpc.wire.dump(params, dst, roots=roots, durations=durations, request=True)
+        except rpc.wire.TensorLimit as exc:
+            request.unlink(missing_ok=True)
+            self.remember(node, name, 'tensorlimit', exc.details)
+            raise RuntimeError(rpc.faults.public_message('tensorlimit', exc.details)) from None
         except Exception:
             self.remember(node, name, 'localmedia')
             raise RuntimeError(rpc.faults.public_message('media')) from None
