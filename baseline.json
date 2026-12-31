@@ -17635,7 +17635,7 @@
       "output_node": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
       "required/custom_height": "dd33def6add97e717f8c12cf92071f820ed487682c37005a5648489cc23a1d6f",
       "required/custom_width": "dd33def6add97e717f8c12cf92071f820ed487682c37005a5648489cc23a1d6f",
-      "required/image": "6d5a655aa51d0b047e6e61426f547d6710938d98ecc80a7e66bafbc478046ad9",
+      "required/image": "2a28f842dfd09e5af4b78716523263b662a5ef33bb4d1834aabb945bb9bbbe98",
       "required/order": "3afb6a1b5339aa8f50b6388f82f894130700763221c4941865d9179c908f09df"
     },
     "VHS_LoadImages": {
@@ -31442,8 +31442,8 @@
       "required/order": "a4226181b332f1e7cbc54d4dda0cf4e3b97144f956dae03d821293807132132d"
     }
   },
-  "production": "b9c81ec52aee97140733533f729fb337b2b8454333385bd4d3cc6073b819d7e2",
-  "ref": "9cadaf8d76bc6412283aa212b7c7f0c00d28d9b0",
+  "production": "9b59446ce3477946d1b258bf2c679a4eae63d5e2d25b4d294f7262e88ba8db32",
+  "ref": "1f799522177222de90991c28c7170536190fd1be",
   "registry": {
     "Audio Cut (mtb)": "am114-compat",
     "BatchImagesNode": "comfy_extras",
@@ -31863,7 +31863,7 @@
   "versions": {
     "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
     "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
-    "shared": "d654cc47c9683bc20344642793b02f3823b01a5a9768792a1ab12d87258757f8",
+    "shared": "2459031014ebb83a76b389f7bdae74e4346439c8c2db8c1cf59d27dcd2a390ce",
     "worker": {
       "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
