@@ -37,6 +37,8 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
     tls.load_verify_locations(cadata=ca.public_bytes(ser.Encoding.PEM).decode())
     ctx=dict(secure=True,port=8191,peer='127.0.0.1',ip='127.0.0.1',inventory={},device_registration=True)
     key,body=device()
+    if mac_ui=='python':
+        body.update(platform='macOS', version='15')
     req=request_device(store,auth.users_db.load_users(),ctx,body)
     manager=pyotp.TOTP(pyotp.random_base32())
     with store.db(True) as db:
@@ -230,6 +232,10 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                 note=await staff.evaluate('window.copied')
                 path='/am/api/client/mac_python'
                 assert path in note and sha in note and 'python3 -I -S -B' in note
+                assert req['asset'].startswith('MAC-') and '--cert '+req['asset'] in note
+                assert hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()[-12:] in note
+                assert 'find-identity -p ssl-client' in note and 'login.keychain-db' in note
+                assert 'find-certificate -a -Z' in note and '不修改信任' in note
                 assert all(text not in note for text in ('am_live_',otp.secret,'codesign','/am/api/activate'))
                 assert not downloads and not await staff.get_by_text('继续开通',exact=True).is_visible()
                 async with aiohttp.ClientSession() as sdk:

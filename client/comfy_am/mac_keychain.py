@@ -65,8 +65,19 @@ def _identity():
     matches = re.findall(rb'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(MAC-[0-9A-F]{10})"\s*$', listing, re.M)
     if not matches:
         # The issuing CA for client identities need not be trusted as a server CA locally.
-        listing = _run(['/usr/bin/security', 'find-identity', '-p', 'ssl-client'])
-        matches = sorted(set(re.findall(rb'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(MAC-[0-9A-F]{10})"[ \t]*(?:\(CSSMERR_[A-Z_]+\))?\s*$', listing, re.M)))
+        command = ['/usr/bin/security', 'find-identity', '-p', 'ssl-client']
+        listing = _run(command)
+        # register.command imports into the login keychain, which may be missing
+        # from the current user's default search list. Never modify that list.
+        chain = Path.home()/'Library/Keychains/login.keychain-db'
+        if b'"MAC-' not in listing and chain.is_file():
+            listing = _run(command + [str(chain)])
+        # Without -v the same identity can occur in both Matching and Valid.
+        # Never treat expiry, revocation, explicit denial or unknown errors as
+        # a missing local issuer. TLS and the gateway still verify both peers.
+        matches = sorted(set(re.findall(
+            rb'^[ \t]*\d+\)[ \t]+([0-9A-Fa-f]{40})[ \t]+"(MAC-[0-9A-F]{10})"'
+            rb'[ \t]*(?:\(CSSMERR_TP_NOT_TRUSTED\))?[ \t]*\r?$', listing, re.M)))
     if len(matches) != 1:
         raise APIError('multiple_devices' if matches else 'local_device')
     # security's identity hash is only a local keychain lookup label. The server checks the TLS certificate.

@@ -329,6 +329,22 @@ def test_mac_python_transport(tmp_path,monkeypatch):
             assert err.value.data['error']=='api_ip_denied'
     monkeypatch.setattr(mac,'_run',lambda args: b'' if '-v' in args else identities.rstrip()+b' (CSSMERR_TP_NOT_TRUSTED)')
     assert mac._identity()==(account,label)
+    chain=tmp_path/'Library/Keychains/login.keychain-db'
+    chain.parent.mkdir(parents=True)
+    chain.touch()
+    monkeypatch.setattr(mac.Path,'home',lambda:tmp_path)
+    def matches_in_login(args):
+        if args[-1]!=str(chain):
+            return b'0 valid identities found\n'
+        assert args[1:4]==['find-identity','-p','ssl-client']
+        return identities*2  # Both matching and valid sections list the same identity.
+    monkeypatch.setattr(mac,'_run',matches_in_login)
+    assert mac._identity()==(account,label)
+    for reason in (b'CSSMERR_TP_CERT_EXPIRED',b'CSSMERR_TP_CERT_REVOKED',b'CSSMERR_TP_TRUST_SETTING_DENY'):
+        monkeypatch.setattr(mac,'_run',lambda args:b'' if '-v' in args else identities.rstrip()+b' ('+reason+b')')
+        with pytest.raises(APIError) as denied_identity:
+            mac._identity()
+        assert denied_identity.value.data['error']=='local_device'
     def denied(*args,**kwargs):
         raise APIError('mac_keychain')
     with pytest.raises(APIError) as error:

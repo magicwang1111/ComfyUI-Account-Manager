@@ -114,8 +114,13 @@ function copyInstructions(s) {
         add('p','暂时无法核验本机工具，请联系管理员检查发布包。');
         return;
     }
-    const transport=mac
-        ? '用系统 /usr/bin/curl -q（需支持钥匙串身份）和 --cert 选择钥匙串中唯一有效的 MAC- 加十位大写十六进制字符的员工证书，不能导出私钥。'
+    if (platform==='mac_python' && (!/^MAC-[0-9A-F]{10}$/.test(s.asset) || !/^[a-f0-9]{12}$/.test(s.device))) {
+        add('p','无法核对本机 Mac 证书，请确认设备登记信息后刷新。');
+        return;
+    }
+    const transport=platform==='mac_python'
+        ? `请使用登录网页的同一 macOS 用户，不用 sudo。用 /usr/bin/security find-identity -p ssl-client "$HOME/Library/Keychains/login.keychain-db" 查匹配身份，同一指纹去重。不能仅凭 -v 显示 0 判定未安装。用 /usr/bin/security find-certificate -a -Z -c ${s.asset} "$HOME/Library/Keychains/login.keychain-db" 核对公开证书 SHA-256 尾号 ${s.device}。只允许唯一匹配且在有效期内的 ${s.asset} 客户端身份。仅缺本地签发链时由网关通过 mTLS 校验，过期、吊销、明确拒绝或其他错误须停止。不修改信任，不导出私钥，不打印钥匙串清单。用系统 /usr/bin/curl -q --cert ${s.asset} 访问。`
+        : mac ? '用系统 /usr/bin/curl -q（需支持钥匙串身份）和 --cert 选择钥匙串中唯一有效的 MAC- 加十位大写十六进制字符的员工证书，不能导出私钥。'
         : '用 Windows PowerShell 5.1 的 HttpClientHandler，禁用代理、重定向和 Cookie，选择 Cert:\\CurrentUser\\My 中唯一有效、含私钥且 CN 为 WIN- 加十位大写十六进制字符的员工证书。';
     const runtime=platform==='mac_python'
         ? '这是 Mac Python 版。用本机现有的 Python 3.10+，将核验过的 ZIP 保存在 ~/Library/Application Support/ComfyAM/client/ 下的新目录中，禁止执行 ZIP 内的安装脚本。无需解压，用 python3 -I -S -B "ZIP绝对路径" 作为命令前缀。Skill 位于 ZIP 内 skills/comfy-am/SKILL.md。缺少 Python、系统 curl 不支持钥匙串证书或系统拒绝访问时立即停止。'

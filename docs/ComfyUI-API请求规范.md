@@ -280,6 +280,7 @@ SDK 在联网前持久保存独立编号和内容摘要。`Idempotency-Key` 为 
 |`windows_unavailable`、`mac_unavailable`、`mac_python_unavailable`、`mac_missing`|对应系统发布包未就绪或找不到本机应用。核对下载来源，禁止绕过系统检查。|
 |`activation_required`、`activation_expired`、`local_auth`|先核实网页状态和本机已有授权。首次领取过期时在原设备重新验证。|
 |`mac_keychain`|检查本机登录钥匙串权限，再用 status 核对。不要反复申请。|
+|Mac 显示 0 个有效身份|用登录网页的同一 macOS 用户检查。`/usr/bin/security find-identity -p ssl-client "$HOME/Library/Keychains/login.keychain-db"` 可同时列出匹配和有效身份。不要只看 `-v` 的数量。用 `security find-certificate -a -Z -c 设备编号 "$HOME/Library/Keychains/login.keychain-db"` 在本机核对证书 SHA-256 尾号。证书存在但没有对应身份时，先检查当前用户、钥匙串锁定情况与应用访问权限。只报告匹配数量和错误码。不得导出私钥、修改信任或关闭 HTTPS 验证。|
 |`local_device`、`multiple_devices`|没有匹配的有效设备证书或存在多个可选身份。请联系管理员核实。|
 |`api_scope_denied`、`cancel_unsafe`|无此操作权限或任务已不适合取消。保留原任务和结果。|
 |`invalid_request_id`、`idempotency_conflict`|检查请求号格式和原始提交。409 时核对原任务，禁止用新编号掩盖冲突。|
