@@ -1,0 +1,52 @@
+{
+  "earlier_stops": [],
+  "proof": {
+    "finish": 1798697227.4136372,
+    "history": 1,
+    "media": [
+      [
+        ".png",
+        5281361
+      ]
+    ],
+    "receipt": true,
+    "retained_backups": 0,
+    "round": 1,
+    "status": "completed",
+    "verified_backup": true,
+    "worker": 8180
+  },
+  "recovery": {
+    "at": 1798697246.2039742,
+    "backup": "/var/backups/am114-local-8182-l9xni4so",
+    "completed": true,
+    "dispatch": 798639,
+    "history": 1,
+    "home": 8180,
+    "job_hash": "33c9d01b81a145d5216a19da1c75965f4657b9b9838dcbdd56a2781d9e2a7274",
+    "new_pid": 798638,
+    "old_dispatch": 778237,
+    "old_pid": 483115,
+    "original_worker_unchanged": true,
+    "pin": "69716cbc70b97c025cfd19d2e8eb95b9c5d8932bc2ad53327862ad975eb5d80b",
+    "png": true,
+    "policy": {
+      "enabled": false,
+      "explicit": true,
+      "overrides": 0,
+      "sha": "60e151bd84e54a96835fe00f594286a2b4aaa62981b010d9e09d9c9eb48e80a6",
+      "version": 30
+    },
+    "port": 8182,
+    "preserved_homes": 0,
+    "receipt": true,
+    "retained": 1,
+    "review": "13a0720eff24a3d1b964424c6769cb99ad6eda473690ad541d231e9c4ef70507",
+    "round": 1,
+    "sent": 0,
+    "verified_files": 3,
+    "worker": 8180
+  },
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "review": "13a0720eff24a3d1b964424c6769cb99ad6eda473690ad541d231e9c4ef70507"
+}
