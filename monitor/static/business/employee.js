@@ -70,7 +70,7 @@ async function show() {
     } else if (s.state==='active') {
         add('div',`授权时间　${date(s.issued)}`); add('div',`最近连接　${date(s.last)}`);
         add('p',mismatch?'连接受限':'已登记当前设备。运行本机诊断后刷新可核对连接时间。');
-        button('验证连接',()=>{location.href='comfy-am://doctor';});
+        button('验证连接',()=>{add('p','请在本机运行 comfy-am doctor --json，成功后刷新最近连接时间。');});
         button('复制 API 入口地址',()=>navigator.clipboard.writeText(location.origin));
     } else {
         add('p',s.state==='expired'?'初始化已过期，请重新验证。':'当前状态　未开通');

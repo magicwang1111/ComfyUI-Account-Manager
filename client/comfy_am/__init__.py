@@ -1,0 +1,264 @@
+"""Internal 114 client. The network helper owns the credential and certificate selection."""
+from contextlib import closing
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+from urllib.parse import quote, urlencode
+import uuid
+
+__version__ = '0.1.0'
+BASE = 'https://172.16.4.114'
+TERMINAL = {'completed','failed','cancelled','canceled','success','error'}
+MESSAGES = dict(local_device='请检查本机不可导出的员工证书。',local_auth='本机尚未激活，请在员工页面申请。',
+                network_error='服务连接中断，请核对原请求。',unsupported_platform='当前安装包仅支持 Windows 设备。',
+                canvas_format='检测到画布 JSON，请在 ComfyUI 导出 API Format。',invalid_workflow='工作流格式错误。',
+                pending='受理情况尚未确认，请按原编号核对。',idempotency_conflict='请求编号对应不同内容。')
+
+
+class APIError(Exception):
+    def __init__(self, code, **data):
+        self.data = dict(error=code,**data)
+        self.data.setdefault('message',MESSAGES.get(code,'请求失败，请检查输入或服务状态。'))
+        super().__init__(self.data['message'])
+
+
+def windows(method, path, *, body=None, rid=None, upload=None, download=None):
+    if sys.platform!='win32':
+        raise APIError('unsupported_platform')
+    engine = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    call = dict(method=method,path=path,body=json.dumps(body,ensure_ascii=False,allow_nan=False) if body else None,
+                rid=rid,upload=upload,download=download)
+    try:
+        proc = subprocess.run([str(engine),'-NoProfile','-NonInteractive','-File',str(Path(__file__).with_name('windows.ps1'))],
+                              input=json.dumps(call,default=str).encode(),capture_output=True,timeout=450 if upload or download else 90,
+                              check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+        result = json.loads(proc.stdout)
+    except (OSError,subprocess.SubprocessError,ValueError):
+        raise APIError('network_error') from None
+    if isinstance(result,dict) and isinstance(result.get('error'),str):
+        err = result.pop('error')
+        raise APIError(err,**result)
+    return result
+
+
+def workflow(data):
+    if isinstance(data,dict) and isinstance(data.get('nodes'),list):
+        raise APIError('canvas_format')
+    graph = data.get('prompt',data) if isinstance(data,dict) else None
+    if not isinstance(graph,dict) or not graph or not all(isinstance(n,dict) and isinstance(n.get('class_type'),str)
+                                                        for n in graph.values()):
+        raise APIError('invalid_workflow')
+    return graph
+
+
+def inspect_workflow(path):
+    data = json.loads(Path(path).read_text('utf-8-sig'))
+    if isinstance(data,dict) and isinstance(data.get('nodes'),list):
+        return dict(format='canvas',nodes=sorted({n['type'] for n in data['nodes'] if isinstance(n,dict) and 'type' in n}))
+    return dict(format='api',nodes=sorted({n['class_type'] for n in workflow(data).values()}))
+
+
+def outputs(value):
+    if isinstance(value,list):
+        for item in value:
+            yield from outputs(item)
+    elif isinstance(value,dict):
+        if isinstance(value.get('filename'),str) and value.get('type','output') in ('temp','output'):
+            yield dict(filename=value['filename'],subfolder=value.get('subfolder',''),type=value.get('type','output'))
+        else:
+            for item in value.values():
+                yield from outputs(item)
+
+
+class Record(dict):
+    __getattr__ = dict.__getitem__
+
+
+@dataclass
+class Job:
+    client: 'ComfyClient'
+    prompt_id: str
+    request_id: str = ''
+
+    def status(self):
+        return self.client.job(self.prompt_id)
+
+    def wait(self,timeout=7200,interval=5):
+        deadline = time.monotonic()+timeout
+        while time.monotonic() < deadline:
+            info = self.status()
+            if info.get('status') in TERMINAL:
+                if info['status'] not in ('completed','success'):
+                    raise APIError('job_failed',detail=info,request_id=self.request_id,prompt_id=self.prompt_id)
+                return self
+            if info.get('detail_status')=='reconciliation_required':
+                raise APIError('pending',request_id=self.request_id,prompt_id=self.prompt_id)
+            time.sleep(max(interval,info.get('retry_after',0)))
+        raise APIError('pending',request_id=self.request_id,prompt_id=self.prompt_id)
+
+    def outputs(self):
+        rows = outputs(self.client.history(self.prompt_id).get(self.prompt_id,{}).get('outputs',{}))
+        return list({tuple(x.values()):x for x in rows}.values())
+
+    def download_all(self,folder):
+        folder = Path(folder).resolve()
+        folder.mkdir(parents=True,exist_ok=True)
+        result = []
+        for i,item in enumerate(self.outputs()):
+            name = Path(item['filename']).name
+            if not name or name in ('.','..') or ':' in name or '\\' in name:
+                raise APIError('invalid_output')
+            target = folder/f'{i+1:02d}-{name}'
+            tmp = folder/(uuid.uuid4().hex+'.part')
+            try:
+                self.client.call('GET','/view?'+urlencode(item),download=tmp)
+                if not tmp.stat().st_size:
+                    raise APIError('empty_output')
+                tmp.replace(target)
+                result.append(str(target))
+            finally:
+                tmp.unlink(missing_ok=True)
+        return result
+
+    def cancel(self):
+        return self.client.call('POST','/am/api/jobs/'+quote(self.prompt_id,safe='')+'/cancel')
+
+
+class ComfyClient:
+    def __init__(self, transport, journal):
+        self.call = transport
+        self.journal = Path(journal)
+        self.journal.parent.mkdir(parents=True,exist_ok=True)
+        with closing(sqlite3.connect(self.journal)) as db:
+            db.execute('CREATE TABLE IF NOT EXISTS requests(rid TEXT PRIMARY KEY,digest TEXT,job TEXT,state TEXT,at REAL)')
+
+    @classmethod
+    def from_local_auth(cls):
+        return cls(windows,Path(os.environ.get('LOCALAPPDATA',Path.home()))/'ComfyAM/jobs.sqlite3')
+
+    def me(self):
+        return self.call('GET','/am/api/me')
+
+    def capabilities(self):
+        return self.call('GET','/am/api/capabilities')
+
+    def doctor(self):
+        status = dict(version=__version__,endpoint=BASE)
+        try:
+            status.update(self.me(),https=True,local_auth=True)
+            status['nodes'] = bool(self.list_nodes())
+            if not status['nodes']:
+                raise APIError('nodes_unavailable')
+            return status
+        except APIError as exc:
+            exc.data['checks']=status
+            raise
+
+    def list_nodes(self):
+        return self.call('GET','/object_info?brief=1')
+
+    def search_nodes(self,query):
+        return self.call('GET','/object_info?'+urlencode(dict(brief=1,q=query)))
+
+    def get_nodes(self,names):
+        names = list(dict.fromkeys(names))
+        data = {}
+        for i in range(0,len(names),32):
+            data.update(self.call('GET','/object_info?'+urlencode({'class_type':names[i:i+32]},doseq=True)))
+        return dict(definitions=data,missing=[n for n in names if n not in data])
+
+    def get_node_info(self,name):
+        return self.get_nodes([name])['definitions'][name]
+
+    def upload(self,path):
+        path=Path(path).resolve(strict=True)
+        result=Record(self.call('POST','/upload/image',upload=path))
+        result['reference']='/'.join(filter(None,[result.get('subfolder'),result.name]))
+        return result
+
+    def uploads(self):
+        return self.call('GET','/am/api/uploads')
+
+    @staticmethod
+    def load_workflow(path):
+        data=json.loads(Path(path).read_text('utf-8-sig'))
+        graph=workflow(data)
+        return graph if len(data)==1 and 'prompt' in data else data
+
+    @staticmethod
+    def body(data):
+        return {'prompt':data} if workflow(data) is data else data
+
+    def validate(self,data):
+        return Record(self.call('POST','/am/api/validate',body=self.body(data)))
+
+    def jobs(self,offset=0,limit=20):
+        return self.call('GET','/api/jobs?'+urlencode(dict(offset=offset,limit=limit)))
+
+    def job(self,pid):
+        result=self.call('GET','/api/jobs/'+quote(pid,safe=''))
+        if result.get('status') in TERMINAL:
+            with closing(sqlite3.connect(self.journal)) as db, db:
+                db.execute('UPDATE requests SET state=? WHERE job=?',(result['status'],pid))
+        return result
+
+    def statuses(self,ids):
+        return [self.job(pid) for pid in ids]
+
+    def history(self,pid):
+        return self.call('GET','/history/'+quote(pid,safe=''))
+
+    def pending(self):
+        with closing(sqlite3.connect(self.journal)) as db:
+            return [dict(request_id=rid,prompt_id=job,state=state) for rid,job,state in db.execute(
+                "SELECT rid,job,state FROM requests WHERE state IN ('sending','accepted') ORDER BY at")]
+
+    def _remember(self,rid,data):
+        pid=data.get('prompt_id')
+        if not pid:
+            raise APIError('pending',request_id=rid,state=data.get('state'))
+        with closing(sqlite3.connect(self.journal)) as db,db:
+            db.execute("UPDATE requests SET job=?,state='accepted' WHERE rid=?",(pid,rid))
+        return Job(self,pid,rid)
+
+    def recover(self,rid):
+        try:
+            return self._remember(rid,self.call('GET','/am/api/requests/'+quote(rid,safe='')))
+        except APIError as exc:
+            exc.data['request_id']=rid
+            raise
+
+    def submit(self,data,request_id=None):
+        rid=request_id or uuid.uuid4().hex
+        if not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,127}',rid):
+            raise APIError('invalid_request_id')
+        body=self.body(data)
+        digest=hashlib.sha256(json.dumps(body,sort_keys=True,allow_nan=False).encode()).hexdigest()
+        with closing(sqlite3.connect(self.journal)) as db,db:
+            db.execute('BEGIN IMMEDIATE')
+            old=db.execute('SELECT digest,job FROM requests WHERE rid=?',(rid,)).fetchone()
+            if not old:
+                db.execute("INSERT INTO requests VALUES(?,?,NULL,'sending',?)",(rid,digest,time.time()))
+        if old:
+            if old[0]!=digest:
+                raise APIError('idempotency_conflict',request_id=rid)
+            return Job(self,old[1],rid) if old[1] else self.recover(rid)
+        try:
+            result=self.call('POST','/am/api/prompt',body=body,rid=rid)
+        except (TimeoutError,ConnectionError):
+            return self.recover(rid)
+        except APIError as exc:
+            if exc.data['error'] in ('network_error','service_unavailable','storage_unavailable'):
+                return self.recover(rid)
+            exc.data['request_id']=rid
+            with closing(sqlite3.connect(self.journal)) as db,db:
+                db.execute("UPDATE requests SET state='rejected' WHERE rid=?",(rid,))
+            raise
+        return self._remember(rid,result)

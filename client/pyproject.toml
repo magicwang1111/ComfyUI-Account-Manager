@@ -1,0 +1,11 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "comfy-am"
+version = "0.1.0"
+requires-python = ">=3.10"
+[project.scripts]
+comfy-am = "comfy_am.cli:main"
+[tool.setuptools.package-data]
+comfy_am = ["*.ps1"]

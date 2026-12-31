@@ -1,0 +1,4 @@
+{
+  "1": {"class_type":"EmptyImage", "inputs":{"width":64,"height":48,"batch_size":1,"color":3377407}},
+  "2": {"class_type":"PreviewImage", "inputs":{"images":["1",0]}}
+}
