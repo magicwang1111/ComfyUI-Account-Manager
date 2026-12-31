@@ -4,13 +4,13 @@
 
 ## 员工只需开通一次
 
-在平时使用的 Mac 登录画布，点击「申请 API」，输入 Google 身份验证器的新六位动态码，点击「验证并开通」。解压自动下载的文件并打开 Comfy AM。看到「API 已开通」后，点画布中的「复制给 AI 的说明」，粘贴给 Codex 或 Claude Code。API Key 保存在本机钥匙串，无需复制给 AI。
+在已登记的 Windows 或 Mac 上登录画布。点「申请 API」，输入新的六位 Google 动态码，点「验证并开通」。点击「复制给 AI 的说明」，粘贴给同一台电脑上的 Codex 或 Claude Code 并发送。由 AI 按说明获取和核验工具、激活并检查连接。无需手动下载。遇到系统权限提示时，核实来源后再决定。不要发送密钥或验证码。
 
-首次领取和确认限 2 小时。中途关闭页面，在原机原网络点击「继续开通」。提示过期后重新验证。日常使用无需重新领取。遇到设备、IP 变更或系统拦截，请联系管理员。
+首次领取和确认限 2 小时。中途关闭页面，在原机原网络重新打开「API 访问」，检查原授权。过期后重新验证。日常使用无需重新领取。遇到设备、IP 变更或系统拦截，请联系管理员。
 
 ## 管理员准备
 
-Mac 使用[免安装版](macos/README.md)，统一签名和发布，内置命令行、运行环境和共用 Skill。请保留解压后的应用，无需在员工电脑安装 Python 或设置 PATH。网页和模型不接收密钥。网关重启时尚未领取的授权会提前失效。已保存的凭据可在原窗口内用 `comfy-am status` 确认。
+Windows 使用已有 Python 3.10+ 和 Windows PowerShell 5.1，解压目录下以 `python -E -s -B -m comfy_am.cli` 代替 `comfy-am`。Mac 使用[免安装版](macos/README.md)，统一签名和发布，内置命令行、运行环境和共用 Skill。请保留解压后的应用，无需在员工电脑安装 Python 或设置 PATH。网页和模型不接收密钥。网关重启时尚未领取的授权会提前失效。已保存的凭据可在原窗口内用 `comfy-am status` 确认。
 
 ## 命令行
 
@@ -79,5 +79,5 @@ SDK 对应 `batch(c, flow, folder, output, '12', maximum=2, resume=True)`，首�
 
 ## Windows 兼容安装（仅供管理员）
 
-1. 通过员工画布右下角「API 访问」下载调用工具，用公司分发的摘要验证 ZIP，解压到当前用户目录。使用标准 Windows Python 3.10 或更新版，预装 pip、setuptools 65+、wheel、Windows PowerShell 5.1。仅使用受信发行包，不放宽系统脚本执行策略。
+1. 从获批的发布清单获取 Windows 客户端，用公司分发的摘要验证 ZIP，解压到当前用户目录。使用标准 Windows Python 3.10 或更新版，预装 pip、setuptools 65+、wheel、Windows PowerShell 5.1。仅使用受信发行包，不放宽系统脚本执行策略。
 2. 在普通用户会话运行 `install.cmd`。该脚本离线安装到当前用户、加入用户 PATH、注册两个只调用固定命令的 URI 处理器。安装新版同样运行该文件。重新打开终端，若仍找不到命令，重新登录 Windows。用 `comfy-am --version` 检查版本。请保留 `%LOCALAPPDATA%\ComfyAM` 下的授权和 SQLite 请求记录。

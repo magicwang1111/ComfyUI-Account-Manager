@@ -1,5 +1,7 @@
 ﻿"""Build a self-contained client guide and ZIP from approved files (markdown-it-py, pygments)."""
 import argparse
+from base64 import b64encode
+import re
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -69,18 +71,47 @@ def employee_text(source, platform):
     return text
 
 
+def illustrated(text, platform):
+    """Embed cropped, synthetic-session screenshots. Both HTML and print work offline."""
+    page = render(text).replace('ACCOUNT MANAGER · HTTPS / mTLS','COMFYUI　 /　 114　 /　 '+platform.upper()).replace(
+        'ComfyUI 工作流 API 请求规范','ComfyUI API 使用说明 · '+platform)
+    before, marker, rest = page.partition('<ol>')
+    steps, end, after = rest.partition('</ol>')
+    items = re.findall(r'<li><strong>(.*?)</strong>　(.*?)</li>', steps)
+    if not marker or not end or len(items)!=4:
+        raise ValueError('请检查四步操作与对应截图')
+    rows=[]
+    folder=ROOT/'docs/images/employee-api'/platform.lower()
+    for n, (key,(title,detail)) in enumerate(zip(('apply','verify','copy','active'),items),1):
+        image=b64encode((folder/(key+'.png')).read_bytes()).decode('ascii')
+        rows.append(f'<li><div><h3><span>{n}</span>{title}</h3>{detail}</div>'
+                    f'<figure class="{key}"><img alt="{title}的页面截图" src="data:image/png;base64,{image}"></figure></li>')
+    label='Edge · 模拟 Mac 页面' if platform=='Mac' else 'Windows · Edge'
+    page=before+'<ol>'+''.join(rows)+'</ol>'+after.replace('</main>',
+        f'<footer>隔离测试截图　 /　 {label}　 ·　 已隐藏账号与设备信息</footer></main>')
+    return page.replace('</style>', """
+body{max-width:860px;line-height:1.58;padding:36px 6% 52px;font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+header{font-size:12px;letter-spacing:.13em}h1{margin:.16em 0 .35em;font-size:1.9em}h2{margin:1em 0 .5em;padding-top:.6em;font-size:1.18em}
+p{margin:.45em 0}a,strong{color:#036864}ol,figure{padding:0;margin:0}li{margin:.3em 0}ul{padding-left:1.4em;margin:.4em 0}li::marker{color:#00756d}
+ol li{display:grid;grid-template-columns: 1fr 1fr;align-items:center;gap:1.6em;margin:0;padding:.66em 0;border-bottom:1px solid #d9e3e9}
+ol li:first-child{padding-top:.25em}ol li:last-child{border:none;padding-bottom:0}
+h3{margin:0 0 .45em;display:flex;align-items:center;gap:.52em;font-size:1.18em;color:#112f46}
+h3 span{background:#006f69;color:white;font-weight:700;border-radius:50%;height:1.6em;width:1.6em;text-align:center;font-size:.9em}
+figure{line-height:0;border-radius:10px;overflow:hidden}img{width:100%;display:block}figure.apply{aspect-ratio:5.3}figure.apply img{object-fit:cover;height:100%;object-position:bottom}
+figure.active{aspect-ratio:3.5}figure.active img{object-fit:cover;height:100%;object-position:top}
+blockquote{margin:.35em 0;padding:.35em .85em;background:#eff8f7;border-left:3px solid #08766e}blockquote p{margin:0}
+footer{font-size:.85em;color:#526779;border-top:1px solid #ccd9e0;margin-top:.9em;padding-top:.6em}
+@media screen and (max-width:670px){ol li{grid-template-columns:1fr;gap:.8em}figure{max-width:430px}h1{font-size:1.45em}}
+@page{size:A4;margin:10mm 14mm} @media print{
+h2:first-of-type{display:none}ol{margin-top:.9em;border-top:1px solid #ccd9e0}ol li:first-child{padding-top:.7em}
+h2{margin:.65em 0 .32em;padding-top:.48em}footer{margin-top:.6em}body{font-size:10.2pt;max-width:none;padding:0;print-color-adjust:exact}p,li,blockquote{break-inside:avoid}}
+</style>""")
+
+
 def employee_guide(destination, platform='Mac', *, markdown=False):
     source = (ROOT/'docs'/(GUIDE+'.md')).read_text(encoding='utf-8')
     text = employee_text(source,platform)
-    page = render(text).replace('ACCOUNT MANAGER · HTTPS / mTLS','COMFYUI · '+platform.upper()).replace(
-        'ComfyUI 工作流 API 请求规范','ComfyUI API 使用说明 · '+platform)
-    page = page.replace('</style>', '''
-body{max-width:800px;line-height:1.62;padding:36px 6% 52px;font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
-header{font-size:12px;letter-spacing:.18em}h1{margin:.2em 0 .4em;font-size:1.9em}h2{margin:1.3em 0 .5em;padding-top:.7em;font-size:1.22em}
-a{color:#036864}strong{color:#064f51}ol,ul{padding-left:1.5em}li::marker{color:#00756d;font-weight:700}
-blockquote{margin:.55em 0;padding:.5em 1em;background:#eff8f7;border-left:3px solid #08766e}blockquote p{margin:0}
-@page{size:A4;margin:16mm 17mm} @media print{body{font-size:10.5pt;max-width:none;padding:0;print-color-adjust:exact}p,li,blockquote{break-inside:avoid}}
-</style>''')
+    page = illustrated(text,platform)
     destination.mkdir(parents=True, exist_ok=True)
     html = destination/f'ComfyUI-API使用说明-{platform}.html'
     if markdown:
