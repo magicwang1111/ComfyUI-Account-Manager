@@ -1,0 +1,71 @@
+{
+  "approved": true,
+  "certs": "1466c505fa4e549ca173004a63125255e03239e41897be1e061b222152362e9f",
+  "conditions": [
+    "限已获用户同步、部署授权且接受本次 Mac 试用风险的范围。审批同步后以本审批为精确审查版本重新执行 release-check，核对原正式基线、主干、提案、共享指纹和检查结果。锁、授权、现场配置或进程漂移即停止。",
+    "短暂停止接收网页及 API 新单，保留在途任务和回执。确认网关待交接、上传为空，原授权与个人策略保持一致后再交换目录，核查配置并仅重启员工网关。",
+    "核对匿名拒绝、进程可见文件、双平台包摘要、证书名单、登记与绑定、策略复原、八个心跳、维护期新单数与原任务交付。期间若员工自主领取、激活或续签须单独核对。"
+  ],
+  "decision": "conditional shared migration review",
+  "driver": "124daa0f9db79ef303317c2705e077372dcfa996c7a9f57e423fdbf6104a09f8",
+  "dry": {
+    "after": "2459031014ebb83a76b389f7bdae74e4346439c8c2db8c1cf59d27dcd2a390ce",
+    "before": "d654cc47c9683bc20344642793b02f3823b01a5a9768792a1ab12d87258757f8",
+    "binding": "63b25698393cbb67fc39088d438dc6892f12469c9c0afdfb1b41df55f746486c",
+    "cert_config": [
+      "83dac3631d6edf9b5ae979294d0612c77207cb3eea206ba5df11be8a0addfdc0",
+      "83dac3631d6edf9b5ae979294d0612c77207cb3eea206ba5df11be8a0addfdc0"
+    ],
+    "conf": "a0d5ae5eceb6df51779543e5f5a58f1e508cc1f514c499918f4e7847ba629c56",
+    "gateway": "069d7f0220d628b9e65edb58b901b8432d9b38a2d8900bf4671cf591324d143e",
+    "oldconf": "4f49a03aee3ba3981272f5f4b2013c8ec89735e0f398d5e10a097517e7ea5e7f"
+  },
+  "gate0": "1c705ae0fac382844fee022509e1826183a99d721b580c40eb5e156e04e0cb8c",
+  "paid_calls": 0,
+  "policy": {
+    "employee_inflight": 2,
+    "employee_submit": true,
+    "maintenance_pause": false,
+    "pause_api_submit": false,
+    "programmatic_api_enabled": true,
+    "sha": "4235cee970dfbb664dd98044bbdf7c7ea445035c1bee3624fc3875691171e98b",
+    "version": 42,
+    "web_submit": true
+  },
+  "previous": "9cadaf8d76bc6412283aa212b7c7f0c00d28d9b0",
+  "prior": {
+    "client/comfy-am.zip": "9c55375441a35db7e1306facafc8f1438ae4a67627d3db78243a199c6ba61811",
+    "monitor/static/business/employee.js": "4e3dbc267c114c8ca9abba43f6512843dad69b049c751117bbdbe3cfb6850009"
+  },
+  "proposal": "1947ab34f6b44ce4cd2d7304496a2c41e10e213c057cdc2454064932a01df116",
+  "real_mac": false,
+  "ref": "1f799522177222de90991c28c7170536190fd1be",
+  "review": "826f60321623f8e09be11906c255d4fb842d559d",
+  "reviewer": "Codex independent reviewer /root/review114",
+  "risk": "实体 Mac 未验证。查到证书不代表系统 curl 能选择并使用私钥，也未证明受影响员工已登录、授权或激活。网关重启可能导致员工重新登录，进程内未领取凭据失效时须在原登记设备及 IP 上重新输入动态码。不得放宽客户端证书、来源地址或授权校验。",
+  "rollback": "保留原 monitor、client、包摘要配置及维护前证据。恢复新单前失败时逆序换回旧目录、复原原配置，必要时重启员工网关并核对健康、进程文件、原共享指纹、心跳、登记摘要、证书及策略。核对失败或状态未知时保持暂停并人工复核。恢复接单后发现异常须重新核对新增业务与授权，不得盲重试、回灌整库、删除订单或重发供应商请求。",
+  "scope": "仅允许本提案在 9cadaf8 原正式版本上更换员工页面脚本、通用客户端 ZIP 和员工网关双平台包摘要配置。只重启员工 HTTPS 网关，保留管理监控、策略、调度与八台执行实例的进程和挂载。不得更换证书、修改个人权限、重签凭据、清库或调整资源限制。",
+  "source": "0b8afcfa19c2a59d4bba3aa245107c4945bd0dc0b29ee4dc8b844ee69467a056",
+  "sources": {
+    "accept.py": "cd975afacc7e81e4a1b03872851f4a5e2b1d3b00a98d2c310a0b0944525c148c",
+    "checklive.py": "21b8fe50a7ea3e92bf6e1072d8434d22ec38d678528efc10aab9f590b1f2e223",
+    "cohort_remote.py": "cb2cce429b1aa727cc2837c20568d8f26094ea73613bc7377316b5224e34f0ef",
+    "mac_release.py": "124daa0f9db79ef303317c2705e077372dcfa996c7a9f57e423fdbf6104a09f8",
+    "mac_remote.py": "6b558a781f64f97f0b2966e1d3d693d5ab16ba7d15e4c4a4a92bbdd30d0c1d21",
+    "observe.py": "827bf360818b0972a119ff24815aee427adb0a9881a9f18bd863e659022449d8",
+    "orders.py": "83b8e810cbff49b1d1a120e269673374073b5833387a9052d1be008f065690d5",
+    "roster.py": "b4813e9000ffc97cfd7a5a0cb0d24bfce69276a5f295c90e68993aeb20548e2d",
+    "roster_check.py": "a33a58c5967d96a22e533ee3ef02e66bae6ad658cbe3864eaa00ea98e606f4f5"
+  },
+  "stable": "b4479db14aea92ab7ffec05adc49236d388f1bfd27ac4659f5ee9f431078b945",
+  "staff_hash": "88bd645bd07ed4ecce905aa98a36dc48bfd1dc83d3639b4d00ed856b98ab47b8",
+  "target": {
+    "client/comfy-am.zip": "f95ac5e93aa50a06f18793f8131e4deed9a8a09d73a56b7f1bf8341d2c4499b7",
+    "monitor/static/business/employee.js": "1e021213f068136ea8e34a0c0e24923f96ee00f22d49aba77b0524758b687e57"
+  },
+  "verification": [
+    "候选 826f603 父链和十五份证据复验通过。首次正式门禁旧新冻结各 122 项和候选 79 项全过，无跳过与未批准差异。八台实例运行快照符合原正式记录，执行清单 21 项未变。",
+    "复算主干与稳定版共享清单、两份 ZIP、双平台包校验配置及预演和正式两种脚本。80650 字节归档仅改变 mac_keychain.py 和 REVISION。实机共享树以原运行指纹为准，网关新指纹来自隔离预演。预演仅用服务账号在断网环境导入暂存模块与验证客户端包入口。",
+    "两处证书配置摘要不变，各 14 份证书，4 名员工有资格。现有一份未撤销登记与一份绑定。应用前须与预演登记摘要一致，暂停后、恢复前和异常回退后均核对原登记、设备与地址关联。该摘要不证明激活状态。"
+  ]
+}
