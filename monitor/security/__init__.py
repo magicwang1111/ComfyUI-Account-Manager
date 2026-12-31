@@ -23,6 +23,7 @@ DEFAULTS = dict(
     mfa="all",
     mtls_proxies=[],
     pause_api_submit=False,
+    maintenance_pause=False,
     strict_access=False,
     pause_logins=False,
     self_enroll=True,

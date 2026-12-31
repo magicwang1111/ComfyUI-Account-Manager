@@ -188,3 +188,31 @@ panel.onclose=()=>clearTimeout(timer);
 const entry=button('API 访问',()=>show(true),document.body);
 call().then(caption).catch(()=>{});
 entry.style.cssText+=';position:fixed;right:min(270px,calc(100vw - 108px));bottom:10px;margin:0;z-index:1000;font-size:13px;box-shadow:0 2px 8px #0005';
+
+// All logged-in shared workspaces, including employees without API eligibility.
+const maintenance=document.createElement('aside');
+maintenance.setAttribute('role','alert');
+maintenance.style.cssText='position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:2147483646;pointer-events:none;width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;padding:12px 20px;border:1px solid #f1bd65;border-radius:10px;background:#372811;color:#ffebc6;box-shadow:0 5px 24px #0006;font:14px/1.6 system-ui;text-align:center';
+const heading=document.createElement('strong');
+heading.textContent='系统正在更新，请暂时不要提交新订单';
+heading.style.cssText='display:block;font-size:16px;color:#ffd383';
+maintenance.append(heading,'已提交的任务会继续处理，可查询和下载结果。提示消失后即可提交。');
+let checking=false;
+async function checkMaintenance() {
+    if (checking || document.hidden) return;
+    checking=true;
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),5000);
+    try {
+        const r=await fetch('/am/maintenance',{cache:'no-store',redirect:'error',signal:controller.signal});
+        if (!r.ok) return;
+        const {paused}=await r.json();
+        if (paused===true && !maintenance.isConnected) document.body.append(maintenance);
+        if (paused===false) maintenance.remove();
+    } catch { /* Keep the last confirmed notice through a gateway restart. */ }
+    finally {clearTimeout(timeout); checking=false;}
+}
+document.addEventListener('visibilitychange',checkMaintenance);
+window.addEventListener('pageshow',checkMaintenance);
+setInterval(checkMaintenance,10000);
+checkMaintenance();

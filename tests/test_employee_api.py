@@ -161,6 +161,37 @@ def test_binding(staff):
         api.authorize(auth,ctx,headers,'me')
 
 
+@pytest.mark.asyncio
+async def test_maintenance_at_reservation(staff,tmp_path):
+    from contextlib import closing
+    from monitor import canvas_tracking, pool_gateway
+    from monitor.store import Store as Index
+    auth,ctx,_ = staff
+    headers = activate(*staff)
+    index=Index(tmp_path/'monitor.sqlite3')
+    canvas_tracking.install(index.path)
+    tracker=pool_gateway.PoolTracker(index.path,auth)
+    assert api.authorize(auth,ctx,headers,'submit',preview=True)
+    with auth.store.db(True) as db:
+        with pytest.raises(ValueError,match='scope'):
+            write_policy(db,'u',dict(maintenance_pause=False))
+        write_policy(db,'u',dict(web_submit=True))
+        write_policy(db,'',dict(maintenance_pause=True))
+    with pytest.raises(Denied,match='maintenance_paused'):
+        api.authorize(auth,ctx,headers,'submit',reserve=lambda *a:pytest.fail('reserved'))
+    with pytest.raises(Denied,match='maintenance_paused'):
+        await tracker.submit({},'u',1,lambda:pytest.fail('sent'))
+    with closing(index.connect()) as db:
+        assert not db.execute('SELECT 1 FROM canvas_pending').fetchone()
+    for scope in ('history','view','nodes','me'):
+        assert not api.authorize(auth,ctx,headers,scope)[0]['submit']
+    with auth.store.db(True) as db:
+        write_policy(db,'',dict(pause_api_submit=True))
+        write_policy(db,'',dict(maintenance_pause=False))
+    with pytest.raises(Denied,match='api_prompt_paused'):
+        api.authorize(auth,ctx,headers,'submit')
+
+
 def test_registration_revoked(staff):
     auth,ctx,_ = staff
     headers = activate(*staff)

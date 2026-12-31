@@ -31,13 +31,14 @@ def _mac_helper():
 MAC_HELPER = _mac_helper()
 BASE = 'https://172.16.4.114'
 PRE_ADMISSION = {
-    'api_inflight_limit','api_prompt_paused','request_rate','PROGRAMMATIC_API_DISABLED',
+    'maintenance_paused','api_inflight_limit','api_prompt_paused','request_rate','PROGRAMMATIC_API_DISABLED',
     'local_auth','local_device','multiple_devices','mac_missing','api_ip_denied','api_device_denied',
     'api_device_unverified','api_ineligible','api_key_revoked','account_restricted',
     'device_unapproved','invalid_api_key','activation_required','api_scope_denied','source_denied','mfa_required',
 }
 TERMINAL = {'completed','failed','cancelled','canceled','success','error'}
 MESSAGES = dict(reconciliation_required='请核对原任务和供应商交付记录，禁止自动重发。',
+                maintenance_paused='系统正在更新，暂停接收新订单。已提交的任务可继续查询和下载。',
                 multiple_devices='发现多个员工证书，请联系管理员确认本机有效证书。',
                 queue_full='队列已满，此编号已被拒绝。',local_device='请检查本机不可导出的员工证书。',local_auth='本机尚未激活，请在员工页面申请。',
                 network_error='服务连接中断，请核对原请求。',unsupported_platform='请使用公司已配置的 Mac 或 Windows 设备。',

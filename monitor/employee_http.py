@@ -28,6 +28,7 @@ WINDOWS_PACKAGE = Path(__file__).resolve().parents[1]/'client/comfy-am.zip'
 WEB_PACKAGES = {'/am/employee/tool':'windows', '/am/employee/mac':'mac'}
 CLIENT_ROUTES = {'/am/api/client/windows':'windows', '/am/api/client/mac':'mac'}
 MESSAGES = {
+    'maintenance_paused':'系统正在更新，本次新订单未受理。已提交的任务会继续处理，请在维护结束后再提交。',
     'windows_unavailable':'Windows 免安装版暂不可用，请稍后再试。',
     'mac_unavailable':'Mac 免安装版暂不可用，请稍后再试。',
     'api_ip_denied':'当前网络 IP 与 API 授权时绑定的 IP 不一致，已拒绝访问。请联系管理员重置授权。',

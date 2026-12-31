@@ -173,6 +173,30 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
             await panel.goto(str(admin_server.make_url('/security.html')))
             await panel.get_by_role('button',name='API 密钥').click()
             user=panel.locator('tr').filter(has_text=body['username'])
+            # The maintenance notice must reach an existing canvas without API eligibility.
+            await staff.locator('dialog[open]').get_by_text('关闭',exact=True).click()
+            await panel.get_by_text('更新维护，暂停新订单',exact=True).click()
+            resume=panel.get_by_text('结束维护，恢复接单',exact=True)
+            await resume.wait_for()
+            await staff.bring_to_front()
+            notice=staff.get_by_text('系统正在更新，请暂时不要提交新订单',exact=True)
+            await notice.wait_for(timeout=16000)
+            assert await staff.evaluate('''async()=>{
+                const r=await fetch('/api/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+                return [r.status,(await r.json()).error.type];
+            }''')==[423,'maintenance_paused']
+            await staff.reload()
+            await notice.wait_for()
+            offset+=30
+            await resume.click()
+            await panel.get_by_text('更新维护，暂停新订单',exact=True).wait_for()
+            await staff.bring_to_front()
+            await notice.wait_for(state='detached',timeout=16000)
+            with store.db() as db:
+                assert [r[0].strip() for r in db.execute(
+                    "SELECT detail FROM events WHERE kind='admin_policy' ORDER BY id")]==[
+                        'maintenance_pause=True','maintenance_pause=False']
+            offset+=30
             await user.get_by_text('允许申请 API').click()
             await user.get_by_text('关闭资格').wait_for()
             downloads=[]
@@ -189,7 +213,7 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
             await staff.get_by_label('谷歌动态验证码').fill('12345')
             await staff.get_by_text('验证并开通').click()
             await staff.get_by_text('请输入六位数字。').wait_for()
-            offset=30
+            offset+=30
             await staff.get_by_label('谷歌动态验证码').fill(otp.at(time.time()+offset))
             with monkeypatch.context() as changed:
                 changed.setenv('AM114_'+platform.upper()+'_SHA256','0'*64)

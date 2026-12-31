@@ -310,6 +310,19 @@ def exercise(tmp,base,pem,auth,otp,pool,index,restart,restart_home):
             spare=web_user.post(base+'/api/prompt',json=dict(prompt=graph),timeout=10)
             assert spare.status_code==200
             web_id=spare.json()['prompt_id']
+            with auth.store.db(True) as db:
+                write_policy(db,'',dict(maintenance_pause=True))
+            assert web_user.get(base+'/am/maintenance',timeout=10).json()=={'paused':True}
+            paused=web_user.post(base+'/api/prompt',json=dict(prompt=graph),timeout=10)
+            assert paused.status_code==423 and paused.json()['error']['type']=='maintenance_paused'
+            assert web_user.get(base+'/api/history/'+second.prompt_id,timeout=10).ok
+            assert web_user.get(base+'/api/view',params=second.outputs()[0],timeout=10).ok
+            assert not c.me()['submit']
+            paused=client.post(base+'/am/api/prompt',headers={'Idempotency-Key':'maintenance'},json=dict(prompt=graph),timeout=10)
+            assert paused.status_code==423 and paused.json()['error']=='maintenance_paused' and not paused.json()['retryable']
+            assert client.get(base+'/am/api/requests/maintenance',timeout=10).status_code==404
+            assert c.recover('queued-0').prompt_id==waiting[0].prompt_id
+            assert Image.open(job.download_all(tmp/'while-paused')[0]).size==(64,48)
         for item in waiting:
             assert item.cancel()['state']=='cancelled'
             assert pool.get_job(item.prompt_id)['status']=='cancelled'
@@ -319,6 +332,11 @@ def exercise(tmp,base,pem,auth,otp,pool,index,restart,restart_home):
     finally:
         drain_workers(tmp/'scheduler.sqlite3',ports,False)
     Job(c,web_id).wait(timeout=30,interval=.5)
+    assert c.me()['maintenance']
+    with auth.store.db(True) as db:
+        write_policy(db,'',dict(maintenance_pause=False))
+    assert c.me()['submit']
+    print('PASS maintenance blocks Web + API, lookup and download preserved, accepted Web order delivered',flush=True)
     print('PASS 7 queued, next limited, Web slot available, 7 targeted cancellations, Web delivered',flush=True)
     restart_home()
     assert c.recover('drop-response').prompt_id==job.prompt_id

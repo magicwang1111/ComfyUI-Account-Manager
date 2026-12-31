@@ -48,6 +48,16 @@ class PoolTracker(Tracker):
         self.post = post
         employee_jobs.install(path)
 
+    def reserve(self, prompt_id, uid, slot):
+        # Only Web orders reach this method. API reservations hold the same policy
+        # lock in employee.authorize. Never hold either lock during network I/O.
+        if self.auth is None:  # standalone outbox, never mounted by staff_114
+            return super().reserve(prompt_id, uid, slot)
+        with self.auth.store.db(True) as db:
+            if self.auth.store.policy(db)['maintenance_pause']:
+                raise Denied('maintenance_paused', 423)
+            super().reserve(prompt_id, uid, slot)
+
     def update(self, prompt_id, data, now):
         with closing(monitor_connection(self.path)) as db, db:
             if data['status'] in ('rejected', 'acknowledged'):

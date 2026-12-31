@@ -75,7 +75,7 @@ async function act(action, params = {}, message = "确认执行此操作？") {
         "mtls_proxies", "pause_api_submit", "strict_access", "pause_logins", "allow", "deny", "max_devices",
         "require_mfa",
         "self_enroll",
-        "employee_api", "employee_submit", "employee_pause", "employee_inflight", "program",
+        "employee_api", "employee_submit", "employee_pause", "employee_inflight", "maintenance_pause", "program",
         "programmatic_api_enabled",
         "proxies",
         "trust_days",
@@ -446,7 +446,7 @@ function employeePanel() {
   const people=Object.entries(data.accounts).filter(([,u])=>!u.admin && u.staff).map(([id,u])=>{
     const p={...global,...policy(id).body}, g=data.employee_grants.find(r=>r.uid===id);
     const factor=data.factors.some(r=>r.uid===id && r.bound);
-    const reasons=[(u.disabled||p.disabled||p.mode==='emergency')&&'账号受限',!p.employee_api&&'无资格',!p.program&&'账号程序权限关闭',!factor&&'未绑定动态码',!g?.active&&'未激活',!g?.device_valid&&'无有效设备',g&&!g.verified&&'缺少受管设备证明',!p.programmatic_api_enabled&&'全局关闭',!p.employee_submit&&'专用提交关闭',!p.web_submit&&'工作流提交受限',(p.employee_pause||p.pause_api_submit)&&'暂停新增'].filter(Boolean);
+    const reasons=[(u.disabled||p.disabled||p.mode==='emergency')&&'账号受限',!p.employee_api&&'无资格',!p.program&&'账号程序权限关闭',!factor&&'未绑定动态码',!g?.active&&'未激活',!g?.device_valid&&'无有效设备',g&&!g.verified&&'缺少受管设备证明',!p.programmatic_api_enabled&&'全局关闭',p.maintenance_pause&&'更新维护中',!p.employee_submit&&'专用提交关闭',!p.web_submit&&'工作流提交受限',(p.employee_pause||p.pause_api_submit)&&'暂停新增'].filter(Boolean);
     const recent=data.events.find(e=>e.name===u.username && e.kind.startsWith('employee_') && e.kind!=='employee_issue');
     const ipCheck=!g?.ip || !recent?'待核验':recent.ip===g.ip?'匹配':'不匹配';
     return {id,username:u.username,p,ipCheck,ip:g?.ip,device:g?.device,key:g?.key_id,issued:time(g?.issued),last:g?.last,
@@ -794,6 +794,13 @@ async function load() {
     el(c,'strong','安全中心 · API 入口 https://'+location.hostname+':8443');
     btn(c,'刷新',load);
     btn(c,'退出登录',async()=>{await fetch('/api/logout',{method:'POST'});location.replace('/login')});
+  }
+  if (data.employee_pool) {
+    const paused=p.maintenance_pause;
+    if (paused) el(c,'strong','更新维护中 · 网页和 API 已暂停接单');
+    btn(c,paused?'结束维护，恢复接单':'更新维护，暂停新订单',()=>save('',{maintenance_pause:!paused},
+      paused?'确认已完成更新及验证？恢复后仍按原账号权限与 API 开关接单。':
+             '暂停所有员工网页和 API 新订单，并在画布显示维护提示？已受理任务会继续处理，仍可查询和下载。'),!paused);
   }
   btn(c, p.pause_api_submit ? "解除 API 提交暂停" : "暂停新增 API 提交",
       () => save("", {pause_api_submit: !p.pause_api_submit}), !p.pause_api_submit);

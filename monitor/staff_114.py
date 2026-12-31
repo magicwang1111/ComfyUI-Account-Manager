@@ -87,6 +87,8 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
     from .security.source import address
     from .pool_gateway import PoolTracker
     pool = canvas == 'shared' and isinstance(tracking, PoolTracker)
+    if pool and (auth is None or tracking.auth is not auth):
+        raise ValueError('Shared admission requires the gateway security store')
 
     @web.middleware
     async def guard(request, handler):
@@ -145,6 +147,8 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
             if exc.status == 401:
                 raise web.HTTPFound('/login')
             raise
+        if pool and request.method == 'GET' and request.path == '/am/maintenance':
+            return web.json_response({'paused': policy['maintenance_pause']})
         if pool and request.path in employee_http.WEB_PACKAGES:
             return await employee_http.web_download(request,auth,sid,uid)
         if pool and request.path == '/am/employee':
@@ -182,7 +186,22 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
                             app[employee_http.DEFINITIONS].invalidate(f'/run/am114-canvas-{slot}/editor.sock',workspace)
                         return result
                 if tracking and request.method == 'POST' and request.path == '/api/prompt':
-                    return await tracking.submit(request,uid,slot,send)
+                    try:
+                        if pool:
+                            if policy['maintenance_pause']:
+                                raise Denied('maintenance_paused', 423)
+                            # Read the bounded body before the final policy check so a slow
+                            # client cannot reserve a Web order before maintenance starts.
+                            if (request.content_type != 'application/json' or not request.content_length
+                                    or request.content_length > 4 << 20):
+                                raise web.HTTPBadRequest()
+                            await request.read()
+                        return await tracking.submit(request,uid,slot,send)
+                    except Denied as exc:
+                        if exc.reason != 'maintenance_paused':
+                            raise
+                        return web.json_response({'error': {'type': exc.reason, 'details': '',
+                            'message': employee_http.MESSAGES[exc.reason]}, 'node_errors': {}}, status=423)
                 return await send()
             if request.path != '/':
                 raise web.HTTPForbidden()

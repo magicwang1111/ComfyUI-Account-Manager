@@ -30,7 +30,7 @@ END;
 '''
 PICKUP_SECONDS = 2 * 60 * 60
 USER_FIELDS = {'employee_api', 'employee_pause'}
-GLOBAL_FIELDS = {'employee_submit', 'employee_inflight'}
+GLOBAL_FIELDS = {'employee_submit', 'employee_inflight', 'maintenance_pause'}
 
 
 def revoke(db, uid, reset=False):
@@ -89,7 +89,7 @@ def enabled(p):
 
 
 def submit_enabled(p):
-    return p['employee_submit'] and not (p['pause_api_submit'] or p['employee_pause']) and p['web_submit']
+    return p['employee_submit'] and not (p['maintenance_pause'] or p['pause_api_submit'] or p['employee_pause']) and p['web_submit']
 
 
 def current(db, uid):
@@ -212,6 +212,8 @@ def authorize(auth, ctx, headers, scope, *, reserve=None, preview=False):
                 raise Denied('activation_expired')
             if scope != 'me':
                 raise Denied('activation_required')
+        if scope == 'submit' and p['maintenance_pause']:
+            raise Denied('maintenance_paused', 423)
         if scope == 'submit' and not submit_enabled(p):
             raise Denied('api_prompt_paused')
         if not scope or not p.get('web_'+scope, True):
@@ -221,7 +223,7 @@ def authorize(auth, ctx, headers, scope, *, reserve=None, preview=False):
             auth.store.log(db, ctx, 'employee_'+scope, reg['username'], row['id'][-8:])
         identity=dict(uid=reg['uid'], username=reg['username'], ip=row['ip'], key=row['id'][-8:],
                     device=ctx['certificate'][-12:], issued=row['issued'], eligible=True, query=True,
-                    ip_match=True, device_valid=True, submit=submit_enabled(p))
+                    ip_match=True, device_valid=True, maintenance=p['maintenance_pause'], submit=submit_enabled(p))
         # Serialize the final admission decision with revocation and policy writes. No network I/O here.
         if reserve:
             return reserve(identity,p)
