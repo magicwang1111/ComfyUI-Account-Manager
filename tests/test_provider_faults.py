@@ -140,3 +140,57 @@ def test_seedance_duration_projects_to_pool_and_canvas(tmp_path):
         assert data['reason_code'] == 'workflow_parameters' and data['node_id'] == '4'
         assert 'duration=-1' in data['summary'] and 'reference' in data['suggestion']
         assert 'private' not in str(data)
+
+
+def test_wan_duration_block_before_park_and_safe_replay(tmp_path, monkeypatch):
+    from deploy import pool_calls, pool_dispatch, canvas_114
+    import json
+    import uuid
+    job = str(uuid.uuid4())
+    name = 'Wan 3.0 API Reference To Video'
+    plan = pool_calls.Plan(job, tmp_path, {'1': {'class_type': name}})
+    import av
+    path = tmp_path / 'private.mp4'
+    with av.open(str(path), 'w', format='mp4') as media:
+        track = media.add_stream('mpeg4', rate=24)
+        track.width = track.height = 32
+        frame = av.VideoFrame(32, 32, format='yuv420p')
+        for plane in frame.planes:
+            plane.update(bytes(plane.buffer_size))
+        for i in range(358):
+            frame.pts = i
+            media.mux(track.encode(frame))
+        media.mux(track.encode())
+    class VideoFromFile:
+        __start_time = __duration = 0
+        __crop = None
+        def get_stream_source(self):
+            return str(path)
+    monkeypatch.setattr(client.wire, 'video_type', lambda: VideoFromFile)
+    video = VideoFromFile()
+    params = dict(reference_video_1=video, duration=16, prompt='private')
+    with pytest.raises(RuntimeError) as caught:
+        plan.invoke(job, '1', name, params, roots=(tmp_path,), media_dir=tmp_path)
+    message = str(caught.value)
+    assert '14.917' in message and '30.917' in message and 'duration' in message and '15' in message
+    assert 'private' not in message and '避免重复提交' not in message
+    assert not plan.pending and not list(plan.files.glob('*.sent'))
+    error = dict(node_id='1', node_type=name, exception_message=message)
+    event = {'status': dict(status_str='error', messages=[['execution_error', error]])}
+    plan.project_error(error)
+    receipt = canvas_114.history_status(event)
+    assert receipt['error_code'] == 'wantotal'
+    evidence = json.loads(pool_dispatch.diagnostics(job, receipt)[8:])
+    assert evidence['details'] == {'actual': 14917, 'limit': 30000, 'output': 16}
+    assert 'private' not in str(evidence)
+    info = canvas_tracking.failure_fields(evidence)
+    assert info['reason_code'] == 'workflow_parameters'
+    assert '14.917' in info['summary'] and '15' in info['suggestion']
+
+
+def test_failure_action_matches_submission_evidence():
+    assert '避免重复提交' not in faults.public_message('noaudio')
+    assert '避免重复提交' in faults.public_message('unknown')
+    assert '外部服务没有返回' not in faults.public_message('unknown')
+    assert '避免重复提交' in faults.public_message('timeout')
+    assert '避免重复提交' in faults.public_message('result')
