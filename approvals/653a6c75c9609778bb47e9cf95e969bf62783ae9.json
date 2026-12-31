@@ -2,8 +2,8 @@
   "approved_changes": {
     "node VHS_LoadImagePath required/image": "历史生产观测、此次稳定版复测和候选中，vhs_path_extensions 均含相同九个图片扩展名，仅排列顺序不同。只对该字段排序后，三份各 2060 个原始节点定义完全相同。允许下拉扩展名顺序变化，未放宽类型、默认值和参数要求。"
   },
-  "baseline": "eb1fb5909b4e4cc29d263027d3be3aa42c931e87cc3bb0bc079b91edfe4c2b3e",
-  "candidate": "5e55c3891837713cf72b2a624f152541550eb72d41295dfd223f5e722451679f",
+  "baseline": "82dcaad6688e91c69c888dd47ab87b50a260f12a4bb1ee5c4cc86f1cf77b50c8",
+  "candidate": "ed90294e39225aa98df9191039a86118c2a88e921ec66aab34d2065f65c61667",
   "checks": {
     "admin_audit": "b804c1a27991d2e06792ef3f2793a332e0f025b5e8fe529d65da20b0783d2b5a",
     "billing": "36579c1cddbfc35b3dfb87476bc3b9cde6f05bb5157c0b81fedbcaef6a39f4da",
@@ -21,15 +21,27 @@
     "workflow_replay": "523100f9a3ba5ac840c3460144042550a83d50e5bdcc506c615af4fa376ae8c3",
     "workspace_isolation": "d897760733c50554eae1884c2ce982959cc80bade66803c988516ee2c93134c7"
   },
-  "dependency_reason": "只批准当前共享指纹下的 Worker 更新。变更的四个文件为 business_nodes.py、canvas_114.py、canvas_media.py、pool_home.py，涉及静态预检、原件及遮罩、未执行任务的定向取消。已核验八个隔离进程的文件及入口。依赖清单、启动入口、folder_paths 摘要与基线相同。保持现有共享网关、调度、身份服务、监控及策略不变。不得开放员工 API。共享服务或指纹变化需另行验收、审批、绑定和重新执行正式门禁。",
+  "dependency_reason": "原 791bebc 的八台实例与入口、单元、依赖未变。独立比对原记录和迁移后观测，仅 schema、dispatcher、gateway 和 services 四项发生预定变化。两份快照只重绑已核实的共享指纹和稳定版生产记录。原 15 项证据、冻结测试提交与原唯一允许差异不变。仅审查 business_nodes.py、canvas_114.py、canvas_media.py、pool_home.py 四项 Worker 变更及当前共享依赖组合。必须使用新引用重过正式门禁。",
+  "migration": "e327c106dd399740df6981f73558de34d4a7ff9c0bb026b98e0266bb1837c6b4",
+  "migration_evidence": {
+    "authorization.json": "49bc4401ac6a5928fc0269e63504bcf3792bf5f544e661d06bebf21956dd6be1",
+    "closed.json": "2229d4080c205bd6ac4aef7147231412a7365a78793d28b372b6d3da172d233a",
+    "gate.json": "4ce24601d2122f029c44e8eea9b1de6d8e8326b87ae298ac1753e2362e66f57a",
+    "migrated.json": "23a5f21314d339cb848b3afa0d6764425df598d6d1677b778a5cdfafdb156698",
+    "phasecandidate.py": "5819d1223a5d7332a2cf215eff3623987b6a48b41caf8262608f07a9c43bfaeb",
+    "postshared-full.json": "335f2fa4c625931488749d7ea89ec841272453aad982f5daf8e7ae00186d88ba",
+    "prior-jobs.json": "fa0ac78b0de713ad278c0ee1f29075c375e2ca3b5c7571bb21f307925f035ba5",
+    "prior_jobs.py": "4d62bfce04a14bf6f1dfb163a17c155bf6b292f56e20ec892703a107f3c122a1",
+    "window.py": "d205ccb1e4ce7bc50de2b891522ed9f92f009cbe96a1fa276f9f1fa83f1318b8"
+  },
   "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
   "paid_calls": 0,
-  "prior_review": "7da7a837679f0b3218f1c374541394287c8116cf",
+  "prior_review": "cdb6f96956e54907501bf59755d60a2c6f147af5",
   "reviewer": "Codex independent reviewer /root/review114",
   "rollback": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
   "rollback_plan": "以 791bebc 为 Worker 回退点。仅在 release-check 通过且进程可见文件与批准指纹相符时用 stage_114_pool.py rolling-update。逐台停派，跳过有排队、执行、外部等待、恢复或未交付任务的实例。逐台核对 PID、心跳、挂载、无付费 PNG 执行、取回、释放与复派。失败即停止并隔离，按已保存的原 unit 仅回退可安全停派的实例，重复核验。保留队列、回执和交付状态，禁止重发、整库覆盖和整池停机。共享服务回退前须用新版完成所有待交接，并核实任务来源、取消记录及供应商状态。未完成交接时直接回退已实测会误记为网页来源。",
   "scope": "worker-only",
-  "shared_fingerprint": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2",
+  "shared_fingerprint": "c678762d1ec5b7bfe0ad6306271eac204a1e4ed22f59c3e3561dcbf9cdf7f456",
   "trial_sha256": {
     "charges.json": "07099b50cb54e440ff904892b9bb3e54c25350761e8346c49bb08bd4d72e4cb0",
     "compare-full.json": "4dd5ead782fdab56682f9ce43ca774bd6ff583fa52562174a8b892e81af45bdb",
@@ -60,6 +72,7 @@
     "重建稳定和候选快照并校验 15 份独立证据、150 项业务注册及十项既有 HTTP 契约。两项空 JSON 403 探针属于画布转发层。真实员工 HTTPS 身份、授权与拒绝在另行隔离测试中核验，不在本次 Worker 批准范围。",
     "稳定版及候选各通过同一 122 条冻结用例，另有 79 条候选回归。复查浏览器画布、上传与历史复用、双工作区、Range、Linux ACL 与传输、无付费账本及 Wan 断线与下载恢复。",
     "四笔隔离工作流合计五次模拟调用及五次交付。四组版本组合每组跨不同执行进程恢复，逐笔核对单次创建、查询、交付及释放，测试供应商重启前后回执相同。没有真实付费调用。",
-    "本审批不批准共享服务迁移、程序访问开启、员工设备清单、Mac 客户端或任何未核实设备。员工应用、受管设备、网关及迁移需单独审批。"
+    "迁移后两份观测一致。调度、监控、员工网关进程更换，策略进程不变。八台原实例、文件和挂载均不变，心跳为八。暂停前四笔不同网页订单的调度与监控均已完成，均有回执，暂停期间截至采集时新增零笔。维护提示开启，程序和专用提交关闭，无证请求返回 403。",
+    "本记录仅为本地独立技术复核，不是生产操作授权。不能代替用户明确授权、新引用 release-check、逐台验收、最终进程核对、个人资格和受管设备验证。没有第二台实体机或 Mac 的验证证据。"
   ]
 }

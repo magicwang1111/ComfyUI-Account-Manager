@@ -1,0 +1,64 @@
+{
+  "after_components": {
+    "dispatcher": "cdb2cbda648151a6d2ca2b6ddb4a2c832b761c4d132f5411fbde3fb1e3e766ae",
+    "gateway": "81fadc764c4aa1a1be01a12d7d5eca69853202580df9e9830add12b7194c8d1b",
+    "schema": "8f3d6246a449e40f52d390494011130112bf846a8ecc6f5ae7fb6785454ee540",
+    "services": "62f56f1f89b9546bcbcf1aa6254d406d94b992cf9bc0b4c1bdaae813c13eb8cc"
+  },
+  "at": "2026-12-31T15:10:11+08:00",
+  "authorization": "fdbcad56fc32153ac4483b1505fb24345903848e41a2978284c292ef9a88d574",
+  "backup": "/opt/am114-api-653a6c7-93x391mw",
+  "before": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2",
+  "changed": [
+    "schema",
+    "dispatcher",
+    "gateway",
+    "services"
+  ],
+  "closed": {
+    "accepted_during_pause": 0,
+    "activity": {},
+    "blocked": true,
+    "health": {
+      "anonymous/": 403,
+      "anonymous/am/api/me": 403,
+      "denial": "api_device_denied",
+      "dispatch": 900564,
+      "monitor": 900567,
+      "policy": 467005,
+      "staff": 900570
+    },
+    "prior": {
+      "completed": 4
+    },
+    "start": 1798699917.7158928,
+    "stop": null
+  },
+  "gate": "ef43687f41b5925a4bf1a6cc6be97f44b9adf171ae6951c5755b9098fa6b1337",
+  "health": {
+    "anonymous/": 403,
+    "anonymous/am/api/me": 403,
+    "denial": "api_device_denied",
+    "dispatch": 900564,
+    "monitor": 900567,
+    "policy": 467005,
+    "staff": 900570
+  },
+  "heartbeats": 8,
+  "paid_calls": 0,
+  "previous": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "prior_pid": {
+    "anonymous/": 403,
+    "anonymous/am/api/me": 403,
+    "dispatch": 798639,
+    "monitor": 611147,
+    "policy": 467005,
+    "staff": 467031
+  },
+  "ref": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
+  "review": "cdb6f96956e54907501bf59755d60a2c6f147af5",
+  "shared": "c678762d1ec5b7bfe0ad6306271eac204a1e4ed22f59c3e3561dcbf9cdf7f456",
+  "staff_conf": "8d73adce2f252aeae4ba404f1281c3a60408247bd5be17433fbe1e4d45bdeccd",
+  "uploaded_client": "3634cbc87f9ce692fb9465b237030e2431a580be22df79c8868ab232d054a809",
+  "worker_unchanged": true
+}
