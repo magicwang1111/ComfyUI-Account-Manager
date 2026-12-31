@@ -19,7 +19,7 @@
     "isolation": "netns",
     "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
     "passed": true,
-    "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201"
+    "ref": "653a6c75c9609778bb47e9cf95e969bf62783ae9"
   },
   "known_issues": [
     "Employee gateway restarts invalidate existing staff login cookies."
@@ -29,15 +29,15 @@
     "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
     "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
-    "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
-    "canvas_114.py": "1072394f8bd4e99cba7048f00fe55c36951b3b61017e07d16a6fd84ebb52073d",
+    "business_nodes.py": "416ff14e61e942a17233219289625b821d9c2cc3e8f16f68b3f9ebb16dc09d5f",
+    "canvas_114.py": "2c50e9d731d57f455594dffd96abf7c094a4068adcd02c660f552d7f9f2dc79b",
     "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
-    "canvas_media.py": "0bae1fefa423de495806201bc3b47127d5b4973c5c2271af0b588dffb1a14f92",
+    "canvas_media.py": "bd66732dea3fe2039f64821c9b57513a91b2ebe78b406f5644d9c10a2d7c08f3",
     "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
     "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
     "pool_calls.py": "8d83a8a95f326d50937ef8625000bfdb2a6009ad05162e2bc7a09b37d40fbb79",
     "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
-    "pool_home.py": "887f8c436c05702638d79d3a87c984dc2ab2be8a38db691dc4d395573e814214",
+    "pool_home.py": "4036087fb211ae21f80b5acc9ff73acb7015176ac8dfd755f5965c563a011225",
     "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
     "pool_worker.py": "24a50504703b43be5c17050c3a2fb18d849f5bc819fb7edf10fe494c586d0314",
     "provider_client.py": "1596e768d565940f68ecd6cf579792994384e44220433076ec5c3c5ad6d2ddb4",
@@ -56,7 +56,7 @@
     "54bff6a migrated only the dispatcher, policy and their scheduler stores. All eight Worker processes retain their 3f2210b mounts and identical source. The gateway, monitor and providers are unchanged. The policy service files are tracked separately in the release manifest.",
     "69b4b0d updated all eight Workers, dispatcher, monitor and diagnostic browser modules. Employee gateway and policy PIDs retained. No provider update or historical rewrites.",
     "791bebc updated all eight Workers, 21 provider child codecs, dispatcher and monitor. Kept supplier parent processes, employee gateway, policy and existing historical records.",
-    "员工网关、Windows 包、监控与调度已独立切换。原执行实例未变，保留新增表、交接和回执，禁止恢复整库。"
+    "114 员工 API 入口与八台实例已核对，维护结束。程序访问和专用提交已开启，单人上限 1。未授予任何员工或设备资格，未部署 Mac 包，未验证设备拒绝。"
   ],
   "ports": [
     8180,
@@ -69,20 +69,20 @@
     8187
   ],
   "recorded_date": "2026-12-31",
-  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "ref": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
   "scope": "114-workers",
-  "source_base": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "source_base": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
   "source_overrides": {},
   "status": "production-recorded",
   "units": {
-    "8180": "a0f651b7b1ab4ec443e6bc921858700bd6b0b05be6829f0f4c9190e278bfa029",
-    "8181": "96e4f7940a23793fc62f8283c28f563cf64e76f37ebe7a3a3b1c7d7ca8129ec0",
-    "8182": "682ac8eaaf73dd82ba701cf6ce94d321b92bbcbabc83ce6cd3ccb79556fc9197",
-    "8183": "4184196cb5754ba0b53874b2034c525f1b90543d3c7181b4f558f42c099135a9",
-    "8184": "bb29ec83c0b7276ede37e7e15ffc9e8046c3d89ca0dbc1284436a106d4735c6a",
-    "8185": "a8b2bbad3ea1000ff191d8ee790bcd9c63e524f7acfe9e09e88c83438f0bda34",
-    "8186": "f6d02a371bc229e504277542be1de1ffbf6c6b4ae4f58cf590e83ad1e35d5116",
-    "8187": "2d29c499d135cda5af0caa47361a151237f3041f64bef52a825f7d237faa4e14"
+    "8180": "501385a0c17dc52f73c83aab07e2d6b7b046ee0d7c7b8a47e7cccb75c3b0a729",
+    "8181": "992292cd5d927055de927cfd21e0216fb1a4d2493e52bdf5ac9897dc8fe3d643",
+    "8182": "9ba8a23a269a34d638753405e941154c55d5d0698608f1385bc0305a5d87edc3",
+    "8183": "13edbd4b96d33d352b3091a18e621574bcf10b1d58d1562e224813bdb5aa407d",
+    "8184": "ff9c3cb0977bc455bdb75f358800b532007e4a342bc8c731f29bf409a2652453",
+    "8185": "cb30b34d62a2e6511fc567cd5c5b56a755cbfb90ba5b74fcf1a8181c14f0e05f",
+    "8186": "7edf97ecaf7d616bfee21498bff472a65bd59e81039ccf195e508ad9fe0a326c",
+    "8187": "557a56fe28a8e1a3d17cc4e9bab3d8401a36d2f7e87030c616255acbc7a81b59"
   },
   "versions": {
     "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
@@ -92,15 +92,15 @@
       "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
       "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
-      "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
-      "canvas_114.py": "1072394f8bd4e99cba7048f00fe55c36951b3b61017e07d16a6fd84ebb52073d",
+      "business_nodes.py": "416ff14e61e942a17233219289625b821d9c2cc3e8f16f68b3f9ebb16dc09d5f",
+      "canvas_114.py": "2c50e9d731d57f455594dffd96abf7c094a4068adcd02c660f552d7f9f2dc79b",
       "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
-      "canvas_media.py": "0bae1fefa423de495806201bc3b47127d5b4973c5c2271af0b588dffb1a14f92",
+      "canvas_media.py": "bd66732dea3fe2039f64821c9b57513a91b2ebe78b406f5644d9c10a2d7c08f3",
       "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
       "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
       "pool_calls.py": "8d83a8a95f326d50937ef8625000bfdb2a6009ad05162e2bc7a09b37d40fbb79",
       "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
-      "pool_home.py": "887f8c436c05702638d79d3a87c984dc2ab2be8a38db691dc4d395573e814214",
+      "pool_home.py": "4036087fb211ae21f80b5acc9ff73acb7015176ac8dfd755f5965c563a011225",
       "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
       "pool_worker.py": "24a50504703b43be5c17050c3a2fb18d849f5bc819fb7edf10fe494c586d0314",
       "provider_client.py": "1596e768d565940f68ecd6cf579792994384e44220433076ec5c3c5ad6d2ddb4",
