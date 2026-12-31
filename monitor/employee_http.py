@@ -25,6 +25,7 @@ POST = {'/am/api/validate':'validate', '/am/api/prompt':'submit', '/upload/image
 UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 MAC_PACKAGE = Path(__file__).resolve().parents[1]/'client/comfy-am-mac.zip'
 WINDOWS_PACKAGE = Path(__file__).resolve().parents[1]/'client/comfy-am.zip'
+WEB_PACKAGES = {'/am/employee/tool':'windows', '/am/employee/mac':'mac'}
 CLIENT_ROUTES = {'/am/api/client/windows':'windows', '/am/api/client/mac':'mac'}
 MESSAGES = {
     'windows_unavailable':'Windows 免安装版暂不可用，请稍后再试。',
@@ -102,12 +103,14 @@ def client_package(platform):
     raise Denied(platform+'_unavailable',503)
 
 
-async def mac_download(request, auth, sid, uid):
+async def web_download(request, auth, sid, uid):
     if request.method!='GET' or request.query_string:
         raise Denied('invalid_request',400)
-    await asyncio.to_thread(employee.portal,auth,request['security'],sid,uid,'mac_download')
-    return web.Response(body=await asyncio.to_thread(client_package,'mac'),content_type='application/zip',
-                        headers={'Content-Disposition':'attachment; filename=comfy-am-mac.zip'})
+    platform = WEB_PACKAGES[request.path]
+    await asyncio.to_thread(employee.portal,auth,request['security'],sid,uid,platform+'_download')
+    filename = 'comfy-am-mac.zip' if platform=='mac' else 'comfy-am.zip'
+    return web.Response(body=await asyncio.to_thread(client_package,platform),content_type='application/zip',
+                        headers={'Content-Disposition':'attachment; filename='+filename,'Cache-Control':'no-store'})
 
 
 async def portal(request, auth, sid, uid):
@@ -125,7 +128,7 @@ async def portal(request, auth, sid, uid):
     if data.get('action') in ('apply_mac','apply_windows'):
         await asyncio.to_thread(client_package,data['action'][6:])
         data['action']='apply'
-    elif data.get('action')=='mac_download':
+    elif data.get('action') in ('mac_download','windows_download'):
         raise Denied('invalid_request',400)
     result = await asyncio.to_thread(employee.portal,auth,request['security'],sid,uid,**data)
     if result.get('state') in ('pending','active') and result.get('device_match'):

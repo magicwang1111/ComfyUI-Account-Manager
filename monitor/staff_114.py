@@ -118,7 +118,7 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
             else:
                 response = await handler(request)
         except Denied as exc:
-            response = employee_http.error(exc.reason,exc.status) if program or request.path in ('/am/employee','/am/employee/mac') else failure(exc)
+            response = employee_http.error(exc.reason,exc.status) if program or request.path in ('/am/employee',*employee_http.WEB_PACKAGES) else failure(exc)
         except (OSError, sqlite3.Error):
             response = failure(Denied('storage_unavailable', 503))
         if response.prepared:
@@ -145,8 +145,8 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
             if exc.status == 401:
                 raise web.HTTPFound('/login')
             raise
-        if pool and request.path == '/am/employee/mac':
-            return await employee_http.mac_download(request,auth,sid,uid)
+        if pool and request.path in employee_http.WEB_PACKAGES:
+            return await employee_http.web_download(request,auth,sid,uid)
         if pool and request.path == '/am/employee':
             try:
                 return await employee_http.portal(request,auth,sid,uid)
@@ -157,11 +157,6 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
             return web.json_response([*extension_paths(), '/extensions/am114/employee.js'])
         if pool and request.method=='GET' and request.path=='/extensions/am114/employee.js':
             return web.FileResponse(ROOT/'monitor/static/business/employee.js')
-        if pool and request.method=='GET' and request.path=='/am/employee/tool':
-            package=ROOT/'client/comfy-am.zip'
-            if not package.is_file():
-                return employee_http.error('service_unavailable',503)
-            return web.FileResponse(package,headers={'Content-Disposition':'attachment; filename=comfy-am.zip'})
         if request.path == '/logout' and request.method == 'POST':
             await asyncio.to_thread(auth.store.revoke, sid)
             response = web.HTTPFound('/login')

@@ -131,7 +131,7 @@ def portal(auth, ctx, sid, uid, action='status', otp=''):
             revoke(db, uid)
             store.log(db, ctx, 'employee_revoke', reg['username'])
             return {'revoked': True}
-        if action == 'mac_download':
+        if action in ('mac_download','windows_download'):
             allow_package(auth, db, ctx, reg, p)
             return {'allowed': True}
         if action == 'apply':

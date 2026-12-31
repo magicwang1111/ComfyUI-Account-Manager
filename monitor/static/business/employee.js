@@ -115,7 +115,7 @@ function copyInstructions(s) {
         ? '先用 status --json 检查。只在尚无本机授权或旧授权已撤销时执行一次 activate --json。领取响应丢失先查 status，禁止反复申请。'
         : '当前已开通，只用现有授权，禁止重新领取。';
     const note=`请在这台${mac?' Mac':' Windows 电脑'}上接入公司 ComfyUI，仅检查连接，不上传、不提交。优先复用此前已核验的公司客户端。首次缺少工具时，${transport}仅从 https://172.16.4.114/am/api/client/${platform} 用 mTLS GET 获取公司通用 ZIP，带 X-AM-Install: 1，直连、验证 HTTPS、不跟随重定向、不带网页或 API 凭据，不直接调用领取接口。仅接受 HTTP 200 且 ZIP 的 SHA-256 严格等于 ${sha}。${runtime}${action}最后运行 doctor --json，后续按包内 Skill 操作。任何校验失败、证书不唯一或系统拦截都停止，不绕过安全检查。不要读取或展示密钥、私钥、密码或验证码。`;
-    button('复制给 AI 的说明',async()=>{
+    const copy=async()=>{
         try {
             await navigator.clipboard.writeText(note);
             add('p','已复制，请粘贴给本机 Codex 或 Claude Code。');
@@ -127,7 +127,9 @@ function copyInstructions(s) {
             field.setAttribute('aria-label','给 AI 的说明'); field.select();
             add('p','请复制选中的说明，交给本机 AI。完成后点「刷新」。');
         }
-    });
+    };
+    button('复制给 AI 的说明',copy);
+    return copy;
 }
 function actions(s) {
     if (s.state==='pending') {
@@ -151,11 +153,13 @@ function actions(s) {
     } else if (s.state==='active') {
         if (!s.submit) add('p','暂停新增提交，仍可查询已有任务。');
         else add('p','本机已开通，可以直接使用 Codex 或 Claude Code。');
-        copyInstructions(s);
-        button('验证连接',async()=>{
-            location.href='comfy-am-check://status';
-            const hint=add('p','请允许打开本机工具，正在等待新的认证记录。');
-            for(let i=0;i<10 && hint.isConnected && panel.open;i++) {
+        const copy=copyInstructions(s);
+        const check=async(registered)=>{
+            if (registered) location.href='comfy-am-check://status';
+            else if (copy) await copy();
+            else return;
+            const hint=add('p',registered?'请允许打开本机工具，正在等待新的认证记录。':'请让本机 AI 执行刚复制的连接检查，页面会自动核对最近连接时间。');
+            for(let i=0;i<(registered?10:40) && hint.isConnected && panel.open;i++) {
                 await new Promise(resolve=>setTimeout(resolve,1500));
                 const latest=await call();
                 if (!hint.isConnected || !panel.open) return;
@@ -164,8 +168,14 @@ function actions(s) {
                     hint.textContent='已收到设备连接记录　'+date(latest.last); return;
                 }
             }
-            hint.textContent='尚未收到新记录，请联系管理员检查本机连接。';
-        });
+            hint.textContent='尚未收到新记录，请在检查完成后点「刷新」查看最近连接。';
+        };
+        button('验证连接',()=>check(mac || !copy));
+        if (!mac && copy) {
+            const installed=add('details','');
+            add('summary','已注册 Windows 客户端',installed);
+            button('打开客户端检查',()=>check(true),installed);
+        }
         if (mac) button('重新下载免安装版',manualLaunch);
         button('复制 API 入口地址',()=>navigator.clipboard.writeText(location.origin));
     } else {

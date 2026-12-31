@@ -273,6 +273,10 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                 assert (await sdk.get(origin+path,ssl=client,headers=install_header)).status==200
                 if not mac_ui:
                     assert not downloads
+                    await staff.evaluate('window.copied=null')
+                    await staff.get_by_role('button',name='验证连接',exact=True).click()
+                    await staff.get_by_text('请让本机 AI 执行刚复制',exact=False).wait_for()
+                    assert await staff.evaluate('window.copied')==active_note
                     await staff.evaluate('()=>{navigator.clipboard.writeText=async()=>{throw Error()}}')
                     await staff.get_by_text('复制给 AI 的说明',exact=True).click()
                     assert await staff.get_by_label('给 AI 的说明',exact=True).input_value()==active_note
