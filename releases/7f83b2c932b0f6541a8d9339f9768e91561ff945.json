@@ -1,0 +1,496 @@
+{
+  "approved_changes": {
+    "node VHS_LoadImagePath required/image": "仅允许 vhs_path_extensions 九种图片后缀的排列变化。核验上次独立归档的 653a6c7 原始同槽观测及其摘要，与 7f83b2c 的 2060 份定义仅此字段排序不同，类型、可选集合、默认值、输出和连接未变。"
+  },
+  "at": "2026-12-31T17:47:57+08:00",
+  "audit": {
+    "correction-plan.json": "3d22e5f238edc0c92cdba3491a610d158fed567fdb276ffa3dc6cd4da1f8b54e",
+    "eligibility-opened.json": "b5b0e2164fbe245bd6338927a4eadc9cdbffcb26a85e524ea8870f2483092a36",
+    "final-full.json": "a55c17eb2a74636846e91a899fc1cb9767375b472a15f88b76498bc2ae14810a",
+    "finalwindow.json": "4dbeeda716bf27f54f62ae1ab2aac1d6ef9877b1fbcdd522fa8010dfe6e804bd",
+    "gate.json": "106f1618e49a68af6099274ac25d414af295c0782ff7699c38d192571b9e49a7",
+    "gate2.json": "1418348c59bca7a9c83ef1e2e20aa75c5e75555f48357d28f8f57ce921983239",
+    "gate3.json": "3b6428a896b704e13415b05e6df9c9ab394ea8cc1ee258134ad93a37e2d6042d",
+    "migrated.json": "0ae1b17b7fa2320389ac25334766056c0750c2ae1af55da1019d174e8139174d",
+    "opened-full.json": "689a2eb425f660ebb604bfc92dc9c52f3d20e060922fc5a2df9901ae8c46a77e",
+    "orders-before.json": "8ab9565632acc53b3984739f50b887f37ced2a16857b9635263ad0b7eb6ca13f",
+    "orders-pause.json": "e4eb997dc7fab785cef2855ae79c894daee16843367e058b9e163e205553ce91",
+    "orders-resume.json": "0b4be24a7c01cc02b11b61a4bd4e1d35d879c54407ca53515fde56d727461a00",
+    "prior-jobs.json": "d031ee4ab57cc3d68da2bdc33a1783dc1f12af7560a2d2e291785d2988e9aff9",
+    "proposal.json": "f0b86de94a6f9c141a92e40ab1aea18921505bfb2abb613524ff6ab8422fc7e6",
+    "rechecked.json": "7201e69eb03e6b4c9876effb3851972000394e3ca2bed294ed231d55e5606900",
+    "reopened.json": "4dbeeda716bf27f54f62ae1ab2aac1d6ef9877b1fbcdd522fa8010dfe6e804bd",
+    "roll.log": "a3a2c7b6d67f9266e6f43f59ca597a0a64e53b1a4fb2c1d20e197a03e1d28866"
+  },
+  "baseline": "8f6bfa903b13f43eb088aebcf1f826458432fb67dd3b7f84488e5c180d7d4558",
+  "candidate": "1d654a00ec62c9de124168f7749747219c2c30d16f8ad45e3f2b6aa1fa4959fb",
+  "checks": {
+    "admin_audit": "588573ef2f2e00d371aae4563bf7ecfbb2b824715758d4ba3329e3ee2366370b",
+    "billing": "ca924aafeba8c0ffad4c54d734197dd0179432239bd9e6665d82d528f04a65de",
+    "browser_canvas": "3cd7781653cea5495dfaa13db5fa0623a86a2ce9b75d25c94e0d4b0e6674cf8b",
+    "comfy_helpers": "d308456911728494dad45fa7d821782a53df549e298e416cab963366d2a10d5a",
+    "cross_worker_resume": "4ba6beac8253f7325bb093aa351f65124843492d6549601fbd67d91a3088fb0c",
+    "durable_receipts": "44706cd3d9627d72abf85a1791f6104248bed5882a10426aaf2a82a68a60e18b",
+    "history_refill": "71c606f5b28341a50d06a9c9d06c1c9af7b3a01b9fff776b4338a8b6405c03fa",
+    "linux_transfer": "00d6486716e9f63cf13a4789070c089a6e560a01e472c622d3af8e22dd779319",
+    "mixed_version_resume": "b79288a9ca5e5f0cdd5e4bf7ab2326a0f2590b2ba9af1429be7b0ca6b28e7f53",
+    "preview_download_range": "cd611a23b31efacfc025908c8889037ca421f1a659d2d6341cef086af883d36c",
+    "provider_replay": "da4ef07ee2b5e7eb2d370e31d00c0a04638ba7c53881df1aadb9c773c0b34ea1",
+    "ubuntu_acl": "a2f700ea569f8a48316dd0eef56b6c38fc06294effba0eb7c45dd43222f58f3a",
+    "worker_release": "eba9de6a55ca53f79d5333562ad3db043e9e404fac0af8eba8013fecda58d6cd",
+    "workflow_replay": "c7718742ddd48ab14c9373bb5f67accd5cd7e7d8ea472bf542624614a75f7508",
+    "workspace_isolation": "28ed33a12ba57daeeb0d336becfe92933c03686986b2abe2e11b458154e085fa"
+  },
+  "correction": "7c98a3d11b512e1416a3d2ec209d99c5596df3b30cb08a442017bee82254cb64",
+  "first_attempt": "原表和试验池 DDL 相差一处空格，首次结构预测重复计入原表。共享服务代码回退并保留新增触发器，独立审查后重新验收。",
+  "first_attempt_backup": "/opt/am114-gate-7f83b2c-0bj5cgpd",
+  "health": {
+    "acl": true,
+    "blocked": null,
+    "claim": {
+      "at": 1798710446.168285,
+      "config": {
+        "delivery": 10,
+        "disk": 100,
+        "heavy": 8,
+        "running": 10,
+        "tasks": 8,
+        "user_tasks": 2,
+        "web_uploads": 8,
+        "workers": 0
+      },
+      "stop": false,
+      "ttl": 2,
+      "uploads": 0,
+      "web": 0
+    },
+    "health": {
+      "anonymous/": 403,
+      "anonymous/am/api/me": 403,
+      "denial": "api_device_denied",
+      "dispatch": 969159,
+      "monitor": 969191,
+      "policy": 969164,
+      "staff": 969194
+    },
+    "lock": 7602199,
+    "sample": {
+      "at": 1798710446.220431,
+      "busy": 0.7972261583973196,
+      "cpu": 6.5,
+      "free": 415.3495635986328,
+      "idle": 8,
+      "memory": 22.587635040283203
+    },
+    "settings": {
+      "busy": 30,
+      "cores": 2,
+      "cpu": 50,
+      "cpu_critical": 65,
+      "cpu_seconds": 3,
+      "delivery": 10,
+      "disk": 100,
+      "downloads": 2,
+      "enabled": 1,
+      "heavy": 8,
+      "history": 15,
+      "io_critical": 60,
+      "io_resume": 20,
+      "io_seconds": 3,
+      "isolate": 1,
+      "load": 8,
+      "memory": 12,
+      "per_minute": 4,
+      "pixels": 16,
+      "poll": 5,
+      "pool_users": 4,
+      "prompt_enabled": 1,
+      "psi": 12,
+      "queries": 5,
+      "queued": 3,
+      "ram": 4,
+      "read": 20,
+      "recover": 2,
+      "running": 10,
+      "sample_ttl": 10,
+      "short_recover": 2,
+      "short_resume": 25,
+      "speed": 5,
+      "task_interval": 60,
+      "tasks": 8,
+      "total_speed": 10,
+      "uploads": 1,
+      "user_downloads": 1,
+      "user_tasks": 2,
+      "user_waiting": 2,
+      "waiting": 8,
+      "web_uploads": 8,
+      "workers": 0,
+      "write": 10
+    },
+    "upload_interval": 60
+  },
+  "heartbeats": 8,
+  "initial_release_check": "eeb8b71ee63e07a9fd46496e370dd06231ba520c6cf7c21c2dee681b8b91b8d8",
+  "limitations": [
+    "无实体 Mac 验证。未新增设备或员工授权，无正式员工付费或代发验证。"
+  ],
+  "manifest": {
+    "ref": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+    "shared": {
+      "account-manager-web/administration.html": "ae5fd36e538fb88354a8b7e08c078a89001ba1b1b19312866904eb3c4570de2b",
+      "account-manager-web/administration.js": "9f0bb5b4c5ef2d268ac8ce1556df942c49349819f4e9e262940e4421e80b2380",
+      "client/comfy-am.zip": "f8a09815e4e2dcb97d7123dd7a1d21ea6eeeb2550da94db4f8d88d1571904ab0",
+      "deploy/114-admission.conf": "9303f5d76b851fe5bf48d93efbc76743192d71641d3cd9d0c0b1beaf325458b8",
+      "deploy/canvas_media.py": "b55f52dc5abb5e486e83370fd32b80d83e04491bd0af231919c46c46493df83d",
+      "deploy/pool_dispatch.py": "ab6888947700495333af702654e0fb3b74a953a6c312abf678d654d78263c595",
+      "monitor/canvas_114.py": "721c286c6a216717037f40d17ac726efb6076e6e4b5a8ab340c36a1872300f45",
+      "monitor/canvas_media.py": "3285672085db45e463d09d2d7f8b88fe59c2a98f154c0fcec1fec9e13602f9a5",
+      "monitor/canvas_tracking.py": "e14c0c933af7baa6361c381f4d7aa0c946b9c359a7c194c7c4e462653321ae92",
+      "monitor/employee_http.py": "7aa4b1dd70ce0e908aa5ea109aad595a31f35e21be3549d9962cc34ded813bc1",
+      "monitor/employee_jobs.py": "54aa2fcf1cd9fc99d233bf2c1c4be1741cfe3f3912ea9b4237f724fd4d7ef147",
+      "monitor/employee_limits.py": "cb5a1908945be03ee4d5d45ac9d243fe60154baf9827727504d2419d04285b76",
+      "monitor/employee_nodes.py": "8270f58304c78780a99f87e9dad1ee7f4721487fb7fa2af8e653cbc4cd5c2b1b",
+      "monitor/gateway_uploads.py": "649c746868213a574996bff652c6e249583808b563eaaa362192ff5f52d3c64e",
+      "monitor/local_policy.py": "0c6b48648082378d7da2fc02d45577619e9a6ebbe8136443b3934de6941012e3",
+      "monitor/policy_service.py": "4df8ea4e85c7b0ac43a22ed8d886ef8d7a80f4db200a8fa643fb0b5ed66b26c2",
+      "monitor/pool_admission.py": "f7cfeeac1d6c73bc1342760939043b01ea97695b7e2e0ebd17b5ca1b926cc775",
+      "monitor/pool_gateway.py": "23c51d32ad0e354ee022f843a0eef2cfcc8ad763a89e33ea887a4d3c3a50fe4a",
+      "monitor/security/__init__.py": "6fe0dd8889d88af6891f7d187822d065538bfa0a0fa410f1616b043631bc4807",
+      "monitor/security/admin.py": "9533e70f67e7919d9f290e178f5f2578474decd1164a896a5f60e6efbee0972e",
+      "monitor/security/api_keys.py": "629a4a211e8a736c04ee71b8f4a267e6e93010da7e33457bc65082f7149af921",
+      "monitor/security/employee.py": "e0170da2f14329baf5250c0f33fad8659d58134aae3594b29bbb40beb816407f",
+      "monitor/source.py": "07b61f6bb1172d990f80579cdce29945333ec46881b421b2599622a7f76ecc5c",
+      "monitor/staff_114.py": "fc6ae82fb3af7eb979d3f18ae88dbddb5469fb649888f186360bba29a0e9f275",
+      "monitor/static/business/employee.js": "bf583316d609fdbfb1b63c07ebcca70ca493655251d4da54777715a797d56232",
+      "monitor/static/security.js": "978d0abfd811a0c5f7a84002fd15c43abfe65de72dcdb8dab8f6d9e29bbda934",
+      "utils/direct_gate.py": "4c66c54a4a0e032ea78195303a36c8706033045b0e336199b497b6b832eeb7ca",
+      "utils/scheduler_store.py": "480afebe127a738a7c37470cd1fe9dd73ffe46d0f6c486bbbd832fd4b14b3073"
+    }
+  },
+  "order_window": {
+    "accepted_during_pause": 0,
+    "activity": {},
+    "blocked": false,
+    "health": {
+      "anonymous/": 403,
+      "anonymous/am/api/me": 403,
+      "denial": "api_device_denied",
+      "dispatch": 969159,
+      "monitor": 969191,
+      "policy": 969164,
+      "staff": 969194
+    },
+    "prior": {
+      "completed": 3
+    },
+    "start": 1798706599.0336468,
+    "stop": 1798710440.3360577
+  },
+  "original_schema": "70813a8fb719100314e0ad774774f5ed35a5cd3c53aa013ae3afae2795aeedcd",
+  "paid_calls": 0,
+  "paid_calls_scope": "仅验收，既有生产业务自行执行",
+  "preserved_schema": "1156a0c3c4b5682ba905b5e8ef344999a9688e0a8512bbdf523832b6653f4783",
+  "prior_jobs_digest": "7d6973d41f88c4c1d2e8c46c503a707767c4040fcd08f2bd8fa9ed0ad514c979",
+  "production": {
+    "acceptance": "verified",
+    "components": {
+      "core": "7a0281752c65c31e04b99184b4478c1936510cda9f451af963fc6859329c8e05",
+      "dependencies": "e97a6327af1f0d9684f4e6eecbf86eb54b2550f1291c1b6eda029e586a45062f",
+      "dispatcher": "c0150e9f682bc91e9ad6a36e41321d9f53a970ae46152a423d6be4f4127bb0a4",
+      "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
+      "frontend": "4a19a542f296e08145ab3637e84e39ffd633dc54d691c64c973b2eb5a5456f84",
+      "gateway": "28112b540d4e1340d03314e0753b841ed55c101c98316c720d34299e795dac9e",
+      "plugins": "74528f85350410eb5c8895553a06730e34b442016585ddf162d46827bebcfaab",
+      "providers": "d633d806c76148e42527ca15770a2264aac8c1885180b9f94d68fbfa91ee4640",
+      "python": "06bed46ef147056d344fd1f4df40043270874eb562950ca178ef902b75e9d02d",
+      "schema": "1156a0c3c4b5682ba905b5e8ef344999a9688e0a8512bbdf523832b6653f4783",
+      "services": "d838aa5d2dcd572e1970d81c027cb876e4732c4780082c221da5b837efd7d23a"
+    },
+    "crlf_lines": {},
+    "frozen": {
+      "cases": 122,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": true,
+      "ref": "7f83b2c932b0f6541a8d9339f9768e91561ff945"
+    },
+    "known_issues": [
+      "Employee gateway restarts invalidate existing staff login cookies."
+    ],
+    "migration": "78b7795d4ba2c8c6c774cf129ec2f1f8fb992497a139c9e396e16ec4284d58fe",
+    "migration_correction": "7c98a3d11b512e1416a3d2ec209d99c5596df3b30cb08a442017bee82254cb64",
+    "normalized": {
+      "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
+      "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
+      "business_nodes.py": "416ff14e61e942a17233219289625b821d9c2cc3e8f16f68b3f9ebb16dc09d5f",
+      "canvas_114.py": "2c50e9d731d57f455594dffd96abf7c094a4068adcd02c660f552d7f9f2dc79b",
+      "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
+      "canvas_media.py": "b55f52dc5abb5e486e83370fd32b80d83e04491bd0af231919c46c46493df83d",
+      "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
+      "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
+      "pool_calls.py": "8d83a8a95f326d50937ef8625000bfdb2a6009ad05162e2bc7a09b37d40fbb79",
+      "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
+      "pool_home.py": "4036087fb211ae21f80b5acc9ff73acb7015176ac8dfd755f5965c563a011225",
+      "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
+      "pool_worker.py": "24a50504703b43be5c17050c3a2fb18d849f5bc819fb7edf10fe494c586d0314",
+      "provider_client.py": "1596e768d565940f68ecd6cf579792994384e44220433076ec5c3c5ad6d2ddb4",
+      "provider_faults.py": "c8a459c81ba8d390895586992dd775ddf6b3348de47b71c759b7f85012b21658",
+      "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
+      "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+      "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
+      "provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
+    },
+    "notes": [
+      "6bfc469 dispatcher claim validation installed",
+      "Kling V3 provider_native.py equals 1a7de03 and was not overwritten. Empty read.py retained.",
+      "Policy upload_storage.py matches ae4cf9e^ (read_uploads unchanged; merge_archive is monitor-only).",
+      "3f2210b updated the eight workers and staff gateway, including browser modules. Dispatcher, monitor, policy and providers unchanged from 1a7de03.",
+      "54bff6a migrated only the dispatcher, policy and their scheduler stores. All eight Worker processes retain their 3f2210b mounts and identical source. The gateway, monitor and providers are unchanged. The policy service files are tracked separately in the release manifest.",
+      "69b4b0d updated all eight Workers, dispatcher, monitor and diagnostic browser modules. Employee gateway and policy PIDs retained. No provider update or historical rewrites.",
+      "791bebc updated all eight Workers, 21 provider child codecs, dispatcher and monitor. Kept supplier parent processes, employee gateway, policy and existing historical records.",
+      "114 员工 API 入口与八台实例已核对，维护结束。程序访问和专用提交已开启，单人上限 1。未授予任何员工或设备资格，未部署 Mac 包，未验证设备拒绝。",
+      "7f83b2c 员工 API 接入原直连保护。8 个 Worker 更新后独立迁移网关、监控、策略和调度服务。4 人各 2 单，全局 8，网页固定预留 0、网页优先，每人提交和上传各间隔 60 秒。保留设备证明和原权限。"
+    ],
+    "ports": [
+      8180,
+      8181,
+      8182,
+      8183,
+      8184,
+      8185,
+      8186,
+      8187
+    ],
+    "recorded_date": "2026-12-31",
+    "ref": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+    "scope": "114-workers",
+    "source_base": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+    "source_overrides": {},
+    "status": "production-recorded",
+    "units": {
+      "8180": "e38337e999523341c5004313845e8eeed6c33f1d2831f481bde6c38cedce5dc8",
+      "8181": "2945d62c93165505111d05169ee2bca5c2274960a3a6383b7efe5619c68e25c5",
+      "8182": "4c6fc803908e634b2fea3e8ef3070f83af62f5aaad460baa8de26f844bedff8f",
+      "8183": "fbf57fedd1a9ace9e9a4d5a3a01513841a7c6b716fc51afd581f952a6b474505",
+      "8184": "dfa016dd856590a8ef5051677a7c8491db6728da986498bd3376699aab58d845",
+      "8185": "fd13eda7b7a1a77ba809a67426f8defb6c390996fe1d651651b7478b5d05c9d2",
+      "8186": "388f5132ae7b2885f6eaa146f6ed6c7ddf3d09a93fa891ecf21e78763a79448d",
+      "8187": "6278a73fffcf7871624f25997c80548106e89ec7f541ca03505219695b902e58"
+    },
+    "versions": {
+      "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
+      "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
+      "shared": "2ecf5eae7026868a26493ac9c7f7f40c6872070ea5060c1410f218c542128d97",
+      "worker": {
+        "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
+        "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
+        "business_nodes.py": "416ff14e61e942a17233219289625b821d9c2cc3e8f16f68b3f9ebb16dc09d5f",
+        "canvas_114.py": "2c50e9d731d57f455594dffd96abf7c094a4068adcd02c660f552d7f9f2dc79b",
+        "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
+        "canvas_media.py": "b55f52dc5abb5e486e83370fd32b80d83e04491bd0af231919c46c46493df83d",
+        "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
+        "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
+        "pool_calls.py": "8d83a8a95f326d50937ef8625000bfdb2a6009ad05162e2bc7a09b37d40fbb79",
+        "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
+        "pool_home.py": "4036087fb211ae21f80b5acc9ff73acb7015176ac8dfd755f5965c563a011225",
+        "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
+        "pool_worker.py": "24a50504703b43be5c17050c3a2fb18d849f5bc819fb7edf10fe494c586d0314",
+        "provider_client.py": "1596e768d565940f68ecd6cf579792994384e44220433076ec5c3c5ad6d2ddb4",
+        "provider_faults.py": "c8a459c81ba8d390895586992dd775ddf6b3348de47b71c759b7f85012b21658",
+        "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
+        "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+        "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
+        "provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+        "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
+      }
+    }
+  },
+  "ref": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+  "release_check": "924cade9167e724f63bee52964b72257fa6b7492232c44cf8a64fc11f6d20ad9",
+  "review": "9beac30db990155beae74c18e679e41b15714b0a",
+  "reviewer": "Codex independent reviewer /root/review114",
+  "rollback": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
+  "services_backup": "/opt/am114-gate-7f83b2c-nu3t5cwx",
+  "shared_services": "78b7795d4ba2c8c6c774cf129ec2f1f8fb992497a139c9e396e16ec4284d58fe",
+  "suites": {
+    "candidate": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": 122,
+      "skipped": 0,
+      "suite": "full"
+    },
+    "current": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
+      "passed": 79,
+      "skipped": 0,
+      "suite": "candidate"
+    },
+    "stable": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": 122,
+      "skipped": 0,
+      "suite": "full"
+    }
+  },
+  "switches": {
+    "employee_inflight": 2,
+    "employee_submit": true,
+    "maintenance_pause": false,
+    "pause_api_submit": false,
+    "programmatic_api_enabled": true,
+    "version": 38,
+    "web_submit": true
+  },
+  "trial": {
+    "acl": true,
+    "claim": {
+      "at": 1798705944.2310526,
+      "config": {
+        "delivery": 10,
+        "disk": 100,
+        "heavy": 8,
+        "running": 10,
+        "tasks": 8,
+        "user_tasks": 2,
+        "web_uploads": 8,
+        "workers": 0
+      },
+      "stop": false,
+      "ttl": 2,
+      "uploads": 0,
+      "web": 0
+    },
+    "fifth_rejected": true,
+    "images": 9,
+    "orders": [
+      [
+        "api",
+        "completed",
+        8181,
+        1798706006.6183577,
+        1798706007.295753
+      ],
+      [
+        "api",
+        "completed",
+        8182,
+        1798706006.6247838,
+        1798706007.6455083
+      ],
+      [
+        "api",
+        "completed",
+        8183,
+        1798706006.79869,
+        1798706007.6735444
+      ],
+      [
+        "api",
+        "completed",
+        8184,
+        1798706006.8043146,
+        1798706007.3771768
+      ],
+      [
+        "api",
+        "completed",
+        8185,
+        1798706006.8106909,
+        1798706007.74226
+      ],
+      [
+        "api",
+        "completed",
+        8186,
+        1798706006.8214529,
+        1798706007.377855
+      ],
+      [
+        "web",
+        "completed",
+        8187,
+        1798706007.3614042,
+        1798706008.5224771
+      ],
+      [
+        "api",
+        "completed",
+        8180,
+        1798706007.908194,
+        1798706008.523543
+      ],
+      [
+        "api",
+        "completed",
+        8181,
+        1798706024.2855651,
+        1798706024.6813798
+      ]
+    ],
+    "paid_calls": 0,
+    "submit_limited": true,
+    "upload_rejected": "api_memory_low"
+  },
+  "unchanged": [
+    "provider files",
+    "plugins",
+    "core",
+    "dependencies"
+  ],
+  "upload_trial": {
+    "acl": true,
+    "after": "d089da540a821dbe321628f53cd7c071d5aee9d245a05a8d894712d709ef08b3",
+    "before": "c678762d1ec5b7bfe0ad6306271eac204a1e4ed22f59c3e3561dcbf9cdf7f456",
+    "claim": {
+      "at": 1798706060.0814197,
+      "config": {
+        "delivery": 10,
+        "disk": 100,
+        "heavy": 8,
+        "running": 10,
+        "tasks": 8,
+        "user_tasks": 2,
+        "web_uploads": 8,
+        "workers": 0
+      },
+      "stop": false,
+      "ttl": 2,
+      "uploads": 0,
+      "web": 0
+    },
+    "inode": 24685220,
+    "intervals": {
+      "history": 15,
+      "poll": 5,
+      "queries": 5,
+      "task_interval": 60,
+      "upload": 60
+    },
+    "paid_calls": 0,
+    "upload_limited": true
+  },
+  "worker_backups": [
+    "/var/backups/am114-workers-nbjo9mf6"
+  ],
+  "worker_gate": "6784c85ef9bf132373597e19467c1f63b9059167927feb5c04b77b9cf27ed745",
+  "worker_probes": [
+    8180,
+    8181,
+    8182,
+    8183,
+    8184,
+    8185,
+    8186,
+    8187
+  ]
+}
