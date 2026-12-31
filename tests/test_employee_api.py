@@ -69,6 +69,17 @@ def test_portable_download_is_bound_to_the_web_session_and_device(staff):
         download()
 
 
+def test_employee_error_messages():
+    import json
+    from monitor import employee_http as http
+    detail=dict(type='required_input_missing',extra_info=dict(input_name='image'),message='private details')
+    result=http.native_errors({'node_errors':{'12':dict(errors=[detail])}},{'12':dict(class_type='LoadImage')})
+    assert result['12']['errors']==[dict(type='required_input_missing',input='image',message='缺少必填输入。')]
+    assert '绑定的 IP 不一致' in json.loads(http.error('api_ip_denied',403).body)['message']
+    assert '图片尺寸' in json.loads(http.error('image_dimensions',400).body)['message']
+    assert 'Mac 免安装版' in json.loads(http.error('mac_unavailable',503).body)['message']
+
+
 def test_lifecycle(staff):
     auth,ctx,otp = staff
     with auth.store.db(True) as db:

@@ -170,9 +170,7 @@ async def cancel(job, uid):
     return web.json_response(dict(prompt_id=job,state='cancelled'))
 
 
-NATIVE_MAC_PACKAGE = Path(__file__).resolve().parents[1]/'client/comfy-am-mac.zip'
-MESSAGES = {
-    'mac_unavailable':'Mac 免安装版暂不可用，请稍后再试。','required_input_missing':'缺少必填输入。','value_not_in_list':'输入不在可选列表内。',
+NATIVE_MESSAGES = {'required_input_missing':'缺少必填输入。','value_not_in_list':'输入不在可选列表内。',
                    'value_smaller_than_min':'数值低于下限。','value_bigger_than_max':'数值高于上限。',
                    'return_type_mismatch':'连接的输出类型不匹配。','bad_linked_input':'输入连接无效。',
                    'invalid_input_type':'输入类型不匹配。','custom_validation_failed':'节点自定义校验未通过。'}
