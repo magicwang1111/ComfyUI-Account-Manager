@@ -1,0 +1,48 @@
+{
+  "additional_sha256": {
+    "batch.ps1": "8b2b291c1b6859612950c08d058e4b13f45c98387d3156d6a31f0c8d60ac7ae4",
+    "eligibility-before.json": "b5b0e2164fbe245bd6338927a4eadc9cdbffcb26a85e524ea8870f2483092a36",
+    "eligibility-endroll.json": "b5b0e2164fbe245bd6338927a4eadc9cdbffcb26a85e524ea8870f2483092a36",
+    "onlytrigger.log": "e5ca57b73bd5e98eb4201dea9c06c5b734d5e1d0a201b922b3b05424793099d5",
+    "onlytrigger.py": "2420dfe1eac5ae5428a646eaf292ac817edd2ed7cdff29c2fc2ecc18982e332a",
+    "preroll.json": "19ebb214a891874afa6fc331fe80ac55e5e05d0f5279b93c0b1db5945d6ea452",
+    "prior-jobs.json": "d031ee4ab57cc3d68da2bdc33a1783dc1f12af7560a2d2e291785d2988e9aff9"
+  },
+  "after": "2ecf5eae7026868a26493ac9c7f7f40c6872070ea5060c1410f218c542128d97",
+  "approved": true,
+  "backup_plan_sha256": "cff9ccc88da814cef325ac72f278961d8d45f60643dd9889689949607760f8e6",
+  "before": "9e69f49f9d5c7896cc39b9e45bf90ca3b431fedd8ac0986689141eb58b5c7f00",
+  "conditions": [
+    "只允许本记录所绑定修订提案。原审批后直接新增本记录，重跑 gate3，核对主干、独立审查版本和 gate2 计划除审查引用外完全一致。保留冻结基线，禁止跳过正式门禁、关闭 Python 断言或并发发布。",
+    "仅可使用修订脚本在原维护窗口继续。核验策略版本 37、资格和历史授权未变、全程零新增、上传交接及所有在途清空、进程心跳健康。双锁内逐字核实备份和结构，原共享仅允许保留本触发器，切换前后 schema 均须等于本次复核指纹。任何不一致均停止。",
+    "完成切换后继续保持维护，复核实际挂载、共享指纹、权限、设置及采样、压力、实时心跳、拒绝响应及零新增。满足原审批全部条件才可恢复接单并复验。禁止使用原提案的过时前后指纹或单凭本地状态恢复。"
+  ],
+  "files": {
+    "continue114.py": "ed09dbd9b06f08a5e6387000e8b74eb0efe04680ed4f416d91fad14e6ef7caa1",
+    "eligibility.py": "c1d555f31f84234adfe4287c18248e3863dff16bb7654e087d51dfbd9bcf1150",
+    "endroll.json": "19ebb214a891874afa6fc331fe80ac55e5e05d0f5279b93c0b1db5945d6ea452",
+    "gate2.json": "1418348c59bca7a9c83ef1e2e20aa75c5e75555f48357d28f8f57ce921983239",
+    "orders-pause.json": "e4eb997dc7fab785cef2855ae79c894daee16843367e058b9e163e205553ce91",
+    "recheck.py": "34d904e637b9f2a4f162f756c2b45ba22dc5302f1a01f074d541643a46243492",
+    "roll.log": "a3a2c7b6d67f9266e6f43f59ca597a0a64e53b1a4fb2c1d20e197a03e1d28866"
+  },
+  "gate2": "6784c85ef9bf132373597e19467c1f63b9059167927feb5c04b77b9cf27ed745",
+  "migration": "b6f2abf89e2d95b9af7a3119d6319d21c33cd0f3568195acc7b339c95fffbf53",
+  "original_proposal": "9a49fc2f6a54e98618dc5e1d2db33f9875374de703843c888442db536028ef52",
+  "original_review": "293e72a8fd2dff6fbd7249c910947289b68b67b7",
+  "original_schema": "70813a8fb719100314e0ad774774f5ed35a5cd3c53aa013ae3afae2795aeedcd",
+  "proof": "7ab5e1c17492484add76df4c87e7749da5f04061409ef8a00ba04f928250061f",
+  "proposal": "f83f21e50207d393ea4074dfe8abbcede98830b869e173842f01904a27d51fde",
+  "ref": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+  "reviewer": "Codex independent reviewer /root/review114",
+  "rollback_plan": "若失败则停止推进并保持暂停，先核对实际状态。仅满足原审批回退前提时还原本次备份及原配置，保留原有表、增量触发器和全部业务数据，复核新回退前指纹与服务。禁止删除触发器、整库覆盖、自动重试不明状态、直接恢复接单或重发供应商任务。",
+  "schema": "1156a0c3c4b5682ba905b5e8ef344999a9688e0a8512bbdf523832b6653f4783",
+  "scope": "本地独立技术复核，仅对原审批的共享迁移预测及后续复核修正生效。保留原审批的权限、配置、回退及全部前提。不得重滚 Worker、改写基线、增减人员资格、放宽受管设备要求或凭此记录执行生产操作。生产操作和同步另须明确用户授权。",
+  "table_sha256": "4713b69e349f453122d0ea60b3f6008c2766f3cfc8d7d6ab5381f40d380b7767",
+  "trigger_sha256": "ad0fcc32b9df4d696bb64cd19749ca829c9c64dc2681230e3341f409653898fb",
+  "verification": [
+    "复核 gate2、原提案与补充材料摘要，核对 8180 至 8187 的八份逐台 PNG 结果与回退后 Worker 进程。暂停期间原三单均有完成回执，新增为零。复测快照为四服务原代码，八个目标 Worker，原资源设置，维护中，无活动。个人资格、受管证书和历史授权计数为零。",
+    "原表名和左括号之间多一个空格。原预测把同名表的两个 DDL 文本重复计入。原程序恢复后仅新增 release_employee_disk，剔除该行后与原始结构指纹一致。根据日志原表 DDL 在内存数据库两次执行候选调度脚本，新增目标触发器一次。列、主键、索引详情与现场材料一致。核验 28 种来源、端口和状态组合，仅 443 API 的四种终态释放预留。",
+    "复算修订脚本拼装结果并编译，校验先取双锁再比较原备份、部署、进程、结构和空闲状态。已排除原预检中 SQLite 元组与 JSON 数组不等的误判，隔离运行新版 PRAGMA 循环与复测记录逐项一致。未在生产执行操作。"
+  ]
+}
