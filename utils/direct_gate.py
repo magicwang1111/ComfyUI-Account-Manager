@@ -70,8 +70,14 @@ FIELDS = {
     'read': (20, 1, 100, '隔离检查读取 MiB/s'),
     'write': (10, 1, 100, '隔离检查写入 MiB/s'),
 }
+POOL_FIELDS = dict(FIELDS,workers=(3,0,7,'至少为网页保留的实例数'),
+                   heavy=(1,1,8,'API 上传与执行合计上限'),
+                   pool_users=(4,1,24,'同时有在途任务的员工数上限'),
+                   isolate=(1,0,1,'独立进程检查（1 开 / 0 关）'),
+                   read=(20,1,100,'检查输入读取 MiB/s'),write=(10,1,100,'检查输入及素材写入 MiB/s'))
 DEFAULT = {k: v[0] for k, v in FIELDS.items()}
 ERRORS = {
+    'api_employee_users_full': (429, '同时有在途任务的员工人数已达上限，请稍后再试。'),
     'api_prompt_paused': (403, '直连 API 资源保护已关闭专用提交。'),
     'api_permission_denied': (403, '此账号未开通该项 API 权限，请联系管理员。'),
     'api_user_queue_full': (429, '您的直连任务已经在排队。'),
@@ -333,6 +339,10 @@ class ResourceGate:
         if not owner:
             # Saved values from earlier releases must never relax the ceiling.
             config['busy'] = min(MAX_BUSY, config['busy'])
+            if self.employee_pool:
+                config.setdefault('pool_users',POOL_FIELDS['pool_users'][0])
+            else:
+                config['heavy'] = min(FIELDS['heavy'][2],config['heavy'])
         return config
 
     def prompt_enabled(self):
@@ -448,14 +458,12 @@ class ResourceGate:
 
     def configure(self, actor, owner, changes, clear=False):
         allowed = {'enabled': (1, 0, 1), 'interval': (60, 60, 86400), 'web_max': (0, 0, 600),
-                   **{name: (1, 0, 1) for name in PERMISSIONS.values()}} if owner else FIELDS
+                   **{name: (1, 0, 1) for name in PERMISSIONS.values()}} if owner else (POOL_FIELDS if self.employee_pool else FIELDS)
         if not isinstance(changes, dict):
             raise ValueError('config')
         for k, v in changes.items():
             if k not in allowed or type(v) is not int or not allowed[k][1] <= v <= allowed[k][2]:
                 raise ValueError(k)
-        if self.employee_pool and not owner and changes.get('workers',0)>=8:
-            raise ValueError('workers')
         with self.store.connect(True) as db:
             if clear and owner:
                 db.execute('DELETE FROM direct_cooling WHERE owner=?', (owner,))
@@ -766,12 +774,19 @@ class ResourceGate:
     def queue_limit(db, owner, c, pending=(), *, pool=False):
         total, own = db.execute("SELECT count(*),coalesce(sum(owner_id=?),0) FROM scheduler_jobs "
                                 "JOIN scheduler_direct USING(prompt_id) WHERE status='queued'", (owner,)).fetchone()
+        owners = set()
+        if pool:
+            owners.update(row[0] for row in db.execute('SELECT DISTINCT owner_id FROM scheduler_jobs '
+                          'JOIN scheduler_direct USING(prompt_id)'))
         # A gateway handoff may be durable before the dispatcher has acknowledged it.
         for job, user in pending:
             if not db.execute('SELECT 1 FROM scheduler_jobs WHERE prompt_id=?', (job,)).fetchone():
                 total += 1
                 own += int(user == owner)
+                owners.add(user)
         if pool:
+            if owner not in owners and len(owners)>=c['pool_users']:
+                return 'api_employee_users_full'
             # External waits release a worker, never the global in-flight budget.
             active = db.execute("SELECT count(*) FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
                                 "WHERE status IN ('running','waiting')").fetchone()[0]
@@ -906,12 +921,7 @@ class ResourceGate:
         else:
             activity=diag.web_activity(health)
         writers = diag.writer_report(self.monitor_dir, now, self.database_paths)
-        fields = FIELDS
-        if self.employee_pool:
-            fields = dict(FIELDS,workers=(3,0,7,'至少为网页保留的实例数'),
-                          heavy=(1,1,4,'API 上传与执行合计上限'),
-                          isolate=(1,0,1,'独立进程检查（1 开 / 0 关）'),
-                          read=(20,1,100,'检查输入读取 MiB/s'),write=(10,1,100,'检查输入及素材写入 MiB/s'))
+        fields = POOL_FIELDS if self.employee_pool else FIELDS
         return dict(employee_pool=self.employee_pool,prompts=prompts,writers=writers,web_activity=activity,web_usage=web_usage,report=self.report,health=health,server_at=now,
                     hits=diag.conditions(m,config,now), missing=self.missing if not m else '',
                     sampler_pid=self.sampler_pid, config=config, fields=fields, accounts=accounts, metrics=m, active=active,

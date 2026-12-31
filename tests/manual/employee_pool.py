@@ -476,7 +476,7 @@ def gateway(tmp,port,ready,drop,stable=None):
     home=str(tmp/'8181'/'editor.sock')
     canvas_114.worker_session=lambda path,workspace:session(home,workspace)
     queue=str(tmp/'queue.sock')
-    if not stable:
+    if not stable or (stable/'monitor/employee_http.py').is_file():
         from monitor import employee_http
         employee_http.SOCKET=queue
     async def read(slot,job):

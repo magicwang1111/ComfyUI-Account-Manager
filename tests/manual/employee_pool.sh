@@ -12,7 +12,9 @@ if [ "$#" -eq 3 ]; then
     git archive --format=tar -o "$work/base.tar" "$stable" deploy monitor utils/scheduler_store.py
     tar -C "$work" -xf "$work/base.tar"
     echo "stable=$stable"
-    unshare -Urn sh -ec 'ip link set lo up; exec env -i PATH="$PATH" HOME="$2" LANG=C.UTF-8 "$1" -I -B tests/manual/employee_upgrade.py "$2"' am-upgrade "$1" "$work"
+    if [ ! -f "$work/monitor/employee_http.py" ]; then
+        unshare -Urn sh -ec 'ip link set lo up; exec env -i PATH="$PATH" HOME="$2" LANG=C.UTF-8 "$1" -I -B tests/manual/employee_upgrade.py "$2"' am-upgrade "$1" "$work"
+    fi
 fi
 run_trial() {
     unshare -Urn sh -ec '

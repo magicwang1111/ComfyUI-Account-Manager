@@ -11,7 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 CLIENT = ('macos/ComfyAM.swift','macos/build.sh','macos/Info.plist','macos/README.md',
           'install.cmd','register.py','pyproject.toml','README.md','skills/comfy-am/SKILL.md',
           'comfy_am/__init__.py','comfy_am/cli.py','comfy_am/windows.ps1','comfy_am/batch.py')
-SHARED = ('monitor/staff_114.py','monitor/pool_gateway.py','monitor/canvas_114.py','monitor/canvas_media.py',
+SHARED = ('monitor/pool_admission.py','monitor/employee_limits.py','monitor/policy_service.py',
+          'deploy/114-admission.conf','utils/direct_gate.py','utils/scheduler_store.py',
+          'account-manager-web/administration.js','account-manager-web/administration.html','monitor/local_policy.py',
+          'deploy/canvas_media.py','monitor/staff_114.py','monitor/pool_gateway.py','monitor/canvas_114.py','monitor/canvas_media.py',
           'monitor/canvas_tracking.py','monitor/gateway_uploads.py','monitor/source.py','monitor/employee_http.py',
           'monitor/employee_jobs.py','monitor/employee_nodes.py','monitor/security/employee.py',
           'monitor/security/__init__.py','monitor/security/api_keys.py','monitor/security/admin.py',

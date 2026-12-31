@@ -82,10 +82,14 @@ def exercise(tmp,stable):
     graph=json.loads((fixture.ROOT/'examples/employee-preview.json').read_text())
     ctx=multiprocessing.get_context('spawn')
     pending=None
-    bearer=None
+    bearer=api_job=None
+    employee_stable=(stable/'monitor/employee_http.py').is_file()
+    if employee_stable:
+        (tmp/'protected').touch()
     for n,old in enumerate((True,False,True,False)):
         # No running jobs when replacing processes. Retain the real databases and workspace.
         children=[]
+        hold=None
         port=unused_port()
         origin=f'https://127.0.0.1:{port}'
         root=stable if old else fixture.ROOT
@@ -119,7 +123,7 @@ def exercise(tmp,stable):
                 web.headers.update(Origin=origin,Cookie='trial=web')
                 if bearer:
                     api.headers.update(Authorization=bearer)
-                if old:
+                if old and not employee_stable:
                     refused=api.get(origin+'/am/api/me',timeout=10,allow_redirects=False)
                     assert refused.status_code==302 and refused.headers['Location']=='/login'
                     assert web.get(origin+'/am/api/me',timeout=10,allow_redirects=False).status_code==404
@@ -129,7 +133,7 @@ def exercise(tmp,stable):
                     bearer='Bearer '+activation.json()['credential']
                     api.headers.update(Authorization=bearer)
                     assert api.get(origin+'/am/api/me',timeout=10).ok
-                else:
+                elif api_job:
                     assert api.get(origin+'/am/api/requests/rollback',timeout=10).json()['prompt_id']==api_job
                 if pending:
                     assert pool.get_job(pending)['status']=='queued'
@@ -148,12 +152,23 @@ def exercise(tmp,stable):
                     print('PASS', 'candidate -> stable' if old else 'stable -> candidate',
                           'gateway, dispatcher, home, execution, WSS, persisted order, history and PNG',flush=True)
                 if n<3:
-                    drain_workers(tmp/'scheduler.sqlite3',PORTS,True)
-                    if old:
+                    if employee_stable and not old:
+                        # Keep workers healthy for admission. Hold the single heavy slot using
+                        # a real upload lease so dispatch is deferred until replacement.
+                        from test_direct_gate import gate,leases
+                        g=gate.ResourceGate(leases.PortLeases(tmp/'leases.db'),pool,tmp)
+                        g.employee_pool=True
+                        g.metrics=dict(cpu=1,memory=32,free=300,reserved=0,load=1,busy=5,psi=1,queued=0,running=0,idle=2,at=time.time())
+                        hold=g.admit('holder','upload')['key']
+                    else:
+                        drain_workers(tmp/'scheduler.sqlite3',PORTS,True)
+                    if old and not employee_stable:
                         response=web.post(origin+'/api/prompt',json=dict(prompt=graph),timeout=10)
                     else:
-                        response=api.post(origin+'/am/api/prompt',headers={'Idempotency-Key':'rollback'},json=dict(prompt=graph),timeout=10)
+                        response=api.post(origin+'/am/api/prompt',headers={'Idempotency-Key':f'order-{n}' if old else 'rollback'},json=dict(prompt=graph),timeout=10)
                     assert response.status_code==200,response.status_code
+                    if hold:
+                        drain_workers(tmp/'scheduler.sqlite3',PORTS,True)
                     pending=response.json()['prompt_id']
                     if not old:
                         api_job=pending
@@ -167,9 +182,15 @@ def exercise(tmp,stable):
                 if proc.is_alive():
                     proc.kill()
                     proc.join(5)
+            if hold:
+                g.finish(hold,0)
     with closing(pool._connect()) as db:
-        assert dict(db.execute("SELECT request_source,count(*) FROM scheduler_jobs WHERE status='completed' GROUP BY request_source"))=={'web':2,'api':1}
+        expected={'api':3} if employee_stable else {'web':2,'api':1}
+        assert dict(db.execute("SELECT request_source,count(*) FROM scheduler_jobs WHERE status='completed' GROUP BY request_source"))==expected
         assert db.execute('SELECT count(*) FROM scheduler_jobs').fetchone()[0]==3
+    if employee_stable:
+        print('PASS three employee orders, no duplicates, rollback and upgrade. paid_calls=0',flush=True)
+        return
     print('PASS three orders, no duplicates, API unavailable on old gateway, request recovered on upgrade. paid_calls=0',flush=True)
 
 

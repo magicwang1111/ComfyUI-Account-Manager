@@ -147,7 +147,9 @@ class DynamicConcurrency:
 
 def direct_capacity(db, owner, c, now, uploads, web_uploads, *, pool=False, resume=False):
     """One admission calculation under the claim writer, shared by both entry points."""
-    if db.execute("SELECT 1 FROM scheduler_jobs j LEFT JOIN scheduler_direct d USING(prompt_id) "
+    # Eligible Web candidates have already been considered first. A Web job can itself
+    # be blocked on its owner's parked execution. Do not deadlock that continuation.
+    if not resume and db.execute("SELECT 1 FROM scheduler_jobs j LEFT JOIN scheduler_direct d USING(prompt_id) "
                   "WHERE status='queued' AND d.prompt_id IS NULL AND NOT (? AND j.ingress_port=443 "
                   "AND coalesce(j.request_source,'')='api') LIMIT 1 OFFSET ?",
                   (pool,0 if pool else c['queued']-1)).fetchone():
@@ -161,7 +163,7 @@ def direct_capacity(db, owner, c, now, uploads, web_uploads, *, pool=False, resu
     direct = [uid for uid, pid in active if pid]
     web = len(active)-len(direct)
     # A paid continuation can borrow one idle slot only when the entire pool is quiet.
-    # No web waiter, upload, running job or other continuation may be displaced.
+    # No runnable web waiter, upload, running job or other continuation may be displaced.
     if resume and idle and not active and not uploads and not web_uploads:
         return True
     return (idle > c['workers'] and web < c['running'] and direct.count(owner) < c['user_tasks']
@@ -893,6 +895,10 @@ class SchedulerStore:
                     WITH candidate AS (
                         SELECT job.prompt_id, job.owner_id, job.priority, job.sequence, job.wait_round, job.ingress_port, job.request_source,
                                (d.prompt_id IS NOT NULL OR (? AND job.ingress_port=443 AND job.request_source='api')) AS direct, COALESCE(turn.last_run, 0) AS last_run,
+                               CASE WHEN ? AND job.ingress_port=443 AND job.request_source='api' THEN (
+                                   SELECT count(*) FROM scheduler_jobs a WHERE a.owner_id=job.owner_id
+                                   AND a.status='running' AND a.ingress_port=443 AND a.request_source='api'
+                               ) ELSE 0 END AS employee_running,
                                CASE WHEN hot.owner_id IS NOT NULL THEN 1 ELSE COALESCE(limits.max_jobs, CASE WHEN ? AND job.api_burst_eligible = 1
                                    AND job.resource_class = 'api' THEN ? ELSE job.concurrency_limit END) END AS effective_limit,
                                (
@@ -923,12 +929,12 @@ class SchedulerStore:
                     FROM candidate
                     WHERE candidate.effective_limit = 0
                        OR candidate.owner_active < candidate.effective_limit
-                    ORDER BY candidate.direct, candidate.last_run, candidate.owner_active ASC,
+                    ORDER BY candidate.direct, candidate.employee_running, candidate.last_run, candidate.owner_active ASC,
                              candidate.priority ASC,
                              candidate.sequence ASC
                     LIMIT 100
                     """,
-                    (with_claim,dynamic,api_limit,RUNNING,bool(count_inflight),with_claim,now,QUEUED,
+                    (with_claim,with_claim,dynamic,api_limit,RUNNING,bool(count_inflight),with_claim,now,QUEUED,
                      bool(emergency),resource_class,resource_class),
                 ).fetchall()
                 row = None

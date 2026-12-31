@@ -51,12 +51,11 @@ class Limits:
 
     async def call(self, action, uid, **fields):
         try:
-            async with asyncio.timeout(2):
-                reply = await local_policy.call(self.path,action,dict(owner=uid,**fields))
+            reply = await asyncio.wait_for(local_policy.call(self.path,action,dict(owner=uid,**fields)),2)
             if 'error' in reply:
                 raise Refusal(reply)
             return reply
-        except (web.HTTPException, TimeoutError, OSError, KeyError, ValueError, TypeError):
+        except (web.HTTPException, asyncio.TimeoutError, TimeoutError, OSError, KeyError, ValueError, TypeError):
             raise Denied('api_resource_monitor_unavailable',503) from None
 
     async def admit(self, request, kind, pending=()):

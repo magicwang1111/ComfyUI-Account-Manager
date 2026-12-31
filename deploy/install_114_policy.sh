@@ -15,7 +15,7 @@ cp -R mon-deps/. admin-deps/. "$app/deps/"
 chmod -R a+rX,go-w "$app/deps"
 install -m 644 release/utils/{direct_gate,direct_diagnostics,port_leases,port_policy,sanitizer,scheduler_store,sqlite_metrics,validate}.py "$app/am_runtime/utils/"
 install -m 644 release/monitor/admin_bridge.py "$app/am_runtime/monitor/"
-install -m 644 release/monitor/{policy_service,connection_storage,upload_storage}.py "$app/monitor/"
+install -m 644 release/monitor/{pool_admission,policy_service,connection_storage,upload_storage}.py "$app/monitor/"
 install -m 644 nodes/ComfyUI-Account-Manager/config.json "$app/config.json"
 cat >/etc/systemd/system/am114-policy.socket <<'EOF'
 [Socket]
@@ -50,6 +50,7 @@ CapabilityBoundingSet=
 UMask=0077
 MemoryMax=400M
 EOF
+install -D -m 644 release/deploy/114-admission.conf /etc/systemd/system/am114-policy.service.d/114-admission.conf
 systemctl daemon-reload
 systemctl enable --now am114-policy.socket
 systemctl restart am114-policy.service

@@ -24,7 +24,7 @@ FILES += ['utils/checkpoint.py','utils/executor_compat.py','utils/scheduler_stor
 PANEL = ['monitor/'+name+'.py' for name in ('api','local_policy','pool_panel','policy_service',
          'gateway_uploads','upload_metrics','upload_storage','connection_storage','canvas_accounts',
          'reports')] + ['account-manager-web/administration.'+ext for ext in ('html','css','js')]
-PORTAL = PANEL + ['monitor/canvas_tracking.py','monitor/canvas_extensions.py','monitor/canvas_media.py','monitor/canvas_114.py','monitor/static/app.js',
+PORTAL = PANEL + ['monitor/pool_admission.py','monitor/employee_limits.py','utils/direct_gate.py','monitor/canvas_tracking.py','monitor/canvas_extensions.py','monitor/canvas_media.py','monitor/canvas_114.py','monitor/static/app.js',
           'monitor/static/business/migrate.js']
 PROVIDER = ['deploy/provider_'+name+'.py' for name in (
     'client faults fields methods video wire worker native native_check runtime service audit bailian drama extra').split()]
