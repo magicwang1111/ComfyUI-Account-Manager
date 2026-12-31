@@ -50,7 +50,7 @@ proxy_set_header X-AM-Client-Cert $ssl_client_escaped_cert;
 
 - 由管理员在安全中心开启全局程序访问和账号程序权限。在“API 密钥”选择账号、登记证书设备，创建独立密钥。每次授权或变更使用新的管理员 Google 动态码。选择来源、端口和接口权限，完整密钥仅显示一次。默认长期有效，90 天显示轮换建议。轮换立即使旧值失效，保留暂停状态和到期日。设备撤销、账号禁用和验证器重置会永久撤销相关密钥。浏览器与证书设备独立，设备丢失时同时撤销对应的两种登记。
 - 保持原有 API 管理设置中直连开放、账号操作权限和专用提交开关 `prompt_enabled`，每账号 `user_tasks=1`、`user_waiting=1`。安全中心“暂停新增 API 提交”只拦截新的专用提交，解除暂停不会覆盖其他已有开关。已通过认证的在途请求和已运行的任务不会被自动中止。安全事件可按账号、设备、密钥标识和任务编号查询，显示最近 500 条匹配记录。告警在安全中心展示，不向外发消息。
-- [客户端请求规范](ComfyUI-API请求规范.md)包含 Python 示例。Windows 可使用 `examples/ComfyApiJobs.ps1 -Base https://实际主机:端口 -Thumbprint 证书存储指纹 -Enroll`，通过安全输入将 API Key 保存到当前用户 DPAPI。再次执行时去掉 `-Enroll` 查询本人任务。`Thumbprint` 仅用于在 Windows 证书存储选择证书，后台登记使用 SHA-256。禁止将密钥放在 URL、工作流、命令行和代理日志。不要在代理记录 Authorization、Cookie 或请求体。
+- [客户端请求规范](ComfyUI-API请求规范-220.md)包含 Python 示例。Windows 可使用 `examples/ComfyApiJobs.ps1 -Base https://实际主机:端口 -Thumbprint 证书存储指纹 -Enroll`，通过安全输入将 API Key 保存到当前用户 DPAPI。再次执行时去掉 `-Enroll` 查询本人任务。`Thumbprint` 仅用于在 Windows 证书存储选择证书，后台登记使用 SHA-256。禁止将密钥放在 URL、工作流、命令行和代理日志。不要在代理记录 Authorization、Cookie 或请求体。
 - 任意工作流依旧使用原有节点、文件归属及调度规则。获得授权的程序可以调用已安装节点提供的能力，仍需管好服务进程权限和设备私钥。
 
 ## 验证与回退

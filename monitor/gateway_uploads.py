@@ -67,7 +67,7 @@ class GatewayUploads:
             return await send()
         port = 8179 + slot
         upload = Transfer(request, port, self.config)
-        upload.row.update(authenticated_user_id=uid, authenticated_username=username, request_source='web')
+        upload.row.update(authenticated_user_id=uid, authenticated_username=username, request_source='api' if request.get('employee_identity') else 'web')
         upload.row.pop('source_ip', None)
         self.active.add(upload)
         request['gateway_upload'] = upload

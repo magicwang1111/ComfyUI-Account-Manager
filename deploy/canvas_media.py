@@ -147,9 +147,57 @@ def normalize(src, root, parts, extension, route):
         return store(root,parts,dst,'png')
 
 
+def original(src, root, parts, extension, route):
+    if extension in VIDEO or extension in AUDIO:
+        video = 'fps' in probe(src)
+        if video != (extension in VIDEO) or route=='video' and not video or route=='audio' and video:
+            raise ValueError
+    elif route=='image' and extension in IMAGE:
+        src.seek(0)
+        with Image.open(src,formats=['PNG','JPEG','WEBP','BMP','GIF']) as image:
+            if image.get_format_mimetype()!=IMAGE[extension] or getattr(image,'n_frames',1)!=1:
+                raise ValueError
+            if max(image.size)>5760 or image.width*image.height>MAX_PIXELS:
+                raise web.HTTPBadRequest(headers={'X-AM-Image-Error':'dimensions'})
+            image.load()
+    else:
+        raise ValueError
+    return store(root,parts,src,extension)
+
+
+def mask(src,root,parts,reference):
+    # Same workspace, native account check and pinned descriptors as /view.
+    from multidict import MultiDict
+    from PIL.PngImagePlugin import PngInfo
+    import folder_paths
+    ref=json.loads(reference)
+    if not isinstance(ref,dict) or not all(isinstance(v,str) for v in ref.values()):
+        raise ValueError
+    kind,folders_,name,ext=location(MultiDict(ref))
+    if ext not in IMAGE:
+        raise ValueError
+    roots=dict(input=root,output=folder_paths.get_output_directory(),temp=folder_paths.get_temp_directory())
+    src.seek(0)
+    with read_file(roots,kind,folders_,name) as (original_file,_), Image.open(src,formats=['PNG']) as alpha, \
+            Image.open(original_file,formats=['PNG','JPEG','BMP','WEBP','GIF']) as base:
+        if (base.size!=alpha.size or max(base.size)>5760 or base.width*base.height>MAX_PIXELS or
+                getattr(base,'n_frames',1)!=1 or getattr(alpha,'n_frames',1)!=1):
+            raise ValueError
+        merged=base.convert('RGBA')
+        merged.putalpha(alpha.convert('RGBA').getchannel('A'))
+        metadata=PngInfo()
+        for key,value in getattr(base,'text',{}).items():
+            metadata.add_text(key,value)
+        with tempfile.TemporaryFile() as output:
+            merged.save(output,format='PNG',compress_level=4,pnginfo=metadata)
+            return store(root,parts,output,'png')
+
+
 async def upload(request, directory):
     route = request.path.rsplit('/',1)[-1]
-    if (route not in ('image','video','audio') or request.method != 'POST'
+    is_mask=route=='mask' and request.headers.get('X-AM-Original')=='1'
+    allowed={'type','subfolder','overwrite'} | ({'original_ref'} if is_mask else set())
+    if (route not in ('image','video','audio') and not is_mask or request.method != 'POST'
             or not request.content_length or request.content_type != 'multipart/form-data'
             or 'Content-Encoding' in request.headers):
         raise web.HTTPBadRequest()
@@ -172,7 +220,7 @@ async def upload(request, directory):
                             if src.tell()+len(block)>MAX_FILE:
                                 raise web.HTTPRequestEntityTooLarge(max_size=MAX_FILE,actual_size=src.tell()+len(block))
                             await asyncio.to_thread(src.write,block)
-                    elif part.name in ('type','subfolder','overwrite') and part.name not in fields and not part.filename:
+                    elif part.name in allowed and part.name not in fields and not part.filename:
                         content = await part.read_chunk(4096)
                         if len(content)>1024 or not part.at_eof():
                             raise ValueError
@@ -184,7 +232,11 @@ async def upload(request, directory):
                 parts = folders(fields.get('subfolder',''))
                 # Original file length before normalization. Consumed only on the private socket.
                 size = src.tell()
-                result = await asyncio.to_thread(normalize,src,directory,parts,extension,route)
+                save = original if request.headers.get('X-AM-Original')=='1' else normalize
+                if is_mask:
+                    result=await asyncio.to_thread(mask,src,directory,parts,fields['original_ref'])
+                else:
+                    result = await asyncio.to_thread(save,src,directory,parts,extension,route)
                 return web.json_response(result, headers={'X-AM-File-Bytes': str(size)})
         except subprocess.TimeoutExpired:
             raise web.HTTPGatewayTimeout() from None
@@ -237,12 +289,7 @@ def calculate(source, query):
     return dict(source=source,loaded=dict(duration=duration,fps=fps,frames=frames))
 
 
-async def view(request, directories):
-    if request.method not in ('GET','HEAD'):
-        raise web.HTTPForbidden()
-    if request.path == '/internal/files/input':
-        return web.json_response(await asyncio.to_thread(listing,directories['input']))
-    q = request.query
+def location(q):
     kind = q.get('type','output')
     filename = q.get('filename','')
     if kind not in ('input','output','temp') or any(len(q.getall(k,[]))>1 for k in ('filename','type','subfolder')):
@@ -282,13 +329,29 @@ async def view(request, directories):
     ext = name.rpartition('.')[2].lower()
     if ext not in TYPES:
         raise web.HTTPForbidden()
+    return kind,parts,name,ext
+
+
+@contextmanager
+def read_file(directories,kind,parts,name):
+    with directory(directories[kind],parts) as fd:
+        handle = os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
+    with os.fdopen(handle,'rb') as src:
+        info = os.fstat(src.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_size:
+            raise web.HTTPNotFound()
+        yield src,info
+
+
+async def view(request, directories):
+    if request.method not in ('GET','HEAD'):
+        raise web.HTTPForbidden()
+    if request.path == '/internal/files/input':
+        return web.json_response(await asyncio.to_thread(listing,directories['input']))
+    q = request.query
+    kind,parts,name,ext=location(q)
     try:
-        with directory(directories[kind],parts) as fd:
-            handle = os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
-        with os.fdopen(handle,'rb') as src:
-            info = os.fstat(src.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_size:
-                raise web.HTTPNotFound()
+        with read_file(directories,kind,parts,name) as (src,info):
             if request.path=='/api/vhs/queryvideo':
                 if ext not in VIDEO:
                     return web.json_response({})

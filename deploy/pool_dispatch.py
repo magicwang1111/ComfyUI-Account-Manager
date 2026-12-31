@@ -55,17 +55,40 @@ def diagnostics(job, receipt):
     return 'pool.v1 ' + json.dumps(fields, separators=(',', ':'))
 
 
-def admit(store, job, owner, slot, exempt):
+def admit(store, job, owner, slot, exempt, source='web'):
+    check(source == 'web' or source == 'api' and not exempt and not str(owner).startswith('editor:'))
     check(valid_job(job) and type(slot) is int and slot in range(1, 9) and type(exempt) is bool)
     check(type(owner) is str and 0 < len(owner) <= 256 and owner.strip() == owner and '\0' not in owner)
     check(not exempt or owner.startswith('editor:') and valid_job(owner[7:]))
     item = (0, job, {}, {'home': slot}, [], {})
     try:
-        store.enqueue(item, owner, 443, concurrency_exempt=exempt, resource_class='api', request_source='web')
+        store.enqueue(item, owner, 443, concurrency_exempt=exempt, resource_class='api', request_source=source)
     except sqlite3.IntegrityError:
         row = store.get_job(job)
         check(row and row['owner_id'] == owner and home_port(row) == 8179 + slot
-              and row['request_source'] == 'web' and row['ingress_port'] == 443)
+              and row['request_source'] == source and row['ingress_port'] == 443)
+
+
+def cancel_fresh(store, job, owner):
+    # Only an unclaimed first run. A resumed item can already have a paid receipt.
+    with closing(store._connect()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute("""SELECT * FROM scheduler_jobs WHERE prompt_id=? AND owner_id=?
+            AND ingress_port=443 AND request_source='api' AND wait_round=0 AND started_at IS NULL
+            AND status IN ('queued','cancelled')""", (job,owner)).fetchone()
+        if not row:
+            return None
+        if row['status']=='queued':
+            db.execute("UPDATE scheduler_jobs SET status='cancelled',finished_at=? WHERE prompt_id=?", (time.time(),job))
+            db.execute('INSERT INTO employee_cancel VALUES(?,?)', (job,home_port(row)))
+        return home_port(row)
+
+
+def cancel_queue(store, done=None):
+    with closing(store._connect()) as db:
+        if done:
+            db.execute('DELETE FROM employee_cancel WHERE job=?', (done,))
+        return db.execute('SELECT job,port FROM employee_cancel LIMIT 8').fetchall()
 
 
 def enroll(store, port, state):
@@ -299,6 +322,23 @@ class Dispatch:
         finally:
             self.advancing.pop(job, None)
 
+    async def cancel_home(self, job, port):
+        result = await self.call(port, 'home/cancel/'+job, post=True)
+        check(result.get('status') == 'cancelled')
+        await asyncio.to_thread(cancel_queue, self.store, job)
+
+    async def cancellations(self):
+        while True:
+            await asyncio.sleep(3)
+            try:
+                for job, port in await asyncio.to_thread(cancel_queue, self.store):
+                    try:
+                        await asyncio.wait_for(self.cancel_home(job,port), 6)
+                    except RETRY as exc:
+                        self.warning('cancel '+job, exc)
+            except RETRY as exc:
+                self.warning('cancel', exc)
+
     async def tick(self):
         active, pending = await asyncio.to_thread(snapshot, self.store)
         observed = await asyncio.gather(*(self.inspect(p, active) for p in PORTS))
@@ -355,12 +395,34 @@ def application(store, endpoints, gateway_uid):
             raise web.HTTPForbidden()
         try:
             data = await request.json()
-            check(type(data) is dict and set(data) == {'job', 'owner', 'slot', 'exempt'})
+            if request.path == '/cancel':
+                check(type(data) is dict and set(data)=={'job','owner'} and valid_job(data['job']))
+                check(type(data['owner']) is str and bool(data['owner']))
+                port = await asyncio.to_thread(cancel_fresh, store, **data)
+                if not port:
+                    raise web.HTTPConflict()
+                await dispatch.cancel_home(data['job'], port)
+                return web.json_response({'job':data['job']})
+            check(type(data) is dict and set(data) in ({'job','owner','slot','exempt'},
+                                                       {'job','owner','slot','exempt','source'}))
             await asyncio.to_thread(admit, store, **data)
         except (ValueError, TypeError):
             raise web.HTTPBadRequest() from None
         dispatch.kick.set()
         return web.json_response({'job': data['job']})
+    async def cancellation_loop(app):
+        with closing(store._connect()) as db:
+            db.execute('CREATE TABLE IF NOT EXISTS employee_cancel(job TEXT PRIMARY KEY, port INTEGER)')
+        task = asyncio.create_task(dispatch.cancellations())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    app.cleanup_ctx.append(cancellation_loop)
+    app.router.add_post('/cancel', submit)
     app.router.add_post('/enqueue', submit)
     return app
 

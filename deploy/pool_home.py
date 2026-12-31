@@ -235,6 +235,11 @@ class Home:
         if receipt:
             await request.release()
             return web.json_response(receipt)
+        if op == 'cancel':
+            require(job not in self.queue.waiting_rounds)
+            data = error(job, 'unknown')
+            data['status']['messages'] = [['execution_interrupted', dict(prompt_id=job, timestamp=int(time.time()*1000))]]
+            return web.json_response(self.finish(job, data))
         if op in ('stage','advance'):
             claim = request.headers.get('X-Claim', '')
             _, item = self.start(job)

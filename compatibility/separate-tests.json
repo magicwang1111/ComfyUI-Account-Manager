@@ -1,4 +1,7 @@
 [
+  "tests/test_employee_browser.py",
+  "tests/test_employee_client.py",
+  "tests/test_employee_api.py",
   "tests/test_agent_children.py",
   "tests/test_agent_tasks.py",
   "tests/test_agent_workflow.py",

@@ -1,1 +1,3 @@
 tools/validate_ingress.sh text eol=lf
+tests/manual/employee_*.sh text eol=lf
+client/macos/*.sh text eol=lf

@@ -167,7 +167,7 @@ def guard(uid, directory, queue, media=None, workspace=None):
             import folder_paths
             dirs = dict(input=directory,output=Path(folder_paths.get_output_directory()),temp=Path(folder_paths.get_temp_directory()))
             return await media.view(request,dirs)
-        if media and request.method=='POST' and request.path in ('/api/upload/image','/api/upload/video','/api/upload/audio'):
+        if media and request.method=='POST' and request.path in ('/api/upload/image','/api/upload/video','/api/upload/audio','/api/upload/mask'):
             async with uploads:
                 return await media.upload(request,directory)
         if request.method == 'POST' and request.path.removeprefix('/api').startswith('/upload/'):

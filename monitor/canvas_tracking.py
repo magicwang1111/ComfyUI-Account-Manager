@@ -240,7 +240,7 @@ async def observe(slot,prompt_id):
                 return None
             data=await response.json()
             if (isinstance(data,dict) and data.get('id')==prompt_id and
-                    data.get('status') in (*TERMINAL,'queued','running','missing')):
+                    data.get('status') in (*TERMINAL,'queued','running','waiting','missing')):
                 result = {k:data.get(k) for k in ('status','start_ms','end_ms')}
                 if result['status'] == 'failed':
                     fields = failure_fields(data)
@@ -314,8 +314,10 @@ class Tracker:
                 started_at=started,finished_at=finished)],now)
 
     async def submit(self,request,uid,slot,send):
-        prompt_id=str(uuid.uuid4())
-        await asyncio.to_thread(self.reserve,prompt_id,uid,slot)
+        prompt_id = request.get('employee_reservation')
+        if not prompt_id:
+            prompt_id=str(uuid.uuid4())
+            await asyncio.to_thread(self.reserve,prompt_id,uid,slot)
         request['canvas_prompt_id']=prompt_id
         try:
             response=await send()
@@ -331,7 +333,10 @@ class Tracker:
             status='rejected'
         if status:
             try:
-                await asyncio.to_thread(self.update,prompt_id,{'status':status},time.time())
+                event={'status':status}
+                if response.status==429 and request.get('employee_reservation'):
+                    event['queue_full']=True
+                await asyncio.to_thread(self.update,prompt_id,event,time.time())
             except sqlite3.Error:
                 # Reservation survives. A retry of a confirmed POST could duplicate work.
                 LOG.warning('Canvas index update deferred')

@@ -6,7 +6,7 @@ from aiohttp import web
 
 MAX_FILE = 256 << 20
 MAX_REQUEST = MAX_FILE + 16384
-UPLOADS = {'/api/upload/image', '/api/upload/video', '/api/upload/audio'}
+UPLOADS = {'/api/upload/image', '/api/upload/video', '/api/upload/audio','/api/upload/mask'}
 VIEWS = {'/api/view', '/api/viewvideo', '/api/vhs/viewvideo', '/api/vhs/viewaudio',
          '/api/vhs/queryvideo', '/internal/files/input'}
 PATHS = UPLOADS | VIEWS
@@ -27,6 +27,8 @@ async def forward(request, session, policy):
     headers = {}
     opts = {}
     observation = None
+    if path=='/api/upload/mask' and ('employee_identity' not in request or not policy.get('web_view')):
+        raise web.HTTPForbidden()
     if path in UPLOADS and request.method == 'POST' and policy.get('web_upload'):
         if (request.content_type != 'multipart/form-data' or 'Content-Encoding' in request.headers
                 or not request.content_length or len(request.headers.getall('Content-Type', [])) != 1):
@@ -34,6 +36,8 @@ async def forward(request, session, policy):
         if request.content_length > MAX_REQUEST:
             raise web.HTTPRequestEntityTooLarge(max_size=MAX_REQUEST, actual_size=request.content_length)
         headers.update({'Content-Length':str(request.content_length), 'Content-Type':request.headers['Content-Type']})
+        if 'employee_identity' in request:
+            headers['X-AM-Original']='1'
         stream = request.content.iter_chunked(128 << 10)
         observation = request.get('gateway_upload')
         opts['data'] = observation.stream(stream) if observation else stream
