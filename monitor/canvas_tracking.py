@@ -53,7 +53,24 @@ CANVAS_NODES = CANVAS_NODES | {
     'Video Preprocess Detect Captions','Video Preprocess Mask Faces (IMM)','Video Preprocess Process Captions',
     'Comfyui-Kling-Wrapper Kling 4.5 Reference2Video','Comfyui-Kling-Wrapper Kling Video History',
 }
+CANVAS_NODES |= {'Comfyui-Kling-Wrapper Kling 4.0 OmniVideo', 'Comfyui-Kling-Wrapper Advanced Element Create',
+                 'TencentMPSVideoEnhance','TrimAudioDuration','Comfyui-Kling-Wrapper Kling 4.5 Draft2Video'}
 FAILURES = {
+    'wantotal': ('workflow_parameters', '参考视频与生成时长之和超过 30 秒', '缩短参考视频或调低 duration。'),
+    'refvideo': ('workflow_parameters', '参考视频时长超限', '每段至少 2 秒，Wan 总计最多 15 秒，HappyWan 最多 45 秒。'),
+    'refaudio': ('workflow_parameters', '参考音频时长超限', '每段至少 2 秒，Wan 总计最多 15 秒，HappyWan 最多 45 秒。'),
+    'refimages': ('workflow_parameters', '参考图片数量超限', '减少参考图片，注意批次内的图片也计入总数。'),
+    'promptlimit': ('workflow_parameters', '提示词长度超限', '将提示词缩短至 20000 字以内。'),
+    'happyedit': ('workflow_parameters', 'HappyWan 编辑或延长参数不符合要求', '请连接参考视频，设置 ratio 为 adaptive，编辑模式还须将 duration 设为 -1。'),
+    'wanmissing': ('workflow_parameters', '缺少参考素材', '请连接参考图片、视频或音频。'),
+    'wanres': ('workflow_parameters', '当前模型不支持该分辨率', '请更换分辨率或模型版本。'),
+    'localmedia': ('workflow_parameters', '输入素材未能通过本地检查', '请核对格式、文件大小、编码和节点连接。'),
+    'localparam': ('workflow_parameters', '节点参数无效', '请检查必填输入、参数范围及素材连接。'),
+    'localfile': ('workflow_parameters', '找不到输入文件', '请重新选择或上传素材。'),
+    'localerror': ('service_error', '本地节点执行失败', '请核对节点输入，若仍失败请提供任务编号。'),
+    'persist': ('service_error', '生成结果保存失败', '请管理员检查磁盘和文件权限，优先恢复已有结果。'),
+    'unconfirmed': ('service_error', '未能确认生成请求是否已受理', '请管理员核对原任务状态。'),
+    'received': ('service_error', '服务已返回结果，但传输或保存失败', '请管理员先尝试恢复结果。'),
     'arkratio': ('workflow_parameters', '视频编辑或延长要求自适应比例', '请把 ratio 设为 adaptive，核对提示词和任务类型。'),
     'arkmode': ('workflow_parameters', '提示词与所选视频任务类型不匹配', '请核对 reference、edit、extend 和提示词中的操作。'),
     'arkface': ('workflow_parameters', '方舟拒绝了人像素材', '请检查人像授权和素材库状态。'),
@@ -99,6 +116,19 @@ def failure_fields(data):
     kind = kind if type(kind) is str and kind in CANVAS_NODES else None
     code = code if type(code) is str and code in FAILURES else 'unknown'
     reason, summary, suggestion = FAILURES[code]
+    details = data.get('details')
+    if type(details) is dict and kind in ('Wan 3.0 API Reference To Video','HappyWan Preview Reference To Video'):
+        n, limit, out = (details.get(k) for k in ('actual','limit','output'))
+        if type(n) is int and 0<=n<=100000000 and type(limit) is int:
+            if (code=='wantotal' and kind.startswith('Wan ') and limit==30000 and 2000<=n<=15000
+                    and type(out) is int and 2<=out<=30 and n+1000*out>limit):
+                summary += f'（参考 {n/1000:g} 秒 + 生成 {out} 秒 = {n/1000+out:g} 秒）'
+                alternative = f'，或将参考视频裁至 {30-out} 秒以内' if out <= 28 else ''
+                suggestion = f'将 duration 改为 {(limit-n)//1000} 秒以内{alternative}。'
+            elif code in ('refvideo','refaudio') and limit in (15000,45000):
+                summary += f'（测得 {n/1000:g} 秒，允许 2 至 {limit//1000} 秒）'
+            elif code in ('promptlimit','refimages') and limit in (10,50,20000):
+                summary += f'（当前 {n}，上限 {limit}）'
     location = ' '.join(part for part in ('节点' if node or kind else '画布', node, kind) if part)
     return dict(node_id=node, node_type=kind, error_code=code if code != 'unknown' else None,
                 reason_code=reason, summary=f'{location} · {summary}', suggestion=suggestion, message_state=None)

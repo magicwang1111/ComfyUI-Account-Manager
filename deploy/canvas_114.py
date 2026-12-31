@@ -100,8 +100,14 @@ def history_status(item):
             codes = re.findall(r'\[AM114:([a-z]{1,16})\]', text[:512])
             if len(codes) == 1 and codes[0] in (
                     'dns', 'tls', 'network', 'timeout', 'auth', 'permission', 'quota', 'rate',
-                    'request', 'media', 'response', 'result', 'upload', 'setup', 'editduration', 'arkratio', 'arkmode', 'arkface', 'arkreview', 'arkasset', 'arklimit', 'arkformat', 'arkparam', 'arkref', 'arkcreate', 'arkpoll', 'imm', 'ims', 'history', 'segments', 'merge', 'noaudio', 'reference', 'capability', 'unknown'):
+                    'request', 'media', 'response', 'result', 'upload', 'setup', 'editduration', 'arkratio', 'arkmode', 'arkface', 'arkreview', 'arkasset', 'arklimit', 'arkformat', 'arkparam', 'arkref', 'arkcreate', 'arkpoll', 'imm', 'ims', 'history', 'segments', 'merge', 'noaudio', 'reference', 'capability', 'unknown',
+                    'wantotal', 'refvideo', 'refaudio', 'refimages', 'promptlimit', 'happyedit', 'wanmissing', 'wanres', 'localmedia', 'localparam', 'localfile', 'localerror', 'persist', 'unconfirmed', 'received'):
                 result['error_code'] = codes[0]
+                info = error.get('am114_details')
+                if type(info) is dict and codes[0] in ('wantotal','refvideo','refaudio','refimages','promptlimit'):
+                    keys = ('actual','limit','output') if codes[0]=='wantotal' else ('actual','limit')
+                    if all(type(info.get(k)) is int and 0<=info[k]<=100000000 for k in keys):
+                        result['details'] = {k:info[k] for k in keys}
     return result
 
 

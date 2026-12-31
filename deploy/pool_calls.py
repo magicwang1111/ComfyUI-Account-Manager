@@ -95,6 +95,7 @@ class Plan:
         self.errors = self.prior['errors']
         self.cache = set(self.prior['cache'])
         self.pending = {}
+        self.failures = {}
         self.new_cache = set()
         validate_calls(self.calls, graph)
         require(self.errors.keys() <= self.calls.keys() and self.cache <= graph.keys())
@@ -102,6 +103,15 @@ class Plan:
             checked(self.files/(key(node)+'.ret'))
         for node in self.cache:
             checked(self.files/(key(node)+'.memo'))
+
+    def project_error(self, data):
+        # Only trust a failure recorded by this invocation, never text supplied by a plugin.
+        entry = self.failures.get(str(data.get('node_id')))
+        if entry and entry[0] == data.get('node_type'):
+            name, code, details = entry
+            data['exception_message'] = rpc.faults.public_message(code, details)
+            data['am114_details'] = details
+            return code
 
     def invoke(self, job, node, name, params, *, roots, media_dir):
         require(job == self.job and node not in self.pending)
@@ -113,11 +123,21 @@ class Plan:
             with checked(self.files/(key(node)+'.ret')).open('rb') as src:
                 return rpc.wire.load(src, media_dir=media_dir)
         require(len(self.calls) + len(self.pending) < MAX_CALLS)
+        request = self.files/(key(node)+'.req')
+        durations = {}
         try:
-            with (self.files/(key(node)+'.req')).open('xb') as dst:
-                rpc.wire.dump(params, dst, roots=roots)
+            with request.open('xb') as dst:
+                rpc.wire.dump(params, dst, roots=roots, durations=durations)
         except Exception:
             raise RuntimeError(rpc.faults.public_message('media')) from None
+        issue = rpc.faults.preflight(name, params, durations)
+        if issue:
+            request.unlink()
+            code, detail = issue
+            mapped = MAPPED.fullmatch(node)
+            source = next(k for k in self.graph if key(k)==mapped[1]) if mapped else node
+            self.failures[source] = (name, code, detail)
+            raise RuntimeError(rpc.faults.public_message(code, detail))
         self.pending[node] = name
         return None
 

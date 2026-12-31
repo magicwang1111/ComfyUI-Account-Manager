@@ -98,6 +98,8 @@ class Worker:
             for event, data in result['status']['messages']:
                 if event == 'execution_error':
                     data.update(current_inputs={}, traceback=[])
+                    data.pop('am114_details', None)
+                    projected = self.plan.project_error(data) if self.plan else None
                     evidence = canvas_114.history_status(result)
                     code = evidence.get('error_code', 'unknown')
                     kind = evidence.get('node_type')
@@ -120,7 +122,8 @@ class Worker:
                                          'FileNotFoundError','PreprocessError','ModuleNotFoundError','AttributeError'):
                         exception = 'other'
                     print('pool_failure',job,evidence.get('node_id','-'),code,exception,flush=True)
-                    data['exception_message'] = provider_client.faults.public_message(code)
+                    if not projected:
+                        data['exception_message'] = provider_client.faults.public_message(code)
             try:
                 persist(self.folder(job) / 'result.json', result)
             except (ValueError, TypeError, web.HTTPException):

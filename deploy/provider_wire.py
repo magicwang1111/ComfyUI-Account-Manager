@@ -96,6 +96,10 @@ def validate_video(stream, suffix):
             track = container.streams.video[0]
             require(0 < track.width <= 8192 and 0 < track.height <= 8192)
             require(track.width * track.height <= 36_000_000)
+            if container.duration is not None:
+                return container.duration / av.time_base
+            if track.frames and track.average_rate:
+                return float(track.frames / track.average_rate)
     except (ValueError, OSError, OverflowError, av.error.FFmpegError):
         raise ValueError('Invalid video container') from None
 
@@ -132,7 +136,7 @@ class Budget:
         self.items -= 1
 
 
-def dump(value, file, *, roots=()):
+def dump(value, file, *, roots=(), durations=None):
     budget = Budget()
     roots = tuple(Path(root).resolve(strict=True) for root in roots)
     require(all(root.is_dir() and root.parent != root for root in roots))
@@ -151,7 +155,7 @@ def dump(value, file, *, roots=()):
             size = stream.seek(0, 2)
             require(size <= budget.remaining - 5)
             stream.seek(0)
-            validate_video(stream, video_header(stream.read(64)))
+            duration = validate_video(stream, video_header(stream.read(64)))
             stream.seek(0)
             write(tag + struct.pack('>I', size))
             while size:
@@ -159,6 +163,7 @@ def dump(value, file, *, roots=()):
                 require(block)
                 write(block)
                 size -= len(block)
+            return duration
         finally:
             if stream is source:
                 stream.seek(pos)
@@ -201,7 +206,9 @@ def dump(value, file, *, roots=()):
             # Accessing computed trim/crop can open a path before ownership checks.
             require(x._VideoFromFile__start_time == 0 and x._VideoFromFile__duration == 0
                     and x._VideoFromFile__crop is None)
-            send_video(x.get_stream_source(), b'V')
+            duration = send_video(x.get_stream_source(), b'V')
+            if durations is not None:
+                durations[id(x)] = duration
         else:
             require(type(x).__name__ == 'Tensor')
             import torch

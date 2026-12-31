@@ -25,7 +25,22 @@ CODES = {
     'merge': (62, '合并失败，请检查同一任务内两个预览节点的视频输出和时长'),
     'reference': (59, '请检查每个角色的正面、背面、人脸各一张及额外图片标签和总数'),
     'capability': (60, '当前服务不支持所选功能或输入，请核对节点说明'),
-    'unknown': (40, '外部服务没有返回可用结果'),
+    'wantotal': (75, '参考视频与生成时长之和超过 30 秒。缩短参考视频或调低 duration'),
+    'refvideo': (76, '参考视频时长超限。每段至少 2 秒，Wan 总计最多 15 秒，HappyWan 最多 45 秒'),
+    'refaudio': (77, '参考音频时长超限。每段至少 2 秒，Wan 总计最多 15 秒，HappyWan 最多 45 秒'),
+    'refimages': (78, '参考图片数量超限。减少参考图片，注意批次内的图片也计入总数'),
+    'promptlimit': (79, '提示词长度超限。将提示词缩短至 20000 字以内'),
+    'happyedit': (80, 'HappyWan 编辑或延长参数不符合要求。请连接参考视频，设置 ratio 为 adaptive，编辑模式还须将 duration 设为 -1'),
+    'wanmissing': (81, '缺少参考素材。请连接参考图片、视频或音频'),
+    'wanres': (82, '当前模型不支持该分辨率。请更换分辨率或模型版本'),
+    'localmedia': (83, '输入素材未能通过本地检查。请核对格式、文件大小、编码和节点连接'),
+    'localparam': (84, '节点参数无效。请检查必填输入、参数范围及素材连接'),
+    'localfile': (85, '找不到输入文件。请重新选择或上传素材'),
+    'localerror': (86, '本地节点执行失败。请核对节点输入，若仍失败请提供任务编号'),
+    'persist': (87, '生成结果保存失败。请管理员检查磁盘和文件权限，优先恢复已有结果'),
+    'unconfirmed': (88, '未能确认生成请求是否已受理。请管理员核对原任务状态'),
+    'received': (89, '服务已返回结果，但传输或保存失败。请管理员先尝试恢复结果'),
+    'unknown': (40, '执行失败，暂时无法确定原因'),
     'dns': (41, '服务域名解析失败'),
     'tls': (42, '与服务的安全连接失败'),
     'network': (43, '服务连接失败'),
@@ -121,6 +136,90 @@ def call(default, message, function, *args, **kwargs):
     raise Failure(message, code)
 
 
-def public_message(code):
+# These classifications describe a single invocation, never every node in a graph.
+LOCAL = frozenset(('wantotal','refvideo','refaudio','refimages','promptlimit','happyedit',
+                   'wanmissing','wanres','localmedia','localparam','localfile'))
+
+
+def disposition(code):
     code = checked(code)
-    return f'[AM114:{code}] {CODES[code][1]}。请先核对任务状态，避免重复提交。'
+    if code in LOCAL:
+        return 'validation', 'not_submitted', 'correct_input'
+    if code in ('received','persist'):
+        return 'delivery', 'result_received', 'recover'
+    if code == 'arkpoll':
+        return 'polling', 'accepted', 'check_order'
+    if code == 'result':
+        return 'retrieval', 'unknown', 'recover'
+    if code in ('arkcreate','arkratio','arkmode','arkparam','editduration'):
+        return 'request', 'rejected', 'correct_input'
+    if code in ('arkreview','arkface','arkasset','arklimit','arkformat','arkref'):
+        return 'review', 'unknown', 'check_order'
+    if code in ('setup','noaudio','segments','reference','capability','imm','ims','history','merge','localerror'):
+        return 'processing', 'unknown', 'inspect'
+    return {'upload':'upload', 'media':'media', 'request':'request', 'response':'response',
+            'dns':'connection','tls':'connection','network':'connection','timeout':'connection',
+            'permission':'access','auth':'access','quota':'access','rate':'access',
+            'unconfirmed':'submission'}.get(code,'unknown'), 'unknown', 'check_order'
+
+
+def public_message(code, details=None):
+    code = checked(code)
+    text = CODES[code][1].rstrip('。') + '。'
+    if details:
+        actual, limit = details['actual'], details['limit']
+        if code == 'wantotal':
+            output = details['output']
+            alternative = f'，或将参考视频裁至 {30-output} 秒以内' if output <= 28 else ''
+            text = (f'参考视频 {actual/1000:g} 秒 + 生成 {output} 秒 = {actual/1000+output:g} 秒，超过 30 秒。'
+                    f'请将 duration 调至 {(limit-actual)//1000} 秒以内{alternative}。')
+        elif code in ('refvideo','refaudio'):
+            text += f'本次测得 {actual/1000:g} 秒，允许 2 至 {limit//1000} 秒。'
+        elif code in ('refimages','promptlimit'):
+            text += f'当前 {actual}，上限 {limit}。'
+    stage, status, action = disposition(code)
+    if status == 'not_submitted':
+        text += '本次节点调用未提交生成请求。'
+    elif action in ('check_order','recover') and '避免重复提交' not in text:
+        text += '请先核对原任务，避免重复提交。'
+    return f'[AM114:{code}] {text}'
+
+
+def preflight(name, params, durations):
+    """Only deterministic native constraints on resolved inputs. Unknown lengths defer to the plugin."""
+    happy = name == 'HappyWan Preview Reference To Video'
+    if not happy and name != 'Wan 3.0 API Reference To Video':
+        return
+    def items(kind):
+        prefix = ('' if happy else 'reference_') + kind + '_'
+        return [v for k,v in params.items() if k.startswith(prefix) and k[len(prefix):].isdigit() and v is not None]
+    images = items('image') if happy else [params.get('reference_images')]
+    count = sum(int(x.shape[0]) for x in images if x is not None and len(getattr(x,'shape',())) == 4)
+    maximum = 50 if happy else 10
+    if count > maximum:
+        return 'refimages', dict(actual=count, limit=maximum)
+    prompt = params.get('prompt')
+    if type(prompt) is str and len(prompt)>20000:
+        return 'promptlimit', dict(actual=len(prompt), limit=20000)
+    videos, audios = items('video'), items('audio')
+    output = params.get('duration')
+    if type(output) is str and re.fullmatch('-?[0-9]{1,2}',output):
+        output = int(output)
+    if happy and params.get('reference_task_type') in ('edit','extend'):
+        if not videos or params.get('ratio') != 'adaptive' or (params['reference_task_type']=='edit' and output != -1):
+            return 'happyedit', {}
+    if 'duration' in params and 'resolution' in params and not (any(x is not None for x in images) or videos or audios or params.get('reference_file_url') or params.get('reference_link_url')):
+        return 'wanmissing', {}
+    limit = 45 if happy else 15
+    seconds = [durations.get(id(x)) for x in videos]
+    audio = [x['waveform'].shape[-1]/x['sample_rate'] for x in audios if type(x) is dict and x.get('sample_rate') and hasattr(x.get('waveform'),'shape')]
+    import math
+    for code, lengths in [('refvideo',seconds), ('refaudio',audio)]:
+        measured = [v for v in lengths if v is not None and v>0 and math.isfinite(v)]
+        bad = next((v for v in measured if v < 2), sum(measured))
+        if measured and (bad < 2 or bad > limit):
+            return code, dict(actual=math.floor(bad*1000) if bad<2 else math.ceil(bad*1000), limit=limit*1000)
+    if not happy and seconds and all(t and t>0 for t in seconds) and type(output) is int and 2<=output<=30:
+        total = sum(seconds)
+        if total + output > 30:
+            return 'wantotal', dict(actual=math.ceil(total*1000),limit=30000,output=output)
