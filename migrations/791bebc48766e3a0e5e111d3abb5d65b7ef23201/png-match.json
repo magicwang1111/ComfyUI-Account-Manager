@@ -1,0 +1,21 @@
+{
+  "matched": {
+    "8182": {
+      "dimensions": [
+        1752,
+        2336
+      ],
+      "same_bytes": true,
+      "size": 5281361
+    },
+    "8184": {
+      "dimensions": [
+        1808,
+        2480
+      ],
+      "same_bytes": true,
+      "size": 5492533
+    }
+  },
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201"
+}
