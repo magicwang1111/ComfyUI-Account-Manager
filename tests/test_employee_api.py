@@ -244,6 +244,35 @@ async def test_https_identity(staff,tmp_path,monkeypatch):
             for route in ('/prompt','/api/prompt','/interrupt','/queue','/api/security'):
                 assert (await session.post(base+route,ssl=client,headers=headers)).status==403
             assert (await session.get(base+'/am/api/me',ssl=client,headers=dict(headers,Cookie='test=1'))).status==403
+        # Pause between authenticating the TLS request and accepting the last byte.
+        import asyncio
+        from monitor import canvas_accounts, employee_jobs
+        monkeypatch.setattr(canvas_accounts,'account',lambda uid,slots:(1,'c'*32))
+        ready=asyncio.Event()
+        loop=asyncio.get_running_loop()
+        authorize=api.authorize
+        def observe(*args,**kw):
+            result=authorize(*args,**kw)
+            if kw.get('preview'):
+                loop.call_soon_threadsafe(ready.set)
+            return result
+        monkeypatch.setattr(api,'authorize',observe)
+        reader,writer=await asyncio.open_connection('127.0.0.1',port,ssl=client)
+        body=b'{"prompt":{}}'
+        writer.write(('POST /am/api/prompt HTTP/1.1\r\nHost: '+host+'\r\nAuthorization: Bearer '+token+
+                      '\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: '+
+                      str(len(body))+'\r\n\r\n').encode()+body[:-1])
+        await asyncio.wait_for(ready.wait(),5)
+        with auth.store.db(True) as db:
+            write_policy(db,'',dict(pause_api_submit=True))
+        writer.write(body[-1:])
+        reply=await asyncio.wait_for(reader.read(),5)
+        writer.close()
+        await writer.wait_closed()
+        assert reply.startswith(b'HTTP/1.1 403') and b'api_prompt_paused' in reply
+        assert employee_jobs.find(path)==[]
+        with auth.store.db(True) as db:
+            write_policy(db,'',dict(pause_api_submit=False))
         async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(local_addr=('127.0.0.2',0))) as moved:
             headers['X-Forwarded-For']='127.0.0.1'
             for method,route in [('GET','/am/api/me'),('GET','/view'),('GET','/api/jobs'),('GET','/object_info'),
@@ -291,6 +320,8 @@ def test_interrupted_reservation(tmp_path):
     identity=dict(uid='u',key='tag',device='tag')
     def reserve(rid):
         return jobs.reserve(path,identity,1,rid,{},1)
+    with pytest.raises(Denied,match='invalid_request_id'):
+        reserve('am_live_placeholder')
     job,_=reserve('interrupted')
     tracker.update(job,{'status':'missing'},time.time()-86401)
     tracker.update(job,{'status':'missing'},time.time())
@@ -299,3 +330,24 @@ def test_interrupted_reservation(tmp_path):
     next_job,_=reserve('next')
     tracker.update(next_job,{'status':'queued'},time.time())
     assert jobs.lookup(path,'u','next')['prompt_id']==next_job
+
+
+@pytest.mark.asyncio
+async def test_rejected_queue_recovery(tmp_path):
+    from monitor import employee_jobs as jobs, pool_gateway, canvas_tracking
+    from monitor.store import Store
+    from aiohttp import web
+    path=Store(tmp_path/'index').path
+    canvas_tracking.install(path)
+    tracker=pool_gateway.PoolTracker(path,None)
+    identity=dict(uid='u',key='tag',device='tag')
+    job,_=jobs.reserve(path,identity,1,'full',{},1)
+    async def full():
+        return web.json_response({},status=429)
+    await tracker.submit({'employee_reservation':job},'u',1,full)
+    assert jobs.lookup(path,'u','full')['state']=='queue_full'
+    assert jobs.reserve(path,identity,1,'full',{},1)==(job,False)
+    assert jobs.reserve(path,identity,1,'other',{},1)[1]
+    for code in ('arkcreate','arkpoll','persist','unconfirmed','received','timeout','result'):
+        assert jobs.reconciliation('failed',code)
+    assert not jobs.reconciliation('failed','localparam')

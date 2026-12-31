@@ -22,6 +22,7 @@ MESSAGES = {
     'api_device_unverified':'当前设备缺少受管设备证明，请联系管理员核实证书。',
     'api_device_denied':'请使用登记时的设备证书。如已换机，请联系管理员重置授权。',
     'device_unapproved':'设备未登记、已过期或已撤销。', 'api_ineligible':'API 未开放，请联系管理员开通使用资格。',
+    'uploads_limit':'同时上传的文件过多，请稍后再试。','streams_limit':'同时下载的媒体过多，请稍后再试。',
     'invalid_api_key':'本机授权无效。', 'api_key_revoked':'本机授权已撤销。', 'api_scope_denied':'此入口或操作未授权。',
     'api_prompt_paused':'管理员已暂停新增 API 提交。', 'PROGRAMMATIC_API_DISABLED':'程序访问已关闭。',
     'account_restricted':'账号已停用或受限。','activation_required':'请先在员工页面申请并完成本机激活。',
@@ -34,14 +35,14 @@ MESSAGES = {
     'source_denied':'无法验证请求来源或当前网络未获准。', 'request_rate':'请求过于频繁，请稍后再试。',
     'media_request_failed':'请检查素材格式、大小、工作区和文件引用。', 'image_dimensions':'图片尺寸超出解码限制。',
     'too_large':'文件或请求体过大。','workflow_validation_failed':'工作流校验失败，请核对节点参数。',
-    'queue_full':'任务队列已满，请稍后再试。','canvas_format':'请在画布中导出 API Format。'}
+    'queue_full':'队列已满，本次编号已记录为拒绝。请核对后再发起新请求。','canvas_format':'请在画布中导出 API Format。'}
 
 
 def error(reason, status, **fields):
     if reason.startswith('MFA '):
         reason = 'request_rate'
     return web.json_response(dict(error=reason, message=MESSAGES.get(reason,'操作未完成，请核对授权和请求。'),
-                                  retryable=status==429, **fields), status=status,
+                                  retryable=status==429 and reason!='queue_full', **fields), status=status,
                              headers={'Cache-Control':'no-store', **({'Retry-After':'10'} if status==429 else {})})
 
 
@@ -98,6 +99,12 @@ async def cancel(job, uid):
     return web.json_response(dict(prompt_id=job,state='cancelled'))
 
 
+NATIVE_MESSAGES = {'required_input_missing':'缺少必填输入。','value_not_in_list':'输入不在可选列表内。',
+                   'value_smaller_than_min':'数值低于下限。','value_bigger_than_max':'数值高于上限。',
+                   'return_type_mismatch':'连接的输出类型不匹配。','bad_linked_input':'输入连接无效。',
+                   'invalid_input_type':'输入类型不匹配。','custom_validation_failed':'节点自定义校验未通过。'}
+
+
 def native_errors(data, graph):
     # Native error messages can include untrusted input, paths, or plugin tracebacks.
     errors = {}
@@ -110,7 +117,7 @@ def native_errors(data, graph):
             if not isinstance(code,str) or not re.fullmatch('[a-z_]{1,64}',code):
                 continue
             field = (e.get('extra_info') or {}).get('input_name')
-            items.append(dict(type=code,input=field if isinstance(field,str) else None,message='请检查该节点的输入和连接。'))
+            items.append(dict(type=code,input=field if isinstance(field,str) else None,message=NATIVE_MESSAGES.get(code,'请检查该节点的输入和连接。')))
         errors[k] = dict(errors=items,class_type=graph[k].get('class_type'))
     return nodes.public(errors)
 
@@ -124,7 +131,8 @@ async def route(request, auth, tracking, uploads, slots):
             raise Denied('api_scope_denied')
         return web.json_response(await asyncio.to_thread(employee.pickup,auth,ctx))
     capability = scope(method,path)
-    identity,p = await asyncio.to_thread(employee.authorize,auth,ctx,request.headers,capability)
+    identity,p = await asyncio.to_thread(employee.authorize,auth,ctx,request.headers,capability,
+                                       preview=capability=='submit')
     uid = request['user_id'] = identity['uid']
     request['employee_identity'] = identity
     auth.store.traffic.acquire(request,{**p,'mode':'enforce'},False,path.lstrip('/'))
@@ -172,7 +180,7 @@ async def route(request, auth, tracking, uploads, slots):
             raise Denied('canvas_format',400)
         body = canvas_business.clean_prompt(raw)
         if capability=='validate':
-            data = nodes.validate(body,await definition(sock,workspace))
+            data = await asyncio.to_thread(nodes.validate,body,await definition(sock,workspace))
             if p['web_submit']:
                 checked = await send()
                 if checked.status==200 and json.loads(checked.body)!={'checked':True}:
@@ -190,9 +198,17 @@ async def route(request, auth, tracking, uploads, slots):
         if len(values)>1:
             raise Denied('invalid_request_id',400)
         rid = values[0] if values else uuid.uuid4().hex
-        job,fresh = await asyncio.to_thread(jobs.reserve,tracking.path,identity,slot,rid,raw,p['employee_inflight'])
+        jobs.check_id(rid)
+        digest=await asyncio.to_thread(jobs.content_digest,raw)
+        def admit(current,policy):
+            if current['uid']!=uid:
+                raise Denied('api_device_denied')
+            return jobs.reserve(tracking.path,current,slot,rid,raw,policy['employee_inflight'],digest=digest)
+        job,fresh=await asyncio.to_thread(employee.authorize,auth,ctx,request.headers,'submit',reserve=admit)
         if not fresh:
             result = await asyncio.to_thread(jobs.lookup,tracking.path,uid,rid)
+            if result['state']=='queue_full':
+                return error('queue_full',429,request_id=rid)
             if result['state']=='rejected':
                 return error('workflow_validation_failed',400,request_id=rid)
             return web.json_response(result,status=200 if result['prompt_id'] else 202)
@@ -222,26 +238,37 @@ async def route(request, auth, tracking, uploads, slots):
         if rows:
             row = rows[0]
             for name in ('request_id','detail_status','created','started_at','finished_at','wait_round','node_id',
-                         'node_type','reason_code','summary','suggestion','error_code','cancellable'):
+                         'node_type','reason_code','summary','suggestion','error_code','cancellable','elapsed_seconds',
+                         'initial_queue_seconds'):
                 data[name]=row[name]
             data['prompt_id']=job
             if data.get('status') in ('completed','failed','cancelled'):
                 data.update(detail_status=data['status'],cancellable=False)
             elif data['detail_status'] in ('accepted','handoff') and data.get('status'):
                 data['detail_status']=data['status']
-            data['reconciliation_required']=(data['detail_status']=='reconciliation_required' or
-                                             row['error_code'] in ('unconfirmed','received'))
+            data['reconciliation_required']=jobs.reconciliation(data['detail_status'],row['error_code'])
     return web.json_response(nodes.public(data))
 
 
 async def guarded(request, auth, tracking, uploads, slots):
+    response=None
     try:
-        return await route(request,auth,tracking,uploads,slots)
+        response=await route(request,auth,tracking,uploads,slots)
+        if response.status<400 or response.prepared:
+            return response
+        status=response.status
+        try:
+            reason=json.loads(response.body)['error']
+            if not isinstance(reason,str):
+                raise ValueError
+        except (ValueError,KeyError,TypeError):
+            response=None
+            raise Denied('service_unavailable',503) from None
     except Denied as exc:
         reason,status = exc.reason,exc.status
     except web.HTTPException as exc:
         status=exc.status
-        reason={404:'not_found',413:'too_large',403:'api_scope_denied'}.get(status,'invalid_request')
+        reason={502:'service_unavailable',503:'service_unavailable',504:'service_unavailable',404:'not_found',413:'too_large',403:'api_scope_denied'}.get(status,'invalid_request')
     except (ValueError,TypeError,KeyError,RecursionError,OverflowError):
         reason,status='invalid_request',400
     except (aiohttp.ClientError,OSError,sqlite3.Error,asyncio.TimeoutError):
@@ -250,4 +277,4 @@ async def guarded(request, auth, tracking, uploads, slots):
         with auth.store.db(True) as db:
             auth.store.log(db,request['security'],'employee_denied',request['security'].get('staff_name',''),reason)
     await asyncio.to_thread(log)
-    return error(reason,status)
+    return response if response is not None else error(reason,status)

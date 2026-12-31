@@ -320,7 +320,10 @@ class Tracker:
             status='rejected'
         if status:
             try:
-                await asyncio.to_thread(self.update,prompt_id,{'status':status},time.time())
+                event={'status':status}
+                if response.status==429 and request.get('employee_reservation'):
+                    event['queue_full']=True
+                await asyncio.to_thread(self.update,prompt_id,event,time.time())
             except sqlite3.Error:
                 # Reservation survives. A retry of a confirmed POST could duplicate work.
                 LOG.warning('Canvas index update deferred')

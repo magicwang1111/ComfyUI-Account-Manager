@@ -18,7 +18,9 @@ __version__ = '0.1.0'
 BASE = 'https://172.16.4.114'
 PRE_ADMISSION = {'api_inflight_limit','api_prompt_paused','request_rate','PROGRAMMATIC_API_DISABLED'}
 TERMINAL = {'completed','failed','cancelled','canceled','success','error'}
-MESSAGES = dict(local_device='请检查本机不可导出的员工证书。',local_auth='本机尚未激活，请在员工页面申请。',
+MESSAGES = dict(reconciliation_required='请核对原任务和供应商交付记录，禁止自动重发。',
+                multiple_devices='发现多个员工证书，请联系管理员确认本机有效证书。',
+                queue_full='队列已满，此编号已被拒绝。',local_device='请检查本机不可导出的员工证书。',local_auth='本机尚未激活，请在员工页面申请。',
                 network_error='服务连接中断，请核对原请求。',unsupported_platform='当前安装包仅支持 Windows 设备。',
                 canvas_format='检测到画布 JSON，请在 ComfyUI 导出 API Format。',invalid_workflow='工作流格式错误。',
                 pending='受理情况尚未确认，请按原编号核对。',idempotency_conflict='请求编号对应不同内容。')
@@ -48,6 +50,12 @@ def windows(method, path, *, body=None, rid=None, upload=None, download=None, or
         err = result.pop('error')
         raise APIError(err,**result)
     return result
+
+
+def check_id(rid):
+    if (not isinstance(rid,str) or 'am_live_' in rid.lower() or
+            not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,127}',rid)):
+        raise APIError('invalid_request_id',message='请使用独立业务编号，不要使用凭据。')
 
 
 def workflow(data):
@@ -83,6 +91,10 @@ def outputs(value):
                 yield from outputs(item)
 
 
+def needs_review(info):
+    return info.get('reconciliation_required') or info.get('detail_status')=='reconciliation_required'
+
+
 class Record(dict):
     __getattr__ = dict.__getitem__
 
@@ -100,12 +112,12 @@ class Job:
         deadline = time.monotonic()+timeout
         while time.monotonic() < deadline:
             info = self.status()
+            if needs_review(info):
+                raise APIError('reconciliation_required',detail=info,request_id=self.request_id,prompt_id=self.prompt_id)
             if info.get('status') in TERMINAL:
                 if info['status'] not in ('completed','success'):
                     raise APIError('job_failed',detail=info,request_id=self.request_id,prompt_id=self.prompt_id)
                 return self
-            if info.get('detail_status')=='reconciliation_required':
-                raise APIError('pending',request_id=self.request_id,prompt_id=self.prompt_id)
             time.sleep(max(interval,info.get('retry_after',0)))
         raise APIError('pending',request_id=self.request_id,prompt_id=self.prompt_id)
 
@@ -170,7 +182,7 @@ class ComfyClient:
             return status
         except APIError as exc:
             code=exc.data['error']
-            if code in ('local_auth','local_device','unsupported_platform'):
+            if code in ('local_auth','local_device','multiple_devices','unsupported_platform'):
                 status.update(local_auth=False)
             elif code!='network_error':
                 status.update(https=True,local_auth=True,query=False,submit=False)
@@ -258,9 +270,10 @@ class ComfyClient:
 
     def job(self,pid):
         result=self.call('GET','/api/jobs/'+quote(pid,safe=''))
-        if result.get('status') in TERMINAL:
+        if needs_review(result) or result.get('status') in TERMINAL:
+            state='reconciliation_required' if needs_review(result) else result['status']
             with closing(sqlite3.connect(self.journal)) as db, db:
-                db.execute('UPDATE requests SET state=? WHERE job=?',(result['status'],pid))
+                db.execute('UPDATE requests SET state=? WHERE job=?',(state,pid))
         return result
 
     def statuses(self,ids):
@@ -272,21 +285,22 @@ class ComfyClient:
     def pending(self):
         with closing(sqlite3.connect(self.journal)) as db:
             return [dict(request_id=rid,prompt_id=job,state=state) for rid,job,state in db.execute(
-                "SELECT rid,job,state FROM requests WHERE state IN ('sending','accepted') ORDER BY at")]
+                "SELECT rid,job,state FROM requests WHERE state IN ('sending','accepted','reconciliation_required') ORDER BY at")]
 
     def _remember(self,rid,data):
         pid=data.get('prompt_id')
         if not pid:
-            if data.get('state')=='rejected':
+            if data.get('state') in ('rejected','queue_full'):
                 with closing(sqlite3.connect(self.journal)) as db,db:
                     db.execute("UPDATE requests SET state='rejected' WHERE rid=?",(rid,))
-                raise APIError('workflow_validation_failed',request_id=rid)
+                raise APIError('queue_full' if data['state']=='queue_full' else 'workflow_validation_failed',request_id=rid)
             raise APIError('pending',request_id=rid,state=data.get('state'))
         with closing(sqlite3.connect(self.journal)) as db,db:
             db.execute("UPDATE requests SET job=?,state='accepted' WHERE rid=?",(pid,rid))
         return Job(self,pid,rid)
 
     def recover(self,rid):
+        check_id(rid)
         try:
             return self._remember(rid,self.call('GET','/am/api/requests/'+quote(rid,safe='')))
         except APIError as exc:
@@ -295,8 +309,7 @@ class ComfyClient:
 
     def submit(self,data,request_id=None):
         rid=request_id or uuid.uuid4().hex
-        if not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,127}',rid):
-            raise APIError('invalid_request_id')
+        check_id(rid)
         body=self.body(data)
         digest=hashlib.sha256(json.dumps(body,sort_keys=True,allow_nan=False).encode()).hexdigest()
         with closing(sqlite3.connect(self.journal)) as db,db:

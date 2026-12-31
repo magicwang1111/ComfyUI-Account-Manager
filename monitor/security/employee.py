@@ -157,7 +157,7 @@ def pickup(auth, ctx):
         return {'credential': token}
 
 
-def authorize(auth, ctx, headers, scope):
+def authorize(auth, ctx, headers, scope, *, reserve=None, preview=False):
     values = headers.getall('Authorization', [])
     key = len(values) == 1 and re.fullmatch(r'Bearer am_live_([0-9a-f]{24})\.[\w-]{43}', values[0], re.ASCII)
     if not key:
@@ -177,11 +177,16 @@ def authorize(auth, ctx, headers, scope):
             raise Denied('api_prompt_paused')
         if not scope or not p.get('web_'+scope, True):
             raise Denied('api_scope_denied')
-        db.execute('UPDATE employee_grants SET last=?,pickup=NULL WHERE id=?', (now, row['id']))
-        auth.store.log(db, ctx, 'employee_'+scope, reg['username'], row['id'][-8:])
-        return dict(uid=reg['uid'], username=reg['username'], ip=row['ip'], key=row['id'][-8:],
+        if not preview:
+            db.execute('UPDATE employee_grants SET last=?,pickup=NULL WHERE id=?', (now, row['id']))
+            auth.store.log(db, ctx, 'employee_'+scope, reg['username'], row['id'][-8:])
+        identity=dict(uid=reg['uid'], username=reg['username'], ip=row['ip'], key=row['id'][-8:],
                     device=ctx['certificate'][-12:], issued=row['issued'], eligible=True, query=True,
-                    ip_match=True, device_valid=True, submit=submit_enabled(p)), p
+                    ip_match=True, device_valid=True, submit=submit_enabled(p))
+        # Serialize the final admission decision with revocation and policy writes. No network I/O here.
+        if reserve:
+            return reserve(identity,p)
+        return identity,p
 
 
 def report(db):

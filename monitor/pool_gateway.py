@@ -51,7 +51,8 @@ class PoolTracker(Tracker):
     def update(self, prompt_id, data, now):
         with closing(monitor_connection(self.path)) as db, db:
             if data['status'] in ('rejected', 'acknowledged'):
-                state = 'accepted' if data['status']=='acknowledged' else 'rejected'
+                state = 'accepted' if data['status']=='acknowledged' else (
+                    'queue_full' if data.get('queue_full') else 'rejected')
                 db.execute("UPDATE employee_jobs SET state=? WHERE prompt_id=? AND state IN ('processing','handoff')",
                            (state,prompt_id))
                 db.execute('DELETE FROM canvas_pending WHERE prompt_id=?', (prompt_id,))

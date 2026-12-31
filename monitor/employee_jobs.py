@@ -41,11 +41,20 @@ def install(path):
         db.executescript(SCHEMA)
 
 
-def reserve(path, identity, slot, rid, body, limit):
-    if not re.fullmatch(ID, rid):
+def check_id(rid):
+    if not isinstance(rid,str) or not re.fullmatch(ID,rid) or 'am_live_' in rid.lower():
         raise Denied('invalid_request_id', 400)
+
+
+def content_digest(body):
+    encoded=json.dumps(body, sort_keys=True, allow_nan=False, separators=(',', ':')).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def reserve(path, identity, slot, rid, body, limit, *, digest=None):
+    check_id(rid)
     uid = identity['uid']
-    digest = hashlib.sha256(json.dumps(body, sort_keys=True, allow_nan=False, separators=(',', ':')).encode()).hexdigest()
+    digest = digest or content_digest(body)
     with closing(connect(path)) as db, db:
         db.execute('PRAGMA synchronous=FULL')
         db.execute('BEGIN IMMEDIATE')
@@ -56,7 +65,7 @@ def reserve(path, identity, slot, rid, body, limit):
             db.execute('UPDATE employee_jobs SET hits=hits+1 WHERE prompt_id=?', (row['prompt_id'],))
             return row['prompt_id'], False
         # Missing monitor evidence counts against the cap, including externally waiting orders.
-        count = db.execute('SELECT count(*)'+JOIN+""" WHERE e.uid=? AND (j.status IS NOT NULL OR e.state NOT IN ('rejected','completed','cancelled','failed','unconfirmed_closed')) AND
+        count = db.execute('SELECT count(*)'+JOIN+""" WHERE e.uid=? AND (j.status IS NOT NULL OR e.state NOT IN ('rejected','queue_full','completed','cancelled','failed','unconfirmed_closed')) AND
                 (j.status IS NULL OR j.status NOT IN ('completed','failed','cancelled'))""", (uid,)).fetchone()[0]
         if count >= limit:
             raise Denied('api_inflight_limit', 429)
@@ -70,6 +79,11 @@ def reserve(path, identity, slot, rid, body, limit):
 def is_api(path, job):
     with closing(connect(path)) as db:
         return bool(db.execute('SELECT 1 FROM employee_jobs WHERE prompt_id=?', (job,)).fetchone())
+
+
+def reconciliation(state,code):
+    return state=='reconciliation_required' or state=='failed' and code in (
+        None,'unknown','unconfirmed','received','persist','arkcreate','arkpoll','timeout','response','result')
 
 
 def find(path, uid=None, *, rid=None, job=None, limit=100):
@@ -89,15 +103,22 @@ def find(path, uid=None, *, rid=None, job=None, limit=100):
         row['detail_status'] = ('waiting_external' if state=='waiting' else 'waiting_disk' if row['disk_wait'] and
                                 state=='queued' else 'resuming' if row['wait_round'] and state=='queued' else state)
         row['cancellable'] = state=='queued' and not row['wait_round'] and not row['started_at']
+        row['reconciliation_required']=reconciliation(row['detail_status'],row['error_code'])
         row['source'] = 'api'
+        started=row['started_at']
+        end=row['finished_at'] or time.time()
+        row['elapsed_seconds']=round(max(0,end-row['created']),3)
+        row['initial_queue_seconds']=round(max(0,started-row['created']),3) if started and not row['wait_round'] else None
     return rows
 
 
 def lookup(path, uid, rid):
+    check_id(rid)
     rows = find(path,uid,rid=rid)
     if not rows:
         raise Denied('request_not_found', 404)
     row = rows[0]
     known = row['state'] in ('handoff','accepted','completed','failed','cancelled') or row['status'] is not None
     return dict(request_id=rid, prompt_id=row['prompt_id'] if known else None,
-                state='accepted' if known else row['detail_status'], detail_status=row['detail_status'], retryable=False)
+                state='accepted' if known else row['detail_status'], reconciliation_required=row['reconciliation_required'],
+                detail_status=row['detail_status'], retryable=False)

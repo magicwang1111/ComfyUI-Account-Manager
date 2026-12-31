@@ -130,3 +130,37 @@ def test_paused_batch_resumes_with_original_reference(tmp_path):
     assert Path(done['files'][0]).name=='商品 1.mp4'
     with pytest.raises(APIError):
         batch(c,graph,folder,target,'3',resume=True)
+
+
+def test_reconciliation_and_upload_rejection(tmp_path):
+    calls=[]
+    def transport(method,path,**kwargs):
+        calls.append(path)
+        if path=='/am/api/capabilities':
+            return dict(inflight=1)
+        if path=='/am/api/uploads':
+            return []
+        if path=='/upload/image':
+            raise APIError('too_large')
+        if path=='/am/api/prompt':
+            return dict(prompt_id='job')
+        assert path=='/api/jobs/job'
+        return dict(status='failed',error_code='arkcreate',reconciliation_required=True)
+    c=ComfyClient(transport,tmp_path/'db')
+    graph={'2':dict(class_type='LoadImage',inputs={})}
+    for method in (lambda rid:c.submit(graph,rid),c.recover):
+        with pytest.raises(APIError) as err:
+            method('am_live_placeholder')
+        assert err.value.data['error']=='invalid_request_id' and 'am_live_' not in str(err.value.data)
+    assert not calls and not c.pending()
+    job=c.submit(graph,'original')
+    with pytest.raises(APIError) as err:
+        job.wait()
+    assert err.value.data['error']=='reconciliation_required'
+    assert c.pending()[0]['state']=='reconciliation_required'
+    src=tmp_path/'images'
+    src.mkdir()
+    (src/'1.png').write_bytes(b'image')
+    row=batch(c,graph,src,tmp_path/'output','2')[0]
+    assert row['state']=='failed' and row['error']=='too_large'
+    assert calls.count('/am/api/prompt')==1

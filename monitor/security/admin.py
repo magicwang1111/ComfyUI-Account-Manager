@@ -205,6 +205,9 @@ def action(store, accounts, ctx, actor, sid, data):
             ctx,
             "admin_" + op,
             actor,
+            (uid+' '+','.join(f'{k}={changes[k]}' for k in sorted(changes) if k in (
+                employee.USER_FIELDS | employee.GLOBAL_FIELDS | {'program','programmatic_api_enabled','pause_api_submit'})))
+            if op=='policy' and (employee.USER_FIELDS | employee.GLOBAL_FIELDS | {'programmatic_api_enabled','pause_api_submit'}).intersection(changes) else
             (uid + " " + result.get("id", "")) if op in (api_keys.ACTIONS | applications.DECISIONS) else
             uid or key or ",".join(data.get("changes", {})),
         )
@@ -293,6 +296,12 @@ def staff_review(request, cfg):
             and request['security']['port'] == 8191)
 
 
+def employee_accounts(path):
+    return {uid:dict(username=row['username'],admin=bool(row.get('admin')),
+                     disabled=bool(row.get('disabled')),staff=row.get('passkey_only') is True)
+            for uid,row in read_accounts(path,True).items()}
+
+
 async def center(request):
     from ..api import STATE, ADMIN, session_cookie
     from ..ingress import current
@@ -301,7 +310,7 @@ async def center(request):
     cfg = current()
     direct = staff_review(request, cfg)
     can_review = direct or cfg and cfg.passkeys and request['security']['port'] in (8191, cfg.admin)
-    accounts = await state.work(read_accounts, state.config.users)
+    accounts = await state.work(employee_accounts if direct else read_accounts, state.config.users)
     if request.method == "POST":
         data = await request.json()
         if not isinstance(data, dict) or not data.get("action"):
@@ -312,7 +321,8 @@ async def center(request):
                            data['action']=='policy' and (employee.USER_FIELDS | employee.GLOBAL_FIELDS).intersection(data.get('changes', {}))):
             raise Denied('staff_account_required')
         if data['action'] == 'policy' and data.get('changes', {}).get('employee_api'):
-            if not direct or accounts.get(data.get('uid'), {}).get('admin', True):
+            target=accounts.get(data.get('uid'), {})
+            if not direct or target.get('admin', True) or not target.get('staff') or target.get('disabled'):
                 raise Denied('staff_account_required')
         if current() and data['action'] in ('api_approve_request', 'api_create', 'api_reveal', 'api_rotate'):
             raise Denied('issuance_disabled')

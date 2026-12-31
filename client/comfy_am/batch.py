@@ -43,6 +43,8 @@ def batch(client, template, folder, output, node, *, maximum=1, resume=False):
             paths=job.download_all(root/Path(row['file']).name,stem=Path(row['file']).stem)
             return dict(files=paths,state='downloaded' if paths else 'no_outputs')
         except APIError as exc:
+            if exc.data['error']=='reconciliation_required':
+                return dict(state='reconciliation_required',error=exc.data['error'])
             return dict(state='failed' if exc.data['error']=='job_failed' else 'accepted',error=exc.data['error'])
         except OSError:
             return dict(state='accepted',error='download_failed')
@@ -58,7 +60,7 @@ def batch(client, template, folder, output, node, *, maximum=1, resume=False):
                 prior,future=active.pop(0)
                 prior.update(future.result())
                 save()
-                if prior['state']=='accepted':
+                if prior['state'] in ('accepted','reconciliation_required'):
                     break
             try:
                 if row['state'] in ('new','deferred'):
@@ -92,7 +94,11 @@ def batch(client, template, folder, output, node, *, maximum=1, resume=False):
                 row['error']=exc.data['error']
                 if row['state']=='sending' and row['error'] in PRE_ADMISSION:
                     row.update(state='deferred')
-                if row['error']=='workflow_validation_failed':
+                if row['state']=='uploading' and row['error'] in PRE_ADMISSION | {
+                        'uploads_limit','api_ip_denied','api_device_denied','api_scope_denied',
+                        'api_device_unverified','api_ineligible','api_key_revoked','account_restricted'}:
+                    row.update(state='new')
+                if row['error'] in ('workflow_validation_failed','queue_full','image_dimensions','too_large'):
                     row['state']='failed'
                     save()
                     continue

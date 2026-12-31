@@ -14,6 +14,7 @@ try {
     } | Sort-Object NotBefore -Descending)
     if (!$certs.Count) {throw 'device'}
     $activate = $call.method -eq 'ACTIVATE'
+    if ($activate -and $certs.Count -gt 1) {$stage='multiple_devices'; throw 'device'}
     if (!$activate) {
         $stage = 'local_auth'
         $bytes = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($file),$null,'CurrentUser')
