@@ -6,6 +6,13 @@ import subprocess
 
 # These exit codes must remain stable across independent provider and worker updates.
 CODES = {
+    'klingrefs': (90, '可灵 4.5 参考图与提示词不匹配，请用 @image_1 至 @image_9 逐一引用已连接的图片'),
+    'klingframe': (91, '可灵 4.5 每个输入只支持一张图，宽高至少 300 像素，宽高比须在 0.4 至 2.5 之间'),
+    'klingprompt': (92, '可灵 4.5 需要提示词，英文最多 52000 字符，非英文最多 22000 字符，混合按比例计算'),
+    'seededit': (93, 'Seedance 编辑模式请将 duration 设为 -1，ratio 设为 adaptive'),
+    'imagecount': (94, '输出数量或并发数须为正整数，请检查 n、max_images 和 parallel_requests'),
+    'agentprompt': (95, '请填写智能体提示词 prompt'),
+    'asraudio': (96, '视频中没有音轨，请使用包含声音的视频'),
     'arkratio': (64, '视频编辑或延长要求自适应比例。请把 ratio 设为 adaptive，核对提示词和任务类型。'),
     'arkmode': (65, '提示词与所选视频任务类型不匹配。请核对 reference、edit、extend 和提示词中的操作。'),
     'arkface': (66, '方舟拒绝了人像素材。请检查人像授权和素材库状态。'),
@@ -137,7 +144,8 @@ def call(default, message, function, *args, **kwargs):
 
 
 # These classifications describe a single invocation, never every node in a graph.
-LOCAL = frozenset(('wantotal','refvideo','refaudio','refimages','promptlimit','happyedit',
+LOCAL = frozenset(('klingrefs', 'klingframe', 'klingprompt', 'seededit', 'imagecount', 'agentprompt', 'asraudio',
+                   'wantotal','refvideo','refaudio','refimages','promptlimit','happyedit',
                    'wanmissing','wanres','localmedia','localparam','localfile'))
 
 
@@ -151,8 +159,10 @@ def disposition(code):
         return 'polling', 'accepted', 'check_order'
     if code == 'result':
         return 'retrieval', 'unknown', 'recover'
-    if code in ('arkcreate','arkratio','arkmode','arkparam','editduration'):
+    if code == 'arkcreate':
         return 'request', 'rejected', 'correct_input'
+    if code in ('editduration','arkratio','arkmode','arkparam'):
+        return 'request', 'unknown', 'check_order'
     if code in ('arkreview','arkface','arkasset','arklimit','arkformat','arkref'):
         return 'review', 'unknown', 'check_order'
     if code in ('setup','noaudio','segments','reference','capability','imm','ims','history','merge','localerror'):
@@ -187,6 +197,31 @@ def public_message(code, details=None):
 
 def preflight(name, params, durations):
     """Only deterministic native constraints on resolved inputs. Unknown lengths defer to the plugin."""
+    prompt = params.get('prompt')
+    if name == 'ComfyUI-LLM Bailian ASR' and durations.get(('audio',id(params.get('video')))) is False:
+        return 'asraudio', {}
+    if name in ('ComfyUI-GPT-image Edit','ComfyUI-Seedream 5.0 Lite') or name.startswith('ComfyUI-Nanobanana '):
+        if any(type(params.get(k)) is int and params[k]<1 for k in ('parallel_requests','max_images','n')):
+            return 'imagecount', {}
+    if name in ('ComfyUI-LLM Qwen Agent','ComfyUI-LLM Agent SDK') and type(prompt) is str and not prompt.strip():
+        return 'agentprompt', {}
+    if name == 'ComfyUI-Seedance 2.5 Omni-to-Video' and params.get('omni_reference_task_type')=='edit':
+        if ('duration' in params and str(params['duration'])!='-1') or ('ratio' in params and params['ratio']!='adaptive'):
+            return 'seededit', {}
+    if name.startswith('Comfyui-Kling-Wrapper Kling 4.5 ') and name.endswith(('Image2Video','Text2Video','Reference2Video')):
+        if type(prompt) is str:
+            english = sum(c.isascii() for c in prompt)
+            if not prompt.strip() or english*22 + (len(prompt)-english)*52 > 52000*22:
+                return 'klingprompt', {}
+            if name.endswith('Reference2Video'):
+                refs = {k for k,v in params.items() if re.fullmatch('image_[1-9]',k) and v is not None}
+                if not refs or refs != set(re.findall(r'@(image_[0-9]+)(?![a-zA-Z0-9_])',prompt)):
+                    return 'klingrefs', {}
+        for key, value in params.items():
+            if re.fullmatch('image_[1-9]|first_frame|last_frame', key) and len(getattr(value,'shape',())) == 4:
+                batch,h,w,_ = value.shape
+                if batch!=1 or min(h,w)<300 or not 0.4<=w/h<=2.5:
+                    return 'klingframe', {}
     happy = name == 'HappyWan Preview Reference To Video'
     if not happy and name != 'Wan 3.0 API Reference To Video':
         return
@@ -202,9 +237,13 @@ def preflight(name, params, durations):
     if type(prompt) is str and len(prompt)>20000:
         return 'promptlimit', dict(actual=len(prompt), limit=20000)
     videos, audios = items('video'), items('audio')
+    if params.get('resolution') not in (None,'480P','720P','1080P'):
+        return 'wanres', {}
     output = params.get('duration')
     if type(output) is str and re.fullmatch('-?[0-9]{1,2}',output):
         output = int(output)
+    if type(output) is int and output != -1 and not 2<=output<=(45 if happy else 30):
+        return 'localparam', {}
     if happy and params.get('reference_task_type') in ('edit','extend'):
         if not videos or params.get('ratio') != 'adaptive' or (params['reference_task_type']=='edit' and output != -1):
             return 'happyedit', {}

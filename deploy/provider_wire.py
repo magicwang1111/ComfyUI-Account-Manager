@@ -85,7 +85,7 @@ def video_header(header):
     return '.webm'
 
 
-def validate_video(stream, suffix):
+def validate_video(stream, suffix, metadata=None):
     # Force a single demuxer on a file object. No playlists or external references.
     import av
     try:
@@ -96,6 +96,8 @@ def validate_video(stream, suffix):
             track = container.streams.video[0]
             require(0 < track.width <= 8192 and 0 < track.height <= 8192)
             require(track.width * track.height <= 36_000_000)
+            if metadata is not None:
+                metadata['audio'] = bool(container.streams.audio)
             if container.duration is not None:
                 return container.duration / av.time_base
             if track.frames and track.average_rate:
@@ -145,7 +147,7 @@ def dump(value, file, *, roots=(), durations=None):
         budget.spend(len(data))
         require(file.write(data) == len(data))
 
-    def send_video(source, tag):
+    def send_video(source, tag, metadata=None):
         try:
             stream = video_source(source, roots)
         except OSError:
@@ -155,7 +157,7 @@ def dump(value, file, *, roots=(), durations=None):
             size = stream.seek(0, 2)
             require(size <= budget.remaining - 5)
             stream.seek(0)
-            duration = validate_video(stream, video_header(stream.read(64)))
+            duration = validate_video(stream, video_header(stream.read(64)), metadata)
             stream.seek(0)
             write(tag + struct.pack('>I', size))
             while size:
@@ -206,9 +208,11 @@ def dump(value, file, *, roots=(), durations=None):
             # Accessing computed trim/crop can open a path before ownership checks.
             require(x._VideoFromFile__start_time == 0 and x._VideoFromFile__duration == 0
                     and x._VideoFromFile__crop is None)
-            duration = send_video(x.get_stream_source(), b'V')
+            metadata = {}
+            duration = send_video(x.get_stream_source(), b'V', metadata)
             if durations is not None:
                 durations[id(x)] = duration
+                durations['audio', id(x)] = metadata['audio']
         else:
             require(type(x).__name__ == 'Tensor')
             import torch

@@ -194,3 +194,41 @@ def test_failure_action_matches_submission_evidence():
     assert '外部服务没有返回' not in faults.public_message('unknown')
     assert '避免重复提交' in faults.public_message('timeout')
     assert '避免重复提交' in faults.public_message('result')
+
+@pytest.mark.parametrize('name,inputs,code', [
+    ('Comfyui-Kling-Wrapper Kling 4.5 Reference2Video', dict(prompt='@image_2', image_1=1), 'klingrefs'),
+    ('Comfyui-Kling-Wrapper Kling 4.5 Reference2Video', dict(prompt='@image_1', image_1=1), None),
+    ('ComfyUI-Seedance 2.5 Omni-to-Video', dict(omni_reference_task_type='edit', duration='5'), 'seededit'),
+    ('ComfyUI-Seedance 2.5 Omni-to-Video', dict(omni_reference_task_type='auto', duration='5'), None),
+    ('ComfyUI-LLM Qwen Agent', dict(prompt='   '), 'agentprompt'),
+    ('ComfyUI-GPT-image Edit', dict(n=0), 'imagecount'),
+    ('HappyWan Preview Reference To Video', dict(reference_task_type='edit', ratio='adaptive', duration=4), 'happyedit'),
+    ('Wan 3.0 API Reference To Video', dict(prompt='x'*20001), 'promptlimit'),
+    ('Wan 3.0 API Reference To Video', dict(reference_images=SimpleNamespace(shape=(11,512,512,3))), 'refimages'),
+])
+def test_resolved_business_inputs(name, inputs, code):
+    result = faults.preflight(name, inputs, {})
+    assert (result[0] if result else None) == code
+    if code:
+        assert faults.disposition(code) == ('validation','not_submitted','correct_input')
+
+
+@pytest.mark.parametrize('length,output,code', [(14,16,None), (14.00001,16,'wantotal'), (15,15,None),
+                                               (15.001,-1,'refvideo'), (14.917,-1,None), (None,16,None)])
+def test_validation_boundaries(length, output, code):
+    v = object()
+    result = faults.preflight('Wan 3.0 API Reference To Video', dict(reference_video_1=v,duration=output), {id(v):length})
+    assert (result[0] if result else None) == code
+
+
+def test_unconfirmed_replay_cannot_be_changed_to_validation(tmp_path):
+    from deploy import pool_calls
+    name = 'Wan 3.0 API Reference To Video'
+    previous = dict(calls={'1':name}, errors={'1':'unknown'}, cache=[], round=1)
+    plan = pool_calls.Plan('job',tmp_path,{'1':dict(class_type=name)},previous)
+    with pytest.raises(RuntimeError,match='unknown'):
+        plan.invoke('job','1',name,dict(prompt='x'*20001),roots=(),media_dir=tmp_path)
+    event = dict(node_id='1',node_type=name,exception_message='[AM114:wantotal] private')
+    assert plan.project_error(event)=='unconfirmed'
+    assert 'private' not in str(event) and not plan.pending
+    assert faults.disposition('unconfirmed')[1]=='unknown'

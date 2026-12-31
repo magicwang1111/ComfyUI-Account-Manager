@@ -227,7 +227,10 @@ def exchange(prompt_id, node_id, name, source, target):
             if reply.get('status') == 'failed':
                 raise faults.Failure('Provider call failed', reply.get('code'))
             wire.require(reply.get('status') == 'ok')
-            transfer(stream, target, reply['size'])
+            try:
+                transfer(stream, target, reply['size'])
+            except Exception:
+                raise faults.Failure('Result transfer failed', 'received') from None
 
 
 def invoke(prompt_id, node_id, name, params, *, roots, media_dir):

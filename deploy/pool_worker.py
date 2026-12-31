@@ -103,6 +103,10 @@ class Worker:
                     evidence = canvas_114.history_status(result)
                     code = evidence.get('error_code', 'unknown')
                     kind = evidence.get('node_type')
+                    if projected:
+                        code = projected
+                    elif code in provider_client.faults.LOCAL | {'received','persist','arkpoll'}:
+                        code = 'unknown'
                     if code == 'unknown' and kind == 'ComfyUI-LLM Split Segments':
                         code = 'segments'
                     if code == 'unknown' and kind in provider_worker.MERGERS:
@@ -121,6 +125,12 @@ class Worker:
                     if exception not in ('ValueError','TypeError','KeyError','RuntimeError','ImportError',
                                          'FileNotFoundError','PreprocessError','ModuleNotFoundError','AttributeError'):
                         exception = 'other'
+                    if code=='unknown' and kind in ('LoadImage','LoadVideo','LoadAudio','TrimAudioDuration'):
+                        code = 'localfile' if exception=='FileNotFoundError' else 'localerror'
+                    stage, submission, retry = provider_client.faults.disposition(code)
+                    data['am114_failure'] = dict(code=code, stage=stage, submission_status=submission, retry_policy=retry)
+                    if self.plan and self.plan.calls:
+                        data['am114_failure']['prior_calls'] = True
                     print('pool_failure',job,evidence.get('node_id','-'),code,exception,flush=True)
                     if not projected:
                         data['exception_message'] = provider_client.faults.public_message(code)

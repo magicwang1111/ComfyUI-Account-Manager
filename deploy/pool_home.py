@@ -39,7 +39,7 @@ def error(job, code):
     now = int(time.time() * 1000)
     message = {'prompt_id': job, 'timestamp': now, 'exception_type': 'RuntimeError',
                'node_id': '', 'node_type': '', 'executed': [], 'current_inputs': {}, 'current_outputs': [],
-               'traceback': [], 'exception_message': '任务未能交付，请先核对生成状态，避免重复提交。 [AM114:' + code + ']'}
+               'traceback': [], 'exception_message': pool_calls.rpc.faults.public_message(code)}
     return {'outputs': {}, 'meta': {}, 'status': {'completed': False, 'status_str': 'error',
             'messages': [['execution_error', message]]}}
 

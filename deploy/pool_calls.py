@@ -104,6 +104,11 @@ class Plan:
         for node in self.cache:
             checked(self.files/(key(node)+'.memo'))
 
+    def remember(self, node, name, code, detail=None):
+        mapped = MAPPED.fullmatch(node)
+        source = next(k for k in self.graph if key(k)==mapped[1]) if mapped else node
+        self.failures[source] = (name, code, detail or {})
+
     def project_error(self, data):
         # Only trust a failure recorded by this invocation, never text supplied by a plugin.
         entry = self.failures.get(str(data.get('node_id')))
@@ -119,9 +124,16 @@ class Plan:
         if node in self.calls:
             require(self.calls[node] == name)
             if node in self.errors:
-                raise RuntimeError(rpc.faults.public_message(self.errors[node]))
+                code = rpc.faults.checked(self.errors[node])
+                # A legacy unknown from a parked call never proves non-submission.
+                self.remember(node, name, 'unconfirmed' if code=='unknown' or code in rpc.faults.LOCAL else code)
+                raise RuntimeError(rpc.faults.public_message(code))
             with checked(self.files/(key(node)+'.ret')).open('rb') as src:
-                return rpc.wire.load(src, media_dir=media_dir)
+                try:
+                    return rpc.wire.load(src, media_dir=media_dir)
+                except Exception:
+                    self.remember(node, name, 'received')
+                    raise RuntimeError(rpc.faults.public_message('received')) from None
         require(len(self.calls) + len(self.pending) < MAX_CALLS)
         request = self.files/(key(node)+'.req')
         durations = {}
@@ -129,14 +141,13 @@ class Plan:
             with request.open('xb') as dst:
                 rpc.wire.dump(params, dst, roots=roots, durations=durations)
         except Exception:
+            self.remember(node, name, 'localmedia')
             raise RuntimeError(rpc.faults.public_message('media')) from None
         issue = rpc.faults.preflight(name, params, durations)
         if issue:
             request.unlink()
             code, detail = issue
-            mapped = MAPPED.fullmatch(node)
-            source = next(k for k in self.graph if key(k)==mapped[1]) if mapped else node
-            self.failures[source] = (name, code, detail)
+            self.remember(node, name, code, detail)
             raise RuntimeError(rpc.faults.public_message(code, detail))
         self.pending[node] = name
         return None
@@ -163,6 +174,7 @@ def deliver(root, job, node, name):
     if sent.exists():
         persist(outcome, 'unknown')
         return
+    received = False
     temporary = stem.with_suffix('.part')
     try:
         with checked(source).open('rb') as src, temporary.open('wb') as dst:
@@ -172,13 +184,14 @@ def deliver(root, job, node, name):
                 os.fsync(marker.fileno())
             sync_directory(sent.parent)
             rpc.exchange(job, node, name, src, dst)
+            received = True
             dst.flush()
             os.fsync(dst.fileno())
         os.replace(temporary, reply)
         sync_directory(reply.parent)
     except Exception as exc:
         if not reply.exists():
-            persist(outcome, rpc.faults.classify(exc))
+            persist(outcome, 'persist' if received else rpc.faults.classify(exc))
     finally:
         temporary.unlink(missing_ok=True)
     source.unlink(missing_ok=True)

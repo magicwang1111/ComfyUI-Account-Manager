@@ -101,7 +101,8 @@ def history_status(item):
             if len(codes) == 1 and codes[0] in (
                     'dns', 'tls', 'network', 'timeout', 'auth', 'permission', 'quota', 'rate',
                     'request', 'media', 'response', 'result', 'upload', 'setup', 'editduration', 'arkratio', 'arkmode', 'arkface', 'arkreview', 'arkasset', 'arklimit', 'arkformat', 'arkparam', 'arkref', 'arkcreate', 'arkpoll', 'imm', 'ims', 'history', 'segments', 'merge', 'noaudio', 'reference', 'capability', 'unknown',
-                    'wantotal', 'refvideo', 'refaudio', 'refimages', 'promptlimit', 'happyedit', 'wanmissing', 'wanres', 'localmedia', 'localparam', 'localfile', 'localerror', 'persist', 'unconfirmed', 'received'):
+                    'wantotal', 'refvideo', 'refaudio', 'refimages', 'promptlimit', 'happyedit', 'wanmissing', 'wanres', 'localmedia', 'localparam', 'localfile', 'localerror', 'persist', 'unconfirmed', 'received',
+                    'klingrefs', 'klingframe', 'klingprompt', 'seededit', 'imagecount', 'agentprompt', 'asraudio'):
                 result['error_code'] = codes[0]
                 info = error.get('am114_details')
                 if type(info) is dict and codes[0] in ('wantotal','refvideo','refaudio','refimages','promptlimit'):

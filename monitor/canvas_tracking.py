@@ -56,6 +56,13 @@ CANVAS_NODES = CANVAS_NODES | {
 CANVAS_NODES |= {'Comfyui-Kling-Wrapper Kling 4.0 OmniVideo', 'Comfyui-Kling-Wrapper Advanced Element Create',
                  'TencentMPSVideoEnhance','TrimAudioDuration','Comfyui-Kling-Wrapper Kling 4.5 Draft2Video'}
 FAILURES = {
+    'klingrefs': ('workflow_parameters', '可灵 4.5 参考图与提示词不匹配', '可灵 4.5 参考图与提示词不匹配，请用 @image_1 至 @image_9 逐一引用已连接的图片。'),
+    'klingframe': ('workflow_parameters', '可灵 4.5 每个输入只支持一张图', '可灵 4.5 每个输入只支持一张图，宽高至少 300 像素，宽高比须在 0.4 至 2.5 之间。'),
+    'klingprompt': ('workflow_parameters', '可灵 4.5 需要提示词', '可灵 4.5 需要提示词，英文最多 52000 字符，非英文最多 22000 字符，混合按比例计算。'),
+    'seededit': ('workflow_parameters', 'Seedance 编辑模式请将 duration 设为 -1', 'Seedance 编辑模式请将 duration 设为 -1，ratio 设为 adaptive。'),
+    'imagecount': ('workflow_parameters', '输出数量或并发数须为正整数', '输出数量或并发数须为正整数，请检查 n、max_images 和 parallel_requests。'),
+    'agentprompt': ('workflow_parameters', '请填写智能体提示词 prompt', '请填写智能体提示词 prompt。'),
+    'asraudio': ('workflow_parameters', '视频中没有音轨', '视频中没有音轨，请使用包含声音的视频。'),
     'wantotal': ('workflow_parameters', '参考视频与生成时长之和超过 30 秒', '缩短参考视频或调低 duration。'),
     'refvideo': ('workflow_parameters', '参考视频时长超限', '每段至少 2 秒，Wan 总计最多 15 秒，HappyWan 最多 45 秒。'),
     'refaudio': ('workflow_parameters', '参考音频时长超限', '每段至少 2 秒，Wan 总计最多 15 秒，HappyWan 最多 45 秒。'),
