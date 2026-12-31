@@ -28,7 +28,7 @@ CREATE TRIGGER IF NOT EXISTS replace_employee_cert AFTER UPDATE OF cert ON enrol
  WHERE registration=NEW.id AND revoked IS NULL;
 END;
 '''
-PICKUP_SECONDS = 300
+PICKUP_SECONDS = 2 * 60 * 60
 USER_FIELDS = {'employee_api', 'employee_pause'}
 GLOBAL_FIELDS = {'employee_submit', 'employee_inflight'}
 
@@ -145,6 +145,7 @@ def portal(auth, ctx, sid, uid, action='status', otp=''):
         return dict(verified=verified(ctx['certificate']), eligible=p['employee_api'] and p['program'], enabled=p['programmatic_api_enabled'],
                     submit=submit_enabled(p), ip=ctx['ip'], bound_ip=bound['ip'] if bound else None,
                     device=ctx['certificate'][-12:], device_match=not bound or bound['registration']==reg['id'],
+                    pickup_until=row['issued']+PICKUP_SECONDS if row and not row['last'] else None,
                     issued=row['issued'] if row else None, last=row['last'] if row else None,
                     state='inactive' if not row else 'active' if row['last'] else
                     'pending' if pending(auth, row, now) else 'expired')
@@ -159,6 +160,8 @@ def pickup(auth, ctx):
         if not row or not row['pickup'] or row['last']:
             raise Denied('activation_required')
         check_binding(row, reg, ctx)
+        if time.time() >= row['issued'] + PICKUP_SECONDS:
+            raise Denied('activation_expired')
         try:
             token = auth.pickup.decrypt(row['pickup'], ttl=PICKUP_SECONDS).decode()
         except InvalidToken:
@@ -183,8 +186,11 @@ def authorize(auth, ctx, headers, scope, *, reserve=None, preview=False):
             raise Denied('api_key_revoked' if row and row['revoked'] else 'invalid_api_key', 401)
         check_binding(row, reg, ctx)
         now = time.time()
-        if not row['last'] and (scope != 'me' or now >= row['issued'] + PICKUP_SECONDS):
-            raise Denied('activation_required')
+        if not row['last']:
+            if now >= row['issued'] + PICKUP_SECONDS:
+                raise Denied('activation_expired')
+            if scope != 'me':
+                raise Denied('activation_required')
         if scope == 'submit' and not submit_enabled(p):
             raise Denied('api_prompt_paused')
         if not scope or not p.get('web_'+scope, True):

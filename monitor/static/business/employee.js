@@ -26,6 +26,7 @@ async function call(body) {
     return data;
 }
 const date = n => n ? new Date(n*1000).toLocaleString('zh-CN') : '尚无记录';
+const mac = /Mac/.test(navigator.platform); // Display only. The gateway verifies the TLS identity.
 const launch = () => { location.href = 'comfy-am://activate'; };
 let timer;
 function form() {
@@ -65,12 +66,13 @@ async function show() {
     if (!s.enabled) add('p','全局程序访问暂时关闭。');
     else if (!s.submit) add('p','暂停新增提交，仍可查询已有任务。');
     if (s.state==='pending') {
-        add('p','等待本机工具激活。请允许打开 comfy-am，或在 5 分钟内运行 comfy-am activate。');
-        button('打开本机工具',launch);
-        timer=setTimeout(()=>show().catch(e=>add('p',e.message)),3000);
+        add('p',`等待本机工具激活。请允许打开 Comfy AM。请在申请后 2 小时内完成，截止 ${date(s.pickup_until)}。`);
+        button('继续开通',launch);
+        add('p','没有弹出窗口？请联系管理员检查本机组件，无需重复申请。');
+        timer=setTimeout(()=>show().catch(e=>add('p',e.message)), Date.now()/1000-s.issued<60?3000:30000);
     } else if (s.state==='active') {
         add('div',`授权时间　${date(s.issued)}`); add('div',`最近连接　${date(s.last)}`);
-        add('p',mismatch?'连接受限':'已登记当前设备。运行本机诊断后刷新可核对连接时间。');
+        add('p',mismatch?'连接受限':mac?'本机已开通，可以直接使用 Codex 或 Claude。':'已登记当前设备。');
         button('验证连接',async()=>{
             location.href='comfy-am-check://status';
             const hint=add('p','请允许打开本机工具，正在等待新的认证记录。');
@@ -86,10 +88,10 @@ async function show() {
         button('复制 API 入口地址',()=>navigator.clipboard.writeText(location.origin));
     } else {
         add('p',s.state==='expired'?'初始化已过期，请重新验证。':'当前状态　未开通');
-        add('p','首次使用请先安装 Windows 调用工具。解压后运行 install.cmd，沿用本机员工证书。');
+        if (mac) add('p','开通后，API Key 自动保存在这台 Mac 的钥匙串中。');
         if (!mismatch && s.enabled && s.verified) button('申请 API',form);
     }
-    button('下载调用工具',()=>{location.href='/am/employee/tool';});
+    if (!mac) button('下载调用工具',()=>{location.href='/am/employee/tool';});
     button('AI 调用说明',()=>add('p','让 Codex 或 Claude 运行 comfy-am doctor --json，再用 nodes search 和 workflow validate 检查。只在已授权时提交，断线后按 request_id 恢复。'));
     button('刷新',show);
     if (['pending','active'].includes(s.state)) button('撤销当前授权',async()=>{

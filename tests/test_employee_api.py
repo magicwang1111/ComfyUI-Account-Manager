@@ -391,3 +391,29 @@ def test_gateway_restart_before_activation(staff):
     headers=CIMultiDict(Authorization='Bearer '+token)
     assert api.authorize(auth,ctx,headers,'me')[0]['eligible']
     assert api.portal(auth,ctx,'s','u')['state']=='active'
+
+
+@pytest.mark.parametrize('elapsed',[301,3601,7199,7200,7201])
+def test_two_hour_initialization(staff,monkeypatch,elapsed):
+    auth,ctx,otp=staff
+    with auth.store.db(True) as db:
+        db.execute('UPDATE device_requests SET expires=?',(time.time()+86400,))
+    api.portal(auth,ctx,'s','u','apply',otp.now())
+    status=api.portal(auth,ctx,'s','u')
+    assert status['pickup_until']==status['issued']+7200
+    token=api.pickup(auth,ctx)['credential']
+    headers=CIMultiDict(Authorization='Bearer '+token)
+    # No browser session is required to finish a previously approved pickup.
+    with auth.store.db(True) as db:
+        db.execute('DELETE FROM sessions')
+    monkeypatch.setattr(api,'time',SimpleNamespace(time=lambda:status['issued']+elapsed))
+    if elapsed>=7200:
+        with pytest.raises(Denied,match='activation_expired'):
+            api.pickup(auth,ctx)
+        with pytest.raises(Denied,match='activation_expired'):
+            api.authorize(auth,ctx,headers,'me')
+    else:
+        assert api.pickup(auth,ctx)['credential']==token
+        assert api.authorize(auth,ctx,headers,'me')
+        monkeypatch.setattr(api,'time',SimpleNamespace(time=lambda:status['issued']+86401))
+        assert api.authorize(auth,ctx,headers,'history')
