@@ -1,0 +1,79 @@
+{
+  "additional_sha256": {
+    "check_extra.py": "a830c9d81ade769c3c51f9cb9c2c9966491e4c05fcf47bfa76ec86d433762a22",
+    "drain.py": "98c733f39ca76bff83fe5d7b1f26177b48dc4a190de8eeabf47fc358fd2e4680",
+    "extra-trial.json": "f81afa0db28c19169ed2e1d1a708c4e865464a85406539fee0c4ac87eb62c5d9",
+    "mixed.py": "963876873fabf54f88aaf44880a816959abfaba4130fe5eff6f9337abdceadab",
+    "prechecks.py": "7d80c71af2c8745d9a7e90c11c30a7d6bfa118c710a27b703449afb91a5277f1",
+    "stage_trial.py": "33370173b5058e7ffa8708770fc12b9b24366dd4008172f2bd3f9d84cf2527c9",
+    "staged.py": "da580c58df26d8f8c341a03cf6d2fd0efe7177289b4eeb20ceab22fd161c93dc",
+    "testchannel.py": "20da0e542ae50ea3e1f8cc5d985ce87beb27283933c5495a7a933129b52a9c88",
+    "uni-graphs.py": "7290f4aa26c381acf1998fb6e44f5599f0898c69e6adb247cd325ab1de9d75d9",
+    "uploadcheck.py": "53d12eb743ace3e170b2d066d9552daa3918d08b435c4f7a4db2a71eae98882e"
+  },
+  "after": "d089da540a821dbe321628f53cd7c071d5aee9d245a05a8d894712d709ef08b3",
+  "approved": true,
+  "before": "c678762d1ec5b7bfe0ad6306271eac204a1e4ed22f59c3e3561dcbf9cdf7f456",
+  "conditions": [
+    "用户授权和独立审查提交核实后，重跑 release-check 并保存 gate2，核对本地与远端主干、审查版本、原生产清单及服务进程。执行脚本须启用 Python 断言，禁止并行发布。核对旧授权、个人策略、证书清单、账号资格和端口配置未发生变化。异常即停止。",
+    "仅从原安全策略版本 36 暂停网页和程序新单，启用维护提示。原快照仍有等待任务，须等存量自然完成。连续两次核验八台实时心跳、活动、排队、外部等待、交付、恢复、取消、上传及网关交接均清空，维护期新单为零。不得中断存量、清空任务或重发供应商请求。",
+    "只能在原共享指纹下通过 deploy/stage_114_pool.py HOST rolling-update 逐台更新，逐台验收，不得整池停机。八台挂载、进程、心跳、依赖、无付费执行与取回释放全部通过且窗口内无新单后方可在双锁下切换共享服务。仅限提案中的非挂载目录交换、归档摘要、策略服务独立套接字、调度单元和增量预留结构，不改共享挂载。",
+    "保持维护，复核新指纹、所有进程可见文件、实际配置、原八台进程及挂载、同一锁、套接字权限、最新压力采样和拒绝响应。核对策略未漂移、活动为零、维护期仍无新单，才可恢复网页与程序接单并将每人在途上限设为二。复核窗口记录、最终策略和服务健康，保存回退目录与验收结果。",
+    "同时在途员工最多四人，每人最多两单，全局执行上限八，网页固定预留零，网页优先且不抢占。提交和上传按账号分别至少间隔 60 秒。保持现有资源、权限与设备限制。不得据此直接为任何员工签发或恢复授权。"
+  ],
+  "decision": "conditional technical review",
+  "employee_inflight": 2,
+  "files": {
+    "accept.py": "6318dc854ad546f8ce9829f2acc15993da03570cc9ec9f0b9b3a5ae101027f25",
+    "channel_remote.py": "9afcb61c8759913eb73c6bde29a2f300f65bd395a6ce51785fae1b9e1efc69c4",
+    "checklive.py": "21b8fe50a7ea3e92bf6e1072d8434d22ec38d678528efc10aab9f590b1f2e223",
+    "cutover.py": "eee30d9e4c76b1e0d55f3ae89cecf0c86070dce521f1103f5c8254f30b4e73a4",
+    "layout.py": "003a6fa9bcd19ea5785558ba6f0116413f93197eac01d3cd83f52b1e5bc8e41f",
+    "migrate.py": "adc1c1ad9257b312deaad052254d6db81e29e22add98d0f858d8c7e3893463c1",
+    "observe.py": "827bf360818b0972a119ff24815aee427adb0a9881a9f18bd863e659022449d8",
+    "orders.py": "8308d2a890457f77bbcef12b8c65ded1bc393ab090e68503fd31e0bb778d9eb4",
+    "policyconfig.py": "32893a7fac10401dae83ce048d4433db4d70be7d78c7f0dc3e49d4a0170f5f54",
+    "prepare.py": "121e973ab2101b82f7ebbbe0d2b49ef2bd777feffdcb623d6a64cca1f7fe5a8d",
+    "release.sh": "e4a66ee9d17de07d6db5d67d658c7c04b42c1611372616ffff380a5c7441e8cd",
+    "verifyshared.py": "1293b2eee7399435131a3f057d2526f033143a8327100adbe375351fba6619fe",
+    "window.py": "e1557dce5f028ba19e4a252409ac987a1e2795231e29a1d54830e22db081d1e0"
+  },
+  "gate_review": "4044101559d580893553dd63bc295b58ee7348ef",
+  "manifest": "65da7d9a89efaded179cf76eafe556f40d49d53857039e4ef0da6f1324f964fb",
+  "paid_calls": 0,
+  "params": {
+    "enabled": 1,
+    "heavy": 8,
+    "per_minute": 4,
+    "pool_users": 4,
+    "prompt_enabled": 1,
+    "task_interval": 60,
+    "tasks": 8,
+    "user_tasks": 2,
+    "user_waiting": 2,
+    "waiting": 8,
+    "workers": 0
+  },
+  "proof": {
+    "channel.json": "050846bf07e6ba625015497771c776f85f30d98e727f7ed4dae4f2130d68ba42",
+    "fresh-runtime.json": "ea6aff2ccd08275b9c0043f2d19186c3379a869eb3373eed2e64c585165f476f",
+    "gate.json": "eeb8b71ee63e07a9fd46496e370dd06231ba520c6cf7c21c2dee681b8b91b8d8",
+    "pre.json": "4aad18e411fa7ae5cecce44695a90d8e7c2fb5a89f7ddbd05fe0088035eed4fd",
+    "shared-trial.json": "1043503200823da4929de4397a112b5eb9cf7038d5f4daac7036b7b3192e1b51",
+    "upload-trial.json": "6bdd7ddc5e5527c0588a87257bd8cb6860be924fa0766c9124e09c8c4932114d"
+  },
+  "proposal": "9a49fc2f6a54e98618dc5e1d2db33f9875374de703843c888442db536028ef52",
+  "ref": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+  "reviewer": "Codex independent reviewer /root/review114",
+  "rollback": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
+  "rollback_plan": "异常立即停止推进并保持暂停。仅在原八台进程、原共享进程、文件及设置均未变且空闲时可用 abort 恢复原策略。出现半切换、断线或状态不明时，核对现场进程、任务和备份，禁止盲目重试或恢复接单。共享切换失败仅在确认维护、空闲和版本一致时还原备份目录、单元及原策略，保留增量结构和全部业务数据。复核指纹和心跳后另行审查。若已恢复接单，先暂停新增并以原任务完成交接，核清回执和安全恢复。禁止整库覆盖、直接改挂载、整池停机或自动重发。",
+  "scope": "仅批准此摘要对应的本地技术方案。生产操作、同步和正式开关均须先有用户另行明确授权。本记录不授予执行权限，不代表已上线。不得改变员工申请资格、个人权限、受管证书清单、Mac 分发、身份服务、供应商或网络入口。原 Worker 审查仍仅适用于原共享指纹。",
+  "staff_conf": "1ede1e01c7b5fcf0474ae2babd2e6be31e5490f592de86ba505d988cccb8c3b2",
+  "upload_interval": 60,
+  "verification": [
+    "复核旧部署与独立门禁引用。冻结用例稳定版及候选各 122、候选新增 79，均无失败与跳过，未知差异为零。复算提案、13 份脚本、6 份证据及补充材料。按主干 Git 对象重建 28 项清单及 Windows 归档，核对现场 26 个路径、两个策略目录、调度依赖及配置摘要。",
+    "隔离服务的 Unix 套接字链路用四个合成账号分两轮接收八单，另有网页一单。九单全部完成并取回 64×64 图像。第五人和间隔内提交被拒。按调度时间戳同一时刻最多六单 API 执行，八是配置上限。初次上传因内存压力被拒，另一次隔离复测确认上传和提交间隔各 60 秒、立即重复上传被拒、锁文件同 inode、通道互斥权限生效。",
+    "另核对隔离 HTTPS 合成身份、证书、IP、动态码、归档及暂停测试。此项无法证明四台真实员工设备同时使用。现场配置须保持无受管证书即拒绝。独立在本地内存 SQLite 以审查版本的策略函数验证暂停、切换前撤回、恢复、旧版本拒绝、审计及其他字段保留。未操作生产。"
+  ],
+  "windows": "f8a09815e4e2dcb97d7123dd7a1d21ea6eeeb2550da94db4f8d88d1571904ab0"
+}
