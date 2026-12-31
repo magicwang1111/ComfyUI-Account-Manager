@@ -99,7 +99,7 @@ def failure_context(code):
     if code=='arkpoll':
         return '轮询', '已受理', '查询原任务'
     if code=='arkcreate':
-        return '创建任务', '创建被拒绝', '核对创建参数'
+        return '创建任务', '受理状态不明', '先核对原任务，避免重复提交'
     if code in ('noaudio','setup','segments','reference','capability','imm','ims','history','merge','localerror'):
         return '节点处理', '无受理结论', '检查节点配置和输入'
     stage = {'unconfirmed':'提交状态核实','result':'结果取回','upload':'素材上传','media':'素材处理',

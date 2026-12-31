@@ -106,7 +106,7 @@ class Plan:
 
     def remember(self, node, name, code, detail=None):
         mapped = MAPPED.fullmatch(node)
-        source = next(k for k in self.graph if key(k)==mapped[1]) if mapped else node
+        source = next(k for k in self.graph if hashlib.sha256(k.encode()).hexdigest()==mapped[1]) if mapped else node
         self.failures[source] = (name, code, detail or {})
 
     def project_error(self, data):

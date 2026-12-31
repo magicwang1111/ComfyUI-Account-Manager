@@ -59,7 +59,7 @@ FAILURES = {
     'klingrefs': ('workflow_parameters', '可灵 4.5 参考图与提示词不匹配', '可灵 4.5 参考图与提示词不匹配，请用 @image_1 至 @image_9 逐一引用已连接的图片。'),
     'klingframe': ('workflow_parameters', '可灵 4.5 每个输入只支持一张图', '可灵 4.5 每个输入只支持一张图，宽高至少 300 像素，宽高比须在 0.4 至 2.5 之间。'),
     'klingprompt': ('workflow_parameters', '可灵 4.5 需要提示词', '可灵 4.5 需要提示词，英文最多 52000 字符，非英文最多 22000 字符，混合按比例计算。'),
-    'seededit': ('workflow_parameters', 'Seedance 编辑模式请将 duration 设为 -1', 'Seedance 编辑模式请将 duration 设为 -1，ratio 设为 adaptive。'),
+    'seededit': ('workflow_parameters', 'Seedance 编辑或延长参数不符合要求', '编辑和延长模式须将 ratio 设为 adaptive，编辑模式还须将 duration 设为 -1。'),
     'imagecount': ('workflow_parameters', '输出数量或并发数须为正整数', '输出数量或并发数须为正整数，请检查 n、max_images 和 parallel_requests。'),
     'agentprompt': ('workflow_parameters', '请填写智能体提示词 prompt', '请填写智能体提示词 prompt。'),
     'asraudio': ('workflow_parameters', '视频中没有音轨', '视频中没有音轨，请使用包含声音的视频。'),
@@ -87,7 +87,7 @@ FAILURES = {
     'arkformat': ('workflow_parameters', '方舟不支持当前输入或设置', '请核对所选模型、输入格式与输出规格。'),
     'arkparam': ('workflow_parameters', '方舟参数校验失败', '请核对节点参数，管理员可按任务编号查询错误码和参数。'),
     'arkref': ('workflow_parameters', '参考素材处理失败', '请检查素材状态、项目及授权。'),
-    'arkcreate': ('workflow_parameters', '方舟创建视频任务请求被拒绝', '请联系管理员核对创建阶段的错误码。'),
+    'arkcreate': ('service_error', '方舟创建任务时发生异常，受理状态不明', '请先核对原任务，避免重复提交。'),
     'arkpoll': ('workflow_parameters', '方舟已受理，后续处理失败', '请先让管理员查询原厂任务状态，避免重复提交。'),
     'imm': ('service_error','IMM 人脸脱敏未开通','使用本地人脸遮挡或等待开通 IMM。'),
     'ims': ('service_error','IMS 云端擦除未接入','可选择 blur 本地模糊或 none 透传。'),
@@ -134,6 +134,9 @@ def failure_fields(data):
                 suggestion = f'将 duration 改为 {(limit-n)//1000} 秒以内{alternative}。'
             elif code in ('refvideo','refaudio') and limit in (15000,45000):
                 summary += f'（测得 {n/1000:g} 秒，允许 2 至 {limit//1000} 秒）'
+            elif code=='refimages' and limit==1 and kind.startswith('HappyWan ') and n>1:
+                summary = f'单个图片输入有 {n} 张，最多 1 张'
+                suggestion = '请拆分批次，分别连接每张图片。'
             elif code in ('promptlimit','refimages') and limit in (10,50,20000):
                 summary += f'（当前 {n}，上限 {limit}）'
     location = ' '.join(part for part in ('节点' if node or kind else '画布', node, kind) if part)

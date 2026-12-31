@@ -9,7 +9,7 @@ CODES = {
     'klingrefs': (90, '可灵 4.5 参考图与提示词不匹配，请用 @image_1 至 @image_9 逐一引用已连接的图片'),
     'klingframe': (91, '可灵 4.5 每个输入只支持一张图，宽高至少 300 像素，宽高比须在 0.4 至 2.5 之间'),
     'klingprompt': (92, '可灵 4.5 需要提示词，英文最多 52000 字符，非英文最多 22000 字符，混合按比例计算'),
-    'seededit': (93, 'Seedance 编辑模式请将 duration 设为 -1，ratio 设为 adaptive'),
+    'seededit': (93, 'Seedance 编辑和延长模式须将 ratio 设为 adaptive，编辑模式还须将 duration 设为 -1'),
     'imagecount': (94, '输出数量或并发数须为正整数，请检查 n、max_images 和 parallel_requests'),
     'agentprompt': (95, '请填写智能体提示词 prompt'),
     'asraudio': (96, '视频中没有音轨，请使用包含声音的视频'),
@@ -22,7 +22,7 @@ CODES = {
     'arkformat': (70, '方舟不支持当前输入或设置。请核对所选模型、输入格式与输出规格。'),
     'arkparam': (71, '方舟参数校验失败。请核对节点参数，管理员可按任务编号查询错误码和参数。'),
     'arkref': (72, '参考素材处理失败。请检查素材状态、项目及授权。'),
-    'arkcreate': (73, '方舟创建视频任务请求被拒绝。请联系管理员核对创建阶段的错误码。'),
+    'arkcreate': (73, '方舟创建任务时发生异常，受理状态不明。'),
     'arkpoll': (74, '方舟已受理，后续处理失败。请先让管理员查询原厂任务状态，避免重复提交。'),
     'imm': (56, 'IMM 人脸脱敏尚未开通，请使用本地人脸遮挡'),
     'ims': (57, 'IMS 云端擦除未接入，可选择 blur 本地模糊或 none 透传'),
@@ -160,7 +160,7 @@ def disposition(code):
     if code == 'result':
         return 'retrieval', 'unknown', 'recover'
     if code == 'arkcreate':
-        return 'request', 'rejected', 'correct_input'
+        return 'request', 'unknown', 'check_order'
     if code in ('editduration','arkratio','arkmode','arkparam'):
         return 'request', 'unknown', 'check_order'
     if code in ('arkreview','arkface','arkasset','arklimit','arkformat','arkref'):
@@ -185,6 +185,8 @@ def public_message(code, details=None):
                     f'请将 duration 调至 {(limit-actual)//1000} 秒以内{alternative}。')
         elif code in ('refvideo','refaudio'):
             text += f'本次测得 {actual/1000:g} 秒，允许 2 至 {limit//1000} 秒。'
+        elif code=='refimages' and limit==1:
+            text = f'HappyWan 每个图片输入仅支持 1 张图，当前单个输入有 {actual} 张。请拆分后分别连接。'
         elif code in ('refimages','promptlimit'):
             text += f'当前 {actual}，上限 {limit}。'
     stage, status, action = disposition(code)
@@ -205,8 +207,9 @@ def preflight(name, params, durations):
             return 'imagecount', {}
     if name in ('ComfyUI-LLM Qwen Agent','ComfyUI-LLM Agent SDK') and type(prompt) is str and not prompt.strip():
         return 'agentprompt', {}
-    if name == 'ComfyUI-Seedance 2.5 Omni-to-Video' and params.get('omni_reference_task_type')=='edit':
-        if ('duration' in params and str(params['duration'])!='-1') or ('ratio' in params and params['ratio']!='adaptive'):
+    if name == 'ComfyUI-Seedance 2.5 Omni-to-Video' and params.get('omni_reference_task_type') in ('edit','extend'):
+        editing = params['omni_reference_task_type']=='edit'
+        if (editing and 'duration' in params and str(params['duration'])!='-1') or ('ratio' in params and params['ratio']!='adaptive'):
             return 'seededit', {}
     if name.startswith('Comfyui-Kling-Wrapper Kling 4.5 ') and name.endswith(('Image2Video','Text2Video','Reference2Video')):
         if type(prompt) is str:
@@ -229,7 +232,10 @@ def preflight(name, params, durations):
         prefix = ('' if happy else 'reference_') + kind + '_'
         return [v for k,v in params.items() if k.startswith(prefix) and k[len(prefix):].isdigit() and v is not None]
     images = items('image') if happy else [params.get('reference_images')]
-    count = sum(int(x.shape[0]) for x in images if x is not None and len(getattr(x,'shape',())) == 4)
+    batches = [int(x.shape[0]) for x in images if x is not None and len(getattr(x,'shape',())) == 4]
+    if happy and max(batches, default=0)>1:
+        return 'refimages', dict(actual=max(batches),limit=1)
+    count = sum(batches)
     maximum = 50 if happy else 10
     if count > maximum:
         return 'refimages', dict(actual=count, limit=maximum)

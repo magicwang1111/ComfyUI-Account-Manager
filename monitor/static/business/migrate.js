@@ -170,6 +170,8 @@ export function inputWarning(node) {
         ((Number.isFinite(duration) && duration !== -1) || (value('ratio') && value('ratio') !== 'adaptive'))) {
         return '编辑视频请设置 duration 为 -1，ratio 为 adaptive。';
     }
+    if ((seed || happy) && value(seed ? 'omni_reference_task_type' : 'reference_task_type') === 'extend' &&
+        value('ratio') && value('ratio') !== 'adaptive') return '延长视频请设置 ratio 为 adaptive。';
     if (kling && typeof prompt === 'string') {
         const refs = new Set(linked.filter(i => /^image_[1-9]$/.test(i.name)).map(i => i.name));
         const ids = new Set([...prompt.matchAll(/@(image_[0-9]+)(?![a-zA-Z0-9_])/g)].map(m => m[1]));
@@ -223,7 +225,7 @@ app.registerExtension({
             const text = document.createElement('p');
             text.textContent = data.exception_message.replace(/^\[AM114:[a-z]+\]\s*/, '');
             box.append(title, text);
-            if (data.am114_failure?.prior_calls) box.append('工作流已有其他调用记录，请核对后再运行。', document.createElement('br'));
+            if (data.am114_failure?.prior_calls) box.append('工作流已有调用记录，请核对后再运行。', document.createElement('br'));
             function action(label, click) {
                 const button = document.createElement('button');
                 button.textContent = label; button.type = 'button'; button.onclick = click;

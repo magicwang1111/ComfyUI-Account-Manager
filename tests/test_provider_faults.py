@@ -200,6 +200,9 @@ def test_failure_action_matches_submission_evidence():
     ('Comfyui-Kling-Wrapper Kling 4.5 Reference2Video', dict(prompt='@image_1', image_1=1), None),
     ('ComfyUI-Seedance 2.5 Omni-to-Video', dict(omni_reference_task_type='edit', duration='5'), 'seededit'),
     ('ComfyUI-Seedance 2.5 Omni-to-Video', dict(omni_reference_task_type='auto', duration='5'), None),
+    ('ComfyUI-Seedance 2.5 Omni-to-Video', dict(omni_reference_task_type='extend', ratio='16:9'), 'seededit'),
+    ('ComfyUI-Seedance 2.5 Omni-to-Video', dict(omni_reference_task_type='extend', ratio='adaptive', duration=5), None),
+    ('HappyWan Preview Reference To Video', dict(image_01=SimpleNamespace(shape=(2,512,512,3))), 'refimages'),
     ('ComfyUI-LLM Qwen Agent', dict(prompt='   '), 'agentprompt'),
     ('ComfyUI-GPT-image Edit', dict(n=0), 'imagecount'),
     ('HappyWan Preview Reference To Video', dict(reference_task_type='edit', ratio='adaptive', duration=4), 'happyedit'),
@@ -232,3 +235,18 @@ def test_unconfirmed_replay_cannot_be_changed_to_validation(tmp_path):
     assert plan.project_error(event)=='unconfirmed'
     assert 'private' not in str(event) and not plan.pending
     assert faults.disposition('unconfirmed')[1]=='unknown'
+
+
+def test_ambiguous_creation_and_mapped_failure(tmp_path):
+    from deploy import pool_calls
+    from monitor import canvas_tracking, reports
+    assert faults.disposition('arkcreate') == ('request','unknown','check_order')
+    assert '避免重复提交' in faults.public_message('arkcreate')
+    assert '避免重复提交' in canvas_tracking.failure_fields(dict(error_code='arkcreate'))['suggestion']
+    assert reports.failure_context('arkcreate')[1]=='受理状态不明'
+    for code in faults.LOCAL:
+        assert code in canvas_tracking.FAILURES
+        assert reports.failure_context(code)[1]=='本次节点调用未提交'
+    plan = pool_calls.Plan('job', tmp_path, {'irrelevant key':{}, '1':{}})
+    plan.remember(pool_calls.call_id('1',2,0), 'mapped', 'timeout')
+    assert plan.project_error(dict(node_id='1',node_type='mapped'))=='timeout'
