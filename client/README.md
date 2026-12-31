@@ -1,20 +1,20 @@
-# 公司 ComfyUI 客户端 0.2.0
+# 公司 ComfyUI 客户端 0.3.0
 
 **114 候选版，尚未正式开放。** Mac 的原生构建与实机验收待完成。
 
 ## 员工只需开通一次
 
-在已配置的公司 Mac 登录画布，点击「申请 API」，输入 Google 身份验证器的新六位动态码，点击「验证并开通」。如有提示，允许打开 Comfy AM。看到「API 已开通」后直接让 Codex 或 Claude Code 操作。API Key 保存在本机钥匙串，无需复制给 AI。
+在平时使用的 Mac 登录画布，点击「申请 API」，输入 Google 身份验证器的新六位动态码，点击「验证并开通」。解压自动下载的文件并打开 Comfy AM。看到「API 已开通」后，点画布中的「复制给 AI 的说明」，粘贴给 Codex 或 Claude Code。API Key 保存在本机钥匙串，无需复制给 AI。
 
 首次领取和确认限 2 小时。中途关闭页面，在原机原网络点击「继续开通」。提示过期后重新验证。日常使用无需重新领取。遇到设备、IP 变更或系统拦截，请联系管理员。
 
 ## 管理员准备
 
-Mac 由 IT 统一[预装、签名和验收](macos/README.md)。请勿把此源码包作为 Mac 安装包发给员工。Codex 和 Claude Code 共用 `skills/comfy-am/SKILL.md`。将对应目录分别同步到 `.agents/skills/` 和 `.claude/skills/`。浏览器仅调用本机应用，不能向网页或模型返回密钥。网关重启时尚未领取的授权会提前失效。已保存的凭据可在原窗口内用 `comfy-am status` 确认。
+Mac 使用[免安装版](macos/README.md)，统一签名和发布，内置命令行、运行环境和共用 Skill。请保留解压后的应用，无需在员工电脑安装 Python 或设置 PATH。网页和模型不接收密钥。网关重启时尚未领取的授权会提前失效。已保存的凭据可在原窗口内用 `comfy-am status` 确认。
 
 ## 命令行
 
-下列示例在 Mac 终端运行。所有业务命令都可加 `--json`，stdout 为 UTF-8 JSON。退出码 0 表示成功，2 表示输入、授权或连接错误，3 表示校验或批次有未完成项，4 表示有请求号的异常，需查原请求。查看 `ok`、`data` 或 `error`、`message`，业务命令参数见 `--help`。
+以下为开发者示例。Mac 免安装版中 `comfy-am` 指已核验应用内的 `Contents/MacOS/comfy-am`。例如在当前终端会话使用 `alias comfy-am='"$HOME/Downloads/Comfy AM.app/Contents/MacOS/comfy-am"'`，文件移动后改用实际路径。需要直接导入 Python SDK 时，在已有 Python 3.10+ 环境中将已验签应用的 `Contents/Resources` 放入模块搜索路径，使用 `-B` 避免在签名包内写入缓存。所有业务命令都可加 `--json`，stdout 为 UTF-8 JSON。退出码 0 表示成功，2 表示输入、授权或连接错误，3 表示校验或批次有未完成项，4 表示有请求号的异常，需查原请求。查看 `ok`、`data` 或 `error`、`message`，业务命令参数见 `--help`。
 
 ```sh
 comfy-am status --json

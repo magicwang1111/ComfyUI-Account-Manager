@@ -61,7 +61,7 @@ def build(destination):
 def employee_guide(destination):
     source = (ROOT/'docs'/(GUIDE+'.md')).read_text(encoding='utf-8')
     text, marker, _ = source.partition('\n## 开发者接口参考\n')
-    if not marker or '2 小时' not in text or any(x in text for x in ('172.16.4.220','install.cmd','COMFY_API_KEY')):
+    if not marker or '2 小时' not in text or any(x in text for x in ('172.16.4.220','install.cmd','COMFY_API_KEY','预装','下载安装包')):
         raise ValueError('请核对 Mac 员工说明和技术章节边界')
     page = render(text).replace('ACCOUNT MANAGER · HTTPS / mTLS','COMFYUI · MAC').replace(
         'ComfyUI 工作流 API 请求规范','ComfyUI API 使用说明 · Mac')

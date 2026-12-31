@@ -1,17 +1,17 @@
-# Mac 管理员预装与验收
+# Mac 免安装版构建与验收
 
-仅供管理人员使用。员工只看画布与简明使用说明。当前没有在 macOS 上构建、签名或实机验收，禁止正式分发。普通 ZIP 内为源码，不含可安装的签名应用。
+员工使用同一个签名包。管理员只在安全中心为合规的现有员工开资格。无人需要逐台安装 API 软件。当前仍缺 macOS 构建、签名、公证和真机验收，禁止正式分发。
 
-## 一次性准备
+## 发布构建
 
-- 在受管 Mac 上由 IT 部署原员工身份、限定用途的 HTTPS 信任及 Comfy AM。员工不运行安装脚本。现存 `register.command.in` 曾经生成可导出的临时材料，单凭这种登记或导入时的 `-x` 不具备纳入受管证明清单的依据。独立核对不可迁移私钥、证书来源、设备与员工归属后才能放行。若现有设备不符合要求，停止，安排受控换证和重新登记。
-- 目标为 macOS 13 及以上。构建机需要 Xcode、公司受信的签名身份、匹配 `com.comfyam.employee` 的描述文件和签名授权配置，允许该应用使用独立的数据保护钥匙串访问组。不得与其他应用共享此组。沿用签名团队和访问组以便升级后继续读取。仅接受唯一可用的 `MAC-` 员工证书，私钥属性缺失、非持久或可导出均停止。
-- 从获批提交导出客户端，在构建机运行 `bash macos/build.sh "$OUT" "$SIGNING_ID" "$ENTITLEMENTS" "$PROFILE"`。输出包含通用应用及两份中间文件。只分发经 IT 签名、按公司要求公证且通过 Gatekeeper 验证的 `Comfy AM.app`，目标为 `/Applications/Comfy AM.app`。确保安装路径受管理员保护、两个协议已注册且归属该应用。禁止关闭系统安全检查或允许任意脚本访问钥匙串。
-- 在 IT 管理的 Python 3.10+ 环境离线安装同一提交的客户端。预装 pip、setuptools 65+、wheel，在客户端目录执行 `python3 -m pip install --no-index --no-deps --no-build-isolation --upgrade .`。确保员工终端、Codex 和 Claude Code 可调用 `comfy-am`，按需向 `.agents/skills/` 和 `.claude/skills/` 同步 `skills/comfy-am`。应用和 CLI 均由管理员预装及更新。
+1. 按现有发布规则从批准的提交用 `scripts/package_employee_client.py` 导出客户端源码 ZIP 并核验摘要，在隔离构建机解压。此源码包不可分发给 Mac 员工。目标为 macOS 13 及以上，构建机需要 Xcode、通用架构 Python 3.10+、支持 universal2 的 PyInstaller 6、Developer ID 签名身份、匹配 `com.comfyam.employee` 的描述文件与钥匙串授权配置。记录实际工具版本、依赖摘要及源提交。仅原生应用具有独立的钥匙串访问组，升级沿用签名团队与访问组。
+2. 在客户端源码目录运行 `bash macos/build.sh "$OUT" "$SIGNING_ID" "$ENTITLEMENTS" "$PROFILE"`，使用新输出目录。脚本编译通用应用，内置 CLI、Python 运行环境、SDK、Skill、无付费示例和 REVISION。命令行从同一包调用原生组件。仅使用批准的签名与公证流程，独立核实签名团队、授权和公证票据。脚本不自动提交公证。
+3. 公证并装订票据后运行 `bash macos/build.sh archive "$OUT"`。它检查签名、票据与 Gatekeeper，生成 `comfy-am-mac.zip` 和 SHA-256。归档只包含 Comfy AM.app。核对包内没有私钥、Key、个人记录、签名材料源文件或测试身份。
+4. 正式发布须另获批准。将批准的归档作为只读共享发布文件 `client/comfy-am-mac.zip` 纳入 443 员工网关清单，独立设置 `AM114_MAC_SHA256` 为其小写 SHA-256。未提供或不一致时，Mac 网页申请在消耗验证码前停止。网关缓存一份已验证包的字节，压测计入其内存。回退时还原对应版本和摘要。禁止用源码包或测试包代替。
 
-## 验收
+## 设备和隔离验收
 
-1. 仅在断外网的独立 Mac 验收网络，将测试入口布置在与客户端固定地址一致的隔离网段，先核实没有到生产的路由。使用测试 CA、合成身份及独立登记。确认钥匙串权限、应用签名、证书私钥属性和 TLS。禁止把合成证书用于正式服务。
-2. 有资格的员工点击「申请 API」并验证，浏览器仅唤起 `comfy-am://activate`。签名应用用 mTLS 领取，将凭据和证书摘要写入 `WhenUnlockedThisDeviceOnly`，禁止同步。确认 `/am/api/me` 成功后页面显示已开通。检查错误设备、拒绝唤起、窗口超时和证书歧义。页面「验证连接」仅调用 `comfy-am-check://status`。
-3. 重启、网页退出后，验证 `comfy-am doctor --json`、节点发现、原件上传、无付费生成、断线恢复和下载。授权仅在钥匙串中，业务日志位于 `~/Library/Application Support/ComfyAM/jobs.sqlite3`。本机组件通过标准输入接收请求，不传递密钥给 CLI。
-4. 两部实体 Mac 处于同一出口 IP，使用企业批准的设备测试流程验证凭据不可迁移，确认旧证书、撤销、换网时请求全部拒绝。实测前禁止将 CLI 适配测试、网页模拟或 Swift 语法检查视作通过。
+- 沿用已有网页登录所需的系统信任和员工证书。必须具备独立可信的不可迁移证明和有效登记。旧 `register.command.in` 曾使用可导出的临时材料，不能仅凭导入参数或客户端自报放行。不符合要求的设备拒绝申请，不能把缺少设备证明改成仅校验 IP。
+- 仅在与正式服务无路由的独立验收网络中模拟固定域址，使用测试 CA、合成员工和独立设备登记。两种处理器分别在无 Python、无旧客户端、无管理员权限的 Mac 上，用 Safari 及 Chromium 验证画布申请、下载、系统解压、打开、钥匙串授权、应用路径随机化、断线后重新下载、重复打开与过期。不得移除隔离属性或关闭 Gatekeeper。
+- 员工双击应用触发 mTLS 领取，本机 `WhenUnlockedThisDeviceOnly` 项禁止同步，随后 `/am/api/me` 确认。网页只能下载统一包和读取状态。认证成功后验证再次打开、移动、撤销与升级。确认没有重复签发。CLI 与 SDK 的请求记录在 `~/Library/Application Support/ComfyAM/jobs.sqlite3`。
+- 从已验签应用运行 `Contents/MacOS/comfy-am doctor --json`。验证网页退出和重启后查询节点、上传、无付费执行、恢复与下载。通过两台同出口 IP 的实体 Mac 验证复制应用、普通配置或凭据无法转移授权。检查证书歧义、撤销、换网和不可信包均被拒绝。浏览器下载模拟与语法检查不能替代上述验收。
