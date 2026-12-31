@@ -6,7 +6,7 @@
     "dispatcher": "c0150e9f682bc91e9ad6a36e41321d9f53a970ae46152a423d6be4f4127bb0a4",
     "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
     "frontend": "4a19a542f296e08145ab3637e84e39ffd633dc54d691c64c973b2eb5a5456f84",
-    "gateway": "069d7f0220d628b9e65edb58b901b8432d9b38a2d8900bf4671cf591324d143e",
+    "gateway": "375c45e3d4f3006f687571127bf47b1ffc3086f288fc1132339d3deec04115da",
     "plugins": "74528f85350410eb5c8895553a06730e34b442016585ddf162d46827bebcfaab",
     "providers": "d633d806c76148e42527ca15770a2264aac8c1885180b9f94d68fbfa91ee4640",
     "python": "06bed46ef147056d344fd1f4df40043270874eb562950ca178ef902b75e9d02d",
@@ -19,12 +19,12 @@
     "isolation": "netns",
     "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
     "passed": true,
-    "ref": "1f799522177222de90991c28c7170536190fd1be"
+    "ref": "14e1fe53e4ccd9b41c54eb9cc8f0676a6d81cd91"
   },
   "known_issues": [
     "Employee gateway restarts invalidate existing staff login cookies."
   ],
-  "migration": "90fc13a4f0917c6e8b9b04ffe2a718e29e41bc7fce64b03a6fe9c371474b7fe2",
+  "migration": "65cf47e74db335de078e17b9fa765ed91d4a2c74f852e0eefc03983e5300f8e8",
   "normalized": {
     "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
@@ -59,7 +59,8 @@
     "114 员工 API 入口与八台实例已核对，维护结束。程序访问和专用提交已开启，单人上限 1。未授予任何员工或设备资格，未部署 Mac 包，未验证设备拒绝。",
     "7f83b2c 员工 API 接入原直连保护。8 个 Worker 更新后独立迁移网关、监控、策略和调度服务。4 人各 2 单，全局 8，网页固定预留 0、网页优先，每人提交和上传各间隔 60 秒。保留设备证明和原权限。",
     "9cadaf8 仅更新员工网关和监控四文件、通用客户端和包摘要。Worker 与调度器保留 7f83b2c 挂载，21 份文件与新主干一致。Mac Python 版已开放试用，未完成真机验证。",
-    "1f79952 更新员工接入说明、通用客户端及双平台摘要，仅重启员工网关。Worker 与调度器保留 7f83b2c 挂载，21 份文件与新主干一致。Mac Python 版已开放试用，未完成真机验证。"
+    "1f79952 更新员工接入说明、通用客户端及双平台摘要，仅重启员工网关。Worker 与调度器保留 7f83b2c 挂载，21 份文件与新主干一致。Mac Python 版已开放试用，未完成真机验证。",
+    "14e1fe5 增加 Mac 设备实连自检、独立 systemd 领取凭据并更新双平台客户端摘要，仅重启员工网关。Worker 与调度器保留 7f83b2c 挂载，21 份文件与新主干一致。Mac Python 版已开放试用，未完成真机验证。"
   ],
   "ports": [
     8180,
@@ -72,9 +73,9 @@
     8187
   ],
   "recorded_date": "2026-12-31",
-  "ref": "1f799522177222de90991c28c7170536190fd1be",
+  "ref": "14e1fe53e4ccd9b41c54eb9cc8f0676a6d81cd91",
   "scope": "114-workers",
-  "source_base": "1f799522177222de90991c28c7170536190fd1be",
+  "source_base": "14e1fe53e4ccd9b41c54eb9cc8f0676a6d81cd91",
   "source_overrides": {},
   "status": "production-recorded",
   "units": {
@@ -90,7 +91,7 @@
   "versions": {
     "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
     "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
-    "shared": "2459031014ebb83a76b389f7bdae74e4346439c8c2db8c1cf59d27dcd2a390ce",
+    "shared": "53e45b1e38f27ba7b46c00e738bedfd42bc3e453bd78b7218e78e37f921f5412",
     "worker": {
       "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
