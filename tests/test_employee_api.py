@@ -343,6 +343,32 @@ async def test_https_identity(staff,tmp_path,monkeypatch):
             assert employee_jobs.find(path)==[]
             with auth.store.db() as db:
                 assert api.current(db,'u')['ip']=='127.0.0.1'
+        # Retain the pool's validated batch diagnostics all the way to the employee HTTPS response.
+        from contextlib import closing
+        from aiohttp import web
+        from deploy.pool_dispatch import diagnostics
+        from monitor import canvas_114
+        from monitor.source import Source
+        job,_=employee_jobs.reserve(path,dict(uid='u',key='tag',device='tag'),1,'batch-size',{},1)
+        async def failed(request,*args,**kwargs):
+            assert request.path=='/api/jobs/'+job
+            return web.json_response(dict(status='failed',id=job))
+        monkeypatch.setattr(canvas_114,'dispatch',failed)
+        async with aiohttp.ClientSession() as session:
+            for count,w,h,suggestion in [(8,1920,2562,'6 张以内'),(2,5000,5000,'请降低图片分辨率。')]:
+                details=dict(count=count,width=w,height=h,channels=3,actual=(count*w*h*12+1023)//1024,limit=384*1024)
+                receipt=dict(node_id='3',node_type='ComfyUI-Seedream 5.5',error_code='tensorlimit',details=details)
+                row=dict(sequence=1,prompt_id=job,owner_id='u',status='failed',submitted_at=time.time(),
+                         request_source='api',ingress_port=443,diagnostic_error=diagnostics(job,receipt))
+                Source(path).diagnose_rows([row])
+                with closing(employee_jobs.connect(path)) as db,db:
+                    Index.upsert(db,[row],time.time())
+                r=await session.get(base+'/api/jobs/'+job,ssl=client,headers=headers)
+                assert r.status==200
+                item=await r.json()
+                assert item['error_code']=='tensorlimit' and item['request_id']=='batch-size'
+                assert f'{w}×{h}' in item['summary'] and suggestion in item['suggestion']
+                assert not item['reconciliation_required'] and not employee_jobs.find(path,'v',job=job)
         assert token not in str(report(auth.store,{}))
     finally:
         await site.close()

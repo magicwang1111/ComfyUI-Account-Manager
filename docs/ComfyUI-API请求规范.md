@@ -284,5 +284,6 @@ SDK 在联网前持久保存独立编号和内容摘要。`Idempotency-Key` 为 
 |`PROGRAMMATIC_API_DISABLED`、`api_prompt_paused`|全局关闭程序访问，或仅禁止新增提交。暂停时按原编号查询和下载|
 |`api_inflight_limit`、`request_rate`、`uploads_limit`、`streams_limit`|429。遵守 Retry-After。已提交或存在不确定性时先核对。Worker 返回的 `queue_full` 已占用该编号，保留拒绝结果|
 |`canvas_format`、`workflow_validation_failed`、`invalid_media`、`image_dimensions`、`too_large`|检查格式、错误节点、原生错误类型、媒体引用和限制|
+|任务详情 `error_code=tensorlimit`|该节点输入张量超限。查看 `summary` 中的张数、尺寸和大小，按 `suggestion` 缩小批次或降低分辨率。单张已超限时只减张数无效。先核对其他节点是否已有回执，禁止自动重提整个工作流。|
 |`waiting_external`、`waiting_disk`、`resuming`|仍是原任务，等待调度器推进，不重新提交|
 |`processing`、`handoff`、`reconciliation_required`、`service_unavailable`|按原请求核对。即使标为 failed，若需核对，优先查原厂受理、结果和交付证据。禁止重新生成代替下载|
