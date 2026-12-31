@@ -1,0 +1,44 @@
+{
+  "draining": [],
+  "healthy_workers": 8,
+  "old_pids": {
+    "dispatch": 467030,
+    "monitor": 467024,
+    "policy": 467005,
+    "staff": 467031
+  },
+  "original_policy": true,
+  "reports": {
+    "groups": 30,
+    "historical": [
+      [
+        null,
+        "受理状态不明"
+      ],
+      [
+        null,
+        "受理状态不明"
+      ]
+    ],
+    "sample": "wantotal",
+    "stage": [
+      "提交前校验",
+      "本次节点调用未提交",
+      "修正输入后运行"
+    ]
+  },
+  "resume_timers": 0,
+  "shared_files": 5,
+  "upload_healthy": true,
+  "web_submit": true,
+  "worker_backups": [
+    "8180",
+    "8181",
+    "8182",
+    "8183",
+    "8184",
+    "8185",
+    "8186",
+    "8187"
+  ]
+}

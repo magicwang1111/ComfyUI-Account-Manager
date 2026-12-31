@@ -2,8 +2,8 @@
   "approved_changes": {
     "node VHS_LoadImagePath required/image": "I compared raw registrations from the prior release, a fresh stable Worker and the candidate. All three list the same nine image extensions in different orders. Sorting only vhs_path_extensions gives identical complete VHS_LoadImagePath descriptions."
   },
-  "baseline": "402069194328656d54eb3f2725702363646f2ded95f2845525068408313e6cd7",
-  "candidate": "aefa85a04b96e228f1cfde0530019f2586be3c391ccc39822c04b2b399e48764",
+  "baseline": "61ef3d1d3a9308859903a08b6c9992cc8bc8c190e3990d79ed1be6b65fd28596",
+  "candidate": "9c9fe4f36e7566301398300beaec9599fce0c038c84cf349c281df16b2c029a2",
   "checks": {
     "admin_audit": "5cfe9a9713bd89d401670e700696cfa3865372ebcc9da5a9e834ea9997054dd1",
     "billing": "273b798136a50f36483fb328713d665ffb9afdad54e9b2936bbaffb569dbd49e",
@@ -21,9 +21,11 @@
     "workflow_replay": "52dc261449fa959947398ea5295df3ad7254336f9f52764949475a80e8703dc8",
     "workspace_isolation": "e16f134570a821c44d9eff8c6aa7228bd1722df494a207ed6d1ebaada5f47498"
   },
-  "dependency_reason": "Seven Worker files change for input validation and error reporting. Production bootstrap and shared fingerprints match the recorded baseline. Keep shared components unchanged during the rolling update. Use the release gate, save original units, drain eligible Workers one at a time and verify PID, heartbeat and PNG. For rollback restore saved units on drained Workers and repeat acceptance. Preserve the queue, receipts and recovery state. Never resubmit jobs or restore a whole database. Review shared dispatcher, monitor and frontend migration separately. Leave provider services and employee gateway processes intact.",
+  "dependency_reason": "Shared migration 223bc09f13d7ad091628d7b9bff45125f4331528f3bd6e397ffcd527e9f2ab0d binds the previously approved 15 checks and unchanged Worker snapshots to shared fingerprint 76a3e40181c19beb1eba2891d061e553b609f3c6d6cb4d71e992729f2250f95b. Independent live checks matched process-visible code, backups, eight heartbeats, preserved policy digest and the verified six-plus-two assignment. The dispatcher gained optional bounded diagnostics. Monitor and canvas assets changed. The scheduler store, schema, employees gateway process, provider services and bootstrap are unchanged. Ten retained jobs were checked across the migration. This is a Worker rollback baseline during a mixed rollout. Rerun release-check under the new review and use deploy/stage_114_pool.py rolling-update only for the remaining 8183 and 8184, one eligible Worker at a time. Skip busy homes, executing, queued, parked, recovering and undelivered work. Verify PNG, PID, heartbeat, mounted files, result retrieval, release and dispatch restoration. Stop on failure, isolate and restore only the saved unit of an eligible drained Worker, then repeat checks. Keep the migrated shared fingerprint fixed throughout. Never restore a full database or resubmit jobs. Promote only after all eight match and pass final acceptance.",
+  "migration": "223bc09f13d7ad091628d7b9bff45125f4331528f3bd6e397ffcd527e9f2ab0d",
   "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
   "paid_calls": 0,
+  "prior_review": "23d7dda7454ea6e828e296e9aadb1ea75cbc8989",
   "reviewer": "Codex independent reviewer /root/release_review",
   "rollback": "54bff6adf202669c002bbb7fc91f437229363e9b"
 }
