@@ -120,6 +120,7 @@ def claim_rules():
 class PoolGuard:
     """Fetch pressure before taking the queue writer. No RPC under SQLite locks."""
     def __init__(self, store, capacity, read=claim_rules):
+        self.possible_upload = store.possible_pool_upload
         self.capacity, self.read = capacity, read
         self.root = Path(store.database).parent
         self.locked = False
@@ -167,7 +168,7 @@ class PoolGuard:
             if not rules or not 0 <= now-rules['at'] < rules['ttl']:
                 # No new claims without current evidence. A parked execution already
                 # holds its disk reservation and may recover one at a time.
-                if not resume:
+                if not resume or self.possible_upload(now):
                     return False
                 rules = dict(config=dict(workers=4,running=1,user_tasks=1,tasks=1,
                                          web_uploads=1,heavy=1),uploads=0,web=0)

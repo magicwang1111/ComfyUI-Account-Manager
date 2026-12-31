@@ -234,6 +234,19 @@ class SchedulerStore:
         connection.execute("PRAGMA foreign_keys=ON")
         return connection
 
+    def mark_pool_upload(self):
+        # The shared lock inode starts empty. Refresh a one-byte marker BEFORE granting
+        # or extending a lease. If policy disappears the dispatcher can still wait out
+        # the last possible 180 s lease. No identities or queue state are duplicated.
+        fd = os.open(self.database+'.employee.lock',os.O_WRONLY|os.O_NOFOLLOW)
+        with os.fdopen(fd,'wb',buffering=0) as marker:
+            if marker.write(b'U')!=1:
+                raise OSError('Upload marker unavailable')
+
+    def possible_pool_upload(self, now):
+        marker = os.stat(self.database+'.employee.lock',follow_symlinks=False)
+        return marker.st_size>0 and now < marker.st_mtime+181
+
     @contextmanager
     def admission_lock(self, *, timeout=0):
         # 114 runs on one Linux host. Both services see the same jobs directory.

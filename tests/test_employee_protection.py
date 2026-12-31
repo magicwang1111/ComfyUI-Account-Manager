@@ -445,3 +445,25 @@ async def test_four_employee_https_admissions(guarded,staff,tmp_path,monkeypatch
                 assert counts==dict.fromkeys('cdef',1 if reserve else 2)
         finally:
             await site.close()
+
+
+def test_outage_respects_upload_renewal_before_parked_claim(guarded):
+    store,ready,g=guarded
+    job=add(store,'a')
+    port,_,claim,_=pool.next_job(store,ready,0)
+    store.suspend(job,port,claim_id=claim,keep_last_port=True)
+    key=g.admit('b','upload')['key']
+    assert store.resume(job,expected_round=1)
+    def unavailable():
+        raise OSError
+    pool.PoolGuard(store,scheduler.direct_capacity,unavailable)
+    assert not pool.next_job(store,ready,0)
+    path=store.database+'.employee.lock'
+    old=time.time()-200
+    os.utime(path,(old,old))
+    assert g.renew(key,upload=True)
+    assert not pool.next_job(store,ready,0)
+    g.finish(key,1)
+    assert not pool.next_job(store,ready,0)
+    os.utime(path,(old,old))
+    assert pool.next_job(store,ready,0)[1]==job

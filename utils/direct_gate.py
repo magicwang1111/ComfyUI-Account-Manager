@@ -745,6 +745,8 @@ class ResourceGate:
                 # Only budget a second probe if a channel is actually available.
                 if reason := self.check(c, kind, active, evidence):
                     return deny(reason, 120)
+                if self.employee_pool:
+                    self.scheduler.mark_pool_upload()
                 db.execute('INSERT OR REPLACE INTO api_uploads VALUES(?,?,1)', (owner, now))
                 c['limits'] = self.store.media_limits(cfg)
             elif kind in ('task', 'prompt'):
@@ -858,9 +860,19 @@ class ResourceGate:
             db.execute('INSERT INTO direct_calls VALUES(?,?,?,?,?,0)', (key, owner, 'web', now, now+180))
         return key
 
-    def renew(self, key):
-        now = self.clock()
+    def renew(self, key, *, upload=False):
+        if upload and self.employee_pool:
+            with self.scheduler.admission_lock(timeout=1) as locked:
+                if not locked:
+                    return 0
+                return self._renew(key,True)
+        return self._renew(key,False)
+
+    def _renew(self,key,mark):
         with self.store.connect(True) as db:
+            now = self.clock()
+            if mark:
+                self.scheduler.mark_pool_upload()
             return db.execute('UPDATE direct_calls SET expires=? WHERE id=? AND expires>?', (now+180, key, now)).rowcount
 
     def audit_prompt(self, owner, entry):

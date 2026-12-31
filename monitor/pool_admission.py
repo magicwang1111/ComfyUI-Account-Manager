@@ -105,7 +105,7 @@ def operate(gate, errors, action, data):
         gate.interrupted(owner,code,{'port':443},row[0])
         status, message = errors[code]
         return dict(error=code,status=status,message=message,delay=30)
-    return {'ok':bool(gate.renew(key))}
+    return {'ok':bool(gate.renew(key,upload=row[0]=='upload'))}
 
 
 def service(gate, gateway_uid, errors, pressure):
