@@ -276,10 +276,18 @@ async def test_https_identity(staff,tmp_path,monkeypatch):
             write_policy(db,'',dict(pause_api_submit=False))
         async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(local_addr=('127.0.0.2',0))) as moved:
             headers['X-Forwarded-For']='127.0.0.1'
-            for method,route in [('GET','/am/api/me'),('GET','/view'),('GET','/api/jobs'),('GET','/object_info'),
-                                 ('POST','/upload/image'),('POST','/am/api/prompt')]:
+            from monitor.employee_http import GET,POST
+            job='00000000-0000-4000-8000-000000000000'
+            routes=[('GET',s) for s in GET]+[('POST',s) for s in POST]+[
+                ('GET','/object_info/EmptyImage'),('GET','/history/'+job),('GET','/api/jobs/'+job),
+                ('GET','/am/api/requests/recover'),('POST','/am/api/jobs/'+job+'/cancel')]
+            headers.update({'X-Real-IP':'127.0.0.1','Forwarded':'for=127.0.0.1','X-AM-Peer':'127.0.0.1'})
+            for method,route in routes:
                 r=await moved.request(method,base+route,ssl=client,headers=headers)
                 assert r.status==403 and (await r.json())['error']=='api_ip_denied'
+            assert employee_jobs.find(path)==[]
+            with auth.store.db() as db:
+                assert api.current(db,'u')['ip']=='127.0.0.1'
         assert token not in str(report(auth.store,{}))
     finally:
         await site.close()

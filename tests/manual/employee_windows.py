@@ -60,6 +60,12 @@ def test(root,port):
                 capture_output=True,timeout=20,check=True)
         assert token.encode() not in result.stdout+result.stderr
         return json.loads(result.stdout)
+    assert run('GET','/am/api/me')=={'error':'local_auth'}
+    sample.write_text(source.replace("@([pscustomobject]@{Thumbprint='synthetic'})",
+                        "@([pscustomobject]@{Thumbprint='a'},[pscustomobject]@{Thumbprint='b'})"),'ascii')
+    assert run('ACTIVATE','/am/api/me')=={'error':'multiple_devices'}
+    assert not (root/'credential.dpapi').exists()
+    sample.write_text(source,'ascii')
     for _ in range(2):
         assert run('ACTIVATE','/am/api/me')=={'username':'测试员工'}
         assert token.encode() not in (root/'credential.dpapi').read_bytes()
