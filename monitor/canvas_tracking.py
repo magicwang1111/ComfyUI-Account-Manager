@@ -227,7 +227,7 @@ async def observe(slot,prompt_id):
                 return None
             data=await response.json()
             if (isinstance(data,dict) and data.get('id')==prompt_id and
-                    data.get('status') in (*TERMINAL,'queued','running','missing')):
+                    data.get('status') in (*TERMINAL,'queued','running','waiting','missing')):
                 result = {k:data.get(k) for k in ('status','start_ms','end_ms')}
                 if result['status'] == 'failed':
                     fields = failure_fields(data)

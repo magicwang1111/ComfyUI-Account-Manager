@@ -52,13 +52,21 @@ class PoolTracker(Tracker):
         with closing(monitor_connection(self.path)) as db, db:
             if data['status'] in ('rejected', 'acknowledged'):
                 state = 'accepted' if data['status']=='acknowledged' else 'rejected'
-                db.execute('UPDATE employee_jobs SET state=? WHERE prompt_id=?', (state,prompt_id))
+                db.execute("UPDATE employee_jobs SET state=? WHERE prompt_id=? AND state IN ('processing','handoff')",
+                           (state,prompt_id))
                 db.execute('DELETE FROM canvas_pending WHERE prompt_id=?', (prompt_id,))
             elif data['status'] == 'missing':
                 db.execute('UPDATE canvas_pending SET missing_since=coalesce(missing_since,?),due=? WHERE prompt_id=?',
                            (now, now+10, prompt_id))
+                # Discard only the automatic handoff after the existing one-day window. Keep the
+                # reservation forever. Never replay a graph, even if the client retries that ID.
+                db.execute("""UPDATE employee_jobs SET state='unconfirmed_closed' WHERE prompt_id=?
+                           AND state IN ('processing','handoff') AND NOT EXISTS (SELECT 1 FROM jobs WHERE prompt_id=?)
+                           AND EXISTS (SELECT 1 FROM canvas_pending WHERE prompt_id=? AND missing_since<?)""",
+                           (prompt_id,prompt_id,prompt_id,now-86400))
                 db.execute('DELETE FROM canvas_pending WHERE prompt_id=? AND missing_since<?', (prompt_id, now-86400))
             else:
+                db.execute("UPDATE employee_jobs SET state='handoff' WHERE prompt_id=? AND state='processing'", (prompt_id,))
                 db.execute('UPDATE canvas_pending SET due=?,missing_since=NULL WHERE prompt_id=?', (now+5, prompt_id))
 
     def due(self):

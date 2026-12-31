@@ -214,7 +214,8 @@ async def route(request, auth, tracking, uploads, slots):
         return response
     data = json.loads(response.body)
     if response.status>=400:
-        return error(data.get('error','media_request_failed'),response.status)
+        code=data.get('error')
+        return error(code if isinstance(code,str) and code in MESSAGES else 'media_request_failed',response.status)
     if path.startswith('/api/jobs/'):
         job = path.split('/')[-1]
         rows = await asyncio.to_thread(jobs.find,tracking.path,uid,job=job)
@@ -224,6 +225,12 @@ async def route(request, auth, tracking, uploads, slots):
                          'node_type','reason_code','summary','suggestion','error_code','cancellable'):
                 data[name]=row[name]
             data['prompt_id']=job
+            if data.get('status') in ('completed','failed','cancelled'):
+                data.update(detail_status=data['status'],cancellable=False)
+            elif data['detail_status'] in ('accepted','handoff') and data.get('status'):
+                data['detail_status']=data['status']
+            data['reconciliation_required']=(data['detail_status']=='reconciliation_required' or
+                                             row['error_code'] in ('unconfirmed','received'))
     return web.json_response(nodes.public(data))
 
 

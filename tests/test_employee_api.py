@@ -280,3 +280,22 @@ def test_fail_closed_and_mfa_reset(staff,monkeypatch):
         assert db.execute("SELECT state FROM api_keys WHERE id='k'").fetchone()[0]=='revoked'
     with pytest.raises(Denied,match='revoked'):
         api.authorize(auth,ctx,headers,'me')
+
+
+def test_interrupted_reservation(tmp_path):
+    from monitor import employee_jobs as jobs, pool_gateway, canvas_tracking
+    from monitor.store import Store
+    path=Store(tmp_path/'index').path
+    canvas_tracking.install(path)
+    tracker=pool_gateway.PoolTracker(path,None)
+    identity=dict(uid='u',key='tag',device='tag')
+    def reserve(rid):
+        return jobs.reserve(path,identity,1,rid,{},1)
+    job,_=reserve('interrupted')
+    tracker.update(job,{'status':'missing'},time.time()-86401)
+    tracker.update(job,{'status':'missing'},time.time())
+    assert jobs.lookup(path,'u','interrupted')['state']=='reconciliation_required'
+    assert reserve('interrupted')==(job,False)
+    next_job,_=reserve('next')
+    tracker.update(next_job,{'status':'queued'},time.time())
+    assert jobs.lookup(path,'u','next')['prompt_id']==next_job

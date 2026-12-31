@@ -14,6 +14,14 @@ SCHEMA = '''CREATE TABLE IF NOT EXISTS employee_jobs(
  key_tag TEXT NOT NULL, device_tag TEXT NOT NULL, created REAL NOT NULL, state TEXT NOT NULL,
  hits INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(uid,request_id));
  CREATE INDEX IF NOT EXISTS employee_recent ON employee_jobs(uid,created);
+ CREATE TRIGGER IF NOT EXISTS employee_terminal_insert AFTER INSERT ON jobs
+ WHEN NEW.status IN ('completed','failed','cancelled') BEGIN
+ UPDATE employee_jobs SET state=NEW.status WHERE prompt_id=NEW.prompt_id AND uid=NEW.owner_id;
+ END;
+ CREATE TRIGGER IF NOT EXISTS employee_terminal_update AFTER UPDATE OF status ON jobs
+ WHEN NEW.status IN ('completed','failed','cancelled') BEGIN
+ UPDATE employee_jobs SET state=NEW.status WHERE prompt_id=NEW.prompt_id AND uid=NEW.owner_id;
+ END;
 '''
 ID = r'[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,127}'
 JOIN = ''' FROM employee_jobs e LEFT JOIN jobs j ON j.prompt_id=e.prompt_id AND j.owner_id=e.uid '''
@@ -48,7 +56,7 @@ def reserve(path, identity, slot, rid, body, limit):
             db.execute('UPDATE employee_jobs SET hits=hits+1 WHERE prompt_id=?', (row['prompt_id'],))
             return row['prompt_id'], False
         # Missing monitor evidence counts against the cap, including externally waiting orders.
-        count = db.execute('SELECT count(*)'+JOIN+""" WHERE e.uid=? AND e.state!='rejected' AND
+        count = db.execute('SELECT count(*)'+JOIN+""" WHERE e.uid=? AND (j.status IS NOT NULL OR e.state NOT IN ('rejected','completed','cancelled','failed','unconfirmed_closed')) AND
                 (j.status IS NULL OR j.status NOT IN ('completed','failed','cancelled'))""", (uid,)).fetchone()[0]
         if count >= limit:
             raise Denied('api_inflight_limit', 429)
@@ -75,7 +83,8 @@ def find(path, uid=None, *, rid=None, job=None, limit=100):
         rows = [dict(row) for row in db.execute(sql, (*args,limit))]
     for row in rows:
         state = row['status'] or row['state']
-        if state=='processing' and time.time()-row['created']>60 or state=='worker_lost':
+        if (state in ('processing','handoff','accepted') and time.time()-row['created']>60
+                or state in ('worker_lost','unconfirmed_closed')):
             state='reconciliation_required'
         row['detail_status'] = ('waiting_external' if state=='waiting' else 'waiting_disk' if row['disk_wait'] and
                                 state=='queued' else 'resuming' if row['wait_round'] and state=='queued' else state)
@@ -89,6 +98,6 @@ def lookup(path, uid, rid):
     if not rows:
         raise Denied('request_not_found', 404)
     row = rows[0]
-    known = row['state']=='accepted' or row['status'] is not None
+    known = row['state'] in ('handoff','accepted','completed','failed','cancelled') or row['status'] is not None
     return dict(request_id=rid, prompt_id=row['prompt_id'] if known else None,
-                state='accepted' if known else row['detail_status'], retryable=False)
+                state='accepted' if known else row['detail_status'], detail_status=row['detail_status'], retryable=False)
