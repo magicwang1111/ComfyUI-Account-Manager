@@ -39,6 +39,8 @@ def validate(uid, changes):
             raise ValueError("mfa")
         if key == "mode" and value not in ("observe", "enforce", "emergency"):
             raise ValueError("mode")
+        if key=="employee_inflight" and value>7:
+            raise ValueError("range")
         if type(value) is int and not 1 <= value <= 100000:
             raise ValueError("range")
         if isinstance(value, list):

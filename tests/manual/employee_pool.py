@@ -16,18 +16,33 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT),str(ROOT/'tests'),str(ROOT/'client')]
 
 
-def worker(state,port):
+def worker(state,port,standby=None):
+    if standby is not None and not standby.wait(240):
+        return
+    old = port in OLD
+    if old:
+        assert 'deploy' not in sys.modules
+        sys.path.insert(0,sys.argv[2])
+    from deploy import native_media
+    assert Path(native_media.__file__).resolve().parent.parent==(Path(sys.argv[2]) if old else ROOT)
+    native_media.BASE=state.parent/'native'
+    os.environ.update(AM114_NATIVE_ACCOUNTS=str(state.parent/'accounts.json'),AM114_NATIVE_PORT=str(port))
+    for name in ('employee-a','employee-b'):
+        (native_media.BASE/'input'/name).mkdir(parents=True,exist_ok=True)
+        (native_media.BASE/'temp'/str(port)/'temp'/name).mkdir(parents=True,exist_ok=True)
+    (native_media.BASE/'output').mkdir(parents=True,exist_ok=True)
     import execution,server,nodes,folder_paths
     from app.assets.manager import default_asset_manager
     from aiohttp import web
     from deploy import pool_worker,canvas_114,canvas_workspace,business_nodes,pool_home,canvas_media
     import shutil
+    assert Path(pool_worker.__file__).resolve().parent==Path(native_media.__file__).resolve().parent
     canvas_media.FFMPEG,canvas_media.FFPROBE=shutil.which('ffmpeg'),shutil.which('ffprobe')
     loop=asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    state.mkdir()
+    state.mkdir(exist_ok=True)
     for name in ('input','output','temp','user'):
-        (state/name).mkdir()
+        (state/name).mkdir(exist_ok=True)
         getattr(folder_paths,'set_'+name+'_directory')(str(state/name))
     manager=default_asset_manager()
     s=server.PromptServer(loop,manager)
@@ -59,7 +74,7 @@ def worker(state,port):
             assert prompt=='synthetic'
             result=invoke(w.plan,WAN,'20')
             with (state.parent/'rounds.log').open('a') as f:
-                print(port,w.plan.prior['round'],file=f)
+                print(port,w.plan.prior['round'],'old' if old else 'new',file=f)
             if result is None:
                 return {'ui':{},'result':()}
             assert result==('20',)
@@ -87,7 +102,7 @@ def worker(state,port):
     loop.run_until_complete(run())
 
 
-def exercise(tmp,base,pem,auth,ctx,otp,pool,index,restart,fp2):
+def exercise(tmp,base,pem,auth,ctx,otp,pool,index,restart,fp2,restart_home):
     import requests
     from PIL import Image
     from monitor.security import employee
@@ -210,8 +225,16 @@ def exercise(tmp,base,pem,auth,ctx,otp,pool,index,restart,fp2):
     rounds=[line.split() for line in (tmp/'rounds.log').read_text().splitlines()]
     print('worker rounds',rounds,flush=True)
     assert len((tmp/'exchange.log').read_text().splitlines())==1
-    assert len(rounds)==2 and rounds[0][0]!=rounds[1][0] and rounds[1][1]=='1'
+    assert [(int(p),int(n)) for p,n,_ in rounds]==[(8182,0),(8180,1)]
+    assert all((version=='old')==(int(p) in OLD) for p,_,version in rounds)
     assert len(downloaded)==1 and Path(downloaded[0]).read_bytes()==(tmp/'片段.mp4').read_bytes()
+    assert '/employee-a/' in replay.outputs()[0]['subfolder']
+    with requests.Session() as peer:
+        peer.trust_env=False
+        peer.cert=str(tmp/'other'/'pair.pem')
+        peer.verify=str(pem)
+        peer.headers.update(other.headers)
+        assert peer.get(base+'/view',params=replay.outputs()[0],timeout=10).status_code==403
     from concurrent.futures import ThreadPoolExecutor
     def repeat(i):
         with requests.Session() as parallel:
@@ -251,11 +274,50 @@ def exercise(tmp,base,pem,auth,ctx,otp,pool,index,restart,fp2):
         assert c.job(replay.prompt_id)['wait_round']==1
     finally:
         source.close()
+    # Saturate the actual per-account queue with distinct requests, with dispatch gated only in this fixture.
+    from tools.rolling_restart_idle import drain_workers
+    ports=(8180,8181,8182)
+    drain_workers(tmp/'scheduler.sqlite3',ports,True)
+    try:
+        assert c.capabilities()['inflight']==7
+        waiting=[c.submit(graph,'queued-'+str(n)) for n in range(7)]
+        try:
+            c.submit(graph,'overflow')
+            raise AssertionError('expected backpressure')
+        except APIError as exc:
+            assert exc.data['error']=='api_inflight_limit'
+        with requests.Session() as web_user:
+            web_user.trust_env=False
+            web_user.cert=client.cert
+            web_user.verify=client.verify
+            web_user.headers.update(Origin=base,Cookie='trial=web')
+            assert web_user.get(base+'/api/object_info',timeout=10).ok
+            assert web_user.get(base+'/api/history/'+second.prompt_id,timeout=10).ok
+            assert web_user.get(base+'/api/view',params=second.outputs()[0],timeout=10).ok
+            spare=web_user.post(base+'/api/prompt',json=dict(prompt=graph),timeout=10)
+            assert spare.status_code==200
+            web_id=spare.json()['prompt_id']
+        for item in waiting:
+            assert item.cancel()['state']=='cancelled'
+            assert pool.get_job(item.prompt_id)['status']=='cancelled'
+        assert pool.get_job(web_id)['status']=='queued'
+        from deploy.pool_dispatch import cancel_queue
+        assert not cancel_queue(pool)
+    finally:
+        drain_workers(tmp/'scheduler.sqlite3',ports,False)
+    Job(c,web_id).wait(timeout=30,interval=.5)
+    print('PASS 7 queued, next limited, Web slot available, 7 targeted cancellations, Web delivered',flush=True)
+    restart_home()
+    assert c.recover('drop-response').prompt_id==job.prompt_id
+    assert Image.open(job.download_all(tmp/'restored')[0]).size==(64,48)
+    assert Path(replay.download_all(tmp/'restored')[0]).read_bytes()==(tmp/'片段.mp4').read_bytes()
+    assert len((tmp/'exchange.log').read_text().splitlines())==1
+    print('PASS native account media, home process killed and restored, persisted history and bytes',flush=True)
     print('PASS 100 HTTPS submissions, one scheduler job, one synthetic exchange, real MP4 download',flush=True)
     print('PASS native CPU, shared dispatcher, raw media, disconnect, pause, download. paid_calls=0',flush=True)
 
 
-async def trial(tmp,children):
+async def trial(tmp,children,standby):
     from aiohttp import web
     from aiohttp.test_utils import TestServer,unused_port
     from monitor import canvas_114,canvas_accounts,pool_gateway,canvas_tracking,staff_114
@@ -282,7 +344,7 @@ async def trial(tmp,children):
     index=Store(tmp/'monitor.sqlite3')
     canvas_tracking.install(index.path)
     pool=scheduler.SchedulerStore(tmp/'scheduler.sqlite3',resource_concurrency_limits={'api':2})
-    pool_dispatch.PORTS=(8180,8181)
+    pool_dispatch.PORTS=(8180,8181,8182)
     endpoints={p:(str(tmp/str(p)/'editor.sock'),os.getuid()) for p in pool_dispatch.PORTS}
     for _ in range(200):
         if all(Path(e[0]).exists() for e in endpoints.values()):
@@ -295,7 +357,7 @@ async def trial(tmp,children):
     await web.UnixSite(runner,queue).start()
     canvas_accounts.account=partial(canvas_accounts.account,path=tmp/'assign.sqlite3')
     session=canvas_114.worker_session
-    canvas_114.worker_session=lambda path,workspace:session(endpoints[8180][0],workspace)
+    canvas_114.worker_session=lambda path,workspace:session(endpoints[8181][0],workspace)
     from monitor import employee_http
     employee_http.SOCKET=queue
     def web_session(ctx,cookies):
@@ -315,20 +377,36 @@ async def trial(tmp,children):
             auth.pickup=Fernet(Fernet.generate_key())
             auth.store.initialize()
         tracker=pool_gateway.PoolTracker(index.path,auth,post=partial(pool_gateway.enqueue,path=queue))
-        app=staff_114.application(auth,host,['127.0.0.1/32'],'shared',tracking=tracker)
+        app=staff_114.application(auth,host,['127.0.0.1/32'],'shared',slots=(2,),tracking=tracker)
         site=TestServer(app,port=port)
         await site.start_server(ssl=tls)
     def restart():
         asyncio.run_coroutine_threadsafe(start(),loop).result(10)
+    def restart_home():
+        home=children[1]
+        home.kill()
+        home.join(5)
+        assert not home.is_alive()
+        sock=Path(endpoints[8181][0])
+        sock.unlink(missing_ok=True)
+        standby.set()
+        for _ in range(200):
+            if sock.exists():
+                return
+            assert children[-1].is_alive()
+            time.sleep(.1)
+        raise TimeoutError('home restart')
     await start()
     try:
-        await asyncio.to_thread(exercise,tmp,'https://'+host,ca,auth,ctx,otp,pool,index,restart,fp2)
+        await asyncio.to_thread(exercise,tmp,'https://'+host,ca,auth,ctx,otp,pool,index,restart,fp2,restart_home)
     finally:
         await site.close()
         await runner.cleanup()
 
 
 if __name__=='__main__':
+    OLD={int(p) for p in sys.argv[3:]}
+    assert OLD <= {8180,8182}
     assert [n for _,n in socket.if_nameindex()]==['lo'] and not os.environ.get('AM114_NATIVE_ACCOUNTS')
     sys.path.insert(0,str(Path(sys.argv[1]).resolve()))
     from comfy.cli_args import args
@@ -336,11 +414,18 @@ if __name__=='__main__':
     import nodes,server,execution
     with tempfile.TemporaryDirectory(prefix='am-api-') as path:
         root=Path(path)
-        children=[multiprocessing.get_context('fork').Process(target=worker,args=(root/str(p),p)) for p in (8180,8181)]
+        from monitor.canvas_accounts import account
+        registry={account(uid,path=root/'assign.sqlite3',slots=(2,))[1]:name
+                  for uid,name in [('u','employee-a'),('v','employee-b')]}
+        (root/'accounts.json').write_text(json.dumps(registry))
+        ctx=multiprocessing.get_context('fork')
+        standby=ctx.Event()
+        children=[ctx.Process(target=worker,args=(root/str(p),p)) for p in (8180,8181,8182)]
+        children.append(ctx.Process(target=worker,args=(root/'8181',8181,standby)))
         try:
             for child in children:
                 child.start()
-            asyncio.run(trial(root,children))
+            asyncio.run(trial(root,children,standby))
         finally:
             for child in children:
                 if child.pid:
