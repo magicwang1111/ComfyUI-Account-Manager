@@ -33,6 +33,7 @@ function form() {
     panel.replaceChildren();
     add('h2','谷歌身份验证');
     add('p','请输入 Google Authenticator 中新的六位动态验证码。');
+    if (mac) add('p','请允许打开 Comfy AM，API Key 将自动保存在这台 Mac 的钥匙串中。');
     const code = add('input','');
     code.type='password'; code.maxLength=6; code.inputMode='numeric'; code.autocomplete='one-time-code';
     code.setAttribute('aria-label','谷歌动态验证码');
@@ -45,14 +46,23 @@ function form() {
         await show();
     });
     code.onkeydown=e=>{if(e.key==='Enter') verify.click();};
-    button('返回',show); code.focus();
+    button('返回',show); button('关闭',()=>panel.close()); code.focus();
 }
-async function show() {
+function ready(s) {
+    return s.eligible && s.enabled && s.verified && s.device_match && (!s.bound_ip || s.bound_ip===s.ip)
+        && ['inactive','expired'].includes(s.state);
+}
+function caption(s) {
+    entry.textContent = mac && ready(s) ? '申请 API' : 'API 访问';
+}
+async function show(start=false) {
     clearTimeout(timer);
     if (!panel.open) panel.showModal();
     panel.replaceChildren();
     button('关闭',()=>panel.close()).style.float='right';
     const s=await call();
+    caption(s);
+    if (start && mac && ready(s)) return form();
     if (!s.eligible) {
         add('h2','API 未开放'); add('p','请联系管理员开通使用资格'); return;
     }
@@ -99,5 +109,6 @@ async function show() {
     });
 }
 panel.onclose=()=>clearTimeout(timer);
-const entry=button('API 访问',show,document.body);
+const entry=button('API 访问',()=>show(true),document.body);
+if (mac) call().then(caption).catch(()=>{});
 entry.style.cssText+=';position:fixed;bottom:14px;right:16px;z-index:1000;font-size:13px;box-shadow:0 2px 8px #0005';

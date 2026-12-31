@@ -218,3 +218,31 @@ def test_unknown_post_then_denied_lookup_never_reposts(tmp_path):
         rows=batch(c,{'2':dict(class_type='LoadImage',inputs={})},src,tmp_path/'out','2',resume=resume)
         assert [r['state'] for r in rows]==['uploading','sending','new']
         assert attempts==[rows[1]['request_id']]
+
+
+def test_mac_selected_without_exposing_credential(tmp_path,monkeypatch):
+    import comfy_am as sdk
+    from types import SimpleNamespace
+    helper=tmp_path/'Comfy AM.app/Contents/MacOS/ComfyAM'
+    monkeypatch.setattr(sdk,'sys',SimpleNamespace(platform='darwin'))
+    monkeypatch.setattr(Path,'home',classmethod(lambda cls:tmp_path))
+    monkeypatch.setattr(sdk,'MAC_HELPER',helper)
+    client=ComfyClient.from_local_auth()
+    assert client.journal==tmp_path/'Library/Application Support/ComfyAM/jobs.sqlite3'
+    with pytest.raises(APIError) as err:
+        client.me()
+    assert err.value.data['error']=='mac_missing'
+    helper.parent.mkdir(parents=True)
+    helper.touch()
+    calls=[]
+    def run(cmd,**kw):
+        assert cmd==[str(helper),'--rpc'] and kw['creationflags']==0
+        assert b'credential' not in kw['input']
+        calls.append(json.loads(kw['input']))
+        return SimpleNamespace(stdout=b'{"eligible":true}' if len(calls)==1 else b'{"credential":"test-marker"}')
+    monkeypatch.setattr(sdk,'subprocess',SimpleNamespace(run=run,SubprocessError=RuntimeError))
+    assert client.me()['eligible'] and calls[0]['path']=='/am/api/me'
+    with pytest.raises(APIError) as err:
+        client.call('ACTIVATE','/am/api/me')
+    assert err.value.data['error']=='local_auth' and 'test-marker' not in str(err.value.data)
+    assert b'test-marker' not in client.journal.read_bytes()

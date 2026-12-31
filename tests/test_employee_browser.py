@@ -28,7 +28,8 @@ from test_security_http import prepare
 
 
 @pytest.mark.asyncio
-async def test_employee_browser(tmp_path,monkeypatch):
+@pytest.mark.parametrize('mac_ui',[False,True])
+async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
     users,_,store,_=prepare(tmp_path)
     auth=Staff(users)
     ca,signer=issuer()
@@ -107,6 +108,9 @@ async def test_employee_browser(tmp_path,monkeypatch):
         async with async_playwright() as pw:
             browser=await pw.chromium.launch(channel='msedge')
             staff=await browser.new_page(ignore_https_errors=True,client_certificates=[dict(origin=origin,cert=pem.encode(),key=private)])
+            if mac_ui:
+                # Exercise the Mac page copy and one-click path. TLS identity still comes from the fixture.
+                await staff.add_init_script("Object.defineProperty(navigator,'platform',{get:()=> 'MacIntel'})")
             staff.set_default_timeout(15000 if front else 6500)
             if front:
                 await staff.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') else r.abort())
@@ -127,8 +131,11 @@ async def test_employee_browser(tmp_path,monkeypatch):
             await user.get_by_text('允许申请 API').click()
             await user.get_by_text('关闭资格').wait_for()
             await staff.reload()
-            await staff.get_by_role('button',name='API 访问').click()
-            await staff.get_by_text('申请 API').click()
+            if not mac_ui:
+                await staff.get_by_role('button',name='API 访问').click()
+            await staff.get_by_role('button',name='申请 API',exact=True).click()
+            if mac_ui:
+                await staff.get_by_text('钥匙串',exact=False).wait_for()
             await staff.get_by_label('谷歌动态验证码').fill('12345')
             await staff.get_by_text('验证并开通').click()
             await staff.get_by_text('请输入六位数字。').wait_for()
@@ -136,6 +143,9 @@ async def test_employee_browser(tmp_path,monkeypatch):
             await staff.get_by_label('谷歌动态验证码').fill(otp.at(time.time()+offset))
             await staff.get_by_text('验证并开通').click()
             await staff.get_by_text('等待本机工具激活',exact=False).wait_for()
+            await staff.get_by_text('2 小时内完成',exact=False).wait_for()
+            if mac_ui:
+                assert not await staff.get_by_text('下载调用工具').count()
             async with aiohttp.ClientSession() as sdk:
                 r=await sdk.post(origin+'/am/api/activate',ssl=client,headers={'X-AM-Install':'1'})
                 assert r.status==200
@@ -158,7 +168,7 @@ async def test_employee_browser(tmp_path,monkeypatch):
                 assert not (await (await sdk.get(origin+'/am/api/me',headers=h,ssl=client)).json())['submit']
                 staff.on('dialog',lambda d:d.accept())
                 await staff.get_by_text('撤销当前授权').click()
-                await staff.get_by_text('申请 API').wait_for()
+                await staff.locator('dialog[open]').get_by_text('申请 API',exact=True).wait_for()
                 assert (await sdk.get(origin+'/am/api/me',headers=h,ssl=client)).status==401
             await browser.close()
     finally:

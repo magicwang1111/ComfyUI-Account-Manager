@@ -14,11 +14,12 @@ import tempfile
 from urllib.parse import quote, urlencode, parse_qsl
 import uuid
 
-__version__ = '0.1.0'
+__version__ = '0.2.0'
+MAC_HELPER = Path('/Applications/Comfy AM.app/Contents/MacOS/ComfyAM')
 BASE = 'https://172.16.4.114'
 PRE_ADMISSION = {
     'api_inflight_limit','api_prompt_paused','request_rate','PROGRAMMATIC_API_DISABLED',
-    'local_auth','local_device','multiple_devices','api_ip_denied','api_device_denied',
+    'local_auth','local_device','multiple_devices','mac_missing','api_ip_denied','api_device_denied',
     'api_device_unverified','api_ineligible','api_key_revoked','account_restricted',
     'device_unapproved','invalid_api_key','activation_required','api_scope_denied','source_denied','mfa_required',
 }
@@ -26,7 +27,11 @@ TERMINAL = {'completed','failed','cancelled','canceled','success','error'}
 MESSAGES = dict(reconciliation_required='请核对原任务和供应商交付记录，禁止自动重发。',
                 multiple_devices='发现多个员工证书，请联系管理员确认本机有效证书。',
                 queue_full='队列已满，此编号已被拒绝。',local_device='请检查本机不可导出的员工证书。',local_auth='本机尚未激活，请在员工页面申请。',
-                network_error='服务连接中断，请核对原请求。',unsupported_platform='当前安装包仅支持 Windows 设备。',
+                network_error='服务连接中断，请核对原请求。',unsupported_platform='请使用公司已配置的 Mac 或 Windows 设备。',
+                mac_missing='这台 Mac 尚未配置 Comfy AM，请联系管理员。',
+                activation_expired='领取已过期，请在画布重新验证动态码。',
+                activation_required='请在画布点击申请 API。',api_ip_denied='当前 IP 与申请时不一致，请恢复原网络或联系管理员。',
+                api_device_denied='当前设备与登记不符，请联系管理员。',api_device_unverified='请联系管理员核实受管设备证明。',
                 canvas_format='检测到画布 JSON，请在 ComfyUI 导出 API Format。',invalid_workflow='工作流格式错误。',
                 pending='受理情况尚未确认，请按原编号核对。',idempotency_conflict='请求编号对应不同内容。')
 
@@ -42,13 +47,28 @@ def windows(method, path, *, body=None, rid=None, upload=None, download=None, or
     if sys.platform!='win32':
         raise APIError('unsupported_platform')
     engine = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    cmd=[str(engine),'-NoProfile','-NonInteractive','-File',str(Path(__file__).with_name('windows.ps1'))]
+    return _invoke(cmd,method,path,body,rid,upload,download,original_ref,subprocess.CREATE_NO_WINDOW)
+
+
+def macos(method, path, *, body=None, rid=None, upload=None, download=None, original_ref=None):
+    if sys.platform!='darwin':
+        raise APIError('unsupported_platform')
+    if not MAC_HELPER.is_file():
+        raise APIError('mac_missing')
+    return _invoke([str(MAC_HELPER),'--rpc'],method,path,body,rid,upload,download,original_ref,0)
+
+
+def _invoke(cmd,method,path,body,rid,upload,download,original_ref,flags):
     call = dict(method=method,path=path,body=json.dumps(body,ensure_ascii=False,allow_nan=False) if body else None,
                 rid=rid,upload=upload,download=download,original_ref=original_ref)
     try:
-        proc = subprocess.run([str(engine),'-NoProfile','-NonInteractive','-File',str(Path(__file__).with_name('windows.ps1'))],
+        proc = subprocess.run(cmd,
                               input=json.dumps(call,default=str).encode(),capture_output=True,timeout=450 if upload or download else 90,
-                              check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+                              check=True,creationflags=flags)
         result = json.loads(proc.stdout)
+        if isinstance(result,dict) and 'credential' in result:
+            raise APIError('local_auth')
     except (OSError,subprocess.SubprocessError,ValueError):
         raise APIError('network_error') from None
     if isinstance(result,dict) and isinstance(result.get('error'),str):
@@ -169,6 +189,8 @@ class ComfyClient:
 
     @classmethod
     def from_local_auth(cls):
+        if sys.platform=='darwin':
+            return cls(macos,Path.home()/'Library/Application Support/ComfyAM/jobs.sqlite3')
         return cls(windows,Path(os.environ.get('LOCALAPPDATA',Path.home()))/'ComfyAM/jobs.sqlite3')
 
     def me(self):
@@ -188,7 +210,7 @@ class ComfyClient:
             return status
         except APIError as exc:
             code=exc.data['error']
-            if code in ('local_auth','local_device','multiple_devices','unsupported_platform'):
+            if code in ('local_auth','local_device','multiple_devices','unsupported_platform','mac_missing'):
                 status.update(local_auth=False)
             elif code!='network_error':
                 status.update(https=True,local_auth=True,query=False,submit=False)
