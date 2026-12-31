@@ -164,8 +164,9 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                 await staff.locator('canvas#graph-canvas').wait_for(state='visible')
             await staff.get_by_role('button',name='API 访问').click()
             await staff.get_by_text('API 未开放').wait_for()
-            if mac_ui:
-                assert await staff.evaluate("fetch('/am/employee/mac').then(r=>r.status)")==403
+            legacy='/am/employee/mac' if mac_ui else '/am/employee/tool'
+            status='path=>fetch(path).then(r=>r.status)'
+            assert await staff.evaluate(status,legacy)==403
             panel=await browser.new_page()
             panel.set_default_timeout(6500)
             panel.on('dialog',lambda d:d.accept(manager.at(time.time()+offset)) if d.type=='prompt' else d.accept())
@@ -210,6 +211,13 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
             assert 'activate --json' in note and 'doctor --json' in note
             assert not downloads and not await staff.get_by_text('下载调用工具').count()
             assert await staff.evaluate("path=>fetch(path,{headers:{'X-AM-Install':'1'}}).then(r=>r.status)",path)==403
+            assert await staff.evaluate(status,legacy+'?token=invalid')==400
+            with monkeypatch.context() as changed:
+                changed.setenv('AM114_'+platform.upper()+'_SHA256','0'*64)
+                assert await staff.evaluate(status,legacy)==503
+                changed.setenv('AM114_VERIFIED_DEVICE_CERTS','')
+                assert await staff.evaluate(status,legacy)==403
+            assert await staff.evaluate('path=>fetch(path).then(async r=>[r.status,r.headers.get("Cache-Control"),await r.text()])',legacy)==[200,'no-store',artifact.read_text()]
             if mac_ui:
                 # An explicit manual action still supports the legacy signed archive.
                 await staff.get_by_text('不用 AI，手动开通').click()
@@ -305,6 +313,7 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                 await staff.locator('dialog[open]').get_by_text('申请 API',exact=True).wait_for()
                 assert (await sdk.get(origin+'/am/api/me',headers=h,ssl=client)).status==401
                 assert (await sdk.get(origin+path,ssl=client,headers=install_header)).status==403
+                assert await staff.evaluate(status,legacy)==403
             await browser.close()
     finally:
         await server.close()
