@@ -132,6 +132,7 @@ def application(root, config, monitor_uid):
 
     def gate_snapshot():
         gate = ResourceGate(leases, queue, root)
+        gate.employee_pool = pool
         gate.monitor_dir = storage.root
         sampler = SharedSampler(gate)
         gate.folder = sampler.folder
@@ -193,10 +194,15 @@ def application(root, config, monitor_uid):
     app = web.Application(client_max_size=1024*1024)
     if pool:
         # Pool workers do not run the plugin's shared sampler. Use its existing leader lock.
+        from . import pool_admission
+        from am_runtime.utils.direct_gate import ERRORS, pressure
         sampler_gate = ResourceGate(leases, queue, root)
+        sampler_gate.employee_pool = True
+        sampler_gate.port = 443
         sampler_gate.monitor_dir = storage.root
         resources = PoolResources(jobs)
-        app.cleanup_ctx.extend([sampler_gate.lifecycle, resources.lifecycle])
+        app.cleanup_ctx.extend([sampler_gate.lifecycle, resources.lifecycle,
+                                pool_admission.lifecycle(sampler_gate,monitor_uid,ERRORS,pressure)])
     app.router.add_post('/{kind}', handle)
     return app
 

@@ -72,6 +72,7 @@ FIELDS = {
 }
 DEFAULT = {k: v[0] for k, v in FIELDS.items()}
 ERRORS = {
+    'api_prompt_paused': (403, '直连 API 资源保护已关闭专用提交。'),
     'api_permission_denied': (403, '此账号未开通该项 API 权限，请联系管理员。'),
     'api_user_queue_full': (429, '您的直连任务已经在排队。'),
     'api_global_queue_full': (429, '全机直连任务等待队列已满。'),
@@ -116,7 +117,7 @@ class PromptDenied(Exception):
 
 
 PERMISSIONS = {'upload': 'upload', 'download': 'download', 'history': 'query',
-               'poll': 'query', 'prompt': 'prompt'}
+               'poll': 'query', 'metadata': 'query', 'prompt': 'prompt'}
 
 
 def permitted(user, kind):
@@ -277,6 +278,7 @@ class SharedSampler:
 class ResourceGate:
     def __init__(self, store, scheduler, root):
         self.store, self.scheduler, self.root = store, scheduler, Path(root)
+        self.employee_pool = False
         self.metrics = {}
         self.previous = None
         self.warmed = False
@@ -470,10 +472,13 @@ class ResourceGate:
             counts = dict(db.execute("SELECT status,count(*) FROM scheduler_jobs WHERE NOT EXISTS (SELECT 1 FROM scheduler_direct d WHERE d.prompt_id=scheduler_jobs.prompt_id) AND status IN ('running','queued') GROUP BY status"))
             processing = db.execute("SELECT count(*) FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
                                     "WHERE status='running'").fetchone()[0]
-            idle = db.execute('SELECT count(*) FROM scheduler_workers WHERE active_prompt_id IS NULL '
-                              'AND last_heartbeat>? AND quarantine_reason IS NULL', (self.clock()-60,)).fetchone()[0]
+            draining = (' AND NOT EXISTS (SELECT 1 FROM scheduler_draining_workers d WHERE d.port=w.port)'
+                        if self.employee_pool else '')
+            idle = db.execute('SELECT count(*) FROM scheduler_workers w WHERE active_prompt_id IS NULL '
+                              'AND last_heartbeat>? AND quarantine_reason IS NULL'+draining,
+                              (self.clock()-(10 if self.employee_pool else 60),)).fetchone()[0]
             reserved = (db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
-                        if self.scheduler.disk_budget else 0)
+                        if self.scheduler.disk_budget or self.employee_pool else 0)
         return dict(queued=counts.get('queued', 0), running=counts.get('running', 0), idle=idle, processing=processing, reserved=reserved/GIB)
 
     def resource_recovery(self, m, c):
@@ -616,12 +621,16 @@ class ResourceGate:
         live['web_uploads'] = sum(r['kind']=='web' for r in active)
         if evidence is not None:
             evidence.update(live)
+        if self.employee_pool and live['queued'] and kind in ('prompt','upload','probe'):
+            return 'api_web_queue_active'
         if reason := pressure(live, c) or web_pressure(live, c)[0]:
             return reason
         uploads = sum(r['kind'] == 'upload' for r in active) + int(kind == 'upload')
         if kind in ('upload', 'probe') and live.get('processing', 0) and uploads+live['processing'] > c['heavy']:
             return 'api_processing_busy'
-        if live['free'] - live['reserved'] - uploads*48/1024 <= c['disk']:
+        reserve = int(self.employee_pool and kind=='prompt')
+        # Pool audio can reach 256 MiB. Budget input, probe and final copy.
+        if live['free'] - live['reserved'] - uploads*(.75 if self.employee_pool else 48/1024) - reserve <= c['disk']:
             return 'api_disk_reservation_failed'
         if live['memory'] - uploads*(c['ram'] if c['isolate'] else .5) <= c['memory']:
             return 'api_memory_low'
@@ -647,7 +656,7 @@ class ResourceGate:
             diag.record(db,owner,code,self.clock(),self.metrics,self.settings(db),
                         dict(context,kind=kind,phase='入队复查' if kind == 'prompt' else '接收或检查'),self.missing,None)
 
-    def admit(self, owner, kind, context=None):
+    def admit(self, owner, kind, context=None, *, pending=()):
         with self.store.connect(True) as db:
             now = self.clock()
             c, user = self.settings(db), self.settings(db, owner)
@@ -671,12 +680,14 @@ class ResourceGate:
                 return deny('api_user_disabled', 0)
             if not permitted(user, kind):
                 return deny('api_permission_denied', 0)
+            if self.employee_pool and kind == 'prompt' and not c['prompt_enabled']:
+                return deny('api_prompt_paused', 0)
             if kind == 'prompt' and not self.scheduler:
                 return deny(UNAVAILABLE)
             cool = db.execute('SELECT until_at FROM direct_cooling WHERE owner=?', (owner,)).fetchone()
             if cool and cool[0] > now:
                 return deny('api_user_cooldown', cool[0]-now)
-            if kind != 'poll' and (stop := self.shared_io(db) or self.transfer_stop(c)):
+            if kind not in ('poll','metadata') and (stop := self.shared_io(db) or self.transfer_stop(c)):
                 return deny(stop, 120)
             db.execute('DELETE FROM direct_calls WHERE started<=? AND expires<=?', (now-600, now))
             active = db.execute('SELECT * FROM direct_calls WHERE expires>?', (now,)).fetchall()
@@ -714,7 +725,7 @@ class ResourceGate:
                     return deny('api_task_rate_limited', last+c['task_interval']-now)
                 if kind == 'prompt':
                     with closing(sqlite3.connect(self.scheduler.database,timeout=.2)) as queue:
-                        if reason := self.queue_limit(queue, owner, c):
+                        if reason := self.queue_limit(queue, owner, c, pending):
                             return deny(reason)
             elif kind == 'download':
                 if own >= c['user_downloads']:
@@ -722,21 +733,31 @@ class ResourceGate:
                 if len(same) >= c['downloads']:
                     return deny('api_global_download_busy', 10)
             else:
-                last = db.execute('SELECT max(started) FROM direct_calls WHERE owner=? AND kind=? AND started>?',
+                # Node lookup, identity and recovery calls use the global query bucket, but
+                # must not make the SDK's immediate follow-up status lookup a cooldown hit.
+                last = None if kind=='metadata' else db.execute('SELECT max(started) FROM direct_calls WHERE owner=? AND kind=? AND started>?',
                                   (owner, kind, now-c[kind])).fetchone()[0]
                 if last is not None:
                     request.update(interval=c[kind],elapsed=round(now-last,3))
                     return deny('api_user_poll_limited', last+c[kind]-now)
-                if db.execute("SELECT count(*) FROM direct_calls WHERE kind IN ('poll','history') AND started>?", (now-1,)).fetchone()[0] >= c['queries']:
+                if db.execute("SELECT count(*) FROM direct_calls WHERE kind IN ('poll','history','metadata') AND started>?", (now-1,)).fetchone()[0] >= c['queries']:
                     return deny('api_global_poll_limited', 1)
             key = uuid.uuid4().hex
             db.execute('INSERT INTO direct_calls VALUES(?,?,?,?,?,0)', (key, owner, kind, now, now+180))
-            return dict(key=key, config=c)
+            grant = dict(key=key, config=c)
+            if self.employee_pool:
+                grant['permissions'] = {k:bool(user.get(k,1)) for k in ('upload','download','prompt','query')}
+            return grant
 
     @staticmethod
-    def queue_limit(db, owner, c):
+    def queue_limit(db, owner, c, pending=()):
         total, own = db.execute("SELECT count(*),coalesce(sum(owner_id=?),0) FROM scheduler_jobs "
                                 "JOIN scheduler_direct USING(prompt_id) WHERE status='queued'", (owner,)).fetchone()
+        # A gateway handoff may be durable before the dispatcher has acknowledged it.
+        for job, user in pending:
+            if not db.execute('SELECT 1 FROM scheduler_jobs WHERE prompt_id=?', (job,)).fetchone():
+                total += 1
+                own += int(user == owner)
         if own >= c['user_waiting']:
             return 'api_user_queue_full'
         if total >= c['waiting']:
@@ -775,19 +796,9 @@ class ResourceGate:
             reserved = db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations').fetchone()[0]
             if shutil.disk_usage(self.root).free-reserved <= c['disk']*GIB:
                 return False
-        if db.execute("SELECT 1 FROM scheduler_jobs j LEFT JOIN scheduler_direct d USING(prompt_id) "
-                      "WHERE status='queued' AND d.prompt_id IS NULL LIMIT 1 OFFSET ?", (c['queued']-1,)).fetchone():
-            return False
-        idle = db.execute('SELECT count(*) FROM scheduler_workers WHERE active_prompt_id IS NULL '
-                          'AND last_heartbeat>? AND quarantine_reason IS NULL', (self.clock()-60,)).fetchone()[0]
-        active = db.execute("SELECT j.owner_id,d.prompt_id FROM scheduler_jobs j LEFT JOIN scheduler_direct d "
-                            "USING(prompt_id) WHERE status='running'").fetchall()
-        direct = [uid for uid, pid in active if pid]
-        web = len(active) - len(direct)
-        if idle <= c['workers'] or web >= c['running'] or direct.count(owner) >= c['user_tasks'] or len(direct) >= (1 if web else c['tasks']):
-            return False
+        from .scheduler_store import direct_capacity
         web_uploads = sum(row[0]=='web' for row in uploads)
-        return web_uploads < c['web_uploads'] and len(uploads)-web_uploads+len(direct) < c['heavy']
+        return direct_capacity(db, owner, c, self.clock(), len(uploads)-web_uploads, web_uploads)
 
     def web(self, owner):
         key = f"{self.port or 0}:{uuid.uuid4().hex}"
@@ -860,6 +871,8 @@ class ResourceGate:
             reason = 'api_globally_disabled'
         elif not reason:
             reason, message = web_pressure(m, config)
+            if self.employee_pool and m['queued']:
+                reason,message = 'api_web_queue_active','网页任务排队中，员工 API 新任务让行'
             if reason == 'api_web_priority' and m['running'] < config['running']:
                 oldest = min(web, key=lambda r:r['started'])
                 message += f" · 最早上传 {oldest['port'] or '未知端口'} · 已持续 {max(0,int(now-oldest['started']))} 秒"
@@ -874,7 +887,7 @@ class ResourceGate:
         else:
             activity=diag.web_activity(health)
         writers = diag.writer_report(self.monitor_dir, now, self.database_paths)
-        return dict(prompts=prompts,writers=writers,web_activity=activity,web_usage=web_usage,report=self.report,health=health,server_at=now,
+        return dict(employee_pool=self.employee_pool,prompts=prompts,writers=writers,web_activity=activity,web_usage=web_usage,report=self.report,health=health,server_at=now,
                     hits=diag.conditions(m,config,now), missing=self.missing if not m else '',
                     sampler_pid=self.sampler_pid, config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
                     warning=message or (ERRORS[reason][1] if reason else ''), cooling=cooling, stats=stats, denials=denials)

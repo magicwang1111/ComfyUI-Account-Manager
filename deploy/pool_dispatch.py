@@ -1,5 +1,7 @@
 """Single-host fair dispatch for 114. Only job IDs and routing metadata enter scheduler.sqlite3."""
 import asyncio
+import http.client
+import shutil
 from contextlib import closing, suppress
 import json
 import logging
@@ -62,7 +64,8 @@ def admit(store, job, owner, slot, exempt, source='web'):
     check(not exempt or owner.startswith('editor:') and valid_job(owner[7:]))
     item = (0, job, {}, {'home': slot}, [], {})
     try:
-        store.enqueue(item, owner, 443, concurrency_exempt=exempt, resource_class='api', request_source=source)
+        store.enqueue(item, owner, 443, concurrency_exempt=exempt, resource_class='api', request_source=source,
+                      **({'pool_api':True} if source=='api' else {}))
     except sqlite3.IntegrityError:
         row = store.get_job(job)
         check(row and row['owner_id'] == owner and home_port(row) == 8179 + slot
@@ -98,7 +101,94 @@ def enroll(store, port, state):
     store.heartbeat(port, state['pid'], 86400, 'api', worker_epoch=state['epoch'], job_refresh_seconds=10)
 
 
+class PolicyConnection(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(.35)
+        self.sock.connect('/run/am114-admission/gate.sock')
+        check(peer(self.sock)[1] == os.geteuid())
+
+
+def claim_rules():
+    with closing(PolicyConnection('localhost')) as conn:
+        conn.request('POST', '/claim', body=b'{}', headers={'Content-Type':'application/json'})
+        response = conn.getresponse()
+        check(response.status == 200)
+        return json.loads(response.read(65536))
+
+
+class PoolGuard:
+    """Fetch pressure before taking the queue writer. No RPC under SQLite locks."""
+    def __init__(self, store, capacity, read=claim_rules):
+        self.capacity, self.read = capacity, read
+        self.root = Path(store.database).parent
+        self.rules = None
+        self.next_try = 0
+        self.delivery = 1
+        with closing(store._connect()) as db, db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS scheduler_disk_reservations(
+                    prompt_id TEXT PRIMARY KEY, remaining INTEGER NOT NULL,
+                    inflight INTEGER NOT NULL DEFAULT 0, write_kind TEXT);
+                CREATE TRIGGER IF NOT EXISTS release_employee_disk AFTER UPDATE OF status ON scheduler_jobs
+                WHEN NEW.ingress_port=443 AND NEW.request_source='api'
+                     AND NEW.status IN ('completed','failed','cancelled','worker_lost') BEGIN
+                    DELETE FROM scheduler_disk_reservations WHERE prompt_id=NEW.prompt_id;
+                END;
+                INSERT OR IGNORE INTO scheduler_direct SELECT prompt_id FROM scheduler_jobs
+                    WHERE ingress_port=443 AND request_source='api' AND status IN ('queued','running','waiting');
+            """)
+        store.pool_guard = self
+
+    def refresh(self, store):
+        self.rules = None
+        if time.monotonic() < self.next_try:
+            return
+        with closing(store._connect()) as db:
+            if not db.execute("SELECT 1 FROM scheduler_jobs WHERE status='queued' AND ingress_port=443 "
+                              "AND request_source='api' LIMIT 1").fetchone():
+                return
+        try:
+            self.rules = self.read()
+            self.delivery = self.rules['config']['delivery']
+        except (OSError, http.client.HTTPException, ValueError):
+            self.next_try = time.monotonic()+1
+            LOG.warning('Employee admission unavailable, holding new API claims')
+
+    def allow(self, db, job, now):
+        rules = self.rules
+        resume = bool(job['wait_round'])
+        try:
+            if not rules or not 0 <= now-rules['at'] < rules['ttl']:
+                # No new claims without current evidence. A parked execution already
+                # holds its disk reservation and may recover one at a time.
+                if not resume:
+                    return False
+                rules = dict(config=dict(workers=4,running=1,user_tasks=1,tasks=1,
+                                         web_uploads=1,heavy=1),uploads=0,web=0)
+            c = rules['config']
+            if not resume and rules['stop']:
+                return False
+            if not self.capacity(db, job['owner_id'], c, now, rules['uploads'], rules['web'], pool=True, resume=resume):
+                return False
+            # Hold one GiB per order through external waits. Terminal status releases it atomically.
+            pid = job['prompt_id']
+            gib = 1 << 30
+            other = db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations '
+                               'WHERE prompt_id<>?', (pid,)).fetchone()[0]
+            if shutil.disk_usage(self.root).free-other-gib <= (10 if resume else c['disk'])*gib:
+                db.execute("UPDATE scheduler_jobs SET disk_wait='磁盘空间不足，等待释放空间' WHERE prompt_id=?", (pid,))
+                return False
+            db.execute('INSERT OR IGNORE INTO scheduler_disk_reservations(prompt_id,remaining) VALUES(?,?)', (pid,gib))
+            db.execute('UPDATE scheduler_jobs SET disk_wait=NULL WHERE prompt_id=?', (pid,))
+            return True
+        except (KeyError, TypeError, ValueError, OSError):
+            return False
+
+
 def next_job(store, ready, cursor):
+    if getattr(store, 'pool_guard', None):
+        store.pool_guard.refresh(store)
     for offset in range(len(PORTS)):
         port = PORTS[(cursor + offset) % len(PORTS)]
         if port not in ready:
@@ -156,6 +246,14 @@ async def read(response, limit=4096):
     return await response.json()
 
 
+async def paced(stream,rate):
+    due = time.monotonic()
+    async for block in stream:
+        due = max(due,time.monotonic()) + len(block)/rate
+        await asyncio.sleep(max(0,due-time.monotonic()))
+        yield block
+
+
 class Dispatch:
     def __init__(self, store, endpoints):
         self.store = store
@@ -184,7 +282,13 @@ class Dispatch:
         return state
 
     async def relay(self, src, dest, first, last, claim, generation=0):
-        timeout = aiohttp.ClientTimeout(total=600, connect=6, sock_read=90)
+        guard = getattr(self.store,'pool_guard',None)
+        rate = 0
+        if guard and first.startswith('worker/result/'):
+            row = await asyncio.to_thread(self.store.get_job,first.split('/')[-1])
+            if row['request_source']=='api':
+                rate = guard.delivery << 20
+        timeout = aiohttp.ClientTimeout(total=600+((9<<30)/rate if rate else 0), connect=6, sock_read=90)
         headers = {'X-Claim': claim, 'X-Round': str(generation)}
         async with self.clients[src].get(LOCAL+'/pool/'+first, headers=headers,
                 allow_redirects=False, timeout=timeout) as incoming:
@@ -192,8 +296,11 @@ class Dispatch:
             size = incoming.content_length
             check(incoming.content_type == 'application/octet-stream' and 4 < (size or 0) < 9 << 30)
             headers['Content-Length'] = str(size)
+            stream = incoming.content.iter_chunked(256 << 10)
+            if rate:
+                stream = paced(stream,rate)
             async with self.clients[dest].post(LOCAL+'/pool/'+last, headers=headers,
-                    allow_redirects=False, data=incoming.content.iter_chunked(256 << 10), timeout=timeout) as response:
+                    allow_redirects=False, data=stream, timeout=timeout) as response:
                 return await read(response)
 
     async def progress(self, port, job, claim, home):
@@ -430,7 +537,7 @@ def application(store, endpoints, gateway_uid):
 if __name__ == '__main__':
     import pwd
     import subprocess
-    from scheduler_store import SchedulerStore, scheduler_options_114
+    from scheduler_store import SchedulerStore, scheduler_options_114, direct_capacity
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     trial = os.getenv('AM114_ACCEPTANCE') == '1'
     prefix = '/run/am114-pool-test-' if trial else '/run/am114-canvas-'
@@ -440,6 +547,7 @@ if __name__ == '__main__':
     policy = json.loads(Path('/opt/am114-policy/config.json').read_text())
     db = Path(os.environ['AM114_JOBS']) / 'scheduler.sqlite3'
     store = SchedulerStore(db, attach_existing=not trial or db.exists(), **scheduler_options_114(policy, pool=True))
+    PoolGuard(store, direct_capacity)
     LOG.info('API concurrency %s', store.dynamic.settings())
     runtime = Path(os.environ['RUNTIME_DIRECTORY'])
     sock = socket.socket(socket.AF_UNIX)

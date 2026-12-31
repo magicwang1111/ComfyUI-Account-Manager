@@ -145,6 +145,25 @@ class DynamicConcurrency:
         return max(self.base, min(self.burst, capacity - self.reserved))
 
 
+def direct_capacity(db, owner, c, now, uploads, web_uploads, *, pool=False, resume=False):
+    """One admission calculation under the claim writer, shared by both entry points."""
+    if not resume and db.execute("SELECT 1 FROM scheduler_jobs j LEFT JOIN scheduler_direct d USING(prompt_id) "
+                                 "WHERE status='queued' AND d.prompt_id IS NULL LIMIT 1 OFFSET ?",
+                                 (0 if pool else c['queued']-1,)).fetchone():
+        return False
+    idle = db.execute('SELECT count(*) FROM scheduler_workers w WHERE active_prompt_id IS NULL '
+                      'AND last_heartbeat>? AND quarantine_reason IS NULL '
+                      'AND NOT EXISTS (SELECT 1 FROM scheduler_draining_workers d WHERE d.port=w.port)',
+                      (now-(10 if pool else 60),)).fetchone()[0]
+    active = db.execute("SELECT j.owner_id,d.prompt_id FROM scheduler_jobs j LEFT JOIN scheduler_direct d "
+                        "USING(prompt_id) WHERE status='running'").fetchall()
+    direct = [uid for uid, pid in active if pid]
+    web = len(active)-len(direct)
+    return (idle > c['workers'] and web < c['running'] and direct.count(owner) < c['user_tasks']
+            and len(direct) < (1 if web else c['tasks']) and web_uploads < c['web_uploads']
+            and uploads + len(direct) < c['heavy'])
+
+
 class SchedulerStore:
     """A small multi-process queue shared by all ComfyUI instances."""
 
@@ -470,6 +489,7 @@ class SchedulerStore:
         resource_class: str = None,
         request_source: Optional[str] = None,
         direct_owner: Optional[str] = None,
+        pool_api: bool = False,
     ) -> None:
         prompt_id = str(item[1])
         extra_data = item[3] if isinstance(item[3], dict) else {}
@@ -486,6 +506,12 @@ class SchedulerStore:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                if pool_api:
+                    if (not owner_id or ingress_port != 443 or request_source != 'api' or concurrency_exempt
+                            or direct_owner is not None or resource_class != 'api'):
+                        raise ValueError('Invalid employee submission identity')
+                    # A confirmed canvas acceptance can only be handed off, never resubmitted.
+                    connection.execute('INSERT INTO scheduler_direct VALUES(?)', (prompt_id,))
                 if direct_owner is not None:
                     if not owner_id or owner_id != direct_owner or request_source != 'api':
                         raise ValueError('Invalid direct submission identity')
@@ -867,7 +893,7 @@ class SchedulerStore:
                 candidates = connection.execute(
                     """
                     WITH candidate AS (
-                        SELECT job.prompt_id, job.owner_id, job.priority, job.sequence,
+                        SELECT job.prompt_id, job.owner_id, job.priority, job.sequence, job.wait_round, job.ingress_port, job.request_source,
                                d.prompt_id IS NOT NULL AS direct, COALESCE(turn.last_run, 0) AS last_run,
                                CASE WHEN hot.owner_id IS NOT NULL THEN 1 ELSE COALESCE(limits.max_jobs, CASE WHEN ? AND job.api_burst_eligible = 1
                                    AND job.resource_class = 'api' THEN ? ELSE job.concurrency_limit END) END AS effective_limit,
@@ -907,8 +933,13 @@ class SchedulerStore:
                 ).fetchall()
                 row = None
                 for candidate in candidates:
-                    if candidate['direct'] and (not gate or not gate.can_claim(connection, candidate['owner_id'])):
-                        continue
+                    if candidate['direct']:
+                        if candidate['ingress_port'] == 443 and candidate['request_source'] == 'api' and with_claim:
+                            guard = getattr(self, 'pool_guard', None)
+                            if not guard or not guard.allow(connection, candidate, now):
+                                continue
+                        elif not gate or not gate.can_claim(connection, candidate['owner_id']):
+                            continue
                     if self.disk_budget is None or self.disk_budget.admit(connection, candidate['prompt_id']):
                         row = candidate
                         break
