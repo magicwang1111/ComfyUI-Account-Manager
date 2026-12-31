@@ -102,10 +102,9 @@ def worker(state,port,standby=None):
     loop.run_until_complete(run())
 
 
-def exercise(tmp,base,pem,auth,ctx,otp,pool,index,restart,fp2,restart_home):
+def exercise(tmp,base,pem,auth,otp,pool,index,restart,restart_home):
     import requests
     from PIL import Image
-    from monitor.security import employee
     from monitor.security.admin import write_policy
     from comfy_am import ComfyClient, APIError
     from test_canvas_media import sample_image,sample_audio,sample_video
@@ -114,25 +113,27 @@ def exercise(tmp,base,pem,auth,ctx,otp,pool,index,restart,fp2,restart_home):
     client.trust_env=False
     client.cert=str(tmp/'pair.pem')
     client.verify=str(pem)
-    employee.portal(auth,ctx,'s','u','apply',otp.now())
+    def apply(session):
+        r=session.post(base+'/am/employee',headers={'Origin':base,'Cookie':'trial=web'},
+                       json=dict(action='apply',otp=otp.now()),timeout=10)
+        assert r.status_code==200 and r.json()['state']=='pending'
+    apply(client)
     activation=client.post(base+'/am/api/activate',headers={'X-AM-Install':'1'},timeout=10)
     assert activation.status_code==200
     client.headers['Authorization']='Bearer '+activation.json()['credential']
-    interrupted=True
     posts=[]
     def call(method,path,*,body=None,rid=None,upload=None,download=None):
-        nonlocal interrupted
         headers={'Idempotency-Key':rid} if rid else {}
         files={'image':(upload.name,upload.read_bytes())} if upload else None
-        r=client.request(method,base+path,headers=headers,files=files,json=body,timeout=30,allow_redirects=False,stream=True)
         if path=='/am/api/prompt':
             posts.append(rid)
-            if interrupted and r.ok:
-                interrupted=False
-                r.close()
-                client.close()
-                restart()
-                raise TimeoutError
+        try:
+            r=client.request(method,base+path,headers=headers,files=files,json=body,timeout=30,allow_redirects=False,stream=True)
+        except requests.ConnectionError:
+            assert rid=='drop-response' and len(posts)==1
+            client.close()
+            restart()
+            raise TimeoutError from None
         if not r.ok:
             raise APIError(r.json().get('error','http_error'),status=r.status_code)
         if download:
@@ -146,6 +147,9 @@ def exercise(tmp,base,pem,auth,ctx,otp,pool,index,restart,fp2,restart_home):
     info=c.get_nodes(['EmptyImage','PreviewImage','LoadImage','NoSuchNode'])
     assert info['missing']==['NoSuchNode'],info['missing']
     assert c.search_nodes('image')
+    single=client.get(base+'/object_info/EmptyImage',timeout=10)
+    assert single.status_code==200 and set(single.json())=={'EmptyImage'}
+    assert client.get(base+'/object_info/EmptyImage',headers={'If-None-Match':single.headers['ETag']},timeout=10).status_code==304
     print('registered',len(c.list_nodes()),flush=True)
     graph=json.loads((ROOT/'examples/employee-preview.json').read_text())
     graph['1']['inputs']['width']=-1
@@ -162,6 +166,14 @@ def exercise(tmp,base,pem,auth,ctx,otp,pool,index,restart,fp2,restart_home):
     paths=job.download_all(tmp/'out')
     assert len(paths)==1 and Image.open(paths[0]).size==(64,48)
     assert posts==['drop-response']
+    for _ in range(100):
+        with closing(index.connect()) as db:
+            if not db.execute('SELECT 1 FROM canvas_pending WHERE prompt_id=?',(job.prompt_id,)).fetchone():
+                break
+        time.sleep(.1)
+    else:
+        raise AssertionError('gateway did not reconcile the original handoff')
+    assert pool.get_job(job.prompt_id)['status']=='completed'
     with auth.store.db(True) as db:
         write_policy(db,'',dict(pause_api_submit=True))
     assert not c.me()['submit'] and job.download_all(tmp/'again')
@@ -194,6 +206,7 @@ def exercise(tmp,base,pem,auth,ctx,otp,pool,index,restart,fp2,restart_home):
         assert masked.getpixel((0,0))==(255,0,0,77) and masked.text['comment']=='synthetic-marker'
     graph['1']=dict(class_type='LoadImage',inputs={'image':image})
     assert c.validate(graph).valid
+    assert client.get(base+'/view',params=dict(type='input',filename=image),headers={'Range':'bytes=1-4'},timeout=10).content==sample_image()[1:5]
     second=c.submit(graph).wait(timeout=25,interval=.5)
     result=second.download_all(tmp/'out2')
     assert Image.open(result[0]).size==(12,5)
@@ -205,7 +218,7 @@ def exercise(tmp,base,pem,auth,ctx,otp,pool,index,restart,fp2,restart_home):
         other.trust_env=False
         other.cert=str(tmp/'other'/'pair.pem')
         other.verify=str(pem)
-        employee.portal(auth,dict(ctx,certificate=fp2),'v','v','apply',otp.now())
+        apply(other)
         reply=other.post(base+'/am/api/activate',headers={'X-AM-Install':'1'},timeout=10)
         other.headers['Authorization']='Bearer '+reply.json()['credential']
         assert other.get(base+'/am/api/me',timeout=10).status_code==200
@@ -312,26 +325,89 @@ def exercise(tmp,base,pem,auth,ctx,otp,pool,index,restart,fp2,restart_home):
     assert Image.open(job.download_all(tmp/'restored')[0]).size==(64,48)
     assert Path(replay.download_all(tmp/'restored')[0]).read_bytes()==(tmp/'片段.mp4').read_bytes()
     assert len((tmp/'exchange.log').read_text().splitlines())==1
+    with auth.store.db(True) as db:
+        write_policy(db,'',dict(programmatic_api_enabled=False))
+    assert client.get(base+'/am/api/me',timeout=10).json()['error']=='PROGRAMMATIC_API_DISABLED'
+    with auth.store.db(True) as db:
+        write_policy(db,'',dict(programmatic_api_enabled=True))
+    assert c.me()['device_valid']
+    with auth.store.db(True) as db:
+        write_policy(db,'u',dict(employee_api=False))
+        write_policy(db,'u',dict(employee_api=True))
+    assert client.get(base+'/am/api/me',timeout=10).json()['error']=='api_key_revoked'
     print('PASS native account media, home process killed and restored, persisted history and bytes',flush=True)
     print('PASS 100 HTTPS submissions, one scheduler job, one synthetic exchange, real MP4 download',flush=True)
     print('PASS native CPU, shared dispatcher, raw media, disconnect, pause, download. paid_calls=0',flush=True)
 
 
+def gateway(tmp,port,ready,drop):
+    from types import SimpleNamespace
+    import ssl
+    import aiohttp
+    from aiohttp.test_utils import TestServer
+    from cryptography.fernet import Fernet
+    from monitor import canvas_accounts,canvas_114,staff_114,employee_http,pool_gateway
+    from monitor.security import Store
+    assert [n for _,n in socket.if_nameindex()]==['lo']
+    tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.verify_mode=ssl.CERT_OPTIONAL
+    tls.load_cert_chain(tmp/'pair.pem')
+    tls.load_verify_locations(cafile=str(tmp/'ca.pem'))
+    tls.load_verify_locations(cafile=str(tmp/'other-ca.pem'))
+    auth=SimpleNamespace(store=Store(tmp/'users.json'),pickup=Fernet(Fernet.generate_key()))
+    auth.store.initialize()
+    auth.users_db=SimpleNamespace(get_user=lambda user_id:(user_id,dict(passkey_only=True,admin=False,
+                                                      username={'u':'test','v':'other'}[user_id])))
+    auth.context=lambda *args:staff_114.Staff.context(auth,*args)
+    def web_session(ctx,cookies):
+        assert cookies.get('trial')=='web'
+        with auth.store.db() as db:
+            uid=db.execute('SELECT uid FROM enrollments WHERE cert=?',(ctx['certificate'],)).fetchone()[0]
+            return ('s' if uid=='u' else 'v'),uid,auth.store.policy(db,uid)
+    auth.validate=web_session
+    canvas_accounts.account=partial(canvas_accounts.account,path=tmp/'assign.sqlite3')
+    session=canvas_114.worker_session
+    home=str(tmp/'8181'/'editor.sock')
+    canvas_114.worker_session=lambda path,workspace:session(home,workspace)
+    employee_http.SOCKET=str(tmp/'queue.sock')
+    async def read(slot,job):
+        assert slot==2
+        async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=home),
+                                         timeout=aiohttp.ClientTimeout(total=3)) as conn:
+            async with conn.get('http://localhost/am114/job/'+job) as reply:
+                data=await reply.json()
+                assert data['id']==job
+                return data
+    async def enqueue(*args,**kw):
+        accepted=await pool_gateway.enqueue(*args,path=employee_http.SOCKET,**kw)
+        if accepted and drop:
+            os._exit(72)  # scheduler committed, monitor has not received its acknowledgement
+        return accepted
+    async def serve():
+        tracker=pool_gateway.PoolTracker(tmp/'monitor.sqlite3',auth,post=enqueue,read=read)
+        app=staff_114.application(auth,f'127.0.0.1:{port}',['127.0.0.1/32'],'shared',slots=(2,),tracking=tracker)
+        site=TestServer(app,port=port)
+        await site.start_server(ssl=tls)
+        ready.set()
+        await asyncio.Event().wait()
+    asyncio.run(serve())
+
+
 async def trial(tmp,children,standby):
     from aiohttp import web
-    from aiohttp.test_utils import TestServer,unused_port
-    from monitor import canvas_114,canvas_accounts,pool_gateway,canvas_tracking,staff_114
+    from aiohttp.test_utils import unused_port
+    from monitor import canvas_tracking
     from monitor.store import Store
     from test_api_keys import tls_pair
     from test_employee_api import staff
     from test_pool_dispatch import scheduler
     from deploy import pool_dispatch
     import pytest
-    auth,ctx,otp=staff.__wrapped__(tmp,pytest.MonkeyPatch())
-    tls,_,pem,fp=tls_pair(tmp)
+    auth,_,otp=staff.__wrapped__(tmp,pytest.MonkeyPatch())
+    _,_,pem,fp=tls_pair(tmp)
     (tmp/'other').mkdir()
     _,_,pem2,fp2=tls_pair(tmp/'other','second')
-    tls.load_verify_locations(cadata=pem2.decode())
+    (tmp/'other-ca.pem').write_bytes(pem2)
     ca=tmp/'ca.pem'
     ca.write_bytes(pem)
     with auth.store.db(True) as db:
@@ -339,8 +415,6 @@ async def trial(tmp,children,standby):
     os.environ['AM114_VERIFIED_DEVICE_CERTS']=fp+' '+fp2
     with auth.store.db(True) as db:
         db.execute('UPDATE enrollments SET cert=? WHERE id=?',(fp2,'b'))
-    ctx['certificate']=fp
-    auth.context=lambda *args:staff_114.Staff.context(auth,*args)
     index=Store(tmp/'monitor.sqlite3')
     canvas_tracking.install(index.path)
     pool=scheduler.SchedulerStore(tmp/'scheduler.sqlite3',resource_concurrency_limits={'api':2})
@@ -355,33 +429,21 @@ async def trial(tmp,children,standby):
     await runner.setup()
     queue=str(tmp/'queue.sock')
     await web.UnixSite(runner,queue).start()
-    canvas_accounts.account=partial(canvas_accounts.account,path=tmp/'assign.sqlite3')
-    session=canvas_114.worker_session
-    canvas_114.worker_session=lambda path,workspace:session(endpoints[8181][0],workspace)
-    from monitor import employee_http
-    employee_http.SOCKET=queue
-    def web_session(ctx,cookies):
-        assert ctx['certificate']==fp and cookies.get('trial')=='web'
-        with auth.store.db() as db:
-            return 's','u',auth.store.policy(db,'u')
-    auth.validate=web_session
     port=unused_port()
     host=f'127.0.0.1:{port}'
-    loop=asyncio.get_running_loop()
-    site=None
-    async def start():
-        nonlocal site
-        if site:
-            await site.close()
-            from cryptography.fernet import Fernet
-            auth.pickup=Fernet(Fernet.generate_key())
-            auth.store.initialize()
-        tracker=pool_gateway.PoolTracker(index.path,auth,post=partial(pool_gateway.enqueue,path=queue))
-        app=staff_114.application(auth,host,['127.0.0.1/32'],'shared',slots=(2,),tracking=tracker)
-        site=TestServer(app,port=port)
-        await site.start_server(ssl=tls)
+    child=None
+    def launch(drop):
+        nonlocal child
+        context=multiprocessing.get_context('spawn')
+        ready=context.Event()
+        child=context.Process(target=gateway,args=(tmp,port,ready,drop))
+        child.start()
+        assert ready.wait(20) and child.is_alive()
     def restart():
-        asyncio.run_coroutine_threadsafe(start(),loop).result(10)
+        child.join(5)
+        assert child.exitcode==72
+        launch(False)
+        print('PASS gateway process exit before HTTP reply, fresh gateway started',flush=True)
     def restart_home():
         home=children[1]
         home.kill()
@@ -396,11 +458,13 @@ async def trial(tmp,children,standby):
             assert children[-1].is_alive()
             time.sleep(.1)
         raise TimeoutError('home restart')
-    await start()
     try:
-        await asyncio.to_thread(exercise,tmp,'https://'+host,ca,auth,ctx,otp,pool,index,restart,fp2,restart_home)
+        await asyncio.to_thread(launch,True)
+        await asyncio.to_thread(exercise,tmp,'https://'+host,ca,auth,otp,pool,index,restart,restart_home)
     finally:
-        await site.close()
+        if child and child.pid:
+            child.terminate()
+            child.join(5)
         await runner.cleanup()
 
 
