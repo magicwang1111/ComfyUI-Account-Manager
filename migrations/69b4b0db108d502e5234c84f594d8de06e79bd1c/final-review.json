@@ -1,0 +1,25 @@
+{
+  "approved": true,
+  "baseline": "3212493390fda0810ba599866108762b54ada8a733ff94845694f1d6be5a325a",
+  "batch_commit": "e42856f817d72e3c1605d2edb1c376b643a56932",
+  "health": "156676ac5b7ce5dec608c1a136d879828b95cb8697ebe55f49258b0799c263c0",
+  "migration": "223bc09f13d7ad091628d7b9bff45125f4331528f3bd6e397ffcd527e9f2ab0d",
+  "paid_calls": 0,
+  "production": "47446ab09aa1587860e8b86aa60440cd9859e6ce824005dcefc222808dff5cf8",
+  "ref": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
+  "release": "be2358e173946b7f675aa57c9b46dd4025f1d269b0c84a24a37a09b7228c0efa",
+  "release_check": "4894f8e8baa736107cf03a0161de9aa2bca83733cf4ddc19c126f2526da4558f",
+  "report": "be2358e173946b7f675aa57c9b46dd4025f1d269b0c84a24a37a09b7228c0efa",
+  "review": "e494eb4f4cf1f519e3c02036551ba897e1d4a6ea",
+  "reviewer": "Codex independent reviewer /root/release_review",
+  "rollback": "54bff6adf202669c002bbb7fc91f437229363e9b",
+  "scope": "114 final production acceptance and promotion",
+  "shared": "76a3e40181c19beb1eba2891d061e553b609f3c6d6cb4d71e992729f2250f95b",
+  "verified": [
+    "Independently verified all three archived batches, original units and server-side release plans. The first two batches deferred busy Workers. The final batch completed. Eight distinct PNG probes passed.",
+    "Fresh online inventory equals live-final and the server-side completed record. All eight PIDs, units, mounts, files, bootstrap and heartbeats matched. No drained or quarantined instances. Shared components match the reviewed migration.",
+    "All ten retained jobs completed. I checked each original home for a stored receipt and cleared pending payload. Employee gateway and policy processes were preserved and the original submission policy digest was restored.",
+    "Both 122-case frozen runs matched. The 79-case candidate suite and all 15 reviewed checks passed. The canvas diagnostic asset matches the Git export. The over-duration test used a synthetic clip. Both historical failures retain unknown submission status.",
+    "Final rollback scope covers all eight live Workers and the separately reviewed shared files. Any rollback requires safe drains, renewed review and gate checks. Preserve supplier orders and receipts."
+  ]
+}

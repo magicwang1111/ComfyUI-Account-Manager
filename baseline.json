@@ -17635,7 +17635,7 @@
       "output_node": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
       "required/custom_height": "dd33def6add97e717f8c12cf92071f820ed487682c37005a5648489cc23a1d6f",
       "required/custom_width": "dd33def6add97e717f8c12cf92071f820ed487682c37005a5648489cc23a1d6f",
-      "required/image": "f946baa34c86cdd67180a00b49b7d589a9cd7cfde95a518ebe751dca6400fa56",
+      "required/image": "082a8f37cb63a1a9d8fc8ad60d77c5f647a531176db6c1c8cf7ba97b6718a14f",
       "required/order": "3afb6a1b5339aa8f50b6388f82f894130700763221c4941865d9179c908f09df"
     },
     "VHS_LoadImages": {
@@ -31442,8 +31442,8 @@
       "required/order": "a4226181b332f1e7cbc54d4dda0cf4e3b97144f956dae03d821293807132132d"
     }
   },
-  "production": "36782cc271314c49f34be96f31e0775d504fc7b8b32ac7cde35bed55c4b22acc",
-  "ref": "54bff6adf202669c002bbb7fc91f437229363e9b",
+  "production": "47446ab09aa1587860e8b86aa60440cd9859e6ce824005dcefc222808dff5cf8",
+  "ref": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
   "registry": {
     "Audio Cut (mtb)": "am114-compat",
     "BatchImagesNode": "comfy_extras",
@@ -31737,7 +31737,7 @@
     "tests/test_canvas_business.py": 11,
     "tests/test_canvas_media.py": 2,
     "tests/test_canvas_policy.py": 8,
-    "tests/test_canvas_tracking.py": 7,
+    "tests/test_canvas_tracking.py": 8,
     "tests/test_canvas_workspace.py": 9,
     "tests/test_checkpoint_registry.py": 13,
     "tests/test_checkpoint_storage.py": 22,
@@ -31805,7 +31805,7 @@
     "tests/test_provider_delivery.py": 4,
     "tests/test_provider_drama.py": 8,
     "tests/test_provider_extra.py": 5,
-    "tests/test_provider_faults.py": 8,
+    "tests/test_provider_faults.py": 14,
     "tests/test_provider_methods.py": 7,
     "tests/test_provider_receipts.py": 8,
     "tests/test_provider_runtime.py": 9,
@@ -31863,22 +31863,22 @@
       "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
       "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
       "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
-      "canvas_114.py": "011d67f9a59488054b70017bfc9460b7f3ebc5e64d6533359e674e942575d736",
+      "canvas_114.py": "0f85734cb24df43687510172f4d041aef145576b5bfbf1d0dff678166ce5d862",
       "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
       "canvas_media.py": "0bae1fefa423de495806201bc3b47127d5b4973c5c2271af0b588dffb1a14f92",
       "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
       "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
-      "pool_calls.py": "b14c6a7f4d0076b077d78eceeb15e83168e909ec068a37b6b5f9a9710bfd8e37",
+      "pool_calls.py": "dd79e84d4fdc2a15479ec2b610b5c486c51fdc02f9e288b96fe82c835e6d2143",
       "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
-      "pool_home.py": "b23dd1007f08525b37279ff6bf1fe664de58816598ea7d02ce0393df4f9fdd47",
+      "pool_home.py": "887f8c436c05702638d79d3a87c984dc2ab2be8a38db691dc4d395573e814214",
       "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
-      "pool_worker.py": "c06c0c147008eb315c47851bee75c6d5f8aaf04f4da02dcfc0afbdc41ab7ebe1",
-      "provider_client.py": "c15b267adb96b9d8f4e0d00d071ac5fbb96ac39b7538475b7852f437bc449ba2",
-      "provider_faults.py": "0b7938295d63ea1d76abb9cfcbe51470800e905acd7901580e4ce1284b747fed",
+      "pool_worker.py": "24a50504703b43be5c17050c3a2fb18d849f5bc819fb7edf10fe494c586d0314",
+      "provider_client.py": "5856b9324ee72f4f359bf3ef41c3448a7de54cd38ea828c27078acf9a093de1c",
+      "provider_faults.py": "e0805f398a346d7261c9c13baf053b4c12b0640d0f4fe278cddf2e1fe3444169",
       "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
       "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
       "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
-      "provider_wire.py": "160350a0e096608fcdd6dd56fe67a89f991bfcc45ededf44a6b4214c13bf1ae5",
+      "provider_wire.py": "432232579181e58a40d0a567aa15419daad85a6b825be37cb9ea1477a4dbc7f7",
       "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
     }
   }
