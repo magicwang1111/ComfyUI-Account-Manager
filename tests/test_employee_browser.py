@@ -1,0 +1,120 @@
+"""Edge, loopback mTLS, real employee login, simulated canvas shell and admin session."""
+from pathlib import Path
+from types import SimpleNamespace
+import ssl
+import time
+
+import aiohttp
+from aiohttp import web
+from aiohttp.test_utils import TestServer,unused_port
+from cryptography.hazmat.primitives import serialization as ser
+from playwright.async_api import async_playwright
+import pyotp
+import pytest
+
+from monitor import canvas_accounts,canvas_114
+from monitor.auth import read_accounts
+from monitor.canvas_tracking import install
+from monitor.pool_gateway import PoolTracker
+from monitor.security import enrollment, mfa, admin
+from monitor.security.device_registration import request_device,collect
+from monitor.staff_114 import Staff,application,ROOT
+from monitor.store import Store
+from test_api_keys import tls_pair
+from test_device_registration import device,issuer
+from test_security_http import prepare
+
+
+@pytest.mark.asyncio
+async def test_employee_browser(tmp_path,monkeypatch):
+    users,_,store,_=prepare(tmp_path)
+    auth=Staff(users)
+    ca,signer=issuer()
+    tls,_,server_pem,_=tls_pair(tmp_path)
+    tls.load_verify_locations(cadata=ca.public_bytes(ser.Encoding.PEM).decode())
+    ctx=dict(secure=True,port=8191,peer='127.0.0.1',ip='127.0.0.1',inventory={},device_registration=True)
+    key,body=device()
+    req=request_device(store,auth.users_db.load_users(),ctx,body)
+    manager=pyotp.TOTP(pyotp.random_base32())
+    with store.db(True) as db:
+        admin.write_policy(db,'',dict(strict_access=True,programmatic_api_enabled=True,employee_submit=True))
+        enrollment.decide(store,db,ctx,'admin',req['id'],'passkey_approve')
+        db.execute("INSERT INTO sessions VALUES('adm','admin','admin',1,'','127.0.0.1','8191',0,0,?,0)",(time.time()+600,))
+        db.execute("INSERT INTO factors VALUES('admin',?,1,1,0)",(store.seal('admin',manager.secret),))
+    pem=collect(store,ctx,body,ca,signer)['certificate']
+    private=key.private_bytes(ser.Encoding.PEM,ser.PrivateFormat.PKCS8,ser.NoEncryption())
+    cert=tmp_path/'synthetic.pem'
+    cert.write_bytes(pem.encode()+private)
+    client=ssl.create_default_context(cadata=server_pem.decode())
+    client.load_cert_chain(cert)
+    index=Store(tmp_path/'monitor.sqlite3')
+    install(index.path)
+    port=unused_port()
+    origin=f'https://127.0.0.1:{port}'
+    server=TestServer(application(auth,f'127.0.0.1:{port}',['127.0.0.1/32'],'shared',tracking=PoolTracker(index.path,auth)),port=port)
+    monkeypatch.setattr(canvas_accounts,'account',lambda *a,**kw:(1,'c'*32))
+    old=canvas_114.static
+    monkeypatch.setattr(canvas_114,'static',lambda path:web.Response(content_type='text/html',text=
+        '<body><script type="module" src="/extensions/am114/employee.js"></script></body>') if path=='/' else old(path))
+    offset=0
+    monkeypatch.setattr(mfa,'time',SimpleNamespace(time=lambda:time.time()+offset))
+    async def security(request):
+        people=read_accounts(users)
+        if request.method=='POST':
+            return web.json_response(admin.action(store,people,ctx,'admin','adm',await request.json()))
+        return web.json_response(dict(admin.report(store,people),employee_pool=True,employee_jobs=[]))
+    async def page(request):
+        return web.FileResponse(ROOT/'monitor/static'/Path(request.path).name)
+    app=web.Application()
+    for path in ('/security.html','/static/security.css','/static/security.js'):
+        app.router.add_get(path,page)
+    app.router.add_route('*','/api/security',security)
+    admin_server=TestServer(app)
+    await admin_server.start_server()
+    await server.start_server(ssl=tls)
+    try:
+        async with async_playwright() as pw:
+            browser=await pw.chromium.launch(channel='msedge')
+            staff=await browser.new_page(ignore_https_errors=True,client_certificates=[dict(origin=origin,cert=pem.encode(),key=private)])
+            staff.set_default_timeout(6500)
+            await staff.goto(origin+'/')
+            otp=pyotp.TOTP(await staff.locator('details code').text_content())
+            await staff.fill('.mfa-code',otp.now())
+            await staff.wait_for_url(origin+'/')
+            await staff.get_by_role('button',name='API 访问').click()
+            await staff.get_by_text('API 未开放').wait_for()
+            panel=await browser.new_page()
+            panel.set_default_timeout(6500)
+            panel.on('dialog',lambda d:d.accept(manager.at(time.time()+offset)) if d.type=='prompt' else d.accept())
+            await panel.goto(str(admin_server.make_url('/security.html')))
+            await panel.get_by_role('button',name='API 密钥').click()
+            user=panel.locator('tr').filter(has_text=body['username'])
+            await user.get_by_text('允许申请 API').click()
+            await user.get_by_text('关闭资格').wait_for()
+            await staff.reload()
+            await staff.get_by_role('button',name='API 访问').click()
+            await staff.get_by_text('申请 API').click()
+            await staff.get_by_label('谷歌动态验证码').fill('12345')
+            await staff.get_by_text('验证并开通').click()
+            await staff.get_by_text('请输入六位数字。').wait_for()
+            offset=30
+            await staff.get_by_label('谷歌动态验证码').fill(otp.at(time.time()+offset))
+            await staff.get_by_text('验证并开通').click()
+            await staff.get_by_text('等待本机工具激活',exact=False).wait_for()
+            async with aiohttp.ClientSession() as sdk:
+                r=await sdk.post(origin+'/am/api/activate',ssl=client,headers={'X-AM-Install':'1'})
+                assert r.status==200
+                h={'Authorization':'Bearer '+(await r.json())['credential']}
+                assert (await sdk.get(origin+'/am/api/me',headers=h,ssl=client)).status==200
+                await staff.get_by_text('API 已开通').wait_for()
+                await staff.reload()
+                await staff.get_by_role('button',name='API 访问').click()
+                await staff.get_by_text('绑定 IP',exact=False).wait_for()
+                staff.on('dialog',lambda d:d.accept())
+                await staff.get_by_text('撤销当前授权').click()
+                await staff.get_by_text('申请 API').wait_for()
+                assert (await sdk.get(origin+'/am/api/me',headers=h,ssl=client)).status==401
+            await browser.close()
+    finally:
+        await server.close()
+        await admin_server.close()
