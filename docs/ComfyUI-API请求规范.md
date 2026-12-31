@@ -281,6 +281,7 @@ SDK 在联网前持久保存独立编号和内容摘要。`Idempotency-Key` 为 
 |`api_ip_denied`、`source_denied`|403。当前网络与绑定不同或来源未获准。恢复原网络或请管理员重置，禁止自动更新|
 |`api_device_denied`、`device_unapproved`、`api_device_unverified`|证书缺失、设备不同、登记失效或缺少受管证明。禁止降级或重复登录|
 |`api_ineligible`、`api_key_revoked`、`invalid_api_key`、`account_restricted`|停止调用，核实员工、账号和登记状态|
+|`maintenance_paused`（423）|系统更新，网页和 API 暂停接收新订单。已受理的任务仍可查询和下载。等待维护提示消失，先核对之前状态不明的请求，禁止自动重提|
 |`PROGRAMMATIC_API_DISABLED`、`api_prompt_paused`|全局关闭程序访问，或仅禁止新增提交。暂停时按原编号查询和下载|
 |`api_inflight_limit`、`request_rate`、`uploads_limit`、`streams_limit`|429。遵守 Retry-After。已提交或存在不确定性时先核对。Worker 返回的 `queue_full` 已占用该编号，保留拒绝结果|
 |`canvas_format`、`workflow_validation_failed`、`invalid_media`、`image_dimensions`、`too_large`|检查格式、错误节点、原生错误类型、媒体引用和限制|
