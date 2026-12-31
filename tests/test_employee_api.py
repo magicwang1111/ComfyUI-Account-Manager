@@ -69,6 +69,29 @@ def test_portable_download_is_bound_to_the_web_session_and_device(staff):
         download()
 
 
+def test_no_manual_download(staff):
+    auth,ctx,otp=staff
+    with pytest.raises(Denied):
+        api.bootstrap(auth,ctx)
+    api.portal(auth,ctx,'s','u','apply',otp.now())
+    assert api.bootstrap(auth,ctx)[0]=='u'
+    with pytest.raises(Denied,match='api_ip_denied'):
+        api.bootstrap(auth,dict(ctx,ip='127.0.0.2',peer='127.0.0.2'))
+    with pytest.raises(Denied,match='api_device_denied'):
+        api.bootstrap(auth,dict(ctx,certificate='b'*64))
+    with auth.store.db(True) as db:
+        write_policy(db,'',dict(programmatic_api_enabled=False))
+    with pytest.raises(Denied,match='PROGRAMMATIC_API_DISABLED'):
+        api.bootstrap(auth,ctx)
+    with auth.store.db(True) as db:
+        write_policy(db,'',dict(programmatic_api_enabled=True))
+    activate(*staff)
+    assert api.bootstrap(auth,ctx)[0]=='u'
+    api.portal(auth,ctx,'s','u','revoke')
+    with pytest.raises(Denied):
+        api.bootstrap(auth,ctx)
+
+
 def test_employee_error_messages():
     import json
     from monitor import employee_http as http
@@ -440,6 +463,8 @@ def test_two_hour_initialization(staff,monkeypatch,elapsed):
         db.execute('DELETE FROM sessions')
     monkeypatch.setattr(api,'time',SimpleNamespace(time=lambda:status['issued']+elapsed))
     if elapsed>=7200:
+        with pytest.raises(Denied,match='activation_expired'):
+            api.bootstrap(auth,ctx)
         with pytest.raises(Denied,match='activation_expired'):
             api.pickup(auth,ctx)
         with pytest.raises(Denied,match='activation_expired'):

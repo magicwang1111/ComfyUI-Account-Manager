@@ -108,6 +108,15 @@ def pending(auth, row, now):
         return False
 
 
+def allow_package(auth, db, ctx, reg, policy):
+    enabled(policy)
+    require_proof(db, ctx, reg['uid'])
+    row = current(db, reg['uid'])
+    check_binding(row, reg, ctx)
+    if not row['last'] and not pending(auth, row, time.time()):
+        raise Denied('activation_expired')
+
+
 def portal(auth, ctx, sid, uid, action='status', otp=''):
     store = auth.store
     with store.db(action != 'status') as db:
@@ -123,11 +132,7 @@ def portal(auth, ctx, sid, uid, action='status', otp=''):
             store.log(db, ctx, 'employee_revoke', reg['username'])
             return {'revoked': True}
         if action == 'mac_download':
-            enabled(p)
-            require_proof(db, ctx, uid)
-            check_binding(row, reg, ctx)
-            if not row['last'] and not pending(auth, row, now):
-                raise Denied('activation_expired')
+            allow_package(auth, db, ctx, reg, p)
             return {'allowed': True}
         if action == 'apply':
             enabled(p)
@@ -156,6 +161,15 @@ def portal(auth, ctx, sid, uid, action='status', otp=''):
                     issued=row['issued'] if row else None, last=row['last'] if row else None,
                     state='inactive' if not row else 'active' if row['last'] else
                     'pending' if pending(auth, row, now) else 'expired')
+
+
+def bootstrap(auth, ctx):
+    """Authorize only the public client archive. Never collect or activate a key here."""
+    with auth.store.db(True) as db:
+        reg, policy = device(auth, db, ctx)
+        allow_package(auth, db, ctx, reg, policy)
+        auth.store.log(db, ctx, 'employee_client', reg['username'])
+        return reg['uid'], policy
 
 
 def pickup(auth, ctx):

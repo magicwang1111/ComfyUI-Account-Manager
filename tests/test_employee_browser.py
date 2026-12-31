@@ -57,6 +57,12 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
     package.write_bytes(b'fixture: no credential or executable')
     monkeypatch.setattr(employee_http,'MAC_PACKAGE',package)
     monkeypatch.setenv('AM114_MAC_SHA256',hashlib.sha256(package.read_bytes()).hexdigest())
+    win=tmp_path/'comfy-am.zip'
+    win.write_bytes(b'Windows fixture without secrets')
+    monkeypatch.setattr(employee_http,'WINDOWS_PACKAGE',win)
+    monkeypatch.setenv('AM114_WINDOWS_SHA256',hashlib.sha256(win.read_bytes()).hexdigest())
+    platform='mac' if mac_ui else 'windows'
+    artifact=package if mac_ui else win
     index=Store(tmp_path/'monitor.sqlite3')
     install(index.path)
     port=unused_port()
@@ -114,7 +120,36 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
     try:
         async with async_playwright() as pw:
             browser=await pw.chromium.launch(channel='msedge')
-            staff=await browser.new_page(ignore_https_errors=True,client_certificates=[dict(origin=origin,cert=pem.encode(),key=private)])
+            captures=os.getenv('AM_GUIDE_SCREENSHOTS')
+            staff=await browser.new_page(device_scale_factor=2 if captures else 1,ignore_https_errors=True,client_certificates=[dict(origin=origin,cert=pem.encode(),key=private)])
+            async def capture(step):
+                if not captures:
+                    return
+                assert front, 'Guide screenshots require the actual isolated canvas'
+                dest=Path(captures)/platform
+                dest.mkdir(parents=True,exist_ok=True)
+                out=dest/(step+'.png')
+                assert not out.exists()
+                if step=='apply':
+                    await staff.locator('canvas#graph-canvas').wait_for(state='visible')
+                    await staff.get_by_role('button',name='申请 API',exact=True).wait_for()
+                    viewport=staff.viewport_size
+                    await staff.screenshot(path=out,animations='disabled',clip=dict(
+                        x=viewport['width']-414,y=viewport['height']-130,width=414,height=130))
+                else:
+                    # Only the synthetic dialog. Hide all addresses, device IDs and timestamps.
+                    panel=staff.locator('dialog[open]').filter(has=staff.get_by_text(
+                        {'verify':'谷歌身份验证','copy':'验证成功，最后一步','active':'API 已开通'}[step],exact=True))
+                    await panel.wait_for()
+                    if step=='verify':
+                        await panel.screenshot(path=out,animations='disabled',caret='hide')
+                    else:
+                        # Crop before the first private row. Preserve the real action and status.
+                        box=await panel.bounding_box()
+                        first=await panel.locator(':scope > div').first.bounding_box()
+                        box['height']=int(first['y']-box['y'])-2
+                        assert box['height']>80
+                        await staff.screenshot(path=out,animations='disabled',clip=box)
             if mac_ui:
                 # Exercise the Mac page copy and one-click path. TLS identity still comes from the fixture.
                 await staff.add_init_script("Object.defineProperty(navigator,'platform',{get:()=> 'MacIntel'})")
@@ -139,33 +174,51 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
             user=panel.locator('tr').filter(has_text=body['username'])
             await user.get_by_text('允许申请 API').click()
             await user.get_by_text('关闭资格').wait_for()
+            downloads=[]
+            staff.on('download',lambda item:downloads.append(item))
+            await staff.add_init_script("Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>window.copied=value}})")
             await staff.reload()
-            if not mac_ui:
-                await staff.get_by_role('button',name='API 访问').click()
+            await capture('apply')
             await staff.get_by_role('button',name='申请 API',exact=True).click()
             if mac_ui:
                 await staff.get_by_text('钥匙串',exact=False).wait_for()
+            if captures:
+                await staff.get_by_label('谷歌动态验证码').fill('000000')
+                await capture('verify')
             await staff.get_by_label('谷歌动态验证码').fill('12345')
             await staff.get_by_text('验证并开通').click()
             await staff.get_by_text('请输入六位数字。').wait_for()
             offset=30
             await staff.get_by_label('谷歌动态验证码').fill(otp.at(time.time()+offset))
+            with monkeypatch.context() as changed:
+                changed.setenv('AM114_'+platform.upper()+'_SHA256','0'*64)
+                await staff.get_by_text('验证并开通').click()
+                await staff.get_by_text(('Mac' if mac_ui else 'Windows')+' 免安装版暂不可用',exact=False).wait_for()
+                with store.db() as db:
+                    assert not db.execute('SELECT 1 FROM employee_grants').fetchone()
+            await staff.get_by_label('谷歌动态验证码').fill(otp.at(time.time()+offset))
+            await staff.get_by_text('验证并开通').click()
+            await staff.bring_to_front()
+            await capture('copy')
+            await staff.get_by_text('复制给 AI 的说明',exact=True).click()
+            await staff.get_by_text('已复制，请粘贴给本机',exact=False).wait_for()
+            note=await staff.evaluate('window.copied')
+            path='/am/api/client/'+platform
+            assert 'https://172.16.4.114'+path in note and 'X-AM-Install: 1' in note
+            assert hashlib.sha256(artifact.read_bytes()).hexdigest() in note
+            assert all(word not in note for word in ('am_live_','Bearer',otp.secret,'/am/api/activate','__Host-'))
+            assert 'activate --json' in note and 'doctor --json' in note
+            assert not downloads and not await staff.get_by_text('下载调用工具').count()
+            assert await staff.evaluate("path=>fetch(path,{headers:{'X-AM-Install':'1'}}).then(r=>r.status)",path)==403
             if mac_ui:
-                with monkeypatch.context() as changed:
-                    changed.setenv('AM114_MAC_SHA256','0'*64)
-                    await staff.get_by_text('验证并开通').click()
-                    await staff.get_by_text('Mac 免安装版暂不可用',exact=False).wait_for()
-                    with store.db() as db:
-                        assert not db.execute('SELECT 1 FROM employee_grants').fetchone()
-                await staff.get_by_label('谷歌动态验证码').fill(otp.at(time.time()+offset))
+                # An explicit manual action still supports the legacy signed archive.
+                await staff.get_by_text('不用 AI，手动开通').click()
                 async with staff.expect_download() as event:
-                    await staff.get_by_text('验证并开通').click()
+                    await staff.get_by_text('继续开通',exact=True).click()
                 downloaded=await event.value
                 assert downloaded.suggested_filename=='comfy-am-mac.zip'
                 assert (await downloaded.path()).read_bytes()==package.read_bytes()
                 await staff.get_by_text('双击打开 Comfy AM',exact=False).wait_for()
-            else:
-                await staff.get_by_text('验证并开通').click()
             await staff.get_by_text('等待本机工具激活',exact=False).wait_for()
             await staff.get_by_text('2 小时内完成',exact=False).wait_for()
             if mac_ui:
@@ -179,6 +232,7 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                     assert not await dialog.get_by_role('button',name='继续开通',exact=True).count()
                     assert await staff.evaluate("fetch('/am/employee/mac').then(r=>r.status)")==403
                 await refresh.click()
+                await staff.get_by_text('不用 AI，手动开通').click()
                 await dialog.get_by_role('button',name='继续开通',exact=True).wait_for()
                 async with staff.expect_download() as event:
                     await dialog.get_by_role('button',name='继续开通',exact=True).click()
@@ -186,14 +240,34 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                 with store.db() as db:
                     assert db.execute('SELECT count(*) FROM employee_grants').fetchone()[0]==1
             async with aiohttp.ClientSession() as sdk:
+                install_header={'X-AM-Install':'1'}
+                for bad in ({},{**install_header,'Origin':origin},{**install_header,'Authorization':'Bearer invalid'}):
+                    assert (await sdk.get(origin+path,ssl=client,headers=bad)).status==403
+                assert (await sdk.get(origin+path+'?key=invalid',ssl=client,headers=install_header)).status==403
+                for _ in range(2):
+                    r=await sdk.get(origin+path,ssl=client,headers=install_header)
+                    assert r.status==200 and await r.read()==artifact.read_bytes()
+                    assert r.headers['Cache-Control']=='no-store'
+                with store.db() as db:
+                    assert db.execute('SELECT count(*) FROM employee_grants WHERE last IS NULL AND pickup IS NOT NULL').fetchone()[0]==1
                 r=await sdk.post(origin+'/am/api/activate',ssl=client,headers={'X-AM-Install':'1'})
                 assert r.status==200
                 h={'Authorization':'Bearer '+(await r.json())['credential']}
                 assert (await sdk.get(origin+'/am/api/me',headers=h,ssl=client)).status==200
                 await staff.get_by_text('API 已开通').wait_for()
+                await capture('active')
                 await staff.reload()
                 await staff.get_by_role('button',name='API 访问').click()
                 await staff.get_by_text('绑定 IP',exact=False).wait_for()
+                await staff.get_by_text('复制给 AI 的说明',exact=True).click()
+                active_note=await staff.evaluate('window.copied')
+                assert '禁止重新领取' in active_note and 'activate --json' not in active_note
+                assert (await sdk.get(origin+path,ssl=client,headers=install_header)).status==200
+                if not mac_ui:
+                    assert not downloads
+                    await staff.evaluate('()=>{navigator.clipboard.writeText=async()=>{throw Error()}}')
+                    await staff.get_by_text('复制给 AI 的说明',exact=True).click()
+                    assert await staff.get_by_label('给 AI 的说明',exact=True).input_value()==active_note
                 if mac_ui:
                     with store.db(True) as db:
                         admin.write_policy(db,'',dict(programmatic_api_enabled=False))
@@ -230,6 +304,7 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                 await staff.get_by_text('撤销当前授权').click()
                 await staff.locator('dialog[open]').get_by_text('申请 API',exact=True).wait_for()
                 assert (await sdk.get(origin+'/am/api/me',headers=h,ssl=client)).status==401
+                assert (await sdk.get(origin+path,ssl=client,headers=install_header)).status==403
             await browser.close()
     finally:
         await server.close()

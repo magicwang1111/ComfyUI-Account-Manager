@@ -24,7 +24,10 @@ POST = {'/am/api/validate':'validate', '/am/api/prompt':'submit', '/upload/image
         '/upload/video':'upload', '/upload/audio':'upload','/upload/mask':'upload'}
 UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 MAC_PACKAGE = Path(__file__).resolve().parents[1]/'client/comfy-am-mac.zip'
+WINDOWS_PACKAGE = Path(__file__).resolve().parents[1]/'client/comfy-am.zip'
+CLIENT_ROUTES = {'/am/api/client/windows':'windows', '/am/api/client/mac':'mac'}
 MESSAGES = {
+    'windows_unavailable':'Windows 免安装版暂不可用，请稍后再试。',
     'mac_unavailable':'Mac 免安装版暂不可用，请稍后再试。',
     'api_ip_denied':'当前网络 IP 与 API 授权时绑定的 IP 不一致，已拒绝访问。请联系管理员重置授权。',
     'api_device_unverified':'当前设备缺少受管设备证明，请联系管理员核实证书。',
@@ -73,31 +76,37 @@ def exclusive(request):
             or request.path=='/prompt')
 
 
-@lru_cache(maxsize=1)
-def checked_package(path, expected, version):
-    # Retain one immutable, verified artifact across downloads. Never cache an employee response.
+@lru_cache(maxsize=2)
+def checked_package(path, expected, version, platform):
+    # One verified artifact per platform. Never cache a personalized response.
     data = path.read_bytes()
     if not data or hashlib.sha256(data).hexdigest()!=expected:
-        raise Denied('mac_unavailable',503)
+        raise Denied(platform+'_unavailable',503)
     return data
 
 
-def mac_package():
-    expected = os.environ.get('AM114_MAC_SHA256','')
-    if re.fullmatch('[0-9a-f]{64}',expected):
+def package_digest(platform):
+    value = os.environ.get('AM114_'+platform.upper()+'_SHA256','')
+    return value if re.fullmatch('[0-9a-f]{64}',value) else None
+
+
+def client_package(platform):
+    expected = package_digest(platform)
+    path = {'windows':WINDOWS_PACKAGE,'mac':MAC_PACKAGE}[platform]
+    if expected:
         try:
-            stat = MAC_PACKAGE.stat()
-            return checked_package(MAC_PACKAGE,expected,(stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns))
+            stat = path.stat()
+            return checked_package(path,expected,(stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns),platform)
         except OSError:
             pass
-    raise Denied('mac_unavailable',503)
+    raise Denied(platform+'_unavailable',503)
 
 
 async def mac_download(request, auth, sid, uid):
     if request.method!='GET' or request.query_string:
         raise Denied('invalid_request',400)
     await asyncio.to_thread(employee.portal,auth,request['security'],sid,uid,'mac_download')
-    return web.Response(body=await asyncio.to_thread(mac_package),content_type='application/zip',
+    return web.Response(body=await asyncio.to_thread(client_package,'mac'),content_type='application/zip',
                         headers={'Content-Disposition':'attachment; filename=comfy-am-mac.zip'})
 
 
@@ -113,12 +122,14 @@ async def portal(request, auth, sid, uid):
             raise Denied('invalid_request',400)
     elif request.method!='GET':
         raise Denied('invalid_request',400)
-    if data.get('action')=='apply_mac':
-        await asyncio.to_thread(mac_package)
+    if data.get('action') in ('apply_mac','apply_windows'):
+        await asyncio.to_thread(client_package,data['action'][6:])
         data['action']='apply'
     elif data.get('action')=='mac_download':
         raise Denied('invalid_request',400)
     result = await asyncio.to_thread(employee.portal,auth,request['security'],sid,uid,**data)
+    if result.get('state') in ('pending','active') and result.get('device_match'):
+        result['client_sha256'] = {os_name:package_digest(os_name) for os_name in CLIENT_ROUTES.values()}
     return web.json_response(result,status=result.pop('status',200))
 
 
@@ -197,6 +208,15 @@ async def route(request, auth, tracking, uploads, slots):
     path, method, ctx = request.path, request.method, request['security']
     if any(k in request.headers for k in ('Upgrade','Cookie','Origin','X-AM-Web-Grant','Sec-Fetch-Site')):
         raise Denied('api_scope_denied')
+    if path in CLIENT_ROUTES:
+        if (method!='GET' or request.query_string or request.can_read_body or 'Authorization' in request.headers
+                or request.headers.getall('X-AM-Install',[])!=['1']):
+            raise Denied('api_scope_denied')
+        request['user_id'],policy = await asyncio.to_thread(employee.bootstrap,auth,ctx)
+        auth.store.traffic.acquire(request,{**policy,'mode':'enforce'},False,path.lstrip('/'))
+        data = await asyncio.to_thread(client_package,CLIENT_ROUTES[path])
+        return web.Response(body=data,content_type='application/zip',
+                            headers={'Content-Disposition':'attachment; filename=comfy-am.zip'})
     if method=='POST' and path=='/am/api/activate' and not request.query_string and not request.can_read_body:
         if 'Authorization' in request.headers or request.headers.getall('X-AM-Install',[])!=['1']:
             raise Denied('api_scope_denied')
