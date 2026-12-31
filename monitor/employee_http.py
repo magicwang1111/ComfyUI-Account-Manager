@@ -1,5 +1,9 @@
 """The 114 TLS endpoint has no forwarding proxies. Only explicit paths reach a workspace."""
 import asyncio
+from functools import lru_cache
+import hashlib
+import os
+from pathlib import Path
 from collections import OrderedDict
 import time
 import json
@@ -19,7 +23,9 @@ GET = {'/am/api/me':'me', '/am/api/capabilities':'me', '/am/uploads/limits':'upl
 POST = {'/am/api/validate':'validate', '/am/api/prompt':'submit', '/upload/image':'upload',
         '/upload/video':'upload', '/upload/audio':'upload','/upload/mask':'upload'}
 UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+MAC_PACKAGE = Path(__file__).resolve().parents[1]/'client/comfy-am-mac.zip'
 MESSAGES = {
+    'mac_unavailable':'Mac 免安装版暂不可用，请稍后再试。',
     'api_ip_denied':'当前网络 IP 与 API 授权时绑定的 IP 不一致，已拒绝访问。请联系管理员重置授权。',
     'api_device_unverified':'当前设备缺少受管设备证明，请联系管理员核实证书。',
     'api_device_denied':'请使用登记时的设备证书。如已换机，请联系管理员重置授权。',
@@ -67,6 +73,34 @@ def exclusive(request):
             or request.path=='/prompt')
 
 
+@lru_cache(maxsize=1)
+def checked_package(path, expected, version):
+    # Retain one immutable, verified artifact across downloads. Never cache an employee response.
+    data = path.read_bytes()
+    if not data or hashlib.sha256(data).hexdigest()!=expected:
+        raise Denied('mac_unavailable',503)
+    return data
+
+
+def mac_package():
+    expected = os.environ.get('AM114_MAC_SHA256','')
+    if re.fullmatch('[0-9a-f]{64}',expected):
+        try:
+            stat = MAC_PACKAGE.stat()
+            return checked_package(MAC_PACKAGE,expected,(stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns))
+        except OSError:
+            pass
+    raise Denied('mac_unavailable',503)
+
+
+async def mac_download(request, auth, sid, uid):
+    if request.method!='GET' or request.query_string:
+        raise Denied('invalid_request',400)
+    await asyncio.to_thread(employee.portal,auth,request['security'],sid,uid,'mac_download')
+    return web.Response(body=await asyncio.to_thread(mac_package),content_type='application/zip',
+                        headers={'Content-Disposition':'attachment; filename=comfy-am-mac.zip'})
+
+
 async def portal(request, auth, sid, uid):
     if request.query_string:
         raise Denied('invalid_request',400)
@@ -78,6 +112,11 @@ async def portal(request, auth, sid, uid):
         if not isinstance(data,dict) or set(data) not in ({'action'},{'action','otp'}):
             raise Denied('invalid_request',400)
     elif request.method!='GET':
+        raise Denied('invalid_request',400)
+    if data.get('action')=='apply_mac':
+        await asyncio.to_thread(mac_package)
+        data['action']='apply'
+    elif data.get('action')=='mac_download':
         raise Denied('invalid_request',400)
     result = await asyncio.to_thread(employee.portal,auth,request['security'],sid,uid,**data)
     return web.json_response(result,status=result.pop('status',200))
@@ -131,7 +170,9 @@ async def cancel(job, uid):
     return web.json_response(dict(prompt_id=job,state='cancelled'))
 
 
-NATIVE_MESSAGES = {'required_input_missing':'缺少必填输入。','value_not_in_list':'输入不在可选列表内。',
+NATIVE_MAC_PACKAGE = Path(__file__).resolve().parents[1]/'client/comfy-am-mac.zip'
+MESSAGES = {
+    'mac_unavailable':'Mac 免安装版暂不可用，请稍后再试。','required_input_missing':'缺少必填输入。','value_not_in_list':'输入不在可选列表内。',
                    'value_smaller_than_min':'数值低于下限。','value_bigger_than_max':'数值高于上限。',
                    'return_type_mismatch':'连接的输出类型不匹配。','bad_linked_input':'输入连接无效。',
                    'invalid_input_type':'输入类型不匹配。','custom_validation_failed':'节点自定义校验未通过。'}

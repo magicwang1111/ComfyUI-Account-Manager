@@ -122,6 +122,13 @@ def portal(auth, ctx, sid, uid, action='status', otp=''):
             revoke(db, uid)
             store.log(db, ctx, 'employee_revoke', reg['username'])
             return {'revoked': True}
+        if action == 'mac_download':
+            enabled(p)
+            require_proof(db, ctx, uid)
+            check_binding(row, reg, ctx)
+            if not row['last'] and not pending(auth, row, now):
+                raise Denied('activation_expired')
+            return {'allowed': True}
         if action == 'apply':
             enabled(p)
             require_proof(db, ctx, uid)

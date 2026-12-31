@@ -48,6 +48,27 @@ def activate(auth, ctx, otp):
     return headers
 
 
+def test_portable_download_is_bound_to_the_web_session_and_device(staff):
+    auth,ctx,otp=staff
+    def download(source=ctx, sid='s'):
+        return api.portal(auth,source,sid,'u','mac_download')
+    with pytest.raises(Denied):
+        download()
+    api.portal(auth,ctx,'s','u','apply',otp.now())
+    assert download()=={'allowed':True}
+    with pytest.raises(Denied,match='login_required'):
+        download(sid='v')
+    with pytest.raises(Denied,match='api_ip_denied'):
+        download(dict(ctx,ip='127.0.0.2',peer='127.0.0.2'))
+    with pytest.raises(Denied):
+        download(dict(ctx,certificate='b'*64))
+    activate(*staff)
+    assert download()=={'allowed':True}
+    api.portal(auth,ctx,'s','u','revoke')
+    with pytest.raises(Denied):
+        download()
+
+
 def test_lifecycle(staff):
     auth,ctx,otp = staff
     with auth.store.db(True) as db:

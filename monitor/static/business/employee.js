@@ -27,13 +27,19 @@ async function call(body) {
 }
 const date = n => n ? new Date(n*1000).toLocaleString('zh-CN') : '尚无记录';
 const mac = /Mac/.test(navigator.platform); // Display only. The gateway verifies the TLS identity.
-const launch = () => { location.href = 'comfy-am://activate'; };
+function launch() {
+    if (!mac) { location.href='comfy-am://activate'; return; }
+    const link=document.createElement('a');
+    link.href='/am/employee/mac';
+    link.download='comfy-am-mac.zip';
+    link.click();
+}
 let timer;
 function form() {
     panel.replaceChildren();
     add('h2','谷歌身份验证');
     add('p','请输入 Google Authenticator 中新的六位动态验证码。');
-    if (mac) add('p','请允许打开 Comfy AM，API Key 将自动保存在这台 Mac 的钥匙串中。');
+    if (mac) add('p','验证后自动下载 Mac 免安装版。首次打开后，API Key 自动保存在本机钥匙串。');
     const code = add('input','');
     code.type='password'; code.maxLength=6; code.inputMode='numeric'; code.autocomplete='one-time-code';
     code.setAttribute('aria-label','谷歌动态验证码');
@@ -41,7 +47,7 @@ function form() {
     const verify = button('验证并开通',async()=>{
         const otp=code.value; code.value='';
         if (!/^\d{6}$/.test(otp)) throw Error('请输入六位数字。');
-        const result = await call({action:'apply',otp});
+        const result = await call({action:mac?'apply_mac':'apply',otp});
         if (result.state==='pending') launch();
         await show();
     });
@@ -88,9 +94,10 @@ async function show(start=false) {
 }
 function actions(s) {
     if (s.state==='pending') {
-        add('p',`等待本机工具激活。请允许打开 Comfy AM。请在申请后 2 小时内完成，截止 ${date(s.pickup_until)}。`);
+        add('p',mac?'在下载文件夹中解压，双击打开 Comfy AM。已解压时直接打开，保留这个应用即可。':'请允许打开 Comfy AM。');
+        add('p',`等待本机工具激活。请在申请后 2 小时内完成，截止 ${date(s.pickup_until)}。`);
         button('继续开通',launch);
-        add('p','没有弹出窗口？请联系管理员检查本机组件，无需重复申请。');
+        add('p',mac?'没有自动下载时，点「继续开通」重新下载，无需再申请。':'没有弹出窗口？请联系管理员检查本机组件，无需重复申请。');
         timer=setTimeout(()=>show().catch(e=>add('p',e.message)), Date.now()/1000-s.issued<60?3000:30000);
     } else if (s.state==='active') {
         if (!s.submit) add('p','暂停新增提交，仍可查询已有任务。');
@@ -109,6 +116,7 @@ function actions(s) {
             }
             hint.textContent='尚未收到新记录，请联系管理员检查本机连接。';
         });
+        if (mac) button('重新下载免安装版',launch);
         button('复制 API 入口地址',()=>navigator.clipboard.writeText(location.origin));
     } else {
         add('p',s.state==='expired'?'初始化已过期，请重新验证。':'当前状态　未开通');
@@ -116,7 +124,13 @@ function actions(s) {
         if (ready(s)) button('申请 API',form);
     }
     if (!mac) button('下载调用工具',()=>{location.href='/am/employee/tool';});
-    button('AI 调用说明',()=>add('p','让 Codex 或 Claude 运行 comfy-am doctor --json，再用 nodes search 和 workflow validate 检查。只在已授权时提交，断线后按 request_id 恢复。'));
+    if (mac && s.state==='active') {
+        button('复制给 AI 的说明',async()=>{
+            const note='请使用我从公司 ComfyUI 下载并已打开的 Comfy AM.app。先核验应用签名，使用包内 Contents/MacOS/comfy-am 运行 doctor --json，按 Contents/Resources/skills/comfy-am/SKILL.md 操作。禁止读取密钥、绕过系统安全提示或自动重提任务。先检查连接，不提交。';
+            try { await navigator.clipboard.writeText(note); add('p','已复制，请粘贴给 Codex 或 Claude Code。'); }
+            catch { add('p',note); }
+        });
+    } else if (!mac) button('AI 调用说明',()=>add('p','让 Codex 或 Claude 运行 comfy-am doctor --json，再用 nodes search 和 workflow validate 检查。只在已授权时提交，断线后按 request_id 恢复。'));
 }
 panel.onclose=()=>clearTimeout(timer);
 const entry=button('API 访问',()=>show(true),document.body);

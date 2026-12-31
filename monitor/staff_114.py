@@ -118,7 +118,7 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
             else:
                 response = await handler(request)
         except Denied as exc:
-            response = employee_http.error(exc.reason,exc.status) if program or request.path=='/am/employee' else failure(exc)
+            response = employee_http.error(exc.reason,exc.status) if program or request.path in ('/am/employee','/am/employee/mac') else failure(exc)
         except (OSError, sqlite3.Error):
             response = failure(Denied('storage_unavailable', 503))
         if response.prepared:
@@ -145,6 +145,8 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
             if exc.status == 401:
                 raise web.HTTPFound('/login')
             raise
+        if pool and request.path == '/am/employee/mac':
+            return await employee_http.mac_download(request,auth,sid,uid)
         if pool and request.path == '/am/employee':
             try:
                 return await employee_http.portal(request,auth,sid,uid)

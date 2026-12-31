@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright
 import pyotp
 import pytest
 
-from monitor import canvas_accounts,canvas_114,canvas_extensions
+from monitor import canvas_accounts,canvas_114,canvas_extensions,employee_http
 from monitor.security.identity import digest
 from monitor import api as monitor_api
 from monitor.canvas_tracking import install
@@ -52,6 +52,11 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
     cert.write_bytes(pem.encode()+private)
     client=ssl.create_default_context(cadata=server_pem.decode())
     client.load_cert_chain(cert)
+    # Inert bytes only. Testing authorized delivery, never application execution or signing.
+    package=tmp_path/'comfy-am-mac.zip'
+    package.write_bytes(b'fixture: no credential or executable')
+    monkeypatch.setattr(employee_http,'MAC_PACKAGE',package)
+    monkeypatch.setenv('AM114_MAC_SHA256',hashlib.sha256(package.read_bytes()).hexdigest())
     index=Store(tmp_path/'monitor.sqlite3')
     install(index.path)
     port=unused_port()
@@ -124,6 +129,8 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                 await staff.locator('canvas#graph-canvas').wait_for(state='visible')
             await staff.get_by_role('button',name='API 访问').click()
             await staff.get_by_text('API 未开放').wait_for()
+            if mac_ui:
+                assert await staff.evaluate("fetch('/am/employee/mac').then(r=>r.status)")==403
             panel=await browser.new_page()
             panel.set_default_timeout(6500)
             panel.on('dialog',lambda d:d.accept(manager.at(time.time()+offset)) if d.type=='prompt' else d.accept())
@@ -143,7 +150,22 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
             await staff.get_by_text('请输入六位数字。').wait_for()
             offset=30
             await staff.get_by_label('谷歌动态验证码').fill(otp.at(time.time()+offset))
-            await staff.get_by_text('验证并开通').click()
+            if mac_ui:
+                with monkeypatch.context() as changed:
+                    changed.setenv('AM114_MAC_SHA256','0'*64)
+                    await staff.get_by_text('验证并开通').click()
+                    await staff.get_by_text('Mac 免安装版暂不可用',exact=False).wait_for()
+                    with store.db() as db:
+                        assert not db.execute('SELECT 1 FROM employee_grants').fetchone()
+                await staff.get_by_label('谷歌动态验证码').fill(otp.at(time.time()+offset))
+                async with staff.expect_download() as event:
+                    await staff.get_by_text('验证并开通').click()
+                downloaded=await event.value
+                assert downloaded.suggested_filename=='comfy-am-mac.zip'
+                assert (await downloaded.path()).read_bytes()==package.read_bytes()
+                await staff.get_by_text('双击打开 Comfy AM',exact=False).wait_for()
+            else:
+                await staff.get_by_text('验证并开通').click()
             await staff.get_by_text('等待本机工具激活',exact=False).wait_for()
             await staff.get_by_text('2 小时内完成',exact=False).wait_for()
             if mac_ui:
@@ -154,9 +176,15 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                     changed.setenv('AM114_VERIFIED_DEVICE_CERTS','')
                     await refresh.click()
                     await dialog.get_by_text('当前设备缺少受管设备证明',exact=False).wait_for()
-                    assert not await dialog.get_by_text('继续开通').count()
+                    assert not await dialog.get_by_role('button',name='继续开通',exact=True).count()
+                    assert await staff.evaluate("fetch('/am/employee/mac').then(r=>r.status)")==403
                 await refresh.click()
-                await dialog.get_by_text('继续开通').wait_for()
+                await dialog.get_by_role('button',name='继续开通',exact=True).wait_for()
+                async with staff.expect_download() as event:
+                    await dialog.get_by_role('button',name='继续开通',exact=True).click()
+                assert (await (await event.value).path()).read_bytes()==package.read_bytes()
+                with store.db() as db:
+                    assert db.execute('SELECT count(*) FROM employee_grants').fetchone()[0]==1
             async with aiohttp.ClientSession() as sdk:
                 r=await sdk.post(origin+'/am/api/activate',ssl=client,headers={'X-AM-Install':'1'})
                 assert r.status==200
@@ -178,6 +206,7 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                         admin.write_policy(db,'',dict(programmatic_api_enabled=True))
                     await refresh.click()
                     await dialog.get_by_text('验证连接').wait_for()
+                    await dialog.get_by_text('复制给 AI 的说明').wait_for()
                     # Refresh the policy version after the independent global changes.
                     await panel.reload()
                     await panel.get_by_role('button',name='API 密钥').click()
