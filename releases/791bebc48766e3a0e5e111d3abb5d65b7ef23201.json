@@ -1,0 +1,505 @@
+{
+  "approved_changes": {
+    "node VHS_LoadImagePath required/image": "The prior production registration, a new stable Worker observation and the candidate each list the same nine image extensions. Sorting just vhs_path_extensions makes all 2060 raw node descriptions identical. All ten HTTP observations match without normalization."
+  },
+  "at": "2026-12-31T14:10:13+08:00",
+  "baseline": "5d7512410da2a1d8715c2e90d96cfb88aca411daba27cf8a21ff25f15d9b00af",
+  "batches": [
+    "6dd1d054ef96f0d3ca020efa868702af5c288724e83e8be9dc77352f9a475c67",
+    "457e6e7e7a3cd71423e16942cc568bbfdd0f2ae77d514d1365ef8ca0821dc315",
+    "b2c9931c3d2307808bbe38a942e014322564312ea9ed1a930992f532c16d52ea",
+    "360aaf60a061b72a280b897de389da2a8bd440b303e57444833821c874aaa794",
+    "6c350ad90e823e5f1f3b1bba0369449c1b790999f1b4e568ca35f4a661953446"
+  ],
+  "candidate": "6e4b2c48e2e18e66ff92ee2dc4ee05698f2c2c06533417340bba4d8fda342a91",
+  "checks": {
+    "admin_audit": "f1786b0eb02da35839e75102b851779289cb84a990b57bbfdf3a14a050f04487",
+    "billing": "f3f59b8cbcac9561ce0978cc24930f412f1527ed8ef1050a6c2460c37486d70b",
+    "browser_canvas": "2aade16a6e0d6f812bcc93ada691a7bd36ab775ef2764b1a94316aec4813e1a0",
+    "comfy_helpers": "63efce53b8d3e8fedf195103e299dcd25bc1074fc48a5efc91b3599bc1dd954f",
+    "cross_worker_resume": "5f2d19347c174e90e7875876e91d048d847b1b652f4dc00762410583e9996be1",
+    "durable_receipts": "537f31b4a17b3e3ed813ab12c86cb530e76c50d0491a9145d03d7fd9e4308071",
+    "history_refill": "55c8ad826f1f9f29dcf254f5caf31a8e17af0f614a6c40df39fb6746ed34d1af",
+    "linux_transfer": "cb8f1576feb32b29732a32c3175d4621f23e54c1d3c09eeffb7a2b57c8a0a080",
+    "mixed_version_resume": "f587713795f09340cc12fea272e9021b1cdb1ad8aa75c34ca9d72185c5c6fd38",
+    "preview_download_range": "17aabadecd91f5c563f498ac064abf422a8f3bf7aa034afd50bb4c37687b5e08",
+    "provider_replay": "dc7d314813ef980cb1db05b0810f58efbe7a36b08592b341e07c3dd9e547f88d",
+    "ubuntu_acl": "6f11fca8dd5e540b9ec33a2f54e0ef01cb94da5e0a86a7dacf991421b734f3d8",
+    "worker_release": "c211f8c28882a34d8ba300b2c0f03585dd1a37dc95786be6f4ca5db8f0af3eed",
+    "workflow_replay": "2172d49527dee226dc7ec8e1134115065bb51a680bcc8ce97c81a6d3f0fa3f2a",
+    "workspace_isolation": "4d1c25cb8ea19402ef2fcfb3bf06ea421530e009187d9b43c8aa54b97d3f97c6"
+  },
+  "face_ref": "5ffc7b56d76d0f690ea4636261a972fd334a82db",
+  "health": {
+    "canvas": {
+      "route": "/extensions/am114/migrate.js",
+      "sha256": "4731a8a7b2c3c701842489d5648b069da0184cdc50d08c3a0065ffd6db13f015",
+      "version": "20261231.1"
+    },
+    "draining": [],
+    "final_services": {
+      "active": {
+        "dispatch": 798639,
+        "monitor": 611147,
+        "policy": 467005,
+        "staff": 467031
+      },
+      "checked_files": 33,
+      "dispatch_socket": true,
+      "face_loaded": {
+        "8180": true,
+        "8181": true,
+        "8182": true,
+        "8183": true,
+        "8184": true,
+        "8185": true,
+        "8186": true,
+        "8187": true
+      },
+      "monitor_tcp": true,
+      "portal_rejects_unauthenticated": true,
+      "provider_parents_unchanged": 21
+    },
+    "healthy_workers": 8,
+    "old_pids": {
+      "dispatch": 487490,
+      "monitor": 487501,
+      "policy": 467005,
+      "staff": 467031
+    },
+    "original_policy": true,
+    "policy_version": 31,
+    "reports": {
+      "groups": 30,
+      "historical": [
+        [
+          null,
+          "受理状态不明"
+        ],
+        [
+          null,
+          "受理状态不明"
+        ],
+        [
+          "localmedia",
+          "本次节点调用未提交"
+        ],
+        [
+          "localmedia",
+          "本次节点调用未提交"
+        ],
+        [
+          "localmedia",
+          "本次节点调用未提交"
+        ]
+      ],
+      "sample": "tensorlimit",
+      "stage": [
+        "提交前校验",
+        "本次节点调用未提交",
+        "修正输入后运行"
+      ],
+      "suggestion": "请将此批次减至 6 张以内，或降低分辨率。",
+      "summary": "节点 3 ComfyUI-Seedream 5.5 · 8 张 1920×2562 图片约 450.35 MiB，超过 384 MiB 上限"
+    },
+    "resume_timers": 0,
+    "retained_jobs": {
+      "count": 3,
+      "homes": {
+        "8180": 2,
+        "8183": 1
+      },
+      "receipts": {
+        "completed": 3
+      },
+      "status": {
+        "completed": 3
+      }
+    },
+    "shared_files": 25,
+    "trial_rejection": {
+      "children": 0,
+      "events_unchanged": true,
+      "mapped": 0,
+      "peak": 35307520,
+      "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+      "scheduler": {
+        "details": {
+          "actual": 461160,
+          "channels": 3,
+          "count": 8,
+          "height": 2562,
+          "limit": 393216,
+          "width": 1920
+        },
+        "error_code": "tensorlimit",
+        "node_id": "3",
+        "node_type": "ComfyUI-Seedream 5.5"
+      },
+      "states": [
+        [
+          0.015,
+          "state",
+          "dream0",
+          "queued",
+          null,
+          null,
+          null
+        ],
+        [
+          0.293,
+          "state",
+          "dream0",
+          "running",
+          null,
+          null,
+          null
+        ],
+        [
+          1.77,
+          "state",
+          "dream0",
+          "failed",
+          null,
+          "tensorlimit",
+          "3"
+        ],
+        [
+          1.77,
+          "error",
+          "dream0",
+          {
+            "details": {
+              "actual": 461160,
+              "channels": 3,
+              "count": 8,
+              "height": 2562,
+              "limit": 393216,
+              "width": 1920
+            },
+            "end_ms": 1798688252508,
+            "error_code": "tensorlimit",
+            "node_id": "3",
+            "node_type": "ComfyUI-Seedream 5.5",
+            "start_ms": 1798688251812,
+            "status": "failed"
+          }
+        ]
+      ],
+      "status": 0,
+      "tasks": [
+        {
+          "delivered": 0,
+          "invokes": 0,
+          "job_sha256": "d0819fd98ec7be7faf05a106a809f62fdc9021cfcdf70cb9c1f9aafc0e127ac0",
+          "round": 0,
+          "status": "failed",
+          "worker": 8180
+        }
+      ]
+    },
+    "upload_healthy": true,
+    "web_submit": true,
+    "worker_backups": [
+      "8180",
+      "8181",
+      "8182",
+      "8183",
+      "8184",
+      "8185",
+      "8186",
+      "8187"
+    ]
+  },
+  "incident": {
+    "authorized_first_wan_orders": 1,
+    "in_flight_completed": 14,
+    "journal": "a0dbb8277d7e54cf67429c1ea6d5eca405cbf0115c1339090b3e12e3f8352070",
+    "orders": {
+      "8180": "e79f5c69135ac0f36c554f5fe063b90b5407026cec709a72bd9a8b58474ea903",
+      "8181": "8b995353817c1c0396e3e61fc4bb7875929c8a1d33be3d08c824c8e7272d084a",
+      "8182": "a7dce36866d3693dcbef88f6401e83946284cb92d30d2b0e1e87d5c2c3bc8917",
+      "8183": "f64ce531ab087d0ce084414ff852d4af7ffe236e7bb0dda1b36c8d63e0351457",
+      "8184": "047b13f29ad34bea6c6818fb7159f7d17391c594ffd948f9ae3fe8d6104eb6c6"
+    },
+    "pause": {
+      "accepted_during_pause": 0,
+      "prior": 14,
+      "start": 1798695421.2290242,
+      "stop": 1798697362.640098
+    },
+    "previously_protected_completed": 8,
+    "prior_node_deliveries": 8,
+    "records": {
+      "closed": "36f1f1cd40eea5b55a39816b222376f1f389e222b4758f9f502295e4ba255897",
+      "hold-orders": "7b816b7c1485a259ab5218cd4368f63551ab8ca99738510088ceb07f0f1b7243",
+      "other-orders": "6973b2dc4bc51c6554b19e5848e755f80c6537116d3a0a9b825f605ffd3e5342",
+      "png-match": "0eafc0bebfcc8c11a713be4754d609b55ffae2163e0c24666055ae6242a504b4",
+      "reopen-review": "f87c65731a63ed3d4390581af0179bf49294f4391d051204cff3d6f5251fa3f0",
+      "reopen4-review": "8dcdb3f3cc88c133d53b21b2cfe42af149721a5744ddde1ea428da3a4abbb13c",
+      "reopened": "61317c24e1face2e741b35832bc75f6f480711d656f84d420f7ea2424eade228",
+      "rescue3-review": "550cf647b78a5708b31597ce58685141a4d04a0a807335b5ae05914c60a14bd6",
+      "rescue4-review": "13a0720eff24a3d1b964424c6769cb99ad6eda473690ad541d231e9c4ef70507"
+    },
+    "resubmissions": 0
+  },
+  "initial_release_check": "968a2fc08cb4340fd927ad549d6bfebc776df1576f4734156d0e705f26d5587f",
+  "initial_review": "cd143b1d8214b2cacee4165ace7d692fbd905c20",
+  "migration": "7cbe8ba1418fa42ee196719409ff2460c673d999176b44568b66af3ed66f399e",
+  "paid_calls": 0,
+  "paid_calls_scope": "Release validation only. Production traffic and the authorized first call are recorded separately.",
+  "prior_shared": "76a3e40181c19beb1eba2891d061e553b609f3c6d6cb4d71e992729f2250f95b",
+  "production": {
+    "acceptance": "verified",
+    "components": {
+      "core": "7a0281752c65c31e04b99184b4478c1936510cda9f451af963fc6859329c8e05",
+      "dependencies": "e97a6327af1f0d9684f4e6eecbf86eb54b2550f1291c1b6eda029e586a45062f",
+      "dispatcher": "ca91308dfae9fae2dd93484f8812eaa25115d281293da21c7433c86b8f07f5cb",
+      "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
+      "frontend": "4a19a542f296e08145ab3637e84e39ffd633dc54d691c64c973b2eb5a5456f84",
+      "gateway": "0622ce6a35561cdbffebc02d086b573056d4005fcfdfaf4d3f310538991860f5",
+      "plugins": "74528f85350410eb5c8895553a06730e34b442016585ddf162d46827bebcfaab",
+      "providers": "d633d806c76148e42527ca15770a2264aac8c1885180b9f94d68fbfa91ee4640",
+      "python": "06bed46ef147056d344fd1f4df40043270874eb562950ca178ef902b75e9d02d",
+      "schema": "f91d9ae840d876ae3305767ee44007da941a1202b346085d65402a26abf44ffd",
+      "services": "526e7017f49e6a25b851af682c5e74752142da8643032f41e2db8cba96020ed6"
+    },
+    "crlf_lines": {},
+    "frozen": {
+      "cases": 122,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": true,
+      "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201"
+    },
+    "known_issues": [
+      "Employee gateway restarts invalidate existing staff login cookies."
+    ],
+    "normalized": {
+      "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
+      "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
+      "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
+      "canvas_114.py": "1072394f8bd4e99cba7048f00fe55c36951b3b61017e07d16a6fd84ebb52073d",
+      "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
+      "canvas_media.py": "0bae1fefa423de495806201bc3b47127d5b4973c5c2271af0b588dffb1a14f92",
+      "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
+      "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
+      "pool_calls.py": "8d83a8a95f326d50937ef8625000bfdb2a6009ad05162e2bc7a09b37d40fbb79",
+      "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
+      "pool_home.py": "887f8c436c05702638d79d3a87c984dc2ab2be8a38db691dc4d395573e814214",
+      "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
+      "pool_worker.py": "24a50504703b43be5c17050c3a2fb18d849f5bc819fb7edf10fe494c586d0314",
+      "provider_client.py": "1596e768d565940f68ecd6cf579792994384e44220433076ec5c3c5ad6d2ddb4",
+      "provider_faults.py": "c8a459c81ba8d390895586992dd775ddf6b3348de47b71c759b7f85012b21658",
+      "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
+      "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+      "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
+      "provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
+    },
+    "notes": [
+      "6bfc469 dispatcher claim validation installed",
+      "Kling V3 provider_native.py equals 1a7de03 and was not overwritten. Empty read.py retained.",
+      "Policy upload_storage.py matches ae4cf9e^ (read_uploads unchanged; merge_archive is monitor-only).",
+      "3f2210b updated the eight workers and staff gateway, including browser modules. Dispatcher, monitor, policy and providers unchanged from 1a7de03.",
+      "54bff6a migrated only the dispatcher, policy and their scheduler stores. All eight Worker processes retain their 3f2210b mounts and identical source. The gateway, monitor and providers are unchanged. The policy service files are tracked separately in the release manifest.",
+      "69b4b0d updated all eight Workers, dispatcher, monitor and diagnostic browser modules. Employee gateway and policy PIDs retained. No provider update or historical rewrites.",
+      "791bebc updated all eight Workers, 21 provider child codecs, dispatcher and monitor. Kept supplier parent processes, employee gateway, policy and existing historical records."
+    ],
+    "ports": [
+      8180,
+      8181,
+      8182,
+      8183,
+      8184,
+      8185,
+      8186,
+      8187
+    ],
+    "recorded_date": "2026-12-31",
+    "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+    "scope": "114-workers",
+    "source_base": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+    "source_overrides": {},
+    "status": "production-recorded",
+    "units": {
+      "8180": "a0f651b7b1ab4ec443e6bc921858700bd6b0b05be6829f0f4c9190e278bfa029",
+      "8181": "96e4f7940a23793fc62f8283c28f563cf64e76f37ebe7a3a3b1c7d7ca8129ec0",
+      "8182": "682ac8eaaf73dd82ba701cf6ce94d321b92bbcbabc83ce6cd3ccb79556fc9197",
+      "8183": "4184196cb5754ba0b53874b2034c525f1b90543d3c7181b4f558f42c099135a9",
+      "8184": "bb29ec83c0b7276ede37e7e15ffc9e8046c3d89ca0dbc1284436a106d4735c6a",
+      "8185": "a8b2bbad3ea1000ff191d8ee790bcd9c63e524f7acfe9e09e88c83438f0bda34",
+      "8186": "f6d02a371bc229e504277542be1de1ffbf6c6b4ae4f58cf590e83ad1e35d5116",
+      "8187": "2d29c499d135cda5af0caa47361a151237f3041f64bef52a825f7d237faa4e14"
+    },
+    "versions": {
+      "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
+      "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
+      "shared": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2",
+      "worker": {
+        "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
+        "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
+        "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
+        "canvas_114.py": "1072394f8bd4e99cba7048f00fe55c36951b3b61017e07d16a6fd84ebb52073d",
+        "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
+        "canvas_media.py": "0bae1fefa423de495806201bc3b47127d5b4973c5c2271af0b588dffb1a14f92",
+        "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
+        "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
+        "pool_calls.py": "8d83a8a95f326d50937ef8625000bfdb2a6009ad05162e2bc7a09b37d40fbb79",
+        "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
+        "pool_home.py": "887f8c436c05702638d79d3a87c984dc2ab2be8a38db691dc4d395573e814214",
+        "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
+        "pool_worker.py": "24a50504703b43be5c17050c3a2fb18d849f5bc819fb7edf10fe494c586d0314",
+        "provider_client.py": "1596e768d565940f68ecd6cf579792994384e44220433076ec5c3c5ad6d2ddb4",
+        "provider_faults.py": "c8a459c81ba8d390895586992dd775ddf6b3348de47b71c759b7f85012b21658",
+        "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
+        "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+        "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
+        "provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+        "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
+      }
+    }
+  },
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "release_check": "4bb5a83994c1d5a387a521abba729127219165bf540e385203b8c6fdad799ba6",
+  "review": "fd2a33314a0e8d1a05f44fb561ed9549ece6ea63",
+  "reviewer": "Codex independent reviewer /root/release_review",
+  "rollback": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
+  "rollback_scope": "Before enabling any new Worker sender, restore only the reviewed shared files and dispatcher unit from the verified backup at a safe window, preserving all provider parents and receipts. Verify the old imports, inventory, PID continuity, heartbeat, old dispatcher entry, retained work and original submission policy. If safe rollback cannot be verified, stop progression and reconcile live state. After new senders are enabled keep the expanded decoders until all such senders have been safely reverted and all oversized queued, staged or in-flight requests have cleared. Never restore the entire database or resend orders. Include the original plugin source in the verified rollback and recheck process-visible file identity. Re-evaluate the live shared fingerprint and obtain independent approval and the formal gate before rolling back Workers. Restore the prior Worker units one by one only when drained and idle. Check the process mount, manifest, PID, PNG execution, retrieval, release, heartbeat and dispatch before continuing. Preserve existing supplier calls.",
+  "shared_services": {
+    "at": 1798689728.0005207,
+    "backup": "/var/backups/am114-mmap-791bebc-oscnstl3",
+    "files": {
+      "/etc/systemd/system/am114-dispatch.service": "141e489bc22bde4152d9571d7bc1d643ffee86e63009c5058be9976ff74144d4",
+      "/opt/am114-business/plugins/ComfyUI-Video-Preprocess/video_preprocess/facemask.py": "2d17aee64e3e6249f234dac8cda9234d7f89796e9051d2890933de45e3f232a3",
+      "/opt/am114-monitor/monitor/canvas_extensions.py": "ade9b83f0ae44c24873cba82de00e63c6ecff181bcf9d5f8b0493be7cf2b96e2",
+      "/opt/am114-monitor/monitor/canvas_tracking.py": "9d70db2b73c1652e4938b30126a0a3d8f4012eda5d8f7feaece0c994d240a55c",
+      "/opt/am114-monitor/monitor/pool_gateway.py": "d9725f4045c0c980e6114ce2d252dad692ce7d5f0fb53c8aeaf83e59167709f4",
+      "/opt/am114-monitor/monitor/reports.py": "d522597450470e867b6b33003ae8d75bdc403890371d7f7ae508af44408596ea",
+      "/opt/am114-monitor/monitor/source.py": "4f9fc8e6d72f193b34bd9d10112f95c82484af4a5bd2f727526020cfa21421d1",
+      "/opt/am114-monitor/monitor/staff_114.py": "e32f4539c78d985249d53ba5a1480a194739430b04310b6fc74918e4e1d72489",
+      "/opt/am114-pool/releases/69b4b0db108d502e5234c84f594d8de06e79bd1c/dispatcher/pool_dispatch.py": "16cf567481f7dab7c7e33bf3eb7e7f7bf699d56bae7a28fc8863f89f59f00dfe",
+      "/opt/am114-pool/releases/69b4b0db108d502e5234c84f594d8de06e79bd1c/dispatcher/scheduler_store.py": "3e5828fc3a998b7e5504ccfbb51c9674e66549165ed839dee7fc93b147b31c28",
+      "/opt/am114-pool/releases/791bebc48766e3a0e5e111d3abb5d65b7ef23201/dispatcher/pool_dispatch.py": "19f95843df410a63675fe0a24201dd4a407a5922f18cf7ac9b72bba9a0692080",
+      "/opt/am114-pool/releases/791bebc48766e3a0e5e111d3abb5d65b7ef23201/dispatcher/scheduler_store.py": "3e5828fc3a998b7e5504ccfbb51c9674e66549165ed839dee7fc93b147b31c28",
+      "/opt/am114-providers/root-ark/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-banana/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-dream/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-genimage/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-gpt/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-horse/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-kling/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-kvideo/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-las/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-llm/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-mediakit/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-minih/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-mps/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-nano/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-prep/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-qimage/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-seedance/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-speech/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-subtitle/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-wan/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "/opt/am114-providers/root-wanvideo/provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3"
+    },
+    "heartbeats": {
+      "8180": 482262,
+      "8181": 482773,
+      "8182": 483115,
+      "8183": 491908,
+      "8184": 494449,
+      "8185": 483397,
+      "8186": 483719,
+      "8187": 483957
+    },
+    "parents": {
+      "root-ark": 290291,
+      "root-banana": 214474,
+      "root-dream": 214483,
+      "root-genimage": 290285,
+      "root-gpt": 214496,
+      "root-horse": 290295,
+      "root-kling": 214440,
+      "root-kvideo": 290296,
+      "root-las": 290276,
+      "root-llm": 222687,
+      "root-mediakit": 290277,
+      "root-minih": 290293,
+      "root-mps": 290274,
+      "root-nano": 290286,
+      "root-prep": 290297,
+      "root-qimage": 290283,
+      "root-seedance": 214507,
+      "root-speech": 290282,
+      "root-subtitle": 290278,
+      "root-wan": 214452,
+      "root-wanvideo": 290287
+    },
+    "pids": {
+      "dispatch": 611142,
+      "monitor": 611147,
+      "policy": 467005,
+      "staff": 467031
+    },
+    "preserved_submitted": {
+      "8181": "f07c7b69f7695ef75f26307e39ad69ea688b575823a06919385e9081dd437303",
+      "8182": "69716cbc70b97c025cfd19d2e8eb95b9c5d8932bc2ad53327862ad975eb5d80b",
+      "8184": "e5ebbef3252526b477b2da1aa928989c1e446c1bce504793e1b6559ae2e8983e"
+    },
+    "retained": 3,
+    "shared": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2"
+  },
+  "suites": {
+    "candidate": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": 122,
+      "skipped": 0,
+      "suite": "full"
+    },
+    "current": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
+      "passed": 79,
+      "skipped": 0,
+      "suite": "candidate"
+    },
+    "stable": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": 122,
+      "skipped": 0,
+      "suite": "full"
+    }
+  },
+  "unchanged": [
+    "policy process",
+    "staff process",
+    "provider parents",
+    "schema"
+  ],
+  "worker_backups": [
+    "/var/backups/am114-workers-dvhszp7t",
+    "/var/backups/am114-workers-mg21l0z3",
+    "/var/backups/am114-workers-h_oq0_t8",
+    "/var/backups/am114-workers-z4c_eczc",
+    "/var/backups/am114-workers-79ueh9kw"
+  ],
+  "worker_probes": [
+    8180,
+    8181,
+    8182,
+    8183,
+    8184,
+    8185,
+    8186,
+    8187
+  ]
+}

@@ -17635,7 +17635,7 @@
       "output_node": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
       "required/custom_height": "dd33def6add97e717f8c12cf92071f820ed487682c37005a5648489cc23a1d6f",
       "required/custom_width": "dd33def6add97e717f8c12cf92071f820ed487682c37005a5648489cc23a1d6f",
-      "required/image": "082a8f37cb63a1a9d8fc8ad60d77c5f647a531176db6c1c8cf7ba97b6718a14f",
+      "required/image": "d175833cd735b094d26621da07fe3ac736e5d6f8cddd4be01b971acd8f55a15f",
       "required/order": "3afb6a1b5339aa8f50b6388f82f894130700763221c4941865d9179c908f09df"
     },
     "VHS_LoadImages": {
@@ -31442,8 +31442,8 @@
       "required/order": "a4226181b332f1e7cbc54d4dda0cf4e3b97144f956dae03d821293807132132d"
     }
   },
-  "production": "2a5c2df553acbb8c26fdd5cbb8e59e7afebe3af15c58d6bc8db0f63eef036928",
-  "ref": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
+  "production": "03d5518738c3ee327301e9cf63d71c8341102c30255bab78d48ec699d8a34b2a",
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
   "registry": {
     "Audio Cut (mtb)": "am114-compat",
     "BatchImagesNode": "comfy_extras",
@@ -31811,7 +31811,7 @@
     "tests/test_provider_runtime.py": 9,
     "tests/test_provider_service.py": 5,
     "tests/test_provider_video.py": 8,
-    "tests/test_provider_wire.py": 10,
+    "tests/test_provider_wire.py": 14,
     "tests/test_provider_worker.py": 7,
     "tests/test_provision_114_providers.py": 5,
     "tests/test_real_video_retry.py": 1,
@@ -31863,22 +31863,22 @@
       "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
       "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
       "business_nodes.py": "6444db106e9fcc1e6c33e16d067daba02ac3dcfd4fdc44da6b4bf299af96c53c",
-      "canvas_114.py": "0f85734cb24df43687510172f4d041aef145576b5bfbf1d0dff678166ce5d862",
+      "canvas_114.py": "1072394f8bd4e99cba7048f00fe55c36951b3b61017e07d16a6fd84ebb52073d",
       "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
       "canvas_media.py": "0bae1fefa423de495806201bc3b47127d5b4973c5c2271af0b588dffb1a14f92",
       "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
       "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
-      "pool_calls.py": "dd79e84d4fdc2a15479ec2b610b5c486c51fdc02f9e288b96fe82c835e6d2143",
+      "pool_calls.py": "8d83a8a95f326d50937ef8625000bfdb2a6009ad05162e2bc7a09b37d40fbb79",
       "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
       "pool_home.py": "887f8c436c05702638d79d3a87c984dc2ab2be8a38db691dc4d395573e814214",
       "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
       "pool_worker.py": "24a50504703b43be5c17050c3a2fb18d849f5bc819fb7edf10fe494c586d0314",
-      "provider_client.py": "5856b9324ee72f4f359bf3ef41c3448a7de54cd38ea828c27078acf9a093de1c",
-      "provider_faults.py": "e0805f398a346d7261c9c13baf053b4c12b0640d0f4fe278cddf2e1fe3444169",
+      "provider_client.py": "1596e768d565940f68ecd6cf579792994384e44220433076ec5c3c5ad6d2ddb4",
+      "provider_faults.py": "c8a459c81ba8d390895586992dd775ddf6b3348de47b71c759b7f85012b21658",
       "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
       "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
       "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
-      "provider_wire.py": "432232579181e58a40d0a567aa15419daad85a6b825be37cb9ea1477a4dbc7f7",
+      "provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
       "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
     }
   }

@@ -1,0 +1,57 @@
+{
+  "approved": true,
+  "artifacts": {
+    "baseline.json": "eb1fb5909b4e4cc29d263027d3be3aa42c931e87cc3bb0bc079b91edfe4c2b3e",
+    "production.json": "03d5518738c3ee327301e9cf63d71c8341102c30255bab78d48ec699d8a34b2a",
+    "releases/791bebc48766e3a0e5e111d3abb5d65b7ef23201.json": "0fa982309910215493f42952c5550bbde2201c7659ffc5ba4d169fe2225dbaf4"
+  },
+  "at": "2026-12-31T14:13:14+08:00",
+  "compatibility_before": "fd2a33314a0e8d1a05f44fb561ed9549ece6ea63",
+  "conditions": [
+    "Use the reviewed artifacts and drivers with assertions enabled. Verify release checkout, expected heads and staged paths before commit. Publish release first and fast-forward compatibility-114 without force. Stop on divergence.",
+    "Run finalcheck5.py after push. Verify remote refs, published records, this review, plugin refs, live inventory and clean working trees before reporting closure.",
+    "For rollback follow the archived scope with fresh independent review. Drain each Worker, preserve orders, keep expanded decoders until all senders are reverted and large pending requests have cleared. Never restore a whole database or replay a provider request."
+  ],
+  "face_ref": "5ffc7b56d76d0f690ea4636261a972fd334a82db",
+  "health": "a3f893ef3999ae70d29837ad31f54cc79f54bfbf7d6414ef389dcc41d92f6fb7",
+  "initial_release_check": "968a2fc08cb4340fd927ad549d6bfebc776df1576f4734156d0e705f26d5587f",
+  "journal": "a0dbb8277d7e54cf67429c1ea6d5eca405cbf0115c1339090b3e12e3f8352070",
+  "live": "e45b03c7706a49643dfefd235a64cc5dc1ef7edb0efb4d58e5561acd77e7a8ce",
+  "policy": {
+    "enabled": true,
+    "explicit": false,
+    "overrides": 0,
+    "sha": "0db3813706a09dde4e262012cec9aa793565b458a3429f6590812aeb7309d0b1",
+    "version": 31
+  },
+  "previous": "8dcdb3f3cc88c133d53b21b2cfe42af149721a5744ddde1ea428da3a4abbb13c",
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "release_before": "4625d83e61417f6b77fa5c221b1a4848092cb9e5",
+  "release_check": "4bb5a83994c1d5a387a521abba729127219165bf540e385203b8c6fdad799ba6",
+  "reopened_observation": {
+    "elapsed": 227,
+    "first_after": 24.86,
+    "orders": {
+      "running": 1,
+      "waiting": 2
+    },
+    "resume_epoch": 1798697362.640098,
+    "resumed": "14:09:22"
+  },
+  "reviewer": "Codex independent reviewer /root/release_review",
+  "scope": "Final independent production acceptance of 114 at the pinned revision and approval to archive the reviewed evidence and advance the compatibility baseline by fast-forward. No additional deployment, traffic changes, supplier requests or database modifications.",
+  "scripts_sha256_lf": {
+    "finalcheck5.py": "cf31752adbe0dc109ef0125a66f5144160d4e91b8e4213724487e0ea44732011",
+    "finish5.ps1": "5b7a2229fbbdd8e637949b081005203747c44466b970b45f7e53a20e768b3b63",
+    "finish5.py": "30ce5277b06b21ea9110d38e5182be4443c350bd6fe765f408745e296f097685",
+    "release2.ps1": "cb8c63ec9fa0b69c7501e9b751b0b01cd9afc2356db55503032836195b9bf8e3"
+  },
+  "verification": [
+    "Validated both frozen review chains with fifteen evidence records per gate, 2060 node descriptions and ten HTTP checks. Both isolated runs passed 122 stable, 122 candidate and 79 current cases with no failures, skips or unapproved differences.",
+    "Matched the current live inventory to the final batch completion record and promoted deployment manifest. Verified eight candidate process mounts, unit digests, bootstrap, fresh heartbeats, PNG roll probes and no drain or quarantine. Verified eight original unit backups, all batch plans, 25 shared file backups and the rollback sequence.",
+    "Verified eight process-visible face plugin revisions, 21 original provider parents, dispatcher, monitor, staff gateway and policy services, extension, dashboard sample and upload health. Historical records keep unknown acceptance where evidence is absent.",
+    "Rechecked all five delivery proofs against scheduler records, receipts, single success histories, root-only backup manifests and three MP4 and two PNG outputs. The journal shows one invocation and delivery per node across nine nodes, including one authorized first Wan submission. No resubmissions. The two PNG files match offline copies byte for byte.",
+    "Recomputed fourteen successful in-flight orders at pause and eight separately protected orders with four overlapping. Verified zero admissions during the pause, exact restored v31 policy with no overrides or timers and first admission after 24.86 seconds.",
+    "Matched 21 linked migration records to the remote release commit. Verified the baseline against the frozen snapshot and production digest. Inspected release, fast-forward and post-push verification scripts, branch ancestry and main and face refs."
+  ]
+}
