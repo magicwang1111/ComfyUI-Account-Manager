@@ -1,0 +1,56 @@
+{
+  "approved": true,
+  "conditions": [
+    "Run the reviewed driver with assertions enabled. Revalidate all live guards under both locks. Only signal the identified stopped-in-progress old service if still deactivating after the grace period. Confirm old PID gone before moving markers. Stop at any mismatch.",
+    "Never run overlapping apply drivers. Resolve the 8181 attempt or explicitly retire its watcher before changing driver. Reconcile any prior attempt before another operation. Only proceed when all live guards pass. Verify every retained pin and the backup of each hosted continuation. If any unrelated Home job or pending local exchange is present, wait.",
+    "For 8181, 8182, 8184 and 8180, require the same wait round, a new execution claim, delivery receipt and success history. Verify restored policy, PNG, original Worker mount, heartbeat and provider continuity. Verify preserved Home hashes before proceeding. No supplier resubmission.",
+    "For 8183 only, allow one original first Wan submission when the exact round-zero pin still matches and no prior request evidence exists. A sent marker records durable intent before exchange. It is not a provider acknowledgement. Independently reconcile the provider journal and completion before claiming success. Never send again on uncertainty."
+  ],
+  "paid_calls": 0,
+  "pins": {
+    "8180": "8670692dc3d340de7b454ee538e1a241378d0f0843323d32ac8f3122ad4a079b",
+    "8181": "f07c7b69f7695ef75f26307e39ad69ea688b575823a06919385e9081dd437303",
+    "8182": "69716cbc70b97c025cfd19d2e8eb95b9c5d8932bc2ad53327862ad975eb5d80b",
+    "8183": "ad73911a04691d0dcf6f205e9f13458f5e52f62709293d1fbc1ab07fa7c7de97",
+    "8184": "e5ebbef3252526b477b2da1aa928989c1e446c1bce504793e1b6559ae2e8983e"
+  },
+  "preserved_submitted": {
+    "8181": "f07c7b69f7695ef75f26307e39ad69ea688b575823a06919385e9081dd437303",
+    "8182": "69716cbc70b97c025cfd19d2e8eb95b9c5d8932bc2ad53327862ad975eb5d80b",
+    "8184": "e5ebbef3252526b477b2da1aa928989c1e446c1bce504793e1b6559ae2e8983e"
+  },
+  "prior_rescue_review": "b0bdd6d093946f437dda0ae75083a0127803063cdf3d72d7cac704877282dffc",
+  "prior_review": "fd2a33314a0e8d1a05f44fb561ed9549ece6ea63",
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "release_check": "4bb5a83994c1d5a387a521abba729127219165bf540e385203b8c6fdad799ba6",
+  "reviewer": "Codex independent reviewer /root/release_review",
+  "rollback": "If the old worker may be stopped before database commit, retain the drain and paused submissions, keep the dispatcher stopped and reconcile the root-only backup and both marker locations under separate review per resume.txt. Never restart over a lost claim. After commit do not repeat the updates. Reconcile live state, claims, delivery, service and policy before further operations. Never restore a whole database or resend a provider order. For a target retaining another job as Home, compare the entire retained manifest and pending rows to their protected copies before any continuation. Treat unreviewed work as a blocker.",
+  "scope": "One verified pinned recovery at a time, prioritizing 8181, 8182, 8184. Preserve the exact Home rows and ledgers for any other pinned job crossing the targeted Worker. No other pending work on that Home is eligible. Retain the existing Worker mounts. 8183 is the single authorized original round-zero Wan job after 8181. No supplier retries, new jobs, unrelated interruptions or release promotion.",
+  "scripts_sha256_lf": {
+    "accept.py": "8b455add42e15c7761992a704bba3bc5591ea640b66bfc40a201f50ea2f821f9",
+    "apply.py": "b0c6315589124f5908bede068196a8ecb5c652b7835f17fe4fcae74ffb559e89",
+    "dispatch-window.py": "62e099371ef218fa29be92618d6795be8a11ba6ef988eeafd91757cffd18f335",
+    "recordm.py": "9976342013eee260ca1f1ca18be921f6ce0e8e4583ba73a9d08a076191544b85",
+    "rescue2-guards.py": "912a7984d7dadb6252afe0b9a20c8893b7d04cd349d42b1fa9e684b403204372",
+    "rescue2-remote.py": "0119e27c4786b44bb51ef2f875dcc34d3e08bd7d64bc824b2576bb69360de4d9",
+    "rescue2.py": "4c6633953aef8810f8217021f1598c5b25867644ff077405dfede5ee0350ef4a"
+  },
+  "shared": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2",
+  "targets": [
+    8181,
+    8182,
+    8184,
+    8180,
+    8183
+  ],
+  "verification": [
+    "Verified the second gate and the published validation of all fifteen evidence records. Confirmed the active service and socket connection as am114mon with the code inserted in both submission restoration paths.",
+    "Independently matched three claims, epochs, live blocked MediaPipe destructor stacks, same original PIDs, submitted queues, Home ledgers, five replies and four checkpoints. Compared ten staged inputs to their original media byte for byte. Verified all completed remote node IDs against the pinned graphs. No target owned outstanding Home work at inspection.",
+    "Tested both conditional SQL updates on an in-memory copy of the relevant 114 rows and schema. Initial updates affected one row each, repeat updates zero, rounds intact. Verified the common backup mount and systemd 255 kill option. Reviewed local replay from Home by node ID and wait round, dispatcher drain, unchanged Worker startup, probe, receipt and history checks.",
+    "A fresh read-only check verified all five live claim digests, the 8181 MediaPipe stack, no 8181 Home jobs and its eleven-file Home ledger. At the independent sample only the five pinned claims were active and the stable check passed. An additional active claim including an ordinary 8185 execution would fail the exact set check.",
+    "Confirmed 8180 is running on round 3 with Home 8182 and 8183 is submitted on round 0 with Home 8185, no private replies or state yet. Both have a blocked MediaPipe destructor stack. Their execution PIDs and state must be retained. In particular 8183 remains the live Home for 8181.",
+    "Verified the five claim digests against live state. Independently checked the 8182 retained ledger for 8180 and matched thirteen target ledger files for 8180. The 8180 stack is blocked in MediaPipe finalization during provider_wire.load from a local reply. Matched all three original 8180 input files and three reply markers with the pinned graph.",
+    "Verified 8183 is round zero with no Home continuation. The graph has a single remote Wan node. The ten original inputs match exactly. 8183 also hosted unrelated provider traffic in a sample, which must clear before intervention. The script checks both Home rows and delivery threads.",
+    "Home is restored from pending.sqlite3 into a separate non-executing presentation queue on startup. Retained ledgers are backed up and compared in full before and after the restart. The dispatcher resumes existing claims without a second export. A non-target waiting job may finish its exchange during dispatcher downtime and may remain ready when the stored round and reply markers match."
+  ]
+}

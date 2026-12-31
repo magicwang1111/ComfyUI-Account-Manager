@@ -1,0 +1,42 @@
+{
+  "additional_preserve_only": {
+    "8180": "8670692dc3d340de7b454ee538e1a241378d0f0843323d32ac8f3122ad4a079b",
+    "8183": "ad73911a04691d0dcf6f205e9f13458f5e52f62709293d1fbc1ab07fa7c7de97"
+  },
+  "approved": true,
+  "conditions": [
+    "Run the reviewed driver with assertions enabled. Revalidate all live guards under both locks. Only signal the identified stopped-in-progress old service if still deactivating after the grace period. Confirm old PID gone before moving markers. Stop at any mismatch.",
+    "Require the same round and a fresh claim with completion, a single success history, receipt, original mount, PNG, heartbeat, active dispatcher, restored policy and unchanged provider parents before proceeding. Check receipt and output integrity. No automated retries after ambiguous state.",
+    "Only 8181 is an approved target in this script revision. Verify that the other four claims remain intact after dispatcher restoration. Separate review is required before any further recovery."
+  ],
+  "paid_calls": 0,
+  "preserved_submitted": {
+    "8181": "f07c7b69f7695ef75f26307e39ad69ea688b575823a06919385e9081dd437303",
+    "8182": "69716cbc70b97c025cfd19d2e8eb95b9c5d8932bc2ad53327862ad975eb5d80b",
+    "8184": "e5ebbef3252526b477b2da1aa928989c1e446c1bce504793e1b6559ae2e8983e"
+  },
+  "prior_rescue_review": "10f9c2dbbc8ed431c17945a16fa1862f57b0ca414f533fd948edc354cf14ae3c",
+  "prior_review": "fd2a33314a0e8d1a05f44fb561ed9549ece6ea63",
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "release_check": "4bb5a83994c1d5a387a521abba729127219165bf540e385203b8c6fdad799ba6",
+  "reviewer": "Codex independent reviewer /root/release_review",
+  "rollback": "If the old worker may be stopped before database commit, retain the drain and paused submissions, keep the dispatcher stopped and reconcile the root-only backup and both marker locations under separate review per resume.txt. Never restart over a lost claim. After commit do not repeat the updates. Reconcile live state, claims, delivery, service and policy before further operations. Never restore a whole database or resend a provider order.",
+  "scope": "Single local recovery on 8181 only. Preserve 8180, 8182, 8183 and 8184, including all Home work and live claims. This supersedes the previous scope. No provider retries, additional order submissions, other Worker interventions, mount changes or promotion.",
+  "scripts_sha256_lf": {
+    "accept.py": "8b455add42e15c7761992a704bba3bc5591ea640b66bfc40a201f50ea2f821f9",
+    "apply.py": "b0c6315589124f5908bede068196a8ecb5c652b7835f17fe4fcae74ffb559e89",
+    "dispatch-window.py": "62e099371ef218fa29be92618d6795be8a11ba6ef988eeafd91757cffd18f335",
+    "recordm.py": "9976342013eee260ca1f1ca18be921f6ce0e8e4583ba73a9d08a076191544b85",
+    "rescue-guards.py": "a8f38adadf4401825a1deea8046cfe205e890e7fa9397cb4f2f6ee99f6b7f02f",
+    "rescue-remote.py": "4b2739efa650b59cd06be5cd6e18ad63a75f36760bcf027847613fa836e8b374",
+    "rescue.py": "fef21aa5d3639b16de1c51dfc0394ddff56516a6d0d4d21515dd3075a4a54796"
+  },
+  "shared": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2",
+  "verification": [
+    "Verified the second gate and the published validation of all fifteen evidence records. Confirmed the active service and socket connection as am114mon with the code inserted in both submission restoration paths.",
+    "Independently matched three claims, epochs, live blocked MediaPipe destructor stacks, same original PIDs, submitted queues, Home ledgers, five replies and four checkpoints. Compared ten staged inputs to their original media byte for byte. Verified all completed remote node IDs against the pinned graphs. No target owned outstanding Home work at inspection.",
+    "Tested both conditional SQL updates on an in-memory copy of the relevant 114 rows and schema. Initial updates affected one row each, repeat updates zero, rounds intact. Verified the common backup mount and systemd 255 kill option. Reviewed local replay from Home by node ID and wait round, dispatcher drain, unchanged Worker startup, probe, receipt and history checks.",
+    "A fresh read-only check verified all five live claim digests, the 8181 MediaPipe stack, no 8181 Home jobs and its eleven-file Home ledger. At the independent sample only the five pinned claims were active and the stable check passed. An additional active claim including an ordinary 8185 execution would fail the exact set check.",
+    "Confirmed 8180 is running on round 3 with Home 8182 and 8183 is submitted on round 0 with Home 8185, no private replies or state yet. Both have a blocked MediaPipe destructor stack. Their execution PIDs and state must be retained. In particular 8183 remains the live Home for 8181."
+  ]
+}
