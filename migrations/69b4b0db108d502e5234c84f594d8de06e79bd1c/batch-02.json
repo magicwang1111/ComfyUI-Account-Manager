@@ -1,0 +1,45 @@
+{
+  "at": "2026-12-31T10:14:28+08:00",
+  "backups": [
+    "/var/backups/am114-workers-zy0sznxy",
+    "/var/backups/am114-workers-hz_kdras"
+  ],
+  "baseline": "54bff6adf202669c002bbb7fc91f437229363e9b",
+  "draining": [],
+  "gate": "4894f8e8baa736107cf03a0161de9aa2bca83733cf4ddc19c126f2526da4558f",
+  "pending": [
+    "8184"
+  ],
+  "ref": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
+  "review": "e494eb4f4cf1f519e3c02036551ba897e1d4a6ea",
+  "shared": "76a3e40181c19beb1eba2891d061e553b609f3c6d6cb4d71e992729f2250f95b",
+  "units": {
+    "8180": "1b226501cba3a0c4415970d3cf8bd6b3f1c51c3d407e3530810654c6068223ee",
+    "8181": "6456076c89965c6bd8e6ad987ddc96fdeda912a3a96e67e1dccc02626dcd1e6d",
+    "8182": "b509db78af4261bf7d6bf1a656be431be732fbd69a77e0b9f02dd2dd01e5928f",
+    "8183": "de97deb4b7aa1a6ba9adc30f00fbcc898705d09f136d3571a6de23b69306b84c",
+    "8184": "b75b9c761acf4901795c246bdc95a3e890f3c24c36d2e6189acf13ce44fea80f",
+    "8185": "da8ca8516fd801bbc94a098068a79d873bd74d3469a7c2825cfb7cf6952f78eb",
+    "8186": "36b5cb3d1145649704ba1edbe7825c147265833772c480351459c22c8004da1d",
+    "8187": "71d128af3371b0bd02fc0c54592aa431419d126e377e0ec17136c363813776c3"
+  },
+  "verified": [
+    "8180",
+    "8181",
+    "8182",
+    "8183",
+    "8185",
+    "8186",
+    "8187"
+  ],
+  "worker_pids": {
+    "8180": 482262,
+    "8181": 482773,
+    "8182": 483115,
+    "8183": 491908,
+    "8184": 426203,
+    "8185": 483397,
+    "8186": 483719,
+    "8187": 483957
+  }
+}
