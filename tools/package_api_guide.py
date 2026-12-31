@@ -58,13 +58,22 @@ def build(destination):
     print(html, archive, sep='\n')
 
 
-def employee_guide(destination):
+def employee_text(source, platform):
+    heading = f'## {platform} 员工使用说明'
+    _, marker, rest = source.partition('\n'+heading+'\n')
+    section, end, _ = rest.partition('\n## ')
+    text = '# ComfyUI API 使用说明 · '+platform+'\n'+section.replace('\n### ', '\n## ').rstrip()+'\n'
+    if (not marker or not end or '2 小时' not in text or
+            any(x in text for x in ('172.16.4.220','install.cmd','COMFY_API_KEY','预装','下载安装包'))):
+        raise ValueError('请核对员工说明和技术章节边界')
+    return text
+
+
+def employee_guide(destination, platform='Mac', *, markdown=False):
     source = (ROOT/'docs'/(GUIDE+'.md')).read_text(encoding='utf-8')
-    text, marker, _ = source.partition('\n## 开发者接口参考\n')
-    if not marker or '2 小时' not in text or any(x in text for x in ('172.16.4.220','install.cmd','COMFY_API_KEY','预装','下载安装包')):
-        raise ValueError('请核对 Mac 员工说明和技术章节边界')
-    page = render(text).replace('ACCOUNT MANAGER · HTTPS / mTLS','COMFYUI · MAC').replace(
-        'ComfyUI 工作流 API 请求规范','ComfyUI API 使用说明 · Mac')
+    text = employee_text(source,platform)
+    page = render(text).replace('ACCOUNT MANAGER · HTTPS / mTLS','COMFYUI · '+platform.upper()).replace(
+        'ComfyUI 工作流 API 请求规范','ComfyUI API 使用说明 · '+platform)
     page = page.replace('</style>', '''
 body{max-width:800px;line-height:1.62;padding:36px 6% 52px;font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
 header{font-size:12px;letter-spacing:.18em}h1{margin:.2em 0 .4em;font-size:1.9em}h2{margin:1.3em 0 .5em;padding-top:.7em;font-size:1.22em}
@@ -73,15 +82,48 @@ blockquote{margin:.55em 0;padding:.5em 1em;background:#eff8f7;border-left:3px so
 @page{size:A4;margin:16mm 17mm} @media print{body{font-size:10.5pt;max-width:none;padding:0;print-color-adjust:exact}p,li,blockquote{break-inside:avoid}}
 </style>''')
     destination.mkdir(parents=True, exist_ok=True)
-    html = destination/'ComfyUI-API使用说明-Mac.html'
+    html = destination/f'ComfyUI-API使用说明-{platform}.html'
+    if markdown:
+        with html.with_suffix('.md').open('x', encoding='utf8') as out:
+            out.write(text)
     with html.open('x', encoding='utf8') as out:
         out.write(page)
     print(html)
+    return html
+
+
+def staff_bundle(destination, *, pdf=False):
+    # Export a standalone reference and both quick starts from the same source.
+    destination.mkdir(parents=True,exist_ok=False)
+    source = ROOT/'docs'/(GUIDE+'.md')
+    (destination/source.name).write_bytes(source.read_bytes())
+    page = render(source.read_text(encoding='utf8')).replace('ACCOUNT MANAGER · HTTPS / mTLS','COMFYUI · 114')
+    with (destination/(GUIDE+'.html')).open('x',encoding='utf8') as out:
+        out.write(page)
+    guides = [employee_guide(destination,os_name,markdown=True) for os_name in ('Mac','Windows')]
+    if pdf:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(channel='msedge')
+            tab=browser.new_page()
+            tab.route('**/*',lambda route: route.continue_() if route.request.url.startswith('file:') else route.abort())
+            for html in guides:
+                tab.goto(html.resolve().as_uri())
+                tab.pdf(path=html.with_suffix('.pdf'),print_background=True,prefer_css_page_size=True)
+            browser.close()
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
-    parser.add_argument('--employee', action='store_true', help='只导出 114 Mac 员工简版')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--employee', action='store_true', help='只导出 114 Mac 员工简版')
+    mode.add_argument('--staff-bundle', action='store_true', help='在新目录生成 114 双平台规范与两份员工简版')
+    parser.add_argument('--pdf', action='store_true', help='为双平台简版额外导出 PDF，需 Playwright 与 Edge')
     args = parser.parse_args()
-    (employee_guide if args.employee else build)(args.destination)
+    if args.pdf and not args.staff_bundle:
+        parser.error('--pdf requires --staff-bundle')
+    if args.staff_bundle:
+        staff_bundle(args.destination,pdf=args.pdf)
+    else:
+        (employee_guide if args.employee else build)(args.destination)

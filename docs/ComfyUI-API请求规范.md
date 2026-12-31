@@ -1,8 +1,52 @@
-# ComfyUI API 使用说明 · Mac
+# ComfyUI API 请求规范
+
+**Windows 与 macOS · 114 员工共享池 · 客户端 0.3.0**
+
+本文供公司员工和客户端开发者使用。通过统一 HTTPS 入口发现节点、上传素材、校验并提交工作流、查询本人任务和下载结果。**执行工作流可能产生费用。**
+
+> 当前为待开放版本。收到开放通知后再连接。Mac 应用尚待签名、公证和实机验收。请按自己的系统阅读首次使用步骤，再按需查看开发者接口参考。旧环境的地址、证书指纹、手工复制密钥和请求频率不适用于本版。
+
+|场景|操作|
+|---|---|
+|开通资格|管理员在安全中心为指定普通员工开启「允许申请 API」。通过动态码后自动签发，无需逐单审批。|
+|员工申请|用日常已登记的电脑登录 [公司 ComfyUI](https://172.16.4.114/)。普通账号一次只能有一个有效设备授权。|
+|程序调用|统一使用 `https://172.16.4.114`，客户端自动完成设备认证和密钥管理。无需选择执行实例。|
+|领取与续用|从验证成功起最多 **2 小时** 完成首次激活。开通后长期有效，退出网页、重启客户端无需重新申请。|
+|换设备或长期换网|请管理员重置绑定，再重新验证和领取。旧 Key 随重置失效。临时换网可先回到原网络。|
+
+## Windows 员工使用说明
+
+**开放后使用。** 管理员开通资格后，请在已登记的电脑上用原 Windows 账号操作。
+
+### 第一次开通
+
+1. 登录 [公司 ComfyUI](https://172.16.4.114/)，点画布右下角 **API 访问**。第一次使用时点 **下载调用工具**，解压并保留整个文件夹。已安装公司客户端可跳过下载。
+2. 点击 **申请 API**，输入 Google 身份验证器的新 **6 位动态码**，点 **验证并开通**。刚用过的动态码要等下一组。
+3. 已安装客户端时，允许浏览器打开 Comfy AM。首次使用解压版时，把下方说明和文件夹位置交给 Codex 或 Claude Code。回到网页点 **刷新**，看到 **API 已开通** 即完成。
+
+> 请用我从公司 ComfyUI 下载的 Windows 客户端。核对公司公布的 SHA-256 后，在解压目录用 Python 3.10 或更高版本运行 `python -E -s -B -m comfy_am.cli activate --json` 完成本次领取，再运行 `python -E -s -B -m comfy_am.cli doctor --json` 检查连接。不要读取或显示密钥，不要提交任务。
+
+解压版需要已有 Python 3.10+ 和 Windows PowerShell 5.1。无需运行安装脚本。API Key 由 Windows 为当前用户加密保存。**不要把密钥、密码或验证码发给 AI。**
+
+### 以后怎么用
+
+> 使用上次的客户端查询公司 ComfyUI 的视频生成节点，只查询，不提交任务。
+
+> 读取我的工作流，替换商品图片，检查参数，通过后执行一次，把结果下载到「下载」文件夹。
+
+提交工作流可能产生费用。断线后让 AI 用原请求编号找回任务，已有结果只需重新下载。
+
+### 遇到问题
+
+- **没有申请按钮**　查看「API 访问」中的原因。「API 未开放」时请联系管理员开通资格。
+- **没有弹窗**　解压版按上面的说明领取。验证后 **2 小时内** 可在原设备、原网络继续。已开通后只检查连接，重启不用再领。
+- **工具缺失、无法核验来源、系统拦截或换机换网**　停止操作，联系管理员核实，不要关闭系统安全检查。
+
+## Mac 员工使用说明
 
 **开放后使用。** 用平时登录公司 ComfyUI 的 Mac 操作。管理员开通资格后，你只需申请一次。
 
-## 第一次开通
+### 第一次开通
 
 1. 登录 [公司 ComfyUI](https://172.16.4.114/)，在画布右下角点击 **申请 API**。
 2. 输入 Google 身份验证器中的 **6 位动态码**，点击 **验证并开通**。如果登录时刚用过这组码，等下一组。
@@ -10,7 +54,7 @@
 
 请保留 Comfy AM。它会把 API Key 存进本机钥匙串。无需安装、运行命令或复制密钥。
 
-## 以后怎么用
+### 以后怎么用
 
 首次使用时，在画布的「API 访问」里点击 **复制给 AI 的说明**，粘贴给 Codex 或 Claude Code。以后直接告诉它你想做什么。
 
@@ -20,7 +64,7 @@
 
 提交工作流可能产生费用。**不要把 API Key、密码或动态码发给 AI 或其他人。**
 
-## 遇到问题
+### 遇到问题
 
 - **没有申请按钮**　打开「API 访问」查看原因。如果显示「API 未开放」，联系管理员开通资格。
 - **没下载成功**　在原 Mac 和原网络上，验证后 **2 小时内** 点「继续开通」重新下载。提示过期时重新验证。开通后长期有效，重启无需重新申请。
@@ -29,13 +73,51 @@
 
 ## 开发者接口参考
 
-114 正式环境尚未开放。客户端调用示例见[开发者手册](../client/README.md)，运维要求见[验收与回退](114-员工API验收与回退.md)。网关为 `https://172.16.4.114`。旧环境文档已单独归档。
+下文的命令和示例适用于两种系统。只检查授权时运行 `doctor` 或读取 `GET /am/api/me`，不需要提交任务。
 
 ### 身份和传输
 
 员工先在已授权设备的登录态页面 `/am/employee` 用新的六位 Google Authenticator 动态码申请。Mac 页面使用 `apply_mac`，在消费动态码前检查免安装包。网页自动请求 `GET /am/employee/mac`，仅允许登录本人在绑定设备、绑定 IP 上领取通用签名包。下载不包含凭据，不消耗授权，不延长窗口。本机辅助程序用同一员工证书在同一来源 IP 领取凭据，在 Mac 使用当前用户的本机专用钥匙串项保存，Windows 沿用 DPAPI，随后调用 `/am/api/me` 确认激活。初始化最多 2 小时（7200 秒）。期间可领取同一凭据，首次认证成功即清除领取密文。网关重启会丢失未领取凭据的解密能力，尚未领取时请重新验证。已在本地密封的凭据可在剩余窗口内用 `comfy-am status` 确认。已激活的凭据无需按窗口续签。
 
 业务请求由客户端在 TLS 中携带员工证书及唯一的 `Authorization` Bearer 头。禁止凭据参数、浏览器 Cookie、Origin、自动跳转、代理转发、Web Grant、内部端口和自报来源。绑定的是直连 TLS 对端的单个规范化地址。未登记、证书或账号失效、未在受管设备清单中或资格关闭均拒绝访问。现有员工工作区、节点、上传、历史和查看权限仍生效。`POST /prompt` 和 `POST /api/prompt` 不接受程序身份。网页保留已有提交路径。
+
+### 客户端与首次连接
+
+|使用环境|下文 `comfy-am` 对应的实际入口|
+|---|---|
+|Windows 已安装版|在新开的 PowerShell 中直接用 `comfy-am`。已注册的浏览器协议由网页唤起。|
+|Windows 解压版|在已核对来源和 SHA-256 的 `comfy-am.zip` 解压根目录执行 `python -E -s -B -m comfy_am.cli`。保留 `comfy_am` 目录和其中的 `windows.ps1`。解压版不注册浏览器协议。|
+|Mac 免安装版|使用已核验开发团队签名的应用内置命令。例如 `"$HOME/Downloads/Comfy AM.app/Contents/MacOS/comfy-am"`。如移动应用，改用实际路径。|
+
+Windows 下载按钮取回 `GET /am/employee/tool` 提供的通用包。解压版只在网页已验证、等待领取时使用 `activate --json`。若客户端已经保存了密钥但确认响应丢失，先用 `status --json` 核对。不要通过 AI 对话传递密码、动态码或密钥。Mac 由应用完成首次领取。两端日常调用均使用已保存的授权。
+
+以下命令按需选用。前三组检查、发现和校验不会创建生成任务。请将示例文件路径、节点类名和编号替换为真实值。
+
+```text
+comfy-am doctor --json
+comfy-am whoami --json
+comfy-am capabilities --json
+
+comfy-am nodes search video --json
+comfy-am nodes info LoadImage PreviewImage --json
+
+comfy-am workflow inspect "workflow.json" --json
+comfy-am workflow validate "workflow_api.json" --json
+```
+
+`doctor` 检查版本、入口、HTTPS、本机授权、设备、来源、资格、提交状态和节点读取。某项没有获取到证据时可为 `null`。`--json` 输出看 `ok`、`data` 或 `error`、`message`。退出码 0 表示成功，2 表示参数或调用错误，3 表示校验不通过或批次未全部完成，4 表示带请求号的异常，需先核对。
+
+### 调用频率与并发
+
+以下为候选代码的默认值。实际以账号生效策略、`GET /am/api/capabilities` 和服务端响应为准。不要把这些数字当成可同时执行的任务数量。
+
+|限制|默认值及建议|
+|---|---|
+|程序业务请求|按账号和网关进程的分钟窗口计数，默认每分钟 1200 次。列表、详情、节点发现等消耗请求次数。|
+|上传与流式读取|默认每账号最多 3 个并行上传、6 个受限的并行流式读取。执行实例还会单独限制上传。|
+|API 在途任务|`inflight` 可设为 1 至 7，代码默认 7。任务仍受共享池、账号并发、队列和磁盘保护。批量建议先以 1 个在途任务开始。|
+|轮询|SDK 的 `job.wait()` 默认每 5 秒查询，尊重较长的 `retry_after`。默认等候 7200 秒后停止本地等待，任务不会因此取消。|
+|限流|HTTP 429 时按 `Retry-After` 退避。提交结果不确定时先核对原编号。不得通过多进程绕过限制。|
 
 ### 业务接口
 
@@ -59,9 +141,132 @@
 
 定义响应的 `ETag` 和 `X-AM-Definition-Version` 是当前结果的内容摘要。可发送 `If-None-Match` 取得 304。网关最多保留 8 份按实例与工作区分隔的定义，5 秒内复用，上传成功清除对应缓存，`refresh=1` 强制刷新。校验从 Worker 重新读取定义。提交由既有原生校验器作最终判定。模型选项、动态参数及局部执行按安装版本处理，AI 不应猜测缺失的选项。
 
-API Format 请求为 UTF-8 `application/json`，需 Content-Length，最大 4 MiB，不接受请求压缩。把[示例图](../examples/employee-preview.json)置于 `prompt` 对象，SDK 可自动包裹。保留 `partial_execution_targets`、`front`、`number` 和现有合法的客户端及工作流元数据。画布 `nodes` 数组不能直接提交，请从原画布导出 API Format。不要将凭据写入节点、元数据或业务编号。
+API Format 请求为 UTF-8 `application/json`，需 Content-Length，最大 4 MiB，不接受请求压缩。把下方示例节点表置于 `prompt` 对象，SDK 可自动包裹。保留 `partial_execution_targets`、`front`、`number` 和现有合法的客户端及工作流元数据。画布 `nodes` 数组不能直接提交，请从原画布导出 API Format。不要将凭据写入节点、元数据或业务编号。
 
-媒体单文件最多 256 MiB，multipart 整体额外允许 16 KiB。原件通过检查后按原字节存放，服务端给出独立文件名。静态 PNG、JPEG、WebP、BMP、GIF 最大 4096² 像素、长边 5760，拒绝多帧。音视频沿用 ffprobe 检查，最长 900 秒，最多 8 流，音频最多 8 声道和 192 kHz。视频长边至多 4096、像素至多 4096×2160、帧率至多 120、估算总帧数至多 54000。具体后缀见 `deploy/canvas_media.py`。上传断线后 SDK 只接受唯一新增且下载逐字节相同的文件，否则报告待核对。
+### 图片、视频、音频和遮罩
+
+先读取 `GET /am/uploads/limits`。当前单个媒体文件最大 256 MiB（268435456 字节），multipart 整体最多额外 16 KiB。每次上传一个文件，保留扩展名，由客户端生成编码边界和 Content-Length。节点自身可能另有限制。
+
+|素材|文件扩展名|网关及工作区检查|
+|---|---|---|
+|图片|png、jpg、jpeg、webp、bmp、gif|单帧，长边不超过 5760 像素，总像素不超过 16777216。实际格式须与扩展名一致。|
+|视频|mp4、mov、webm、mkv、avi|长边不超过 4096 像素，总像素不超过 4096 × 2160，最多 120 fps，估算总帧数不超过 54000。|
+|音频|wav、flac、ogg、mp3、m4a、aac、opus|最多 8 声道，采样率不超过 192 kHz。音视频均须通过探测，时长不超过 900 秒，最多 8 条流。|
+|遮罩|png|单帧，与原图同尺寸。通过 `client.upload_mask(path, original)` 传入可读原图描述。|
+
+普通上传保留原始字节。服务器会分配独立文件名，同名文件也应使用各自响应中的 `reference`，不要用本地文件名猜测。上传断线时，SDK 只接受唯一新增且下载逐字节相同的文件，否则返回 `upload_unconfirmed`。可用 `comfy-am uploads --json` 核对。下载使用本人历史返回的 `filename`、`type` 和 `subfolder`，预览可能为 `temp`，请及时保存。
+
+### Python 公共代码与无付费示例
+
+使用 Python 3.10 或更新版本。Windows 解压版把示例脚本放在已核验的客户端根目录，与 `comfy_am` 文件夹同级。已安装版直接导入。Mac 示例默认已验签的应用位于「下载」文件夹。如已移动，请修改下方路径。使用 `python3 -B` 避免写入应用包。仅用内置 CLI 时无需另装 Python。
+
+**检查连接和节点。** 以下代码不会上传或执行工作流。后续示例接在这段代码后使用。
+
+```python
+import sys
+from pathlib import Path
+from uuid import uuid4
+
+if sys.platform == "darwin":
+    resources = Path.home() / "Downloads/Comfy AM.app/Contents/Resources"
+    if not (resources / "comfy_am").is_dir():
+        raise SystemExit("请检查已验签的 Comfy AM 应用路径")
+    sys.path.insert(0, str(resources))
+from comfy_am import APIError, ComfyClient
+
+client = ComfyClient.from_local_auth()
+checks = client.doctor()
+print({k: checks.get(k) for k in ("https", "device_valid", "ip_match", "query", "submit", "nodes")})
+print(client.capabilities())
+print(client.get_nodes(["EmptyImage", "PreviewImage"])["missing"])
+```
+
+**示例 A · 静态检查。** 把下列节点表按 UTF-8 保存为 `workflow_api.json`，也可以使用客户端自带的 `employee-preview.json`。只用原生空白图和预览节点，不调用外部供应商。
+
+```json
+{
+  "1": {"class_type":"EmptyImage", "inputs":{"width":64,"height":48,"batch_size":1,"color":3377407}},
+  "2": {"class_type":"PreviewImage", "inputs":{"images":["1",0]}}
+}
+```
+
+```python
+flow = client.load_workflow("workflow_api.json")
+graph = flow.get("prompt", flow)
+classes = [node["class_type"] for node in graph.values()]
+missing = client.get_nodes(classes)["missing"]
+if missing:
+    raise SystemExit(("节点未安装或不可见", missing))
+report = client.validate(flow)
+print(report.valid, report.errors, report.get("unchecked"))
+```
+
+**示例 B · 换成本地图片。** 有上传授权时，用下面代码替换示例 A 的 Python 部分。先查真实输入定义。素材上传后用返回的引用连接 `LoadImage` 和 `PreviewImage`。此段只上传和校验。
+
+```python
+info = client.get_nodes(["LoadImage", "PreviewImage"])
+if info["missing"]:
+    raise SystemExit(info["missing"])
+image = client.upload(Path("商品 图.jpg"))
+flow = {
+    "1": {"class_type": "LoadImage", "inputs": {"image": image.reference}},
+    "2": {"class_type": "PreviewImage", "inputs": {"images": ["1", 0]}},
+}
+report = client.validate(flow)
+print(report.valid, report.errors, report.get("unchecked"))
+```
+
+**执行一次并下载。** 只在获准执行时把下面代码追加到 A 或 B。每次独立生成使用新的目录名。程序中断后按原目录恢复，不要重新执行上传段。请求号文件已存在时此段仅核对原任务。
+
+```python
+if not report.valid or not checks.get("submit"):
+    raise SystemExit("请检查校验结果和提交权限")
+run = Path("结果/第一轮")
+run.mkdir(parents=True, exist_ok=True)
+record = run / "request_id.txt"
+try:
+    with record.open("x", encoding="ascii") as f:
+        rid = uuid4().hex
+        f.write(rid)
+    first = True
+except FileExistsError:
+    rid = record.read_text(encoding="ascii").strip()
+    first = False
+print("request_id", rid, flush=True)
+try:
+    job = client.submit(flow, request_id=rid) if first else client.recover(rid)
+    print("prompt_id", job.prompt_id, flush=True)
+    print(job.wait().download_all(run))
+except APIError as exc:
+    print(exc.data.get("error"), exc.data.get("message"), exc.data.get("node_errors"), rid)
+    raise SystemExit(1)
+```
+
+**仅恢复。** 重启后在原工作目录运行公共代码和下面这段。若请求号没有命中或仍待核对，停止并保留记录。已取得任务号时也可以直接查询 `client.job(prompt_id)`、`client.history(prompt_id)`。
+
+```python
+run = Path("结果/第一轮")
+rid = (run / "request_id.txt").read_text(encoding="ascii").strip()
+job = client.recover(rid)
+print(job.status())
+print(job.wait().download_all(run))
+```
+
+### 常用任务命令
+
+`REQUEST_ID` 是本次业务的唯一编号，`PROMPT_ID` 是实际任务编号。将占位符替换为真实值。以下为独立操作，按需选择。执行过 Python 提交示例后，不要再对同一业务执行 `submit`。
+
+|目的|命令|
+|---|---|
+|上传原件|`comfy-am upload "商品 图.jpg" --json`|
+|授权后提交一次|`comfy-am submit "workflow_api.json" --request-id REQUEST_ID --json`|
+|列出本地未结束请求|`comfy-am jobs pending --json`|
+|按请求号找回任务|`comfy-am jobs recover REQUEST_ID --json`|
+|查看任务和错误节点|`comfy-am jobs get PROMPT_ID --json`|
+|等候任务结束|`comfy-am jobs wait PROMPT_ID --json`|
+|查询实际输出|`comfy-am jobs outputs PROMPT_ID --json`|
+|下载或重新下载|`comfy-am download PROMPT_ID --output "结果" --json`|
+|尝试取消尚未执行的任务|`comfy-am jobs cancel PROMPT_ID --json`|
 
 ### 防重、故障与恢复
 
@@ -71,6 +276,13 @@ SDK 在联网前持久保存独立编号和内容摘要。`Idempotency-Key` 为 
 
 |错误或状态|处理|
 |---|---|
+|`mac_unavailable`、`mac_missing`|发布包未就绪或找不到本机应用。核对下载来源，禁止绕过系统检查。|
+|`activation_required`、`activation_expired`、`local_auth`|先核实网页状态和本机已有授权。首次领取过期时在原设备重新验证。|
+|`local_device`、`multiple_devices`|没有匹配的有效设备证书或存在多个可选身份。请联系管理员核实。|
+|`api_scope_denied`、`cancel_unsafe`|无此操作权限或任务已不适合取消。保留原任务和结果。|
+|`invalid_request_id`、`idempotency_conflict`|检查请求号格式和原始提交。409 时核对原任务，禁止用新编号掩盖冲突。|
+|`request_not_found`、`pending`、`network_error`|保留请求号和本地记录，稍后复查。404 或断线均不能证明提交未到达。|
+|`upload_unconfirmed`|核实素材列表、文件引用和字节内容，再决定是否需要再次上传。|
 |`api_ip_denied`、`source_denied`|403。当前网络与绑定不同或来源未获准。恢复原网络或请管理员重置，禁止自动更新|
 |`api_device_denied`、`device_unapproved`、`api_device_unverified`|证书缺失、设备不同、登记失效或缺少受管证明。禁止降级或重复登录|
 |`api_ineligible`、`api_key_revoked`、`invalid_api_key`、`account_restricted`|停止调用，核实员工、账号和登记状态|
