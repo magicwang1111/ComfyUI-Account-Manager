@@ -1,0 +1,76 @@
+{
+  "approved": true,
+  "certs": "1466c505fa4e549ca173004a63125255e03239e41897be1e061b222152362e9f",
+  "conditions": [
+    "需确认用户授权与本次 Mac 风险例外，审批同步后从精确主干重新执行 release-check，报告必须绑定本审批提交、旧正式基线、原共享指纹且无未审差异。仅在主干与审批父链未变化、两把维护锁已取得、现场仍一致时允许操作。",
+    "仅暂停接收新单，保留在途任务与回执。核对上传及网关待交接为空、登记策略及授权无漂移后，按提案分目录交换并重启两个服务。员工可能需要重新登录，未领取凭据可能提前失效。",
+    "恢复后核验双进程新旧身份、匿名拒绝、主干文件、包与环境变量、证书与个人策略、全局策略复原、八个不变的心跳、维护期新单数和原任务交付。复核期间是否发生员工自主申请，异常先核对再处理。"
+  ],
+  "decision": "conditional shared migration review",
+  "driver": "1a6b5747dff29cdbce5452751657ff99c1256412c675bf5569555717731d339d",
+  "dry": {
+    "after": "d654cc47c9683bc20344642793b02f3823b01a5a9768792a1ab12d87258757f8",
+    "before": "2ecf5eae7026868a26493ac9c7f7f40c6872070ea5060c1410f218c542128d97",
+    "cert_config": [
+      "83dac3631d6edf9b5ae979294d0612c77207cb3eea206ba5df11be8a0addfdc0",
+      "83dac3631d6edf9b5ae979294d0612c77207cb3eea206ba5df11be8a0addfdc0"
+    ],
+    "conf": "4f49a03aee3ba3981272f5f4b2013c8ec89735e0f398d5e10a097517e7ea5e7f",
+    "gateway": "f19285c388d7839b5cab0cde23138a19fc0adafa303117828829e42737826de2",
+    "oldconf": "1ede1e01c7b5fcf0474ae2babd2e6be31e5490f592de86ba505d988cccb8c3b2"
+  },
+  "gate0": "f89a81841312a5a17149b6525fc49550753d9a46fd6c5c0f172b351ada4140af",
+  "paid_calls": 0,
+  "policy": {
+    "employee_inflight": 2,
+    "employee_submit": true,
+    "maintenance_pause": false,
+    "pause_api_submit": false,
+    "programmatic_api_enabled": true,
+    "sha": "4235cee970dfbb664dd98044bbdf7c7ea445035c1bee3624fc3875691171e98b",
+    "version": 40,
+    "web_submit": true
+  },
+  "previous": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+  "prior": {
+    "client/comfy-am.zip": "f8a09815e4e2dcb97d7123dd7a1d21ea6eeeb2550da94db4f8d88d1571904ab0",
+    "monitor/employee_http.py": "7aa4b1dd70ce0e908aa5ea109aad595a31f35e21be3549d9962cc34ded813bc1",
+    "monitor/security/employee.py": "e0170da2f14329baf5250c0f33fad8659d58134aae3594b29bbb40beb816407f",
+    "monitor/static/business/employee.js": "bf583316d609fdbfb1b63c07ebcca70ca493655251d4da54777715a797d56232",
+    "monitor/static/security.js": "978d0abfd811a0c5f7a84002fd15c43abfe65de72dcdb8dab8f6d9e29bbda934"
+  },
+  "proposal": "2645d30f71d453f0cb15d647190e7c879b4edcce46674023315b8dde9770792e",
+  "real_mac": false,
+  "ref": "9cadaf8d76bc6412283aa212b7c7f0c00d28d9b0",
+  "review": "3e1e1303365f3b11d4e59034385bdf58f15e8c3c",
+  "reviewer": "Codex independent reviewer /root/review114",
+  "risk": "负责人明确接受本次缺少 Mac 实机证明的风险。Python 解释器共享钥匙串访问边界与签名应用不同，系统 curl 对员工身份的选择、钥匙串读写、重启和实体防克隆均未据此验收。出现异常立即停止相关入口并核对已有授权。此记录不批准扩大资格或绕过设备、来源地址与动态码校验。",
+  "rollback": "保留隔离备份中的原 monitor、client 和原包摘要配置，故障时逆序恢复并核对原配置、共享指纹、证书和两进程状态。回退前后检查待交接、既有任务、个人策略和新增授权。身份变动、出现新授权、状态不清或回退验证失败时保持暂停，人工核对，禁止盲目重试、整库回灌、删除订单或重发供应商请求。",
+  "scope": "仅限上述新旧主干及本次提案。员工网关 443 和管理监控 8191 同步更换四份源码与一个通用 ZIP，员工网关另更新包摘要配置。保留旧版原生应用路径和 Windows 调用方式。禁止调整身份、证书、个体资格、资源限制、数据库结构、供应商、调度和八台执行实例。",
+  "source": "0c9323a341d3be49630349d683091e4510d6b48a668be12b6ee7440101b7637a",
+  "sources": {
+    "accept.py": "6318dc854ad546f8ce9829f2acc15993da03570cc9ec9f0b9b3a5ae101027f25",
+    "checklive.py": "21b8fe50a7ea3e92bf6e1072d8434d22ec38d678528efc10aab9f590b1f2e223",
+    "cohort_remote.py": "f6971a9abf89042ced651c45a980b19de44618636e469cc1677a79700ac60a5e",
+    "mac_release.py": "1a6b5747dff29cdbce5452751657ff99c1256412c675bf5569555717731d339d",
+    "mac_remote.py": "040cccfd3ec50c659b06ad3829e1388c32d4232266c52b9c1fa38b8b8104c0c7",
+    "observe.py": "827bf360818b0972a119ff24815aee427adb0a9881a9f18bd863e659022449d8",
+    "orders.py": "d91445b57ba25880330a9830e826510accc4f379d53e7805b419958c52767f6c",
+    "roster.py": "b4813e9000ffc97cfd7a5a0cb0d24bfce69276a5f295c90e68993aeb20548e2d",
+    "roster_check.py": "a33a58c5967d96a22e533ee3ef02e66bae6ad658cbe3864eaa00ea98e606f4f5"
+  },
+  "stable": "35fac3c9864cfb383a93ae879b83ce507c615f6ac6d44e9b564506b52e95be42",
+  "staff_hash": "88bd645bd07ed4ecce905aa98a36dc48bfd1dc83d3639b4d00ed856b98ab47b8",
+  "target": {
+    "client/comfy-am.zip": "9c55375441a35db7e1306facafc8f1438ae4a67627d3db78243a199c6ba61811",
+    "monitor/employee_http.py": "05738523343bd1b95e865190f9941911af73fbe3c57b4704259fa29137cad0d4",
+    "monitor/security/employee.py": "4c7184ceecfee1f784ec463a1dc66faf9547a285c2412487da5903522962aaf7",
+    "monitor/static/business/employee.js": "4e3dbc267c114c8ca9abba43f6512843dad69b049c751117bbdbe3cfb6850009",
+    "monitor/static/security.js": "47bb04e2dbdc87a7851756f2f3c558c0dbc8223ba3b1211a18cc0fea9a41a160"
+  },
+  "verification": [
+    "复核 3e1e130 的十五项独立证据及首轮正式门禁。冻结旧新各 122 项、候选 79 项均通过，无跳过和未审差异。八台进程与原部署快照核对通过，21 份执行代码不变。",
+    "复算合成脚本、入口、部署清单、旧新四份源码、两版可复现通用 ZIP 及环境配置。Windows 和 Mac Python 摘要指向同一份主干 ZIP，大小 80004 字节。预检在断网命名空间使用正式服务账号导入暂存模块并核验两个包入口。",
+    "两处证书清单各 14 份，员工策略摘要未变，已有资格 4 人。预检未见有效授权和绑定。静态清单、进程环境、配置内容和个人策略必须另行复核，不能仅凭共享源码指纹判定。"
+  ]
+}
