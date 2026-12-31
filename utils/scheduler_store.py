@@ -8,7 +8,7 @@ import os
 import sqlite3
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from typing import Callable, Optional
 
 import psutil
@@ -233,6 +233,25 @@ class SchedulerStore:
         connection.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
         connection.execute("PRAGMA foreign_keys=ON")
         return connection
+
+    @contextmanager
+    def admission_lock(self, *, timeout=0):
+        # 114 runs on one Linux host. Both services see the same jobs directory.
+        # Never hold an SQLite writer across a policy call. Kernel releases on process exit.
+        import fcntl
+        deadline = time.monotonic()+timeout
+        path = self.database+'.employee.lock'
+        with os.fdopen(os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),'r+b') as file:
+            while True:
+                try:
+                    fcntl.flock(file,fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic()>=deadline:
+                        yield False
+                        return
+                    time.sleep(.005)
+            yield True
 
     def _initialize(self) -> None:
         with closing(self._connect()) as connection:

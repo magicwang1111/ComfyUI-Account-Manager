@@ -122,6 +122,7 @@ class PoolGuard:
     def __init__(self, store, capacity, read=claim_rules):
         self.capacity, self.read = capacity, read
         self.root = Path(store.database).parent
+        self.locked = False
         self.rules = None
         self.next_try = 0
         self.delivery = 1
@@ -158,6 +159,8 @@ class PoolGuard:
             LOG.warning('Employee admission unavailable, holding new API claims')
 
     def allow(self, db, job, now):
+        if not self.locked:
+            return False
         rules = self.rules
         resume = bool(job['wait_round'])
         try:
@@ -190,8 +193,20 @@ class PoolGuard:
 
 
 def next_job(store, ready, cursor):
-    if getattr(store, 'pool_guard', None):
-        store.pool_guard.refresh(store)
+    guard = getattr(store,'pool_guard',None)
+    if guard is None:
+        return claim_next(store,ready,cursor)
+    with store.admission_lock() as locked:
+        guard.locked = locked
+        try:
+            if locked:
+                guard.refresh(store)
+            return claim_next(store,ready,cursor)
+        finally:
+            guard.locked = False
+
+
+def claim_next(store, ready, cursor):
     for offset in range(len(PORTS)):
         port = PORTS[(cursor + offset) % len(PORTS)]
         if port not in ready:

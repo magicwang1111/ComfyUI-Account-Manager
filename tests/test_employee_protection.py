@@ -270,3 +270,76 @@ def test_sdk_separate_intervals_and_backoff(monkeypatch,tmp_path):
     assert now[0]==7
     c.call('POST','/upload/video')
     assert now[0]==60
+
+
+def test_last_slot_serialized_across_upload_and_dispatch(guarded):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    store,ready,g=guarded
+    job=add(store,'a')
+    signal=threading.Event()
+    def upload():
+        signal.set()
+        return g.admit('b','upload')
+    with ThreadPoolExecutor(1) as executor:
+        def race():
+            snapshot=admission.claim_snapshot(g,gate.pressure)
+            results.append(executor.submit(upload))
+            assert signal.wait(1)
+            assert not results[0].done()
+            return snapshot
+        results=[]
+        pool.PoolGuard(store,scheduler.direct_capacity,race)
+        assert pool.next_job(store,ready,0)[1]==job
+        assert results[0].result(timeout=2)['error']=='api_processing_busy'
+    with store.admission_lock() as held:
+        assert held
+        add(store,'other')
+        assert not pool.next_job(store,ready,0)
+        web=add(store,'web',False)
+        assert pool.next_job(store,ready,0)[1]==web
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reserve',[0,4])
+async def test_four_accounts_via_socket(guarded,tmp_path,reserve):
+    from monitor import employee_jobs,canvas_tracking
+    from monitor.store import Store
+    store,ready,g=guarded
+    path=Store(tmp_path/'monitor.db').path
+    canvas_tracking.install(path)
+    employee_jobs.install(path)
+    g.configure('admin','',dict(pool_users=4,user_tasks=2,user_waiting=2,waiting=8,
+                                tasks=8,workers=reserve,heavy=8,prompt_enabled=1))
+    clock=[time.time()]
+    g.clock=lambda:clock[0]
+    class Request(dict):
+        content_length=20
+    async with socket_service(g) as client:
+        async def submit(uid,rid):
+            request=Request(user_id=uid,security=dict(ip='127.0.0.1'))
+            body={'prompt':{}}
+            ident=dict(uid=uid,key='tag',device='test')
+            pid,fresh=await client.reserve(request,SimpleNamespace(path=path),rid,employee_jobs.content_digest(body),2,
+                  lambda:employee_jobs.reserve(path,ident,1,rid,body,2))
+            assert fresh
+            pool.admit(store,pid,uid,1,False,'api')
+            await request['resource_lease'].close(200)
+        await asyncio.gather(*(submit(uid,'first') for uid in 'abcd'))
+        with pytest.raises(limits.Refusal,match='api_employee_users_full'):
+            await submit('e','first')
+        with pytest.raises(limits.Refusal,match='api_task_rate_limited'):
+            await submit('a','second')
+        clock[0]+=61
+        g.metrics['at']=clock[0]
+        with closing(store._connect()) as db,db:
+            db.execute('UPDATE scheduler_workers SET last_heartbeat=?',(clock[0],))
+        await asyncio.gather(*(submit(uid,'second') for uid in 'abcd'))
+        with pytest.raises(Denied,match='api_inflight_limit'):
+            await submit('a','third')
+        clock[0]=g.metrics['at']=time.time()
+        assert all(pool.next_job(store,ready,0) for _ in range(8-reserve))
+        assert not pool.next_job(store,ready,0)
+        with closing(store._connect()) as db:
+            counts=dict(db.execute("SELECT owner_id,count(*) FROM scheduler_jobs WHERE status='running' GROUP BY owner_id"))
+        assert counts==dict.fromkeys('abcd',1 if reserve else 2)

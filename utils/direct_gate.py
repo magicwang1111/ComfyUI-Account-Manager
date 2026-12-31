@@ -677,6 +677,15 @@ class ResourceGate:
                         dict(context,kind=kind,phase='入队复查' if kind == 'prompt' else '接收或检查'),self.missing,None)
 
     def admit(self, owner, kind, context=None, *, pending=()):
+        if self.employee_pool and kind=='upload':
+            with self.scheduler.admission_lock(timeout=1) as locked:
+                if not locked:
+                    self.interrupted(owner,'api_processing_busy',context or {})
+                    return dict(error='api_processing_busy',delay=2)
+                return self._admit(owner,kind,context,pending)
+        return self._admit(owner,kind,context,pending)
+
+    def _admit(self, owner, kind, context, pending):
         with self.store.connect(True) as db:
             now = self.clock()
             c, user = self.settings(db), self.settings(db, owner)
