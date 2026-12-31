@@ -19,6 +19,7 @@ POST = {'/am/api/validate':'validate', '/am/api/prompt':'submit', '/upload/image
 UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 MESSAGES = {
     'api_ip_denied':'当前网络 IP 与 API 授权时绑定的 IP 不一致，已拒绝访问。请联系管理员重置授权。',
+    'api_device_unverified':'当前设备缺少受管设备证明，请联系管理员核实证书。',
     'api_device_denied':'请使用登记时的设备证书。如已换机，请联系管理员重置授权。',
     'device_unapproved':'设备未登记、已过期或已撤销。', 'api_ineligible':'API 未开放，请联系管理员开通使用资格。',
     'invalid_api_key':'本机授权无效。', 'api_key_revoked':'本机授权已撤销。', 'api_scope_denied':'此入口或操作未授权。',
@@ -240,6 +241,6 @@ async def guarded(request, auth, tracking, uploads, slots):
         reason,status='service_unavailable',503
     def log():
         with auth.store.db(True) as db:
-            auth.store.log(db,request['security'],'employee_denied',request.get('employee_identity',{}).get('username',''),reason)
+            auth.store.log(db,request['security'],'employee_denied',request['security'].get('staff_name',''),reason)
     await asyncio.to_thread(log)
     return error(reason,status)

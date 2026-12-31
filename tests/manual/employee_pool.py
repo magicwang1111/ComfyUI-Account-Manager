@@ -158,12 +158,14 @@ async def trial(tmp,children):
     from test_employee_api import staff
     from test_pool_dispatch import scheduler
     from deploy import pool_dispatch
-    auth,ctx,otp=staff.__wrapped__(tmp)
+    import pytest
+    auth,ctx,otp=staff.__wrapped__(tmp,pytest.MonkeyPatch())
     tls,_,pem,fp=tls_pair(tmp)
     ca=tmp/'ca.pem'
     ca.write_bytes(pem)
     with auth.store.db(True) as db:
         db.execute('UPDATE enrollments SET cert=? WHERE id=?',(fp,'a'))
+    os.environ['AM114_VERIFIED_DEVICE_CERTS']=fp
     ctx['certificate']=fp
     auth.context=lambda *args:staff_114.Staff.context(auth,*args)
     index=Store(tmp/'monitor.sqlite3')

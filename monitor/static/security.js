@@ -441,7 +441,7 @@ function employeePanel() {
   const people=Object.entries(data.accounts).filter(([,u])=>!u.admin).map(([id,u])=>{
     const p={...global,...policy(id).body}, g=data.employee_grants.find(r=>r.uid===id);
     const factor=data.factors.some(r=>r.uid===id && r.bound);
-    const reasons=[(u.disabled||p.disabled||p.mode==='emergency')&&'账号受限',!p.employee_api&&'无资格',!p.program&&'账号程序权限关闭',!factor&&'未绑定动态码',!g?.active&&'未激活',!g?.device_valid&&'无有效设备',!p.programmatic_api_enabled&&'全局关闭',!p.employee_submit&&'专用提交关闭',!p.web_submit&&'工作流提交受限',(p.employee_pause||p.pause_api_submit)&&'暂停新增'].filter(Boolean);
+    const reasons=[(u.disabled||p.disabled||p.mode==='emergency')&&'账号受限',!p.employee_api&&'无资格',!p.program&&'账号程序权限关闭',!factor&&'未绑定动态码',!g?.active&&'未激活',!g?.device_valid&&'无有效设备',g&&!g.verified&&'缺少受管设备证明',!p.programmatic_api_enabled&&'全局关闭',!p.employee_submit&&'专用提交关闭',!p.web_submit&&'工作流提交受限',(p.employee_pause||p.pause_api_submit)&&'暂停新增'].filter(Boolean);
     return {id,username:u.username,p,ip:g?.ip,device:g?.device,key:g?.key_id,issued:time(g?.issued),last:g?.last,
       otp:factor?'已绑定':'未绑定',status:reasons.join('、')||'可用，逐请求核对 IP',eligible:p.employee_api?'允许':'未开放'};
   });
@@ -457,7 +457,7 @@ function employeePanel() {
   el(page,'h3',`最近 ${tasks.length} 条请求 · 重复命中 ${tasks.reduce((n,r)=>n+r.hits,0)}`);
   const totals={}; for(const r of tasks) totals[r.detail_status]=(totals[r.detail_status]||0)+1;
   el(page,'p',Object.entries(totals).map(([k,n])=>`${k} ${n}`).join('　'));
-  table(tasks.map(r=>({...r,username:data.accounts[r.uid]?.username,at:time(r.created),start:time(r.started_at)})),{username:'员工',source:'来源',request_id:'请求编号',prompt_id:'任务编号',at:'提交',start:'执行',worker_port:'实例',detail_status:'状态',node_type:'节点',summary:'诊断',hits:'防重'});
+  table(tasks.map(r=>({...r,username:data.accounts[r.uid]?.username,at:r.created,start:time(r.started_at)})),{username:'员工',source:'来源',request_id:'请求编号',prompt_id:'任务编号',at:'提交',start:'执行',worker_port:'实例',detail_status:'状态',node_type:'节点',summary:'诊断',hits:'防重'});
   el(page,'h3','近期拒绝 · 详细记录见安全事件');
   table(data.events.filter(e=>e.kind==='employee_denied'),{name:'员工',ip:'来源',detail:'拒绝原因',at:'时间'});
 }

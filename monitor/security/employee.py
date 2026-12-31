@@ -1,4 +1,5 @@
 """114 only. A browser can arm an installation, but never receives its bearer."""
+import os
 import re
 import secrets
 import time
@@ -21,6 +22,11 @@ CREATE TRIGGER IF NOT EXISTS close_employee_grants AFTER UPDATE OF state ON enro
  UPDATE employee_grants SET revoked=unixepoch(),proof=NULL,pickup=NULL
  WHERE registration=NEW.id AND revoked IS NULL;
 END;
+CREATE TRIGGER IF NOT EXISTS replace_employee_cert AFTER UPDATE OF cert ON enrollments
+ WHEN OLD.cert IS NOT NEW.cert BEGIN
+ UPDATE employee_grants SET revoked=unixepoch(),proof=NULL,pickup=NULL
+ WHERE registration=NEW.id AND revoked IS NULL;
+END;
 '''
 PICKUP_SECONDS = 300
 USER_FIELDS = {'employee_api', 'employee_pause'}
@@ -32,6 +38,19 @@ def revoke(db, uid, reset=False):
                (time.time(), uid))
     if reset:
         db.execute('DELETE FROM employee_binding WHERE uid=?', (uid,))
+
+
+def verified(fingerprint):
+    # Provisioned out of band by managed-device inventory, never from a CSR or device name.
+    return bool(fingerprint and re.fullmatch('[0-9a-f]{64}', fingerprint) and
+                fingerprint in os.environ.get('AM114_VERIFIED_DEVICE_CERTS', '').split())
+
+
+def require_proof(db, ctx, uid):
+    if not verified(ctx['certificate']):
+        raise Denied('api_device_unverified')
+    if not db.execute('SELECT 1 FROM factors WHERE uid=? AND secret IS NOT NULL', (uid,)).fetchone():
+        raise Denied('mfa_required')
 
 
 def device(auth, db, ctx):
@@ -50,6 +69,7 @@ def device(auth, db, ctx):
     if (uid != reg['uid'] or not record or record.get('disabled') or record.get('admin') or
             not record.get('passkey_only') or record['username'] != reg['username']):
         raise Denied('account_restricted')
+    ctx['staff_name'] = reg['username']
     policy = auth.store.check_user(db, ctx, uid, False)
     return reg, policy
 
@@ -92,12 +112,11 @@ def portal(auth, ctx, sid, uid, action='status', otp=''):
             return {'revoked': True}
         if action == 'apply':
             enabled(p)
+            require_proof(db, ctx, uid)
             if bound:
                 check_binding(bound, reg, ctx)
             if row and (row['last'] or row['issued']+PICKUP_SECONDS > now):
                 return {'state': 'active' if row['last'] else 'pending'}
-            if not db.execute('SELECT 1 FROM factors WHERE uid=? AND secret IS NOT NULL', (uid,)).fetchone():
-                raise Denied('mfa_required')
             if not isinstance(otp, str) or not store.verify(db, uid, otp, ctx, allow_recovery=False):
                 result = store.wrong(db, uid, ctx, p)
                 return dict(error='invalid_otp', message=result['error'], status=result['status'])
@@ -111,7 +130,7 @@ def portal(auth, ctx, sid, uid, action='status', otp=''):
             return {'state': 'pending'}
         if action != 'status':
             raise Denied('invalid_request', 400)
-        return dict(eligible=p['employee_api'] and p['program'], enabled=p['programmatic_api_enabled'],
+        return dict(verified=verified(ctx['certificate']), eligible=p['employee_api'] and p['program'], enabled=p['programmatic_api_enabled'],
                     submit=submit_enabled(p), ip=ctx['ip'], bound_ip=bound['ip'] if bound else None,
                     device=ctx['certificate'][-12:], device_match=not bound or bound['registration']==reg['id'],
                     issued=row['issued'] if row else None, last=row['last'] if row else None,
@@ -123,6 +142,7 @@ def pickup(auth, ctx):
     with auth.store.db(True) as db:
         reg, p = device(auth, db, ctx)
         enabled(p)
+        require_proof(db, ctx, reg['uid'])
         row = current(db, reg['uid'])
         if not row or not row['pickup'] or row['last']:
             raise Denied('activation_required')
@@ -145,6 +165,7 @@ def authorize(auth, ctx, headers, scope):
     with auth.store.db(True) as db:
         reg, p = device(auth, db, ctx)
         enabled(p)
+        require_proof(db, ctx, reg['uid'])
         row = db.execute('SELECT * FROM employee_grants WHERE id=?', (key[1],)).fetchone()
         if not row or row['revoked'] or not secrets.compare_digest(row['proof'] or '', digest(values[0][7:])):
             raise Denied('api_key_revoked' if row and row['revoked'] else 'invalid_api_key', 401)
@@ -164,8 +185,11 @@ def authorize(auth, ctx, headers, scope):
 
 
 def report(db):
-    return [dict(r) for r in db.execute('''SELECT b.uid,b.ip,substr(e.cert,-12) device,
+    rows = [dict(r) for r in db.execute('''SELECT b.uid,b.ip,e.cert,substr(e.cert,-12) device,
         (e.state='active' AND d.expires>?) device_valid,d.expires,substr(g.id,-8) key_id,g.issued,g.last,
         (g.last IS NOT NULL AND g.proof IS NOT NULL) active FROM employee_binding b
         LEFT JOIN employee_grants g ON g.uid=b.uid AND g.revoked IS NULL
         LEFT JOIN enrollments e ON e.id=b.registration LEFT JOIN device_requests d ON d.id=e.id''', (time.time(),))]
+    for row in rows:
+        row['verified'] = verified(row.pop('cert'))
+    return rows

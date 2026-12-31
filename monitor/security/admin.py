@@ -60,8 +60,8 @@ def write_policy(db, uid, changes, version=None):
         "self_enroll", DEFAULTS["self_enroll"]
     ):
         db.execute("DELETE FROM challenges WHERE secret IS NOT NULL")
-    if uid and (changes.get('employee_api') is False or changes.get('program') is False or changes.get('disabled')):
-        employee.revoke(db, uid)
+    if uid and (('employee_api' in changes and changes['employee_api'] != value.get('employee_api', False))
+                or value.get('employee_api') and (changes.get('program') is False or changes.get('disabled'))):
         api_keys.revoke_all(db, uid)
     if changes.get('program') is False:
         db.execute("UPDATE api_requests SET state='cancelled' WHERE uid=? AND state='approved'", (uid,))
@@ -308,6 +308,9 @@ async def center(request):
             raise ValueError("action")
         if direct and data['action'] in ('api_approve_request','api_create','api_reveal','api_rotate','api_edit','api_resume','api_device'):
             raise Denied('issuance_disabled')
+        if not direct and (data['action'] in ('employee_reset','employee_revoke') or
+                           data['action']=='policy' and (employee.USER_FIELDS | employee.GLOBAL_FIELDS).intersection(data.get('changes', {}))):
+            raise Denied('staff_account_required')
         if data['action'] == 'policy' and data.get('changes', {}).get('employee_api'):
             if not direct or accounts.get(data.get('uid'), {}).get('admin', True):
                 raise Denied('staff_account_required')

@@ -61,6 +61,7 @@ async function show() {
     if (s.bound_ip) add('div',`绑定 IP　${s.bound_ip}`);
     const mismatch=!s.device_match || (s.bound_ip && s.bound_ip!==s.ip);
     if (mismatch) add('p','当前 IP 或设备不匹配，已拒绝访问。请联系管理员重置授权。');
+    if (!s.verified) add('p','当前设备缺少受管设备证明，请联系管理员核实证书。');
     if (!s.enabled) add('p','全局程序访问暂时关闭。');
     else if (!s.submit) add('p','暂停新增提交，仍可查询已有任务。');
     if (s.state==='pending') {
@@ -75,7 +76,7 @@ async function show() {
     } else {
         add('p',s.state==='expired'?'初始化已过期，请重新验证。':'当前状态　未开通');
         add('p','首次使用请先安装 Windows 调用工具。解压后运行 install.cmd，沿用本机员工证书。');
-        if (!mismatch && s.enabled) button('申请 API',form);
+        if (!mismatch && s.enabled && s.verified) button('申请 API',form);
     }
     button('下载调用工具',()=>{location.href='/am/employee/tool';});
     button('AI 调用说明',()=>add('p','让 Codex 或 Claude 运行 comfy-am doctor --json，再用 nodes search 和 workflow validate 检查。只在已授权时提交，断线后按 request_id 恢复。'));

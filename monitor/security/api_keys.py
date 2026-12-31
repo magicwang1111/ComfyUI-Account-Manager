@@ -48,6 +48,8 @@ def issue_token(key):
 
 
 def revoke_all(db, uid):
+    from . import employee
+    employee.revoke(db, uid)
     db.execute("UPDATE api_requests SET state='cancelled' WHERE uid=? AND state IN ('pending','approved')", (uid,))
     db.execute("UPDATE api_keys SET state='revoked',proof=NULL WHERE uid=?", (uid,))
 

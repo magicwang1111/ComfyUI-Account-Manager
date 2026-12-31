@@ -12,20 +12,24 @@ from monitor.security.admin import write_policy, report
 
 
 @pytest.fixture
-def staff(tmp_path):
+def staff(tmp_path,monkeypatch):
+    monkeypatch.setenv('AM114_VERIFIED_DEVICE_CERTS','a'*64+' '+'b'*64)
     store = Store(tmp_path/'users.json')
     store.provision()
     store.initialize()
     user = dict(username='test', admin=False, passkey_only=True)
-    auth = SimpleNamespace(store=store, users_db=SimpleNamespace(get_user=lambda user_id: ('u',user)),
+    auth = SimpleNamespace(store=store, users_db=SimpleNamespace(get_user=lambda user_id: (user_id,user if user_id=='u' else dict(user,username='other'))),
                            pickup=Fernet(Fernet.generate_key()), user=user)
     otp = pyotp.TOTP(pyotp.random_base32())
     with store.db(True) as db:
         db.execute("INSERT INTO sessions VALUES('s','u','test',0,'','127.0.0.1','443',0,0,?,0)", (time.time()+3600,))
         db.execute("INSERT INTO factors VALUES('u',?,1,1,0)", (store.seal('u',otp.secret),))
+        db.execute("INSERT INTO factors VALUES('v',?,1,1,0)", (store.seal('v',otp.secret),))
+        db.execute("INSERT INTO sessions VALUES('v','v','other',0,'','127.0.0.1','443',0,0,?,0)", (time.time()+3600,))
+        write_policy(db, 'v', dict(employee_api=True, program=True))
         for cert in ('a','b'):
-            db.execute("INSERT INTO enrollments(id,uid,username,cert,state) VALUES(?, 'u',?,?, 'active')",
-                       (cert,'test' if cert=='a' else 'other',cert*64))
+            db.execute("INSERT INTO enrollments(id,uid,username,cert,state) VALUES(?,?,?,?, 'active')",
+                       (cert,'u' if cert=='a' else 'v','test' if cert=='a' else 'other',cert*64))
             db.execute('INSERT INTO device_requests(id,expires) VALUES(?,?)',(cert,time.time()+600))
         write_policy(db, '', dict(programmatic_api_enabled=True, employee_submit=True))
         write_policy(db, 'u', dict(employee_api=True, program=True))
@@ -211,6 +215,7 @@ async def test_https_identity(staff,tmp_path,monkeypatch):
     with auth.store.db(True) as db:
         db.execute('UPDATE enrollments SET cert=? WHERE id="a"',(fp,))
         db.execute('UPDATE enrollments SET cert=? WHERE id="b"',(fp2,))
+    monkeypatch.setenv('AM114_VERIFIED_DEVICE_CERTS',fp+' '+fp2)
     ctx['certificate']=fp
     auth.context=lambda *args:Staff.context(auth,*args)
     path=Index(tmp_path/'monitor.sqlite3').path
@@ -229,8 +234,13 @@ async def test_https_identity(staff,tmp_path,monkeypatch):
             headers={'Authorization':'Bearer '+token,'X-Forwarded-For':'127.0.0.2'}
             r=await session.get(base+'/am/api/me',ssl=client,headers=headers)
             assert r.status==200 and (await r.json())['ip']=='127.0.0.1'
+            second=dict(ctx,certificate=fp2)
+            api.portal(auth,second,'v','v','apply',otp.now())
+            separate={'Authorization':'Bearer '+api.pickup(auth,second)['credential']}
+            assert (await session.get(base+'/am/api/me',ssl=other,headers=separate)).status==200
             for cert in (other,ssl.create_default_context(cadata=pem.decode())):
-                assert (await session.get(base+'/am/api/me',ssl=cert,headers=headers)).status==403
+                denied=await session.get(base+'/am/api/me',ssl=cert,headers=headers)
+                assert denied.status==403 and (await denied.json())['error']=='api_device_denied'
             for route in ('/prompt','/api/prompt','/interrupt','/queue','/api/security'):
                 assert (await session.post(base+route,ssl=client,headers=headers)).status==403
             assert (await session.get(base+'/am/api/me',ssl=client,headers=dict(headers,Cookie='test=1'))).status==403
@@ -243,3 +253,30 @@ async def test_https_identity(staff,tmp_path,monkeypatch):
         assert token not in str(report(auth.store,{}))
     finally:
         await site.close()
+
+
+def test_fail_closed_and_mfa_reset(staff,monkeypatch):
+    from monitor.security import api_keys
+    from monitor.security.source import address
+    auth,ctx,otp=staff
+    assert str(address('::ffff:127.0.0.1'))=='127.0.0.1'
+    assert str(address('2001:db8::01'))=='2001:db8::1'
+    with monkeypatch.context() as m:
+        m.delenv('AM114_VERIFIED_DEVICE_CERTS')
+        with pytest.raises(Denied,match='unverified'):
+            api.portal(auth,ctx,'s','u','apply',otp.now())
+    headers=activate(*staff)
+    with monkeypatch.context() as m:
+        m.delenv('AM114_VERIFIED_DEVICE_CERTS')
+        with pytest.raises(Denied,match='unverified'):
+            api.authorize(auth,ctx,headers,'me')
+    with auth.store.db(True) as db:
+        api_keys.revoke_all(db,'u')
+        assert not api.current(db,'u')
+        db.execute("INSERT INTO api_keys(id,uid,device,label,state) VALUES('k','legacy','d','old','active')")
+        write_policy(db,'legacy',dict(program=False))
+        assert db.execute("SELECT state FROM api_keys WHERE id='k'").fetchone()[0]=='active'
+        write_policy(db,'legacy',dict(employee_api=True,program=True))
+        assert db.execute("SELECT state FROM api_keys WHERE id='k'").fetchone()[0]=='revoked'
+    with pytest.raises(Denied,match='revoked'):
+        api.authorize(auth,ctx,headers,'me')

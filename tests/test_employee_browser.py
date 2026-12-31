@@ -42,6 +42,8 @@ async def test_employee_browser(tmp_path,monkeypatch):
         db.execute("INSERT INTO sessions VALUES('adm','admin','admin',1,'','127.0.0.1','8191',0,0,?,0)",(time.time()+600,))
         db.execute("INSERT INTO factors VALUES('admin',?,1,1,0)",(store.seal('admin',manager.secret),))
     pem=collect(store,ctx,body,ca,signer)['certificate']
+    import hashlib
+    monkeypatch.setenv('AM114_VERIFIED_DEVICE_CERTS',hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest())
     private=key.private_bytes(ser.Encoding.PEM,ser.PrivateFormat.PKCS8,ser.NoEncryption())
     cert=tmp_path/'synthetic.pem'
     cert.write_bytes(pem.encode()+private)
