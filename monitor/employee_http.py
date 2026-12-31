@@ -135,6 +135,17 @@ async def portal(request, auth, sid, uid, limits=None):
     elif data.get('action') in ('mac_download','windows_download'):
         raise Denied('invalid_request',400)
     result = await asyncio.to_thread(employee.portal,auth,request['security'],sid,uid,**data)
+    if (result.get('state') in ('inactive','expired') and result['eligible'] and result['enabled']
+            and result['verified'] and result['device_match']):
+        # Use the same cached digest check as download. Recheck on application before consuming OTP.
+        result['client_available'] = {}
+        for platform in CLIENT_ROUTES.values():
+            try:
+                await asyncio.to_thread(client_package, platform)
+            except Denied:
+                result['client_available'][platform] = False
+            else:
+                result['client_available'][platform] = True
     if result.get('state') in ('pending','active') and result.get('device_match'):
         if limits:
             try:

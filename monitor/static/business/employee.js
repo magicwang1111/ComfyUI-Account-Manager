@@ -64,7 +64,10 @@ function available(s) {
     return s.eligible && s.enabled && s.verified && s.device_match && (!s.bound_ip || s.bound_ip===s.ip);
 }
 function ready(s) {
-    return available(s) && ['inactive','expired'].includes(s.state);
+    return available(s) && ['inactive','expired'].includes(s.state) && !missingClient(s);
+}
+function missingClient(s) {
+    return s.client_available?.[mac?'mac':'windows']===false;
 }
 function caption(s) {
     entry.textContent = ready(s) ? '申请 API' : 'API 访问';
@@ -84,7 +87,9 @@ async function show(start=false) {
     add('h2',!usable?'API 访问受限':s.state==='active'?'API 已开通':s.state==='pending'?'验证成功，最后一步':'API 访问');
     if (usable) actions(s);
     else add('p','用于 Codex、Claude 和本地自动化工具调用 ComfyUI。');
-    add('div',`当前来源 IP　${s.ip}　·　设备 ${s.device}`);
+    add('div',`当前来源 IP　${s.ip}`);
+    if (s.asset) add('div',`设备编号　${s.asset}`);
+    add('div',`证书尾号　${s.device}`);
     if (s.bound_ip) add('div',`绑定 IP　${s.bound_ip}`);
     const mismatch=!s.device_match || (s.bound_ip && s.bound_ip!==s.ip);
     if (mismatch) add('p','当前 IP 或设备不匹配，已拒绝访问。请联系管理员重置授权。');
@@ -180,6 +185,10 @@ function actions(s) {
         if (mac) button('重新下载免安装版',manualLaunch);
         button('复制 API 入口地址',()=>navigator.clipboard.writeText(location.origin));
     } else {
+        if (missingClient(s)) {
+            add('p',`${mac?'Mac':'Windows'} 客户端暂不可用，请等待管理员发布可用版本。暂时无需输入谷歌动态码。`);
+            return;
+        }
         add('p',s.state==='expired'?'初始化已过期，请重新验证。':'当前状态　未开通');
         if (mac) add('p','开通后，API Key 自动保存在这台 Mac 的钥匙串中。');
         if (ready(s)) button('申请 API',form);

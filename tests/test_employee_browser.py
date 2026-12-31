@@ -202,6 +202,15 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
             downloads=[]
             staff.on('download',lambda item:downloads.append(item))
             await staff.add_init_script("Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>window.copied=value}})")
+            with monkeypatch.context() as absent:
+                absent.delenv('AM114_'+platform.upper()+'_SHA256')
+                await staff.reload()
+                await staff.get_by_role('button',name='API 访问',exact=True).click()
+                dialog=staff.locator('dialog[open]')
+                await dialog.get_by_text(('Mac' if mac_ui else 'Windows')+' 客户端暂不可用',exact=False).wait_for(timeout=4000)
+                assert req['asset'] in await dialog.inner_text() and '证书尾号' in await dialog.inner_text()
+                assert not await dialog.get_by_label('谷歌动态验证码').count()
+                assert not await dialog.get_by_role('button',name='申请 API',exact=True).count()
             await staff.reload()
             await capture('apply')
             await staff.get_by_role('button',name='申请 API',exact=True).click()

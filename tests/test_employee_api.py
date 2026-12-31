@@ -48,6 +48,20 @@ def activate(auth, ctx, otp):
     return headers
 
 
+def test_employee_asset_and_certificate_are_distinct(staff):
+    auth,ctx,otp=staff
+    with auth.store.db(True) as db:
+        db.execute("UPDATE enrollments SET asset='MAC-ABCDEF1234' WHERE id='a'")
+    status=api.portal(auth,ctx,'s','u')
+    headers=activate(auth,ctx,otp)
+    identity=api.authorize(auth,ctx,headers,'me')[0]
+    with auth.store.db() as db:
+        row,=api.report(db)
+    for item in (status,identity,row):
+        assert item['asset']=='MAC-ABCDEF1234' and item['device']=='a'*12
+        assert ctx['certificate'] not in str(item)
+
+
 def test_portable_download_is_bound_to_the_web_session_and_device(staff):
     auth,ctx,otp=staff
     def download(source=ctx, sid='s'):

@@ -455,10 +455,10 @@ function employeePanel() {
       direct.upload===0&&'直连上传关闭',direct.download===0&&'直连下载关闭',(u.disabled||p.disabled||p.mode==='emergency')&&'账号受限',!p.employee_api&&'无资格',!p.program&&'账号程序权限关闭',!factor&&'未绑定动态码',!g?.active&&'未激活',!g?.device_valid&&'无有效设备',g&&!g.verified&&'缺少受管设备证明',!p.programmatic_api_enabled&&'全局关闭',p.maintenance_pause&&'更新维护中',!p.employee_submit&&'专用提交关闭',!p.web_submit&&'工作流提交受限',(p.employee_pause||p.pause_api_submit)&&'暂停新增'].filter(Boolean);
     const recent=data.events.find(e=>e.name===u.username && e.kind.startsWith('employee_') && e.kind!=='employee_issue');
     const ipCheck=!g?.ip || !recent?'待核验':recent.ip===g.ip?'匹配':'不匹配';
-    return {id,username:u.username,p,ipCheck,ip:g?.ip,device:g?.device,key:g?.key_id,issued:time(g?.issued),last:g?.last,
+    return {id,username:u.username,p,ipCheck,ip:g?.ip,asset:g?.asset,device:g?.device,key:g?.key_id,issued:time(g?.issued),last:g?.last,
       otp:factor?'已绑定':'未绑定',status:reasons.join('、')||'可用，逐请求核对 IP',eligible:p.employee_api?'允许':'未开放'};
   });
-  table(people,{username:'员工',eligible:'申请',otp:'动态码',ip:'绑定 IP',ipCheck:'最近来源',device:'设备摘要',key:'密钥摘要',issued:'签发',last:'最近连接',status:'生效情况'},(box,r)=>{
+  table(people,{username:'员工',eligible:'申请',otp:'动态码',ip:'绑定 IP',ipCheck:'最近来源',asset:'设备编号',device:'证书尾号',key:'密钥摘要',issued:'签发',last:'最近连接',status:'生效情况'},(box,r)=>{
     const id=r.id,p=r.p;
     btn(box,p.employee_api?'关闭资格':'允许申请 API',()=>save(id,p.employee_api?{employee_api:false}:{employee_api:true,program:true},p.employee_api?'撤销全部 API 授权并关闭资格？':'同时开启该员工程序权限及申请资格？'));
     btn(box,p.employee_pause?'恢复提交':'暂停提交',()=>save(id,{employee_pause:!p.employee_pause}));

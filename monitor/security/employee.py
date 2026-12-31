@@ -156,7 +156,7 @@ def portal(auth, ctx, sid, uid, action='status', otp=''):
             raise Denied('invalid_request', 400)
         return dict(verified=verified(ctx['certificate']), eligible=p['employee_api'] and p['program'], enabled=p['programmatic_api_enabled'],
                     submit=submit_enabled(p), ip=ctx['ip'], bound_ip=bound['ip'] if bound else None,
-                    device=ctx['certificate'][-12:], device_match=not bound or bound['registration']==reg['id'],
+                    asset=reg['asset'], device=ctx['certificate'][-12:], device_match=not bound or bound['registration']==reg['id'],
                     pickup_until=row['issued']+PICKUP_SECONDS if row and not row['last'] else None,
                     issued=row['issued'] if row else None, last=row['last'] if row else None,
                     state='inactive' if not row else 'active' if row['last'] else
@@ -222,7 +222,7 @@ def authorize(auth, ctx, headers, scope, *, reserve=None, preview=False):
             db.execute('UPDATE employee_grants SET last=?,pickup=NULL WHERE id=?', (now, row['id']))
             auth.store.log(db, ctx, 'employee_'+scope, reg['username'], row['id'][-8:])
         identity=dict(uid=reg['uid'], username=reg['username'], ip=row['ip'], key=row['id'][-8:],
-                    device=ctx['certificate'][-12:], issued=row['issued'], eligible=True, query=True,
+                    asset=reg['asset'], device=ctx['certificate'][-12:], issued=row['issued'], eligible=True, query=True,
                     ip_match=True, device_valid=True, maintenance=p['maintenance_pause'], submit=submit_enabled(p))
         # Serialize the final admission decision with revocation and policy writes. No network I/O here.
         if reserve:
@@ -231,7 +231,7 @@ def authorize(auth, ctx, headers, scope, *, reserve=None, preview=False):
 
 
 def report(db):
-    rows = [dict(r) for r in db.execute('''SELECT b.uid,b.ip,e.cert,substr(e.cert,-12) device,
+    rows = [dict(r) for r in db.execute('''SELECT b.uid,b.ip,e.asset,e.cert,substr(e.cert,-12) device,
         (e.state='active' AND d.expires>?) device_valid,d.expires,substr(g.id,-8) key_id,g.issued,g.last,
         (g.last IS NOT NULL AND g.proof IS NOT NULL) active FROM employee_binding b
         LEFT JOIN employee_grants g ON g.uid=b.uid AND g.revoked IS NULL
