@@ -241,7 +241,13 @@ class SchedulerStore:
         import fcntl
         deadline = time.monotonic()+timeout
         path = self.database+'.employee.lock'
-        with os.fdopen(os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),'r+b') as file:
+        try:
+            handle=os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+        except OSError:
+            # No API admission on missing lock access. Preserve canvas scheduling.
+            yield False
+            return
+        with os.fdopen(handle,'r+b') as file:
             while True:
                 try:
                     fcntl.flock(file,fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -251,6 +257,9 @@ class SchedulerStore:
                         yield False
                         return
                     time.sleep(.005)
+                except OSError:
+                    yield False
+                    return
             yield True
 
     def _initialize(self) -> None:

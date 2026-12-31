@@ -272,7 +272,7 @@ def test_sdk_separate_intervals_and_backoff(monkeypatch,tmp_path):
     assert now[0]==60
 
 
-def test_last_slot_serialized_across_upload_and_dispatch(guarded):
+def test_last_slot_serialized_across_upload_and_dispatch(guarded,monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     import threading
     store,ready,g=guarded
@@ -298,6 +298,16 @@ def test_last_slot_serialized_across_upload_and_dispatch(guarded):
         assert not pool.next_job(store,ready,0)
         web=add(store,'web',False)
         assert pool.next_job(store,ready,0)[1]==web
+    original=os.open
+    def unavailable(path,*args,**kwargs):
+        if str(path).endswith('.employee.lock'):
+            raise PermissionError
+        return original(path,*args,**kwargs)
+    monkeypatch.setattr(os,'open',unavailable)
+    assert g.admit('b','upload')['error']=='api_processing_busy'
+    web=add(store,'web2',False)
+    assert pool.next_job(store,ready,0)[1]==web
+    assert not pool.next_job(store,ready,0)
 
 
 @pytest.mark.asyncio
@@ -343,3 +353,95 @@ async def test_four_accounts_via_socket(guarded,tmp_path,reserve):
         with closing(store._connect()) as db:
             counts=dict(db.execute("SELECT owner_id,count(*) FROM scheduler_jobs WHERE status='running' GROUP BY owner_id"))
         assert counts==dict.fromkeys('abcd',1 if reserve else 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reserve',[4,0])
+async def test_four_employee_https_admissions(guarded,staff,tmp_path,monkeypatch,reserve):
+    """Real TLS, policy, durable gateway handoff and claim. Only Worker response and time are synthetic."""
+    from functools import partial
+    import aiohttp
+    import pyotp
+    from aiohttp.test_utils import TestServer,unused_port
+    from monitor import staff_114,canvas_114,canvas_accounts,canvas_tracking,pool_gateway
+    from monitor.security import employee
+    from monitor.security.admin import write_policy
+    from monitor.store import Store
+    from test_api_keys import tls_pair
+    store,ready,g=guarded
+    g.configure('admin','',dict(pool_users=4,user_tasks=2,user_waiting=2,waiting=8,tasks=8,
+                                workers=reserve,heavy=8,prompt_enabled=1,queries=20))
+    auth,ctx,_=staff
+    auth.context=lambda *args:staff_114.Staff.context(auth,*args)
+    auth.users_db.get_user=lambda user_id:(user_id,dict(username=user_id,passkey_only=True,admin=False))
+    monkeypatch.setattr(canvas_accounts,'account',partial(canvas_accounts.account,path=tmp_path/'assign.db'))
+    tls,_,pem,_=tls_pair(tmp_path)
+    clients={}
+    with auth.store.db(True) as db:
+        write_policy(db,'',dict(employee_inflight=2))
+        for uid in 'cdefg':
+            directory=tmp_path/uid
+            directory.mkdir()
+            _,client,ca,fp=tls_pair(directory,uid)
+            tls.load_verify_locations(cadata=ca.decode())
+            client.load_verify_locations(cadata=pem.decode())
+            otp=pyotp.TOTP(pyotp.random_base32())
+            clients[uid]=(client,fp,otp)
+            db.execute("INSERT INTO sessions VALUES(?,?,?,0,'','127.0.0.1','443',0,0,?,0)",(uid,uid,uid,time.time()+3600))
+            db.execute('INSERT INTO factors VALUES(?,?,1,1,0)',(uid,auth.store.seal(uid,otp.secret)))
+            db.execute("INSERT INTO enrollments(id,uid,username,cert,state) VALUES(?,?,?,?, 'active')",(uid,uid,uid,fp))
+            db.execute('INSERT INTO device_requests(id,expires) VALUES(?,?)',(uid,time.time()+600))
+            write_policy(db,uid,dict(employee_api=True,program=True))
+    monkeypatch.setenv('AM114_VERIFIED_DEVICE_CERTS',' '.join(fp for _,fp,_ in clients.values()))
+    path=Store(tmp_path/'monitor.sqlite3').path
+    canvas_tracking.install(path)
+    async def accepted(request,*args,**kwargs):
+        return web.json_response(dict(prompt_id=request['canvas_prompt_id']))
+    monkeypatch.setattr(canvas_114,'dispatch',accepted)
+    async def handoff(*args,**kwargs):
+        pool.admit(store,*args,**kwargs)
+        return True
+    tracker=pool_gateway.PoolTracker(path,auth,post=handoff)
+    clock=[time.time()]
+    g.clock=lambda:clock[0]
+    port=unused_port()
+    host=f'127.0.0.1:{port}'
+    base='https://'+host
+    headers={}
+    async with socket_service(g) as limiter,aiohttp.ClientSession() as session:
+        tracker.limits=limiter
+        site=TestServer(staff_114.application(auth,host,['127.0.0.0/8'],'shared',tracking=tracker),port=port)
+        await site.start_server(ssl=tls)
+        try:
+            for uid,(cert,fp,otp) in clients.items():
+                employee.portal(auth,dict(ctx,certificate=fp),uid,uid,'apply',otp.now())
+                r=await session.post(base+'/am/api/activate',ssl=cert,headers={'X-AM-Install':'1'})
+                assert r.status==200
+                headers[uid]={'Authorization':'Bearer '+(await r.json())['credential']}
+                r=await session.get(base+'/am/api/me',ssl=cert,headers=headers[uid])
+                assert r.status==200
+                await r.read()
+            async def order(uid,rid):
+                r=await session.post(base+'/am/api/prompt',ssl=clients[uid][0],
+                    headers={**headers[uid],'Idempotency-Key':rid},json={'prompt':{}})
+                data=await r.json()
+                return data.get('error',r.status)
+            assert await asyncio.gather(*(order(u,'first') for u in 'cdef'))==[200]*4
+            assert await order('g','first')=='api_employee_users_full'
+            assert await order('c','early')=='api_task_rate_limited'
+            clock[0]+=61
+            g.metrics['at']=clock[0]
+            with closing(store._connect()) as db,db:
+                db.execute('UPDATE scheduler_workers SET last_heartbeat=?',(clock[0],))
+            assert await asyncio.gather(*(order(u,'second') for u in 'cdef'))==[200]*4
+            assert await order('c','third')=='api_inflight_limit'
+            assert await order('c','first')==200
+            clock[0]=g.metrics['at']=time.time()
+            assert all(pool.next_job(store,ready,0) for _ in range(8-reserve))
+            assert not pool.next_job(store,ready,0)
+            with closing(store._connect()) as db:
+                assert db.execute('SELECT count(*) FROM scheduler_jobs').fetchone()[0]==8
+                counts=dict(db.execute("SELECT owner_id,count(*) FROM scheduler_jobs WHERE status='running' GROUP BY owner_id"))
+                assert counts==dict.fromkeys('cdef',1 if reserve else 2)
+        finally:
+            await site.close()
