@@ -1,0 +1,29 @@
+{
+  "approved_changes": {
+    "node VHS_LoadImagePath required/image": "I compared raw registrations from the prior release, a fresh stable Worker and the candidate. All three list the same nine image extensions in different orders. Sorting only vhs_path_extensions gives identical complete VHS_LoadImagePath descriptions."
+  },
+  "baseline": "402069194328656d54eb3f2725702363646f2ded95f2845525068408313e6cd7",
+  "candidate": "aefa85a04b96e228f1cfde0530019f2586be3c391ccc39822c04b2b399e48764",
+  "checks": {
+    "admin_audit": "5cfe9a9713bd89d401670e700696cfa3865372ebcc9da5a9e834ea9997054dd1",
+    "billing": "273b798136a50f36483fb328713d665ffb9afdad54e9b2936bbaffb569dbd49e",
+    "browser_canvas": "6c9ca75ec0549dae8c916594cde5a5fe55099a0c5f7682d39c02b4c0a2676e3e",
+    "comfy_helpers": "1c7ccbdbc44da447aebba1f34670b74c30240819274665a98b8a5c9b4fea1e5d",
+    "cross_worker_resume": "9684cdfcb6e9c26b0104177326dc14ba5ad167f0a4b10bdfe6833f8b543e27df",
+    "durable_receipts": "b12ce60665ece8edfe6a48a8c73de42e2d7a015f753b1858a630fa614474672c",
+    "history_refill": "6dd22f0fed57db73544fb115d5825533aec0c3457c1259467726f5b8e5f23993",
+    "linux_transfer": "fbbbbee1c0ec24ee692246df430fce2fa509f8593a285f0377198e7469fd6750",
+    "mixed_version_resume": "7986bd9d0832135be887b86fcd453bf6caef930d27b442d236f5f9dea0ddc3cf",
+    "preview_download_range": "3c6d49944cba529e013afeb320e8f566e7f1656f87803b3358e15cacc9286ec4",
+    "provider_replay": "e15fc51f9debe793312d3fcdee0410d2bc7689e834327901e3d67b7e25bd2a2b",
+    "ubuntu_acl": "116f90c6835db76f89ae8b34e6a6959d5399ef89c60b6cd27394899cba8ece87",
+    "worker_release": "112059238864763334e593b86c49100043c6f1bc87f63084c23fd02883764b29",
+    "workflow_replay": "52dc261449fa959947398ea5295df3ad7254336f9f52764949475a80e8703dc8",
+    "workspace_isolation": "e16f134570a821c44d9eff8c6aa7228bd1722df494a207ed6d1ebaada5f47498"
+  },
+  "dependency_reason": "Seven Worker files change for input validation and error reporting. Production bootstrap and shared fingerprints match the recorded baseline. Keep shared components unchanged during the rolling update. Use the release gate, save original units, drain eligible Workers one at a time and verify PID, heartbeat and PNG. For rollback restore saved units on drained Workers and repeat acceptance. Preserve the queue, receipts and recovery state. Never resubmit jobs or restore a whole database. Review shared dispatcher, monitor and frontend migration separately. Leave provider services and employee gateway processes intact.",
+  "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+  "paid_calls": 0,
+  "reviewer": "Codex independent reviewer /root/release_review",
+  "rollback": "54bff6adf202669c002bbb7fc91f437229363e9b"
+}
