@@ -1,0 +1,1 @@
+{"check": "workspace_isolation", "paid_calls": 0, "passed": true, "ref": "14e1fe53e4ccd9b41c54eb9cc8f0676a6d81cd91", "results": {"denied_reads": 2, "distinct_accounts": true, "distinct_workspaces": true, "foreign_reads": 0, "own_reads": 2, "same_filename": true}, "target": "isolated"}

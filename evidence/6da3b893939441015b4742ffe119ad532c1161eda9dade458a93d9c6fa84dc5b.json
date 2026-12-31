@@ -1,0 +1,1 @@
+{"check": "provider_replay", "paid_calls": 0, "passed": true, "ref": "14e1fe53e4ccd9b41c54eb9cc8f0676a6d81cd91", "results": {"accepted": 5, "download_retry": true, "duplicate_orders": 0, "failed_case": true, "succeeded": 5, "timeout_case": true, "unknown_not_resent": true}, "target": "isolated"}

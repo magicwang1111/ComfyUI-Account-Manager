@@ -1,0 +1,1 @@
+{"check": "browser_canvas", "paid_calls": 0, "passed": true, "ref": "14e1fe53e4ccd9b41c54eb9cc8f0676a6d81cd91", "results": {"canvas_loaded": true, "errors": 0, "partial_execution": true, "upload": true, "websocket": true}, "target": "isolated"}
