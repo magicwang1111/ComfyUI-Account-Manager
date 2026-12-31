@@ -1,0 +1,25 @@
+{
+  "code": "wantotal",
+  "details": {
+    "actual": 14917,
+    "limit": 30000,
+    "output": 16
+  },
+  "failure": {
+    "code": "wantotal",
+    "retry_policy": "correct_input",
+    "stage": "validation",
+    "submission_status": "not_submitted"
+  },
+  "job_sha256": "d8fac2f1c6e4bf733e06b4c4f9c1350806c0df04cad8d6a8f7e30fcb48327707",
+  "kind": "Wan 3.0 API Reference To Video",
+  "message": "[AM114:wantotal] 参考视频 14.917 秒 + 生成 16 秒 = 30.917 秒，超过 30 秒。请将 duration 调至 15 秒以内，或将参考视频裁至 14 秒以内。本次节点调用未提交生成请求。",
+  "node": "20",
+  "scheduler": {
+    "status": "failed",
+    "wait_round": 0,
+    "wan_log_count": 0
+  },
+  "status": "failed",
+  "websocket": true
+}

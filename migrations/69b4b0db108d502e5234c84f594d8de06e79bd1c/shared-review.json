@@ -1,0 +1,29 @@
+{
+  "acceptance": "Check process-visible files, service endpoints, dispatch socket, fresh eight-worker heartbeats, retained jobs, no drained instances, original staff and policy PIDs, and final runtime fingerprint. Stop on inconsistency.",
+  "approved": true,
+  "baseline": "54bff6adf202669c002bbb7fc91f437229363e9b",
+  "changes": [
+    "Switch the dispatcher unit to the staged main release. The scheduler store is unchanged.",
+    "Replace monitor/canvas_tracking.py, monitor/reports.py, monitor/static/app.js and monitor/static/business/migrate.js from the reviewed Git export.",
+    "Restart dispatcher and monitor only. PoolTracker uses handoff status and migrate.js is served by FileResponse. Preserve employee gateway, policy, providers, Worker processes and storage."
+  ],
+  "conditions": [
+    "Run only after all eight formal Workers clear rolling-update with PNG, released state, PID, heartbeat and the approved mounted manifest. A busy skip is incomplete.",
+    "Require synchronized main and review refs, the passing release gate, audited original shared fingerprints, both maintenance locks, a quiet ingress window, paused new submissions, no executing, queued, recovering or undelivered jobs and only confirmed in-flight waits retained at the same homes.",
+    "Use the version-checked temporary web_submit pause. Manual and scheduled resume must each lock /run/am114-pool-update.lock before dropping privileges to am114mon. This closes the early resume race during restart or rollback. Verify the original policy digest after resume."
+  ],
+  "paid_calls": 0,
+  "ref": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
+  "review": "23d7dda7454ea6e828e296e9aadb1ea75cbc8989",
+  "reviewer": "Codex independent reviewer /root/release_review",
+  "rollback": "Preserve manifest and originals under the recorded root-only backup directory. Restore only the five changed files with original metadata. Reload units and restart affected services under the same safety checks. Recheck original shared fingerprint, processes, heartbeats, retained jobs and submission policy. If rollback is incomplete reconcile runtime state before any further change. Never restore an entire database or resubmit jobs.",
+  "scope": "Shared migration plan for 114 only. Execution and production acceptance remain separate.",
+  "scripts_sha256_lf": {
+    "accept.py": "8b455add42e15c7761992a704bba3bc5591ea640b66bfc40a201f50ea2f821f9",
+    "apply.py": "3bfddebc3200a363428bb807fc98c0355aa032693148ed48643c412dc6921636",
+    "dispatch-window.py": "94a0a1e1f6abe51c927a898707c3ac9d4a4c3d1c193510ede57cce31a850271a",
+    "go.py": "0e399086a4728490b8b93b95a241af7e1b7addea0e3ad2c5d007ca1bde4e7c3c",
+    "shared.py": "ccbb5563e7fc356ceb983c529f0d9a876dc2e90fa7b19d3b88f979aa455512f8"
+  },
+  "shared_before": "146ada98aca7965f9e8b4a0a9dccd697342918c99316efbde8f3d0760ab3c2c6"
+}
