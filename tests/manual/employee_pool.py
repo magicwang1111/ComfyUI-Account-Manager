@@ -168,6 +168,15 @@ def exercise(tmp,base,pem,auth,ctx,otp,pool,index,restart,fp2):
         if name.endswith('png'):
             image=result.name
             assert c.upload(f).name!=image
+    import io
+    mask=io.BytesIO()
+    Image.new('RGBA',(12,5),(0,0,0,77)).save(mask,format='PNG')
+    reply=client.post(base+'/upload/mask',files={'image':('mask.png',mask.getvalue())},
+                      data={'original_ref':json.dumps(dict(filename=image,type='input'))},timeout=15)
+    assert reply.status_code==200,reply.status_code
+    call('GET','/view?type=input&filename='+reply.json()['name'],download=tmp/'masked.png')
+    with Image.open(tmp/'masked.png') as masked:
+        assert masked.getpixel((0,0))==(255,0,0,77) and masked.text['comment']=='synthetic-marker'
     graph['1']=dict(class_type='LoadImage',inputs={'image':image})
     assert c.validate(graph).valid
     second=c.submit(graph).wait(timeout=25,interval=.5)

@@ -31,12 +31,12 @@ class APIError(Exception):
         super().__init__(self.data['message'])
 
 
-def windows(method, path, *, body=None, rid=None, upload=None, download=None):
+def windows(method, path, *, body=None, rid=None, upload=None, download=None, original_ref=None):
     if sys.platform!='win32':
         raise APIError('unsupported_platform')
     engine = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
     call = dict(method=method,path=path,body=json.dumps(body,ensure_ascii=False,allow_nan=False) if body else None,
-                rid=rid,upload=upload,download=download)
+                rid=rid,upload=upload,download=download,original_ref=original_ref)
     try:
         proc = subprocess.run([str(engine),'-NoProfile','-NonInteractive','-File',str(Path(__file__).with_name('windows.ps1'))],
                               input=json.dumps(call,default=str).encode(),capture_output=True,timeout=450 if upload or download else 90,
@@ -224,6 +224,16 @@ class ComfyClient:
                 if not filecmp.cmp(path,tmp,shallow=False):
                     raise APIError('upload_unconfirmed') from None
             result=Record(name=name,subfolder='',type='input')
+        result['reference']='/'.join(filter(None,[result.get('subfolder'),result.name]))
+        return result
+
+    def upload_mask(self,path,original):
+        original=dict(original)
+        fields=dict(filename=original.get('filename') or original.get('name'),type=original.get('type','input'),
+                    subfolder=original.get('subfolder',''))
+        if not fields['filename']:
+            raise APIError('invalid_input')
+        result=Record(self.call('POST','/upload/mask',upload=Path(path).resolve(strict=True),original_ref=json.dumps(fields)))
         result['reference']='/'.join(filter(None,[result.get('subfolder'),result.name]))
         return result
 

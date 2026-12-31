@@ -23,6 +23,8 @@ def parse(args):
     for name in ['upload','submit','download','batch']:
         cmd=commands.add_parser(name)
         cmd.add_argument('file' if name!='download' else 'pid')
+        if name=='upload':
+            cmd.add_argument('--mask-for',help='对应工作区 input 原图引用')
         if name=='submit':
             cmd.add_argument('--request-id')
         if name in ('download','batch'):
@@ -53,7 +55,7 @@ def run(a,c):
     if name in ('capabilities','doctor','uploads'):
         return getattr(c,name)()
     if name=='upload':
-        return c.upload(a.file)
+        return c.upload_mask(a.file,dict(name=a.mask_for)) if a.mask_for else c.upload(a.file)
     if name=='nodes':
         if a.action=='info':
             return c.get_nodes(a.value)

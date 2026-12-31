@@ -1,4 +1,5 @@
-"""Edge, loopback mTLS, real employee login, simulated canvas shell and admin session."""
+"""Edge, loopback mTLS, real employee login, optional real canvas frontend, simulated worker and admin session."""
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import ssl
@@ -12,7 +13,7 @@ from playwright.async_api import async_playwright
 import pyotp
 import pytest
 
-from monitor import canvas_accounts,canvas_114
+from monitor import canvas_accounts,canvas_114,canvas_extensions
 from monitor.security.identity import digest
 from monitor import api as monitor_api
 from monitor.canvas_tracking import install
@@ -57,8 +58,29 @@ async def test_employee_browser(tmp_path,monkeypatch):
     server=TestServer(application(auth,f'127.0.0.1:{port}',['127.0.0.1/32'],'shared',tracking=PoolTracker(index.path,auth)),port=port)
     monkeypatch.setattr(canvas_accounts,'account',lambda *a,**kw:(1,'c'*32))
     old=canvas_114.static
-    monkeypatch.setattr(canvas_114,'static',lambda path:web.Response(content_type='text/html',text=
-        '<body><script type="module" src="/extensions/am114/employee.js"></script></body>') if path=='/' else old(path))
+    front=os.getenv('AM_TRIAL_FRONTEND')
+    if front:
+        static=Path(front).resolve(strict=True)
+        assert (static/'index.html').is_file()
+        monkeypatch.setattr(canvas_114,'FRONT',static)
+        monkeypatch.setattr(canvas_extensions,'FRONT',static)
+        monkeypatch.setattr(canvas_extensions,'extension_paths',lambda:[canvas_extensions.MIGRATION,canvas_extensions.UPLOAD])
+        dispatch=canvas_114.dispatch
+        async def simulate(request,*args,**kwargs):
+            if request.path=='/ws':
+                ws=web.WebSocketResponse()
+                await ws.prepare(request)
+                await ws.send_json(dict(type='status',data=dict(sid='trial',status={'exec_info':{'queue_remaining':0}})))
+                async for msg in ws:
+                    pass
+                return ws
+            if request.path in ('/api/features','/api/i18n','/api/system_stats','/api/object_info','/api/queue','/api/jobs','/api/prompt'):
+                return web.json_response({})
+            return await dispatch(request,*args,**kwargs)
+        monkeypatch.setattr(canvas_114,'dispatch',simulate)
+    else:
+        monkeypatch.setattr(canvas_114,'static',lambda path:web.Response(content_type='text/html',text=
+            '<body><script type="module" src="/extensions/am114/employee.js"></script></body>') if path=='/' else old(path))
     offset=0
     monkeypatch.setattr(mfa,'time',SimpleNamespace(time=lambda:time.time()+offset))
     monkeypatch.setenv('AM_DEVICE_REVIEW','114')
@@ -85,11 +107,15 @@ async def test_employee_browser(tmp_path,monkeypatch):
         async with async_playwright() as pw:
             browser=await pw.chromium.launch(channel='msedge')
             staff=await browser.new_page(ignore_https_errors=True,client_certificates=[dict(origin=origin,cert=pem.encode(),key=private)])
-            staff.set_default_timeout(6500)
+            staff.set_default_timeout(15000 if front else 6500)
+            if front:
+                await staff.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') else r.abort())
             await staff.goto(origin+'/')
             otp=pyotp.TOTP(await staff.locator('details code').text_content())
             await staff.fill('.mfa-code',otp.now())
             await staff.wait_for_url(origin+'/')
+            if front:
+                await staff.locator('canvas#graph-canvas').wait_for(state='visible')
             await staff.get_by_role('button',name='API 访问').click()
             await staff.get_by_text('API 未开放').wait_for()
             panel=await browser.new_page()

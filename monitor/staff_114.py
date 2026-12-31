@@ -154,7 +154,10 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
         if pool and request.method=='GET' and request.path=='/extensions/am114/employee.js':
             return web.FileResponse(ROOT/'monitor/static/business/employee.js')
         if pool and request.method=='GET' and request.path=='/am/employee/tool':
-            return web.FileResponse(ROOT/'client/comfy-am.zip',headers={'Content-Disposition':'attachment; filename=comfy-am.zip'})
+            package=ROOT/'client/comfy-am.zip'
+            if not package.is_file():
+                return employee_http.error('service_unavailable',503)
+            return web.FileResponse(package,headers={'Content-Disposition':'attachment; filename=comfy-am.zip'})
         if request.path == '/logout' and request.method == 'POST':
             await asyncio.to_thread(auth.store.revoke, sid)
             response = web.HTTPFound('/login')

@@ -6,12 +6,14 @@ import sys
 import sysconfig
 import winreg
 
-root = r'Software\Classes\comfy-am'
-with winreg.CreateKey(winreg.HKEY_CURRENT_USER, root) as key:
-    winreg.SetValueEx(key,'',0,winreg.REG_SZ,'URL:Comfy AM')
-    winreg.SetValueEx(key,'URL Protocol',0,winreg.REG_SZ,'')
-with winreg.CreateKey(winreg.HKEY_CURRENT_USER,root+r'\shell\open\command') as key:
-    winreg.SetValueEx(key,'',0,winreg.REG_SZ,subprocess.list2cmdline([sys.executable,'-m','comfy_am.cli','activate']))
+for scheme,command in [('comfy-am','activate'),('comfy-am-check','status')]:
+    root = 'Software\\Classes\\'+scheme
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, root) as key:
+        winreg.SetValueEx(key,'',0,winreg.REG_SZ,'URL:Comfy AM')
+        winreg.SetValueEx(key,'URL Protocol',0,winreg.REG_SZ,'')
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER,root+r'\shell\open\command') as key:
+        fixed=subprocess.list2cmdline([sys.executable,'-m','comfy_am.cli',command])
+        winreg.SetValueEx(key,'',0,winreg.REG_SZ,fixed)
 folder = sysconfig.get_path('scripts',scheme='nt_user')
 with winreg.OpenKey(winreg.HKEY_CURRENT_USER,'Environment',0,winreg.KEY_QUERY_VALUE|winreg.KEY_SET_VALUE) as key:
     try:

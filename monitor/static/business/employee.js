@@ -71,7 +71,18 @@ async function show() {
     } else if (s.state==='active') {
         add('div',`授权时间　${date(s.issued)}`); add('div',`最近连接　${date(s.last)}`);
         add('p',mismatch?'连接受限':'已登记当前设备。运行本机诊断后刷新可核对连接时间。');
-        button('验证连接',()=>{add('p','请在本机运行 comfy-am doctor --json，成功后刷新最近连接时间。');});
+        button('验证连接',async()=>{
+            location.href='comfy-am-check://status';
+            const hint=add('p','请允许打开本机工具，正在等待新的认证记录。');
+            for(let i=0;i<10 && hint.isConnected && panel.open;i++) {
+                await new Promise(resolve=>setTimeout(resolve,1500));
+                const latest=await call();
+                if (latest.last>s.last && latest.device_match && latest.bound_ip===latest.ip) {
+                    hint.textContent='已收到设备连接记录　'+date(latest.last); return;
+                }
+            }
+            hint.textContent='尚未收到新记录，请运行 comfy-am doctor --json 查看原因。';
+        });
         button('复制 API 入口地址',()=>navigator.clipboard.writeText(location.origin));
     } else {
         add('p',s.state==='expired'?'初始化已过期，请重新验证。':'当前状态　未开通');

@@ -67,6 +67,10 @@ try {
     if ($call.upload) {
         $form=[Net.Http.MultipartFormDataContent]::new()
         $form.Add([Net.Http.StreamContent]::new([IO.File]::OpenRead($call.upload)),'image',('media'+[IO.Path]::GetExtension($call.upload)))
+        if ($call.original_ref) {
+            $field=[Net.Http.StringContent]::new($call.original_ref,[Text.Encoding]::UTF8)
+            $form.Add($field,'original_ref')
+        }
         $req.Content=$form
     } elseif ($call.body) {
         $req.Content=[Net.Http.StringContent]::new($call.body,[Text.Encoding]::UTF8,'application/json')

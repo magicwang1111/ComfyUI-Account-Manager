@@ -15,7 +15,7 @@ from .security import Denied, employee
 GET = {'/am/api/me':'me', '/am/api/capabilities':'me', '/am/uploads/limits':'upload',
        '/object_info':'nodes', '/api/jobs':'history', '/am/api/uploads':'view', '/view':'view'}
 POST = {'/am/api/validate':'validate', '/am/api/prompt':'submit', '/upload/image':'upload',
-        '/upload/video':'upload', '/upload/audio':'upload'}
+        '/upload/video':'upload', '/upload/audio':'upload','/upload/mask':'upload'}
 UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 MESSAGES = {
     'api_ip_denied':'当前网络 IP 与 API 授权时绑定的 IP 不一致，已拒绝访问。请联系管理员重置授权。',
@@ -134,7 +134,7 @@ async def route(request, auth, tracking, uploads, slots):
         return web.json_response(identity)
     if path=='/am/api/capabilities':
         return web.json_response(dict(submit=identity['submit'],inflight=p['employee_inflight'],
-            validation='static',idempotency=True,media=['image','audio','video'],mask=False,
+            validation='static',idempotency=True,media=['image','audio','video'],mask=p['web_upload'] and p['web_view'],
             upload=p['web_upload'],view=p['web_view'],history=p['web_history'],cancel='fresh_queued_only'))
     if path.startswith('/am/api/requests/'):
         return web.json_response(await asyncio.to_thread(jobs.lookup,tracking.path,uid,path.split('/')[-1]))
