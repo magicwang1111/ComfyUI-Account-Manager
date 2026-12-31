@@ -26,6 +26,7 @@ class Staff:
         self.users_db = account_store()(path)
         self.store = Store(path)
         self.store.initialize()
+        self.pickup = Fernet(Fernet.generate_key())
         self.codec = Fernet(Fernet.generate_key())
 
     def create_access_token(self, data, expire_minutes):

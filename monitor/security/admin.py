@@ -6,9 +6,10 @@ from aiohttp import web
 from ..auth import read_accounts
 from . import DEFAULTS, Denied
 from .identity import digest
-from . import api_keys, applications, enrollment
+from . import api_keys, applications, enrollment, employee
 
 GLOBAL = {
+    *employee.GLOBAL_FIELDS,
     "mtls_proxies", "pause_api_submit", "strict_access", "pause_logins",
     "mode",
     "self_enroll",
@@ -27,7 +28,7 @@ def validate(uid, changes):
     for key, value in changes.items():
         if key not in DEFAULTS or type(value) is not type(DEFAULTS[key]):
             raise ValueError("field")
-        if not uid and key in ("disabled", "program"):
+        if not uid and key in ("disabled", "program", *employee.USER_FIELDS):
             raise ValueError("user-only policy")
         if key in ("mfa_attempts", "mfa_cooldown", "trust_days") and (
             value < 1
@@ -59,6 +60,9 @@ def write_policy(db, uid, changes, version=None):
         "self_enroll", DEFAULTS["self_enroll"]
     ):
         db.execute("DELETE FROM challenges WHERE secret IS NOT NULL")
+    if uid and (changes.get('employee_api') is False or changes.get('program') is False or changes.get('disabled')):
+        employee.revoke(db, uid)
+        api_keys.revoke_all(db, uid)
     if changes.get('program') is False:
         db.execute("UPDATE api_requests SET state='cancelled' WHERE uid=? AND state='approved'", (uid,))
     value.update(changes)
@@ -84,7 +88,7 @@ def action(store, accounts, ctx, actor, sid, data):
             raise Denied("session_expired", 401)
         changes = data.get("changes", {})
         result = {"ok": True}
-        sensitive = op in enrollment.ACTIONS or op in (api_keys.ACTIONS | applications.DECISIONS) or op in ("approve", "invite", "reset", "cancel_invite", "regenerate") or (
+        sensitive = op in ("employee_reset", "employee_revoke") or op in enrollment.ACTIONS or op in (api_keys.ACTIONS | applications.DECISIONS) or op in ("approve", "invite", "reset", "cancel_invite", "regenerate") or (
             op == "policy"
             and set(changes).intersection(
                 {
@@ -92,7 +96,7 @@ def action(store, accounts, ctx, actor, sid, data):
                     "mfa",
                     "require_mfa",
                     "self_enroll",
-                    "program",
+                    *employee.USER_FIELDS, *employee.GLOBAL_FIELDS, "program",
                     "programmatic_api_enabled",
                     "proxies",
                     "trust_days",
@@ -115,7 +119,12 @@ def action(store, accounts, ctx, actor, sid, data):
             enrollment.decide(store, db, ctx, actor, key, op,
                               single_admin=enrollment.sole_admin(accounts, actor))
             return result
-        if op in (api_keys.ACTIONS | applications.DECISIONS):
+        if op in ('employee_reset','employee_revoke'):
+            if not uid or not ctx.get('secure') or accounts[uid]['admin']:
+                raise Denied('staff_account_required')
+            employee.revoke(db, uid, reset=op=='employee_reset')
+            api_keys.revoke_all(db, uid)
+        elif op in (api_keys.ACTIONS | applications.DECISIONS):
             if not uid or not ctx.get("secure"):
                 raise Denied("secure_account_required")
             if op in applications.DECISIONS:
@@ -247,6 +256,7 @@ def report(store, accounts, ip="", query=""):
         )
         return dict(
             server_time=now,
+            employee_grants=employee.report(db),
             api_requests=[{**dict(r), 'scopes': json.loads(r['scopes'])} for r in db.execute(
                 """SELECT id,uid,ip,port,label,scopes,created,until,state,fingerprint,expires,key_id,
                    substr(browser,-8) AS browser_id,
@@ -296,6 +306,11 @@ async def center(request):
         data = await request.json()
         if not isinstance(data, dict) or not data.get("action"):
             raise ValueError("action")
+        if direct and data['action'] in ('api_approve_request','api_create','api_reveal','api_rotate','api_edit','api_resume','api_device'):
+            raise Denied('issuance_disabled')
+        if data['action'] == 'policy' and data.get('changes', {}).get('employee_api'):
+            if not direct or accounts.get(data.get('uid'), {}).get('admin', True):
+                raise Denied('staff_account_required')
         if current() and data['action'] in ('api_approve_request', 'api_create', 'api_reveal', 'api_rotate'):
             raise Denied('issuance_disabled')
         if data['action'] in enrollment.ACTIONS:
@@ -319,6 +334,7 @@ async def center(request):
         if can_review:
             result['single_admin'] = enrollment.sole_admin(accounts, request[ADMIN]['id'])
             result['enrollments'] = await state.work(enrollment.listing, state.security)
-        result['issuance_disabled'] = bool(current())
+        result['employee_pool'] = direct
+        result['issuance_disabled'] = direct or bool(current())
         result['managed_gateway'] = bool(getattr(state, 'vault', None))
     return web.json_response(result, status=result.pop("status", 200), headers={"Cache-Control": "no-store"})

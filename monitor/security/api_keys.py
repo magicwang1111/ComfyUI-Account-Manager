@@ -43,6 +43,10 @@ ACTIONS = {'api_reveal', 'api_device', 'api_remove_device', 'api_create', 'api_e
            'api_pause', 'api_resume', 'api_revoke', 'api_revoke_all'}
 
 
+def issue_token(key):
+    return 'am_live_' + key + '.' + secrets.token_urlsafe(32)
+
+
 def revoke_all(db, uid):
     db.execute("UPDATE api_requests SET state='cancelled' WHERE uid=? AND state IN ('pending','approved')", (uid,))
     db.execute("UPDATE api_keys SET state='revoked',proof=NULL WHERE uid=?", (uid,))
@@ -125,7 +129,7 @@ def manage(store, db, uid, data, *, reserved_id=None, vault=None):
                    (key, uid, device, label(data), *values[:3], now, now, values[3]))
     elif op != 'api_rotate':
         raise ValueError('action')
-    token = 'am_live_' + key + '.' + secrets.token_urlsafe(32)
+    token = issue_token(key)
     db.execute('UPDATE api_keys SET proof=?,issued=?,last=NULL WHERE id=?', (digest(token), now, key))
     if managed or (vault and reserved_id):
         from .vault import save

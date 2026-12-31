@@ -42,6 +42,10 @@ DEFAULTS = dict(
     idle_days=30,
     bind_ip=False,
     program=False,
+    employee_api=False,
+    employee_pause=False,
+    employee_submit=False,
+    employee_inflight=8,  # same ceiling as the 114 per-workspace queue
     programmatic_api_enabled=False,
     web_submit=True,
     web_upload=True,
@@ -70,6 +74,7 @@ class Store(Identity, MFA):
         self.traffic = Traffic()
 
     def initialize(self):
+        from .employee import SCHEMA as EMPLOYEE_SCHEMA
         from .enrollment import SCHEMA as ENROLLMENT_SCHEMA
         self.root.mkdir(mode=0o700, exist_ok=True)
         marker = self.root / "initialized"
@@ -84,6 +89,7 @@ class Store(Identity, MFA):
                 + API_SCHEMA
                 + MFA_SCHEMA
                 + ENROLLMENT_SCHEMA
+                + EMPLOYEE_SCHEMA
                 + TRAFFIC_SCHEMA
                 + """
             CREATE TABLE IF NOT EXISTS policy(uid TEXT PRIMARY KEY, body TEXT, version INTEGER);
