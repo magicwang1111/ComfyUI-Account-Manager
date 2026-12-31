@@ -27,6 +27,7 @@ async def forward(request, session, policy):
     headers = {}
     opts = {}
     observation = None
+    lease = request.get('resource_lease')
     if path=='/api/upload/mask' and ('employee_identity' not in request or not policy.get('web_view')):
         raise web.HTTPForbidden()
     if path in UPLOADS and request.method == 'POST' and policy.get('web_upload'):
@@ -39,6 +40,10 @@ async def forward(request, session, policy):
         if 'employee_identity' in request:
             headers['X-AM-Original']='1'
         stream = request.content.iter_chunked(128 << 10)
+        if lease:
+            grant = lease.grant
+            headers['X-AM-Media-Policy'] = json.dumps(dict(grant['limits'],pixels=grant['pixels'],**grant['probe']))
+            stream = lease.transfer(stream)
         observation = request.get('gateway_upload')
         opts['data'] = observation.stream(stream) if observation else stream
     elif path in VIEWS and request.method in ('GET', 'HEAD') and policy.get('web_view'):
@@ -53,7 +58,7 @@ async def forward(request, session, policy):
         raise web.HTTPForbidden()
     async with session.request(request.method, 'http://localhost'+path, headers=headers, **opts,
                                allow_redirects=False, auto_decompress=False,
-                               timeout=aiohttp.ClientTimeout(total=420,connect=8,sock_read=320)) as response:
+                               timeout=aiohttp.ClientTimeout(total=3600 if lease and lease.kind=='download' else 420,connect=8,sock_read=320)) as response:
         if response.status not in (200,206):
             status = response.status if response.status in (400,403,404,413,415,416,429,503,504) else 502
             if path == '/api/upload/image' and status == 400 and response.headers.get('X-AM-Image-Error') == 'dimensions':
@@ -92,7 +97,14 @@ async def forward(request, session, policy):
         out.content_length = response.content_length
         await out.prepare(request)
         if request.method != 'HEAD':
-            async for block in response.content.iter_chunked(128<<10):
-                await out.write(block)
+            stream = response.content.iter_chunked(128<<10)
+            try:
+                async for block in (lease.transfer(stream) if lease else stream):
+                    await out.write(block)
+            except Exception:
+                # A partial download must be detectable by Content-Length. Never append a JSON error.
+                if request.transport:
+                    request.transport.abort()
+                raise
         await out.write_eof()
         return out

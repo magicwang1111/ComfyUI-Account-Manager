@@ -12,6 +12,8 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import sys
+import time
 import warnings
 
 from aiohttp import web, BodyPartReader
@@ -63,7 +65,7 @@ def directory(root, parts, create=False):
         os.close(fd)
 
 
-def store(root, parts, file, extension):
+def store(root, parts, file, extension, rate=0):
     file.seek(0,os.SEEK_END)
     if not 0 < file.tell() <= MAX_FILE:
         raise ValueError
@@ -74,7 +76,12 @@ def store(root, parts, file, extension):
         handle = os.open(tmp,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600,dir_fd=fd)
         try:
             with os.fdopen(handle,'wb') as dst:
-                shutil.copyfileobj(file,dst,128<<10)
+                if rate:
+                    while block := file.read(128<<10):
+                        time.sleep(len(block)/(rate<<20))
+                        dst.write(block)
+                else:
+                    shutil.copyfileobj(file,dst,128<<10)
             os.link(tmp,name,src_dir_fd=fd,dst_dir_fd=fd,follow_symlinks=False)
         finally:
             os.unlink(tmp,dir_fd=fd)
@@ -147,7 +154,7 @@ def normalize(src, root, parts, extension, route):
         return store(root,parts,dst,'png')
 
 
-def original(src, root, parts, extension, route):
+def check_original(src, extension, route, pixels):
     if extension in VIDEO or extension in AUDIO:
         video = 'fps' in probe(src)
         if video != (extension in VIDEO) or route=='video' and not video or route=='audio' and video:
@@ -157,18 +164,40 @@ def original(src, root, parts, extension, route):
         with Image.open(src,formats=['PNG','JPEG','WEBP','BMP','GIF']) as image:
             if image.get_format_mimetype()!=IMAGE[extension] or getattr(image,'n_frames',1)!=1:
                 raise ValueError
-            if max(image.size)>5760 or image.width*image.height>MAX_PIXELS:
+            if max(image.size)>5760 or image.width*image.height>pixels:
                 raise web.HTTPBadRequest(headers={'X-AM-Image-Error':'dimensions'})
             image.load()
     else:
         raise ValueError
-    return store(root,parts,src,extension)
 
 
-def mask(src,root,parts,reference):
+def original(src, root, parts, extension, route, policy=None):
+    policy = policy or {}
+    if policy.get('isolate'):
+        isolated_check(src,extension,route,policy)
+    else:
+        check_original(src,extension,route,policy.get('pixels',MAX_PIXELS))
+    return store(root,parts,src,extension,policy.get('write',0) if policy.get('isolate') else 0)
+
+
+def isolated_check(src,extension,route,policy,base=None,output=None):
+    # Keep the worker's existing sandbox. No host systemd or user-supplied paths.
+    src.seek(0)
+    fd = base.fileno() if base else None
+    args = [sys.executable,'-I',os.path.abspath(__file__),json.dumps([extension,route,policy,fd,FFPROBE])]
+    result = subprocess.run(args,stdin=src,stdout=output or subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                            pass_fds=(fd,) if base else (),timeout=24,env={'LANG':'C','OPENBLAS_NUM_THREADS':'1'})
+    if result.returncode==2:
+        raise web.HTTPBadRequest(headers={'X-AM-Image-Error':'dimensions'})
+    if result.returncode==3:
+        raise ValueError
+    if result.returncode:
+        raise web.HTTPServiceUnavailable()
+
+
+def mask(src,root,parts,reference,policy=None):
     # Same workspace, native account check and pinned descriptors as /view.
     from multidict import MultiDict
-    from PIL.PngImagePlugin import PngInfo
     import folder_paths
     ref=json.loads(reference)
     if not isinstance(ref,dict) or not all(isinstance(v,str) for v in ref.values()):
@@ -178,9 +207,20 @@ def mask(src,root,parts,reference):
         raise ValueError
     roots=dict(input=root,output=folder_paths.get_output_directory(),temp=folder_paths.get_temp_directory())
     src.seek(0)
-    with read_file(roots,kind,folders_,name) as (original_file,_), Image.open(src,formats=['PNG']) as alpha, \
+    policy = policy or {}
+    with read_file(roots,kind,folders_,name) as (original_file,_), tempfile.TemporaryFile() as output:
+        if policy.get('isolate'):
+            isolated_check(src,'png','mask',policy,original_file,output)
+        else:
+            compose_mask(src,original_file,output,policy.get('pixels',MAX_PIXELS))
+        return store(root,parts,output,'png',policy.get('write',0) if policy.get('isolate') else 0)
+
+
+def compose_mask(src,original_file,output,pixels):
+    from PIL.PngImagePlugin import PngInfo
+    with Image.open(src,formats=['PNG']) as alpha, \
             Image.open(original_file,formats=['PNG','JPEG','BMP','WEBP','GIF']) as base:
-        if (base.size!=alpha.size or max(base.size)>5760 or base.width*base.height>MAX_PIXELS or
+        if (base.size!=alpha.size or max(base.size)>5760 or base.width*base.height>pixels or
                 getattr(base,'n_frames',1)!=1 or getattr(alpha,'n_frames',1)!=1):
             raise ValueError
         merged=base.convert('RGBA')
@@ -188,9 +228,7 @@ def mask(src,root,parts,reference):
         metadata=PngInfo()
         for key,value in getattr(base,'text',{}).items():
             metadata.add_text(key,value)
-        with tempfile.TemporaryFile() as output:
-            merged.save(output,format='PNG',compress_level=4,pnginfo=metadata)
-            return store(root,parts,output,'png')
+        merged.save(output,format='PNG',compress_level=4,pnginfo=metadata)
 
 
 async def upload(request, directory):
@@ -208,6 +246,14 @@ async def upload(request, directory):
     async with BUSY:
         try:
             fields, extension = {}, None
+            policy = None
+            if request.headers.get('X-AM-Original')=='1' and 'X-AM-Media-Policy' in request.headers:
+                policy = json.loads(request.headers['X-AM-Media-Policy'])
+                if not isinstance(policy,dict) or not all(type(policy[k]) is int and lo<=policy[k]<=hi for k,lo,hi in (
+                        ('image',1,5<<20),('video',1,15<<20),('pixels',1,34000000),('isolate',0,1),
+                        ('cores',1,8),('ram',1,16),('read',1,100),('write',1,100))):
+                    raise web.HTTPServiceUnavailable()
+                policy['pixels'] = min(MAX_PIXELS,policy['pixels'])
             form = await request.multipart()
             with tempfile.TemporaryFile() as src:
                 async for part in form:
@@ -216,9 +262,19 @@ async def upload(request, directory):
                         raise ValueError
                     if part.name in ('image','video','audio') and part.filename and extension is None:
                         extension = part.filename.rpartition('.')[2].lower()
+                        limit = MAX_FILE
+                        if policy:
+                            if not is_mask and extension not in TYPES:
+                                raise ValueError
+                            if is_mask or extension in IMAGE:
+                                limit = policy['image']
+                            elif extension in VIDEO:
+                                limit = policy['video']
                         while block := await part.read_chunk(128<<10):
-                            if src.tell()+len(block)>MAX_FILE:
-                                raise web.HTTPRequestEntityTooLarge(max_size=MAX_FILE,actual_size=src.tell()+len(block))
+                            if src.tell()+len(block)>limit:
+                                raise web.HTTPRequestEntityTooLarge(max_size=limit,actual_size=src.tell()+len(block))
+                            if policy and policy['isolate']:
+                                await asyncio.sleep(len(block)/(min(policy['read'],policy['write'])<<20))
                             await asyncio.to_thread(src.write,block)
                     elif part.name in allowed and part.name not in fields and not part.filename:
                         content = await part.read_chunk(4096)
@@ -234,7 +290,9 @@ async def upload(request, directory):
                 size = src.tell()
                 save = original if request.headers.get('X-AM-Original')=='1' else normalize
                 if is_mask:
-                    result=await asyncio.to_thread(mask,src,directory,parts,fields['original_ref'])
+                    result=await asyncio.to_thread(mask,src,directory,parts,fields['original_ref'],policy)
+                elif policy:
+                    result=await asyncio.to_thread(original,src,directory,parts,extension,route,policy)
                 else:
                     result = await asyncio.to_thread(save,src,directory,parts,extension,route)
                 return web.json_response(result, headers={'X-AM-File-Bytes': str(size)})
@@ -393,3 +451,23 @@ async def view(request, directories):
         if exc.errno==errno.ELOOP:
             raise web.HTTPNotFound() from None
         raise
+
+
+if __name__=='__main__':
+    import resource
+    ext,route,policy,fd,FFPROBE = json.loads(sys.argv[1])
+    os.sched_setaffinity(0,sorted(os.sched_getaffinity(0))[:policy['cores']])
+    resource.setrlimit(resource.RLIMIT_AS,(policy['ram']<<30,)*2)
+    resource.setrlimit(resource.RLIMIT_CPU,(15,16))
+    resource.setrlimit(resource.RLIMIT_FSIZE,(MAX_FILE,)*2)
+    try:
+        if route=='mask':
+            with os.fdopen(fd,'rb') as base:
+                compose_mask(sys.stdin.buffer,base,sys.stdout.buffer,policy['pixels'])
+        else:
+            check_original(sys.stdin.buffer,ext,route,policy['pixels'])
+    except (web.HTTPBadRequest,Image.DecompressionBombError,Image.DecompressionBombWarning):
+        sys.exit(2)
+    except (ValueError,TypeError,KeyError,ZeroDivisionError,OverflowError,AssertionError,OSError,SyntaxError,
+            subprocess.CalledProcessError):
+        sys.exit(3)

@@ -25,6 +25,7 @@ run_trial() {
     ' am-trial "$@"
 }
 run_trial "$1" "$2" "$work"
+run_trial "$1" "$2" "$work" --protected
 if [ "$#" -eq 3 ]; then
     run_trial "$1" "$2" "$work" 8182
     run_trial "$1" "$2" "$work" 8180

@@ -33,7 +33,10 @@ def dispatch(root, tmp, ready):
     service.PORTS=PORTS
     endpoints={p:(str(tmp/str(p)/'editor.sock'),os.getuid()) for p in PORTS}
     async def run():
-        runner=web.AppRunner(service.application(store,endpoints,os.getuid()),access_log=None)
+        app=service.application(store,endpoints,os.getuid())
+        if root==fixture.ROOT:
+            app.cleanup_ctx.insert(0,fixture.attach_protection(service,module,store,tmp))
+        runner=web.AppRunner(app,access_log=None)
         await runner.setup()
         await web.UnixSite(runner,str(tmp/'queue.sock')).start()
         ready.set()

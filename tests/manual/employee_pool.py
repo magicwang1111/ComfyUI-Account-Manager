@@ -102,6 +102,87 @@ def worker(state,port,standby=None):
     loop.run_until_complete(run())
 
 
+def attach_protection(service,scheduler,store,tmp):
+    # Real SQLite leases and scheduler. Pressure is synthetic and refreshed only in this namespace.
+    from monitor import pool_admission
+    from test_direct_gate import gate,leases
+    assert [n for _,n in socket.if_nameindex()]==['lo']
+    state = leases.PortLeases(tmp/'leases.db')
+    state.initialize()
+    g = gate.ResourceGate(state,store,tmp)
+    g.initialize()
+    g.employee_pool = True
+    g.configure('admin','',dict(workers=0,disk=1,queries=50,poll=1,history=1,prompt_enabled=1,isolate=1))
+    service.PoolGuard(store,scheduler.direct_capacity,lambda:pool_admission.claim_snapshot(g,gate.pressure))
+    async def run(app):
+        from aiohttp import web
+        runner = web.AppRunner(pool_admission.service(g,os.geteuid(),gate.ERRORS,gate.pressure),access_log=None)
+        await runner.setup()
+        await web.UnixSite(runner,str(tmp/'admission.sock')).start()
+        async def sample():
+            while True:
+                g.metrics = dict(cpu=1,memory=32,free=300,reserved=0,load=1,busy=5,psi=1,queued=0,running=0,idle=3,at=time.time())
+                await asyncio.sleep(.5)
+        task=asyncio.create_task(sample())
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+            await runner.cleanup()
+    return run
+
+
+def protected_trial(tmp,base,auth,pool,client,c,posts):
+    from PIL import Image
+    from test_direct_gate import gate,leases
+    from test_canvas_media import sample_image
+    from monitor.security.admin import write_policy
+    state = leases.PortLeases(tmp/'leases.db')
+    g = gate.ResourceGate(state,pool,tmp)
+    g.employee_pool = True
+    with auth.store.db(True) as db:
+        write_policy(db,'',dict(employee_inflight=2))
+    caps=c.capabilities()
+    assert caps['inflight']==2 and caps['intervals']['task_interval']==caps['intervals']['upload']==60
+    assert c.get_nodes(['PreviewImage','LoadImage'])['missing']==[]
+    path=tmp/'中文 原图.png'
+    path.write_bytes(sample_image())
+    image=c.upload(path)
+    again=client.post(base+'/upload/image',files={'image':('same.png',path.read_bytes())},timeout=15)
+    assert again.status_code==429 and again.json()['error']=='api_user_rate_limited',again.status_code
+    assert 0<int(again.headers['Retry-After'])<=60
+    graph={'1':dict(class_type='LoadImage',inputs=dict(image=image.name)),
+           '2':dict(class_type='PreviewImage',inputs=dict(images=['1',0]))}
+    assert c.validate(graph).valid
+    job=c.submit(graph,'drop-response')
+    assert c.recover('drop-response').prompt_id==job.prompt_id
+    job.wait(timeout=25,interval=1)
+    assert posts==['drop-response'] and pool.get_job(job.prompt_id)['status']=='completed'
+    def post(rid):
+        return client.post(base+'/am/api/prompt',json=dict(prompt=graph),headers={'Idempotency-Key':rid},timeout=15)
+    assert post('drop-response').json()['prompt_id']==job.prompt_id
+    denied=post('another')
+    assert denied.status_code==429 and denied.json()['error']=='api_task_rate_limited',denied.status_code
+    assert int(denied.headers['Retry-After'])==denied.json()['retry_after']>0
+    g.configure('admin','',dict(prompt_enabled=0))
+    assert not c.me()['submit'] and post('paused').json()['error']=='api_prompt_paused'
+    files=job.download_all(tmp/'pause')
+    with Image.open(files[0]) as png:
+        png.load()
+        assert png.size==(12,5)
+    g.configure('admin','u',dict(download=0))
+    assert client.get(base+'/view',params=job.outputs()[0],timeout=10).json()['error']=='api_permission_denied'
+    g.configure('admin','',dict(enabled=0))
+    assert client.get(base+'/am/api/me',timeout=10).json()['error']=='api_globally_disabled'
+    with closing(pool._connect()) as db:
+        assert db.execute('SELECT count(*) FROM scheduler_jobs').fetchone()[0]==1
+    with state.connect() as db:
+        assert db.execute('SELECT count(*) FROM direct_denials').fetchone()[0]>=5
+        assert db.execute("SELECT count(*) FROM direct_stats WHERE kind IN ('upload','download')").fetchone()[0]==2
+    print('PASS real mTLS, one upload, independent 60s cooldowns, lost response, one order, reload policy, pause, download PNG, denial accounting, paid_calls=0',flush=True)
+
+
 def exercise(tmp,base,pem,auth,otp,pool,index,restart,restart_home):
     import requests
     from PIL import Image
@@ -144,6 +225,8 @@ def exercise(tmp,base,pem,auth,otp,pool,index,restart,restart_home):
         return r.json()
     c=ComfyClient(call,tmp/'sdk.sqlite3')
     assert c.me()['device_valid']
+    if (tmp/'protected').exists():
+        return protected_trial(tmp,base,auth,pool,client,c,posts)
     info=c.get_nodes(['EmptyImage','PreviewImage','LoadImage','NoSuchNode'])
     assert info['missing']==['NoSuchNode'],info['missing']
     assert c.search_nodes('image')
@@ -411,6 +494,9 @@ def gateway(tmp,port,ready,drop,stable=None):
         return accepted
     async def serve():
         tracker=pool_gateway.PoolTracker(tmp/'monitor.sqlite3',auth,post=enqueue,read=read)
+        if not stable and (tmp/'protected').exists():
+            from monitor.employee_limits import Limits
+            tracker.limits=Limits(str(tmp/'admission.sock'))
         app=staff_114.application(auth,f'127.0.0.1:{port}',['127.0.0.1/32'],'shared',slots=(2,),tracking=tracker)
         site=TestServer(app,port=port)
         await site.start_server(ssl=tls)
@@ -451,7 +537,9 @@ async def trial(tmp,children,standby):
             break
         assert all(p.is_alive() for p in children)
         await asyncio.sleep(.2)
-    runner=web.AppRunner(pool_dispatch.application(pool,endpoints,os.getuid()),access_log=None)
+    app=pool_dispatch.application(pool,endpoints,os.getuid())
+    app.cleanup_ctx.insert(0,attach_protection(pool_dispatch,scheduler,pool,tmp))
+    runner=web.AppRunner(app,access_log=None)
     await runner.setup()
     queue=str(tmp/'queue.sock')
     await web.UnixSite(runner,queue).start()
@@ -495,7 +583,8 @@ async def trial(tmp,children,standby):
 
 
 if __name__=='__main__':
-    OLD={int(p) for p in sys.argv[3:]}
+    protected = sys.argv[3:]==['--protected']
+    OLD=set() if protected else {int(p) for p in sys.argv[3:]}
     assert OLD <= {8180,8182}
     assert [n for _,n in socket.if_nameindex()]==['lo'] and not os.environ.get('AM114_NATIVE_ACCOUNTS')
     sys.path.insert(0,str(Path(sys.argv[1]).resolve()))
@@ -504,6 +593,8 @@ if __name__=='__main__':
     import nodes,server,execution
     with tempfile.TemporaryDirectory(prefix='am-api-') as path:
         root=Path(path)
+        if protected:
+            (root/'protected').touch()
         from monitor.canvas_accounts import account
         registry={account(uid,path=root/'assign.sqlite3',slots=(2,))[1]:name
                   for uid,name in [('u','employee-a'),('v','employee-b')]}
