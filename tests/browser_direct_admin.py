@@ -169,6 +169,19 @@ def check(args):
                 with page.expect_request('**/api/jobs?*request_source=web*'):
                     page.locator('#jobs-filters').evaluate('e=>e.requestSubmit()')
                 page.locator('#jobs-table .source-web').first.wait_for()
+                page.goto(url+'?tab=direct')
+                page.locator('#direct-capacity .card').first.wait_for()
+                page.evaluate("""async () => {
+                    const data=await api('/am/admin/config');
+                    data.direct.employee_pool=true;
+                    data.direct.security={employee_inflight:2,employee_submit:true,programmatic_api_enabled:true,web_submit:true};
+                    Object.assign(data.direct.config,{tasks:8,heavy:4,workers:4,enabled:1,prompt_enabled:0});
+                    renderDirect(data,true);
+                }""")
+                text=page.locator('#direct-capacity').inner_text()
+                for value in ('直连提交关闭','2 单','4 台','4 单','每人工作流提交间隔'):
+                    assert value in text,text
+                assert 'undefined' not in text and 'NaN' not in text
                 assert not errors,errors
                 print('PASS admin pause, persistent thresholds, account switch')
                 browser.close()

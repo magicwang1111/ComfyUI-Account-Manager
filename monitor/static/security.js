@@ -434,6 +434,9 @@ function employeePanel() {
   const global={...data.defaults,...policy('').body};
   const toggle=(key,on,off)=>btn(page,global[key]?off:on,()=>save('',{[key]:!global[key]}));
   el(page,'h3',`员工 API · 程序访问${global.programmatic_api_enabled?'开启':'关闭'} · 专用提交${global.employee_submit?'开启':'关闭'} · ${global.pause_api_submit?'暂停新增':'未暂停'}`);
+  const resource=data.employee_resource;
+  el(page,'p',!resource?'直连 API 资源保护状态未知，请检查策略服务。':
+    `直连 API 资源保护 · 程序访问${resource.enabled?'开启':'关闭'} · 专用提交${resource.prompt?'开启':'关闭'}。在原资源保护面板配置。`);
   toggle('programmatic_api_enabled','开启程序访问','关闭程序访问');
   toggle('employee_submit','开启专用提交','关闭专用提交');
   toggle('pause_api_submit','暂停新增提交','恢复新增提交');
@@ -446,7 +449,10 @@ function employeePanel() {
   const people=Object.entries(data.accounts).filter(([,u])=>!u.admin && u.staff).map(([id,u])=>{
     const p={...global,...policy(id).body}, g=data.employee_grants.find(r=>r.uid===id);
     const factor=data.factors.some(r=>r.uid===id && r.bound);
-    const reasons=[(u.disabled||p.disabled||p.mode==='emergency')&&'账号受限',!p.employee_api&&'无资格',!p.program&&'账号程序权限关闭',!factor&&'未绑定动态码',!g?.active&&'未激活',!g?.device_valid&&'无有效设备',g&&!g.verified&&'缺少受管设备证明',!p.programmatic_api_enabled&&'全局关闭',p.maintenance_pause&&'更新维护中',!p.employee_submit&&'专用提交关闭',!p.web_submit&&'工作流提交受限',(p.employee_pause||p.pause_api_submit)&&'暂停新增'].filter(Boolean);
+    const direct=resource?.accounts?.[id]||{};
+    const reasons=[!resource&&'资源开关未核实',resource?.enabled===0&&'直连访问关闭',resource?.prompt===0&&'直连提交关闭',
+      direct.enabled===0&&'账号直连暂停',direct.prompt===0&&'账号直连提交关闭',direct.query===0&&'直连查询关闭',
+      direct.upload===0&&'直连上传关闭',direct.download===0&&'直连下载关闭',(u.disabled||p.disabled||p.mode==='emergency')&&'账号受限',!p.employee_api&&'无资格',!p.program&&'账号程序权限关闭',!factor&&'未绑定动态码',!g?.active&&'未激活',!g?.device_valid&&'无有效设备',g&&!g.verified&&'缺少受管设备证明',!p.programmatic_api_enabled&&'全局关闭',p.maintenance_pause&&'更新维护中',!p.employee_submit&&'专用提交关闭',!p.web_submit&&'工作流提交受限',(p.employee_pause||p.pause_api_submit)&&'暂停新增'].filter(Boolean);
     const recent=data.events.find(e=>e.name===u.username && e.kind.startsWith('employee_') && e.kind!=='employee_issue');
     const ipCheck=!g?.ip || !recent?'待核验':recent.ip===g.ip?'匹配':'不匹配';
     return {id,username:u.username,p,ipCheck,ip:g?.ip,device:g?.device,key:g?.key_id,issued:time(g?.issued),last:g?.last,

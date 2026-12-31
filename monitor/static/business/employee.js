@@ -151,7 +151,8 @@ function actions(s) {
         const schedule=()=>{timer=setTimeout(()=>poll().catch(e=>add('p',e.message)),Date.now()/1000-s.issued<60?3000:30000);};
         schedule();
     } else if (s.state==='active') {
-        if (!s.submit) add('p','暂停新增提交，仍可查询已有任务。');
+        if (s.resource_error) add('p',`资源保护暂不允许访问，请联系管理员（${s.resource_error}）。`);
+        else if (!s.submit) add('p','暂停新增提交，仍可查询已有任务。');
         else add('p','本机已开通，可以直接使用 Codex 或 Claude Code。');
         const copy=copyInstructions(s);
         const check=async(registered)=>{

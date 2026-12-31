@@ -272,6 +272,16 @@ function renderDirect(data,reset=false){
  toggle.classList.toggle('pause',Boolean(c.enabled));
  const capacity=$('direct-capacity');capacity.replaceChildren();
  for(const [label,value] of [
+  ...(d.employee_pool?[
+   ['员工 API 提交开关',!c.enabled?'直连访问关闭':!c.prompt_enabled?'直连提交关闭':!d.security?'安全状态未知':
+     !d.security.programmatic_api_enabled?'程序访问关闭':d.security.maintenance_pause?'维护中':
+     !d.security.employee_submit||d.security.pause_api_submit||!d.security.web_submit?'安全策略暂停':'已开启'],
+   ['每人在途（含外部等待）',`${d.security?.employee_inflight??'—'} 单`],
+   ['最多同时使用',`${c.pool_users??'—'} 人`],
+   ['每人运行 / 排队',`${c.user_tasks} / ${c.user_waiting} 单`],
+   ['每人工作流提交间隔',`${c.task_interval} 秒`],
+   ['全机最多执行（8 台全空闲）',`${Math.max(0,Math.min(c.tasks,c.heavy,8-c.workers))} 单`],
+   ['网页预留',`${c.workers} 台`],['全机在途上限',`${c.tasks+c.waiting} 单`]]:[]),
   ['同时上传上限',`${Math.min(c.uploads,c.heavy)} 个请求`],
   ['全机上传频率',`${c.per_minute} 次 / 60 秒`],
   ['每账号上传间隔',`至少 ${data.config.api_upload_interval_seconds} 秒`],
@@ -279,11 +289,14 @@ function renderDirect(data,reset=false){
   ['状态与列表查询',`${c.queries} 次 / 秒`]]){
   const card=el('div');card.className='card';card.append(el('span',label),el('strong',value));capacity.append(card);
  }
+ if(d.employee_pool){
+  state.textContent+=' · 网页排队时新单让行，网页运行时最多补至 1 单 API。优先分给当前运行数较少的员工。上传和执行共用通道，外部等待仍占在途和人数名额。网页预留为 0 时，网页可能要等执行位释放。';
+ }
  const cards=$('direct-cards');cards.replaceChildren();
  for(const [label,value] of [['CPU',number(m.cpu)+'%'],['系统负载',number(m.load)],['可用内存',number(m.memory)+' GiB'],
   ['磁盘扣除预留后',number(m.free==null||m.reserved==null?null:m.free-m.reserved)+' GiB'],['空闲 Worker',m.idle??'—'],['磁盘忙碌 / IO PSI',`${number(m.busy)}% / ${number(m.psi)}%`],
   ['网页优先队列 运行 / 等待',`${m.running??'—'} / ${m.queued??'—'}`],['网页并发上传 / 暂停线',`${count('web')} / ${c.web_uploads??'—'}`],['直连上传 / 下载',`${count('upload')} / ${count('download')}`],
-  ['交付重试 运行 / 等待',`${count('running')} / ${count('queued')}`]]){
+  [d.employee_pool?'员工 API 运行 / 排队':'交付重试 运行 / 等待',`${count('running')} / ${count('queued')}`]]){
   const card=el('div');card.className='card';card.append(el('span',label),el('strong',value));cards.append(card);
  }
  toggle.disabled=false;toggle.textContent=c.enabled?'暂停直连 API':'恢复直连 API';

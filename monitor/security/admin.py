@@ -351,7 +351,12 @@ async def center(request):
             result['enrollments'] = await state.work(enrollment.listing, state.security)
         result['employee_pool'] = direct
         if direct and hasattr(state, 'store'):
-            from .. import employee_jobs
+            from .. import employee_jobs, local_policy
+            if getattr(state,'policy_socket',None):
+                try:
+                    result['employee_resource'] = await local_policy.call(state.policy_socket,'employee_policy',{})
+                except web.HTTPException:
+                    result['employee_resource'] = None
             def latest():
                 with closing(state.store.connect()) as db:
                     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='employee_jobs'").fetchone():

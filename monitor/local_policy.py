@@ -111,6 +111,13 @@ async def administer(state, actor, ctx, data):
         limits = {r['id']: r.get('limit') for r in result['users']}
         result['users'] = [dict(id=uid,limit=limits.get(uid),**record) for uid,record in accounts.items()]
     if state.gateway:
+        if (result.get('direct') or {}).get('employee_pool'):
+            def switches():
+                with state.security.db() as db:
+                    p = state.security.policy(db)
+                    return {k:p[k] for k in ('programmatic_api_enabled','employee_inflight','employee_submit',
+                                             'maintenance_pause','pause_api_submit','web_submit')}
+            result['direct']['security'] = await state.work(switches)
         if action == 'configure':
             await pool_panel.sync_settings(state)
         try:
