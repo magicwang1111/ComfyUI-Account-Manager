@@ -89,6 +89,27 @@ def owner_label(uid, accounts):
     return (name, False) if name is not None else (f'已删除 · {uid}', True)
 
 
+# Derive from validated pool codes only. Old unknown rows never acquire a guessed order status.
+def failure_context(code):
+    if code in ('wantotal','refvideo','refaudio','refimages','promptlimit','happyedit','wanmissing','wanres',
+                'localmedia','localparam','localfile','klingrefs','klingframe','klingprompt','seededit','imagecount','agentprompt','asraudio'):
+        return '提交前校验', '本次节点调用未提交', '修正输入后运行'
+    if code in ('received','persist'):
+        return '结果交付', '已返回结果', '优先恢复已有结果'
+    if code=='arkpoll':
+        return '轮询', '已受理', '查询原任务'
+    if code=='arkcreate':
+        return '创建任务', '创建被拒绝', '核对创建参数'
+    if code in ('noaudio','setup','segments','reference','capability','imm','ims','history','merge','localerror'):
+        return '节点处理', '无受理结论', '检查节点配置和输入'
+    stage = {'unconfirmed':'提交状态核实','result':'结果取回','upload':'素材上传','media':'素材处理',
+             'request':'请求校验','response':'服务响应','editduration':'请求校验','arkratio':'请求校验',
+             'arkmode':'请求校验','arkparam':'请求校验','auth':'接口认证','permission':'权限',
+             'quota':'服务额度','rate':'限流','dns':'域名解析','tls':'安全连接','network':'网络连接',
+             'timeout':'网络超时'}.get(code,'服务审核' if (code or '').startswith('ark') else '待核实')
+    return stage, '受理状态不明', '优先取回原结果' if code=='result' else '先核对原任务，避免重复提交'
+
+
 def present(row, accounts, detail=False):
     row = safe_job_times(dict(row))
     row["request_source"] = row.get("request_source") or "unknown"
@@ -102,6 +123,8 @@ def present(row, accounts, detail=False):
     row["message_note"] = MESSAGE_STATES.get(row.get("message_state"))
     if detail:
         row["error_message"] = message
+        if row.get('status')=='failed' and row.get('diagnostic_source')=='scheduler_jobs.error:pool.v1':
+            row['failure_stage'],row['submission_status'],row['retry_advice'] = failure_context(row.get('error_code'))
     return row
 
 
@@ -229,6 +252,12 @@ class Reports:
         where, args, column = job_filter(params)
         with closing(self.connect()) as db:
             total = db.execute("SELECT COUNT(*) FROM jobs WHERE " + where, args).fetchone()[0]
+            failures = []
+            if params.get('status') in ('abnormal','failed') or params.get('reason_code'):
+                failures = [dict(item) for item in db.execute(
+                    f"SELECT node_type,reason_code,error_code,COUNT(*) AS failures FROM jobs WHERE {where} "
+                    "AND status='failed' GROUP BY node_type,reason_code,error_code "
+                    "ORDER BY failures DESC,node_type,reason_code,error_code LIMIT 30",args)]
             truncations = []
             if params.get("reason_code") == "response_truncated":
                 truncations = [dict(row) for row in db.execute(
@@ -254,7 +283,7 @@ class Reports:
         if len(rows) > limit:
             row = rows[limit - 1]
             next_cursor = base64.urlsafe_b64encode(json.dumps([column, row[column], row["prompt_id"]], separators=(",", ":")).encode()).decode()
-        return {"items": [present(row, accounts) for row in rows[:limit]], "total": total, "next_cursor": next_cursor, "truncations": truncations,
+        return {"items": [present(row, accounts) for row in rows[:limit]], "total": total, "next_cursor": next_cursor, "truncations": truncations, "failure_groups": failures,
                 "time_basis": params.get("time_basis", "submitted")}
 
     def job(self, prompt_id, accounts):

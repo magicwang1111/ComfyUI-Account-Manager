@@ -423,6 +423,13 @@
           table(["模型", "执行端口", "失败任务数"], groups));
         report.replaceChildren(summary); report.hidden = false;
       }
+      if (result.failure_groups?.length && !result.truncations?.length) {
+        const summary = el('details');
+        const groups = result.failure_groups.map(row => [row.node_type || '未确认节点', reasons[row.reason_code] || row.reason_code || '待核实', row.error_code || '待核实', num(row.failures)]);
+        summary.append(el('summary', 'query-meta', '按节点和失败原因统计 · 当前筛选范围内前 30 组'),
+          table(['节点类型','原因分类','错误码','失败次数'], groups));
+        report.replaceChildren(summary); report.hidden = false;
+      }
       jobsTable(target, result.items || []); state.nextCursor = result.next_cursor || null;
       $("jobs-count").textContent = `共 ${num(result.total)} 条记录 · 每页 50 条`; $("jobs-page").textContent = `第 ${state.jobPage + 1} 页`;
       $("jobs-prev").disabled = state.jobPage === 0; $("jobs-next").disabled = !state.nextCursor;
@@ -546,14 +553,17 @@
       const actions = el("div", "detail-actions");
       const diagnostic = {request_source: job.request_source, retry_source: job.retry_source, prompt_id: job.prompt_id, owner_id: job.owner_id, username: job.username, status: job.status, submitted_at: job.submitted_at, started_at: job.started_at, finished_at: job.finished_at, ingress_port: job.ingress_port, worker_port: job.worker_port, wait_round: job.wait_round, reason_code: job.reason_code, node_id: job.node_id, node_type: job.node_type, provider: job.provider, error_code: job.error_code, summary: job.summary, suggestion: job.suggestion, diagnostic_source: job.diagnostic_source, last_checked_at: job.last_checked_at};
       Object.assign(diagnostic, {error_message: job.error_message, message_state: job.message_state, exception_type: job.exception_type});
+      if (job.failure_stage) Object.assign(diagnostic, {failure_stage: job.failure_stage, submission_status: job.submission_status, retry_advice: job.retry_advice});
       actions.append(button("⧉ 复制任务 ID", () => copy(job.prompt_id), "button"), button("⧉ 复制脱敏诊断", () => copy(JSON.stringify(diagnostic, null, 2)), "button"), button("查看该用户历史 →", () => goOwner(job.owner_id, job.username), "button")); content.append(actions);
       const diagnosis = el("div", `diagnosis${job.status === "completed" ? " success" : ""}`); diagnosis.append(el("p", null, job.summary || (job.status === "completed" ? "执行完成" : "未记录明确原因"))); if (job.suggestion) diagnosis.append(el("p", "suggestion", job.suggestion)); content.append(diagnosis);
       if (job.status === "failed") {
+        if (job.failure_stage) content.append(detailSection('故障定位', [['失败阶段',job.failure_stage],['本次节点受理状态',job.submission_status],['处理方式',job.retry_advice]]));
         const error = el("section", "error-detail"); error.append(el("h3", null, "错误消息"));
         if (job.error_message) {
           error.append(button("⧉ 复制错误消息", () => copy(job.error_message), "button"), el("pre", "error-message", job.error_message));
           if (job.message_state === "redacted") error.append(el("p", "table-sub", "消息中的敏感内容已脱敏。"));
-        } else error.append(el("p", null, job.message_note || "未找到可展示的错误消息。"));
+        } else if (job.failure_stage && job.summary) error.append(el('p', null, job.summary));
+        else error.append(el("p", null, job.message_note || "未找到可展示的错误消息。"));
         content.append(error);
       }
       {

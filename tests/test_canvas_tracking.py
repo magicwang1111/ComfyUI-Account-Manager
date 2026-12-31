@@ -209,3 +209,19 @@ def test_backup_preserves_wal(tmp_path):
         assert len(list(tmp_path.glob('*.bak*')))==2
     finally:
         store.close()
+
+
+def test_failure_statistics_preserve_owner_filter(index):
+    from monitor.reports import failure_context
+    tracer=Tracker(index.path)
+    for owner in ['a','b','a']:
+        job=str(uuid.uuid4())
+        tracer.reserve(job,owner,1)
+        tracer.update(job,dict(status='failed',node_id='1',node_type='Wan 3.0 API Reference To Video',
+                               error_code='wantotal'),time.time())
+    report=Reports(index).jobs({'owner_id':'a','status':'failed','limit':1},{})
+    assert report['total']==2 and len(report['items'])==1
+    assert report['failure_groups']==[dict(node_type='Wan 3.0 API Reference To Video',reason_code='workflow_parameters',
+                                         error_code='wantotal',failures=2)]
+    assert failure_context('wantotal')[1]=='本次节点调用未提交'
+    assert failure_context('unconfirmed')[1]=='受理状态不明'

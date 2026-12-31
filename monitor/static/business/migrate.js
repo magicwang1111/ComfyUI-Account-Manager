@@ -95,7 +95,7 @@ app.registerExtension({
 import { api } from '/scripts/api.js';
 
 // Bump with a canvas release. This authenticated extension is served with no-store.
-const canvasRevision = '20261230.3';
+const canvasRevision = '20261231.1';
 app.registerExtension({
     name: 'AM114.RefreshNotice',
     setup() {
@@ -151,5 +151,96 @@ app.registerExtension({
         api.addEventListener('reconnecting', check);
         document.addEventListener('visibilitychange', check);
         window.setInterval(check, 60000);
+    },
+});
+
+// Advisory only. Links through processing nodes have no reliable duration until execution.
+export function inputWarning(node) {
+    const wan = node.type === 'Wan 3.0 API Reference To Video';
+    const happy = node.type === 'HappyWan Preview Reference To Video';
+    const kling = node.type === KLING + 'Kling 4.5 Reference2Video';
+    const seed = node.type === 'ComfyUI-Seedance 2.5 Omni-to-Video';
+    if (!wan && !happy && !seed && !kling) return '';
+    const linked = (node.inputs || []).filter(input => input.link != null);
+    const value = key => linked.some(i => i.name === key) ? undefined : node.widgets?.find(w => w.name === key)?.value;
+    const prompt = value('prompt');
+    const duration = Number(value('duration'));
+    if ((wan || happy) && typeof prompt === 'string' && Array.from(prompt).length > 20000) return '请将提示词缩短至 20000 字以内。';
+    if ((seed || happy) && value(seed ? 'omni_reference_task_type' : 'reference_task_type') === 'edit' &&
+        ((Number.isFinite(duration) && duration !== -1) || (value('ratio') && value('ratio') !== 'adaptive'))) {
+        return '编辑视频请设置 duration 为 -1，ratio 为 adaptive。';
+    }
+    if (kling && typeof prompt === 'string') {
+        const refs = new Set(linked.filter(i => /^image_[1-9]$/.test(i.name)).map(i => i.name));
+        const ids = new Set([...prompt.matchAll(/@(image_[0-9]+)(?![a-zA-Z0-9_])/g)].map(m => m[1]));
+        if (ids.size !== refs.size || [...ids].some(k => !refs.has(k))) return '请用 @image_1 至 @image_9 逐一引用已连接的参考图。';
+    }
+    if (!wan && !happy) return '';
+    let total = 0;
+    const limit = wan ? 15 : 45;
+    for (const input of linked.filter(i => /^(reference_)?video_\d+$/.test(i.name))) {
+        const source = node.getInputNode?.(node.inputs.indexOf(input));
+        if (source?.type !== 'LoadVideo') return '';
+        const preview = source.widgets?.find(w => w.name === 'video-preview');
+        const video = preview?.element?.querySelector?.('video') || preview?.element || preview?.videoEl;
+        const seconds = video?.duration;
+        if (!Number.isFinite(seconds) || seconds <= 0) return '';
+        if (seconds < 2 || seconds > limit) return `每段参考视频须为 2 至 ${limit} 秒。`;
+        total += seconds;
+    }
+    if (total > limit) return `参考视频共 ${total.toFixed(3)} 秒，最多 ${limit} 秒。`;
+    if (wan && total && duration > 0 && total + duration > 30) return `参考 ${total.toFixed(3)} 秒 + 生成 ${duration} 秒超过 30 秒。建议将 duration 改至 ${Math.floor(30-total)} 秒以内。`;
+    return '';
+}
+
+app.registerExtension({
+    name: 'AM114.Diagnostics',
+    setup() {
+        const previous = new WeakMap();
+        function inspect() {
+            if (document.hidden) return;
+            for (const node of app.graph?._nodes || []) {
+                try {
+                    const warning = inputWarning(node);
+                    if (warning && warning !== previous.get(node)) app.extensionManager?.toast?.add({
+                        severity:'warn', summary:`节点 ${node.id} · 输入检查`, detail:warning, life:10000,
+                    });
+                    previous.set(node, warning);
+                } catch { /* Older widgets can omit preview metadata. Execution still validates inputs. */ }
+            }
+        }
+        let timer;
+        const schedule = () => { clearTimeout(timer); timer = setTimeout(inspect, 450); };
+        for (const event of ['change','input','pointerup','loadedmetadata']) document.addEventListener(event, schedule, true);
+        api.addEventListener('execution_error', ({detail: data}) => {
+            if (!/^\[AM114:[a-z]{1,16}\]/.test(data?.exception_message || '') || !/^[0-9a-f-]{36}$/.test(data.prompt_id)) return;
+            document.getElementById('am114-task-help')?.remove();
+            const box = document.createElement('section');
+            box.id = 'am114-task-help'; box.setAttribute('role','status');
+            box.style.cssText = 'position:fixed;right:20px;bottom:24px;z-index:2147483645;color:#f2f5fa;background:#202933;border:1px solid #51647a;border-radius:12px;padding:16px;max-width:min(400px,85vw);font:14px/1.6 system-ui;box-shadow:0 6px 28px #0006';
+            const title = document.createElement('strong');
+            title.textContent = `节点 ${data.node_id || '未确认'} · ${data.node_type || '任务执行失败'}`;
+            const text = document.createElement('p');
+            text.textContent = data.exception_message.replace(/^\[AM114:[a-z]+\]\s*/, '');
+            box.append(title, text);
+            if (data.am114_failure?.prior_calls) box.append('工作流已有其他调用记录，请核对后再运行。', document.createElement('br'));
+            function action(label, click) {
+                const button = document.createElement('button');
+                button.textContent = label; button.type = 'button'; button.onclick = click;
+                button.style.cssText = 'font:inherit;color:white;cursor:pointer;background:#365477;padding:5px 10px;border-radius:6px;border:0;margin:6px 8px 0 0';
+                box.append(button);
+            }
+            const node = app.graph?.getNodeById?.(Number(data.node_id));
+            if (node && node.type === data.node_type) action('定位错误节点', () => {
+                app.canvas?.selectNode?.(node); app.canvas?.centerOnNode?.(node);
+            });
+            action('复制任务 ID', async e => {
+                const button = e.currentTarget;
+                try { await navigator.clipboard.writeText(data.prompt_id); button.textContent = '已复制'; }
+                catch { button.textContent = data.prompt_id; button.style.userSelect = 'text'; }
+            });
+            action('关闭', () => box.remove());
+            document.body.append(box);
+        });
     },
 });
