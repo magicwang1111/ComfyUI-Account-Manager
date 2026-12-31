@@ -48,9 +48,11 @@ function form() {
     code.onkeydown=e=>{if(e.key==='Enter') verify.click();};
     button('返回',show); button('关闭',()=>panel.close()); code.focus();
 }
+function available(s) {
+    return s.eligible && s.enabled && s.verified && s.device_match && (!s.bound_ip || s.bound_ip===s.ip);
+}
 function ready(s) {
-    return s.eligible && s.enabled && s.verified && s.device_match && (!s.bound_ip || s.bound_ip===s.ip)
-        && ['inactive','expired'].includes(s.state);
+    return available(s) && ['inactive','expired'].includes(s.state);
 }
 function caption(s) {
     entry.textContent = mac && ready(s) ? '申请 API' : 'API 访问';
@@ -66,7 +68,8 @@ async function show(start=false) {
     if (!s.eligible) {
         add('h2','API 未开放'); add('p','请联系管理员开通使用资格'); return;
     }
-    add('h2',s.state==='active'?'API 已开通':'API 访问');
+    const usable=available(s);
+    add('h2',!usable?'API 访问受限':s.state==='active'?'API 已开通':'API 访问');
     add('p','用于 Codex、Claude 和本地自动化工具调用 ComfyUI。');
     add('div',`当前来源 IP　${s.ip}　·　设备 ${s.device}`);
     if (s.bound_ip) add('div',`绑定 IP　${s.bound_ip}`);
@@ -74,39 +77,46 @@ async function show(start=false) {
     if (mismatch) add('p','当前 IP 或设备不匹配，已拒绝访问。请联系管理员重置授权。');
     if (!s.verified) add('p','当前设备缺少受管设备证明，请联系管理员核实证书。');
     if (!s.enabled) add('p','全局程序访问暂时关闭。');
-    else if (!s.submit) add('p','暂停新增提交，仍可查询已有任务。');
+    if (s.state==='active') {
+        add('div',`授权时间　${date(s.issued)}`); add('div',`最近连接　${date(s.last)}`);
+    }
+    if (usable) actions(s);
+    button('刷新',show);
+    if (['pending','active'].includes(s.state)) button('撤销当前授权',async()=>{
+        if (confirm('立即撤销程序授权？重新申请需要新的动态码。')) {await call({action:'revoke'});await show();}
+    });
+}
+function actions(s) {
     if (s.state==='pending') {
         add('p',`等待本机工具激活。请允许打开 Comfy AM。请在申请后 2 小时内完成，截止 ${date(s.pickup_until)}。`);
         button('继续开通',launch);
         add('p','没有弹出窗口？请联系管理员检查本机组件，无需重复申请。');
         timer=setTimeout(()=>show().catch(e=>add('p',e.message)), Date.now()/1000-s.issued<60?3000:30000);
     } else if (s.state==='active') {
-        add('div',`授权时间　${date(s.issued)}`); add('div',`最近连接　${date(s.last)}`);
-        add('p',mismatch?'连接受限':mac?'本机已开通，可以直接使用 Codex 或 Claude。':'已登记当前设备。');
+        if (!s.submit) add('p','暂停新增提交，仍可查询已有任务。');
+        else add('p',mac?'本机已开通，可以直接使用 Codex 或 Claude。':'已登记当前设备。');
         button('验证连接',async()=>{
             location.href='comfy-am-check://status';
             const hint=add('p','请允许打开本机工具，正在等待新的认证记录。');
             for(let i=0;i<10 && hint.isConnected && panel.open;i++) {
                 await new Promise(resolve=>setTimeout(resolve,1500));
                 const latest=await call();
-                if (latest.last>s.last && latest.device_match && latest.bound_ip===latest.ip) {
+                if (!hint.isConnected || !panel.open) return;
+                if (!available(latest) || latest.state!=='active' || latest.submit!==s.submit) return show();
+                if (latest.last>s.last) {
                     hint.textContent='已收到设备连接记录　'+date(latest.last); return;
                 }
             }
-            hint.textContent='尚未收到新记录，请运行 comfy-am doctor --json 查看原因。';
+            hint.textContent='尚未收到新记录，请联系管理员检查本机连接。';
         });
         button('复制 API 入口地址',()=>navigator.clipboard.writeText(location.origin));
     } else {
         add('p',s.state==='expired'?'初始化已过期，请重新验证。':'当前状态　未开通');
         if (mac) add('p','开通后，API Key 自动保存在这台 Mac 的钥匙串中。');
-        if (!mismatch && s.enabled && s.verified) button('申请 API',form);
+        if (ready(s)) button('申请 API',form);
     }
     if (!mac) button('下载调用工具',()=>{location.href='/am/employee/tool';});
     button('AI 调用说明',()=>add('p','让 Codex 或 Claude 运行 comfy-am doctor --json，再用 nodes search 和 workflow validate 检查。只在已授权时提交，断线后按 request_id 恢复。'));
-    button('刷新',show);
-    if (['pending','active'].includes(s.state)) button('撤销当前授权',async()=>{
-        if (confirm('立即撤销程序授权？重新申请需要新的动态码。')) {await call({action:'revoke'});await show();}
-    });
 }
 panel.onclose=()=>clearTimeout(timer);
 const entry=button('API 访问',()=>show(true),document.body);

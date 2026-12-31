@@ -75,6 +75,8 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                 async for msg in ws:
                     pass
                 return ws
+            if request.path=='/internal/files/input':
+                return web.json_response([])
             if request.path in ('/api/features','/api/i18n','/api/system_stats','/api/object_info','/api/queue','/api/jobs','/api/prompt'):
                 return web.json_response({})
             return await dispatch(request,*args,**kwargs)
@@ -146,6 +148,15 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
             await staff.get_by_text('2 小时内完成',exact=False).wait_for()
             if mac_ui:
                 assert not await staff.get_by_text('下载调用工具').count()
+                dialog=staff.locator('dialog[open]').filter(has_text='当前来源 IP')
+                refresh=dialog.get_by_role('button',name='刷新',exact=True)
+                with monkeypatch.context() as changed:
+                    changed.setenv('AM114_VERIFIED_DEVICE_CERTS','')
+                    await refresh.click()
+                    await dialog.get_by_text('当前设备缺少受管设备证明',exact=False).wait_for()
+                    assert not await dialog.get_by_text('继续开通').count()
+                await refresh.click()
+                await dialog.get_by_text('继续开通').wait_for()
             async with aiohttp.ClientSession() as sdk:
                 r=await sdk.post(origin+'/am/api/activate',ssl=client,headers={'X-AM-Install':'1'})
                 assert r.status==200
@@ -155,6 +166,22 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                 await staff.reload()
                 await staff.get_by_role('button',name='API 访问').click()
                 await staff.get_by_text('绑定 IP',exact=False).wait_for()
+                if mac_ui:
+                    with store.db(True) as db:
+                        admin.write_policy(db,'',dict(programmatic_api_enabled=False))
+                    await refresh.click()
+                    await dialog.get_by_text('全局程序访问暂时关闭。').wait_for()
+                    assert not await dialog.get_by_text('可以直接使用',exact=False).count()
+                    assert not await dialog.get_by_text('验证连接').count()
+                    await dialog.get_by_text('撤销当前授权').wait_for()
+                    with store.db(True) as db:
+                        admin.write_policy(db,'',dict(programmatic_api_enabled=True))
+                    await refresh.click()
+                    await dialog.get_by_text('验证连接').wait_for()
+                    # Refresh the policy version after the independent global changes.
+                    await panel.reload()
+                    await panel.get_by_role('button',name='API 密钥').click()
+                    await user.get_by_text('关闭资格').wait_for()
                 offset+=30
                 await panel.get_by_label('每人 API 在途上限',exact=False).fill('3')
                 async with panel.expect_response(lambda r:r.request.method=='POST') as updated:
@@ -166,6 +193,10 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                 await user.get_by_text('恢复提交',exact=True).wait_for()
                 assert (await sdk.post(origin+'/am/api/prompt',headers=h,ssl=client,json={})).status==403
                 assert not (await (await sdk.get(origin+'/am/api/me',headers=h,ssl=client)).json())['submit']
+                if mac_ui:
+                    await refresh.click()
+                    await dialog.get_by_text('暂停新增提交，仍可查询已有任务。').wait_for()
+                    assert not await dialog.get_by_text('可以直接使用',exact=False).count()
                 staff.on('dialog',lambda d:d.accept())
                 await staff.get_by_text('撤销当前授权').click()
                 await staff.locator('dialog[open]').get_by_text('申请 API',exact=True).wait_for()
