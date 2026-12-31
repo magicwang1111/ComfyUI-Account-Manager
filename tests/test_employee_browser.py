@@ -28,7 +28,7 @@ from test_security_http import prepare
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mac_ui',[False,True])
+@pytest.mark.parametrize('mac_ui',[False,True,'python'])
 async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
     users,_,store,_=prepare(tmp_path)
     auth=Staff(users)
@@ -211,6 +211,47 @@ async def test_employee_browser(tmp_path,monkeypatch,mac_ui):
                 assert req['asset'] in await dialog.inner_text() and '证书尾号' in await dialog.inner_text()
                 assert not await dialog.get_by_label('谷歌动态验证码').count()
                 assert not await dialog.get_by_role('button',name='申请 API',exact=True).count()
+            if mac_ui=='python':
+                import zipfile
+                monkeypatch.delenv('AM114_MAC_SHA256')
+                package.unlink()
+                with zipfile.ZipFile(win,'w') as archive:
+                    for file in ('__main__.py','comfy_am/mac_keychain.py','comfy_am/cli.py'):
+                        archive.writestr(file,b'# test only')
+                sha=hashlib.sha256(win.read_bytes()).hexdigest()
+                monkeypatch.setenv('AM114_MAC_PYTHON_SHA256',sha)
+                await staff.reload()
+                await staff.get_by_role('button',name='申请 API',exact=True).click()
+                await staff.get_by_text('使用 Mac Python 版',exact=False).wait_for()
+                offset+=30
+                await staff.get_by_label('谷歌动态验证码').fill(otp.at(time.time()+offset))
+                await staff.get_by_text('验证并开通').click()
+                await staff.get_by_text('复制给 AI 的说明',exact=True).click()
+                note=await staff.evaluate('window.copied')
+                path='/am/api/client/mac_python'
+                assert path in note and sha in note and 'python3 -I -S -B' in note
+                assert all(text not in note for text in ('am_live_',otp.secret,'codesign','/am/api/activate'))
+                assert not downloads and not await staff.get_by_text('继续开通',exact=True).is_visible()
+                async with aiohttp.ClientSession() as sdk:
+                    headers={'X-AM-Install':'1'}
+                    assert (await sdk.get(origin+path,ssl=client)).status==403
+                    download=await sdk.get(origin+path,ssl=client,headers=headers)
+                    assert download.status==200 and await download.read()==win.read_bytes()
+                    r=await sdk.post(origin+'/am/api/activate',ssl=client,headers=headers)
+                    assert r.status==200
+                    auth_header={'Authorization':'Bearer '+(await r.json())['credential']}
+                    assert (await sdk.get(origin+'/am/api/me',ssl=client,headers=auth_header)).status==200
+                    await staff.get_by_text('API 已开通').wait_for()
+                    await staff.get_by_text('验证连接',exact=True).click()
+                    await staff.get_by_text('请让本机 AI 执行刚复制',exact=False).wait_for()
+                    assert '禁止重新领取' in await staff.evaluate('window.copied')
+                    staff.on('dialog',lambda d:d.accept())
+                    await staff.get_by_text('撤销当前授权').click()
+                    await staff.locator('dialog[open]').get_by_text('申请 API',exact=True).wait_for()
+                    assert (await sdk.get(origin+path,ssl=client,headers=headers)).status==403
+                    assert (await sdk.get(origin+'/am/api/me',ssl=client,headers=auth_header)).status==401
+                await browser.close()
+                return
             await staff.reload()
             await capture('apply')
             await staff.get_by_role('button',name='申请 API',exact=True).click()

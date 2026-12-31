@@ -2,6 +2,8 @@
 import asyncio
 from functools import lru_cache
 import hashlib
+import io
+import zipfile
 import os
 from pathlib import Path
 from collections import OrderedDict
@@ -27,12 +29,14 @@ UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 MAC_PACKAGE = Path(__file__).resolve().parents[1]/'client/comfy-am-mac.zip'
 WINDOWS_PACKAGE = Path(__file__).resolve().parents[1]/'client/comfy-am.zip'
 WEB_PACKAGES = {'/am/employee/tool':'windows', '/am/employee/mac':'mac'}
-CLIENT_ROUTES = {'/am/api/client/windows':'windows', '/am/api/client/mac':'mac'}
+CLIENT_ROUTES = {'/am/api/client/windows':'windows', '/am/api/client/mac':'mac',
+                 '/am/api/client/mac_python':'mac_python'}
 MESSAGES = {
     'api_global_queue_full':'全机 API 排队已满，请稍后再试。',
     'api_resource_monitor_unavailable':'资源保护服务暂时不可用，请稍后核对原请求。',
     'maintenance_paused':'系统正在更新，本次新订单未受理。已提交的任务会继续处理，请在维护结束后再提交。',
     'windows_unavailable':'Windows 免安装版暂不可用，请稍后再试。',
+    'mac_python_unavailable':'Mac Python 工具包暂不可用，请联系管理员核对发布文件。',
     'mac_unavailable':'Mac 免安装版暂不可用，请稍后再试。',
     'api_ip_denied':'当前网络 IP 与 API 授权时绑定的 IP 不一致，已拒绝访问。请联系管理员重置授权。',
     'api_device_unverified':'当前设备缺少受管设备证明，请联系管理员核实证书。',
@@ -81,12 +85,19 @@ def exclusive(request):
             or request.path=='/prompt')
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=3)
 def checked_package(path, expected, version, platform):
     # One verified artifact per platform. Never cache a personalized response.
     data = path.read_bytes()
     if not data or hashlib.sha256(data).hexdigest()!=expected:
         raise Denied(platform+'_unavailable',503)
+    if platform=='mac_python':
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                if not {'__main__.py','comfy_am/mac_keychain.py','comfy_am/cli.py'}.issubset(archive.namelist()):
+                    raise Denied('mac_python_unavailable',503)
+        except zipfile.BadZipFile:
+            raise Denied('mac_python_unavailable',503) from None
     return data
 
 
@@ -97,7 +108,7 @@ def package_digest(platform):
 
 def client_package(platform):
     expected = package_digest(platform)
-    path = {'windows':WINDOWS_PACKAGE,'mac':MAC_PACKAGE}[platform]
+    path = {'windows':WINDOWS_PACKAGE,'mac':MAC_PACKAGE,'mac_python':WINDOWS_PACKAGE}[platform]
     if expected:
         try:
             stat = path.stat()
@@ -129,12 +140,15 @@ async def portal(request, auth, sid, uid, limits=None):
             raise Denied('invalid_request',400)
     elif request.method!='GET':
         raise Denied('invalid_request',400)
-    if data.get('action') in ('apply_mac','apply_windows'):
+    if data.get('action') in ('apply_mac','apply_mac_python','apply_windows'):
         await asyncio.to_thread(client_package,data['action'][6:])
         data['action']='apply'
     elif data.get('action') in ('mac_download','windows_download'):
         raise Denied('invalid_request',400)
     result = await asyncio.to_thread(employee.portal,auth,request['security'],sid,uid,**data)
+    # Python edition is an explicit deployment choice. Never infer it from a broken signed archive.
+    if result.get('eligible') and result.get('verified') and package_digest('mac_python'):
+        result['mac_python'] = True
     if (result.get('state') in ('inactive','expired') and result['eligible'] and result['enabled']
             and result['verified'] and result['device_match']):
         # Use the same cached digest check as download. Recheck on application before consuming OTP.

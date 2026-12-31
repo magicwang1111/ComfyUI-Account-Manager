@@ -42,9 +42,10 @@ function manualLaunch() {
     link.click();
 }
 let timer;
-function form() {
+function form(s) {
     panel.replaceChildren();
     add('h2','谷歌身份验证');
+    if (edition(s)==='mac_python') add('p','使用 Mac Python 版，无需安装 App。本机需有 Python 3.10 或更高版本。');
     add('p','输入 Google Authenticator 中新的六位动态码。');
     add('p','密钥会自动保存在'+(mac?'本机钥匙串。':'当前 Windows 账号下。'));
     const code = add('input','');
@@ -54,7 +55,7 @@ function form() {
     const verify = button('验证并开通',async()=>{
         const otp=code.value; code.value='';
         if (!/^\d{6}$/.test(otp)) throw Error('请输入六位数字。');
-        await call({action:mac?'apply_mac':'apply_windows',otp});
+        await call({action:'apply_'+edition(s),otp});
         await show();
     });
     code.onkeydown=e=>{if(e.key==='Enter') verify.click();};
@@ -66,8 +67,11 @@ function available(s) {
 function ready(s) {
     return available(s) && ['inactive','expired'].includes(s.state) && !missingClient(s);
 }
+function edition(s) {
+    return mac ? (s.mac_python?'mac_python':'mac') : 'windows';
+}
 function missingClient(s) {
-    return s.client_available?.[mac?'mac':'windows']===false;
+    return s.client_available?.[edition(s)]===false;
 }
 function caption(s) {
     entry.textContent = ready(s) ? '申请 API' : 'API 访问';
@@ -79,7 +83,7 @@ async function show(start=false) {
     button('关闭',()=>panel.close()).style.float='right';
     const s=await call();
     caption(s);
-    if (start && ready(s)) return form();
+    if (start && ready(s)) return form(s);
     if (!s.eligible) {
         add('h2','API 未开放'); add('p','请联系管理员开通使用资格'); return;
     }
@@ -104,7 +108,7 @@ async function show(start=false) {
     });
 }
 function copyInstructions(s) {
-    const platform=mac?'mac':'windows';
+    const platform=edition(s);
     const sha=s.client_sha256?.[platform];
     if (!/^[a-f0-9]{64}$/.test(sha || '')) {
         add('p','暂时无法核验本机工具，请联系管理员检查发布包。');
@@ -113,13 +117,15 @@ function copyInstructions(s) {
     const transport=mac
         ? '用系统 /usr/bin/curl -q（需支持钥匙串身份）和 --cert 选择钥匙串中唯一有效的 MAC- 加十位大写十六进制字符的员工证书，不能导出私钥。'
         : '用 Windows PowerShell 5.1 的 HttpClientHandler，禁用代理、重定向和 Cookie，选择 Cert:\\CurrentUser\\My 中唯一有效、含私钥且 CN 为 WIN- 加十位大写十六进制字符的员工证书。';
-    const runtime=mac
+    const runtime=platform==='mac_python'
+        ? '这是 Mac Python 版。用本机现有的 Python 3.10+，将核验过的 ZIP 保存在 ~/Library/Application Support/ComfyAM/client/ 下的新目录中，禁止执行 ZIP 内的安装脚本。无需解压，用 python3 -I -S -B "ZIP绝对路径" 作为命令前缀。Skill 位于 ZIP 内 skills/comfy-am/SKILL.md。缺少 Python、系统 curl 不支持钥匙串证书或系统拒绝访问时立即停止。'
+        : mac
         ? '在 ~/Library/Application Support/ComfyAM/client 下用 ditto -x -k 解压到新目录。通过 codesign --verify --deep --strict 和 spctl --assess --type execute 检查 Comfy AM.app。使用包内 Contents/MacOS/comfy-am，Skill 位于 Contents/Resources/skills/comfy-am/SKILL.md。'
         : '在 %LOCALAPPDATA%\\ComfyAM\\client 下解压到新目录。用已有 Python 3.10+ 在包根目录运行 python -E -s -B -m comfy_am.cli，Skill 位于 skills/comfy-am/SKILL.md。';
     const action=s.state==='pending'
         ? '先用 status --json 检查。只在尚无本机授权或旧授权已撤销时执行一次 activate --json。领取响应丢失先查 status，禁止反复申请。'
         : '当前已开通，只用现有授权，禁止重新领取。';
-    const note=`请在这台${mac?' Mac':' Windows 电脑'}上接入公司 ComfyUI，仅检查连接，不上传、不提交。优先复用此前已核验的公司客户端。首次缺少工具时，${transport}仅从 https://172.16.4.114/am/api/client/${platform} 用 mTLS GET 获取公司通用 ZIP，带 X-AM-Install: 1，直连、验证 HTTPS、不跟随重定向、不带网页或 API 凭据，不直接调用领取接口。仅接受 HTTP 200 且 ZIP 的 SHA-256 严格等于 ${sha}。${runtime}${action}最后运行 doctor --json，后续按包内 Skill 操作。任何校验失败、证书不唯一或系统拦截都停止，不绕过安全检查。不要读取或展示密钥、私钥、密码或验证码。`;
+    const note=`请在这台${mac?' Mac':' Windows 电脑'}上接入公司 ComfyUI，仅检查连接，不上传、不提交。仅复用与本说明版本、摘要均相符的已核验客户端。首次缺少工具时，${transport}仅从 https://172.16.4.114/am/api/client/${platform} 用 mTLS GET 获取公司通用 ZIP，带 X-AM-Install: 1，直连、验证 HTTPS、不跟随重定向、不带网页或 API 凭据，不直接调用领取接口。仅接受 HTTP 200 且 ZIP 的 SHA-256 严格等于 ${sha}。${runtime}${action}最后运行 doctor --json，后续按包内 Skill 操作。任何校验失败、证书不唯一或系统拦截都停止，不绕过安全检查。不要读取或展示密钥、私钥、密码或验证码。`;
     const copy=async()=>{
         try {
             await navigator.clipboard.writeText(note);
@@ -141,15 +147,17 @@ function actions(s) {
         add('p','将说明粘贴给本机的 Codex 或 Claude Code。AI 会获取并核验工具，无需手动下载。');
         copyInstructions(s);
         add('p','等待本机工具激活。请在申请后 2 小时内完成。');
-        add('div',`截止 ${date(s.pickup_until)}`);
-        const more=add('details','');
-        add('summary',mac?'不用 AI，手动开通':'已安装客户端，直接开通',more);
-        add('p',mac?'点击「继续开通」后解压，双击打开 Comfy AM。':'点击「继续开通」后允许打开 Comfy AM。',more);
-        button('继续开通',manualLaunch,more);
+        const deadline=add('div',`截止 ${date(s.pickup_until)}`);
+        if (edition(s)!=='mac_python') {
+            const more=add('details','');
+            add('summary',mac?'不用 AI，手动开通':'已安装客户端，直接开通',more);
+            add('p',mac?'点击「继续开通」后解压，双击打开 Comfy AM。':'点击「继续开通」后允许打开 Comfy AM。',more);
+            button('继续开通',manualLaunch,more);
+        }
         const poll=async()=>{
-            if (!panel.open || !more.isConnected) return;
+            if (!panel.open || !deadline.isConnected) return;
             const latest=await call();
-            if (!panel.open || !more.isConnected) return;
+            if (!panel.open || !deadline.isConnected) return;
             if (!available(latest) || latest.state!=='pending' || latest.issued!==s.issued) return show();
             schedule();
         };
@@ -176,13 +184,13 @@ function actions(s) {
             }
             hint.textContent='尚未收到新记录，请在检查完成后点「刷新」查看最近连接。';
         };
-        button('验证连接',()=>check(mac || !copy));
+        if (copy || edition(s)!=='mac_python') button('验证连接',()=>check(edition(s)==='mac' || !copy));
         if (!mac && copy) {
             const installed=add('details','');
             add('summary','已注册 Windows 客户端',installed);
             button('打开客户端检查',()=>check(true),installed);
         }
-        if (mac) button('重新下载免安装版',manualLaunch);
+        if (edition(s)==='mac') button('重新下载免安装版',manualLaunch);
         button('复制 API 入口地址',()=>navigator.clipboard.writeText(location.origin));
     } else {
         if (missingClient(s)) {
@@ -191,7 +199,7 @@ function actions(s) {
         }
         add('p',s.state==='expired'?'初始化已过期，请重新验证。':'当前状态　未开通');
         if (mac) add('p','开通后，API Key 自动保存在这台 Mac 的钥匙串中。');
-        if (ready(s)) button('申请 API',form);
+        if (ready(s)) button('申请 API',()=>form(s));
     }
 }
 panel.onclose=()=>clearTimeout(timer);
