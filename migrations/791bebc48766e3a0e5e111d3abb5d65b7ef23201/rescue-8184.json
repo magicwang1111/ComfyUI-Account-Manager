@@ -1,0 +1,70 @@
+{
+  "earlier_stops": [
+    {
+      "at": 1798696102.7848501,
+      "backup": "/var/backups/am114-local-8184-8rbns8s3",
+      "dispatch": 772068,
+      "old_dispatch": 772068,
+      "policy": {
+        "enabled": false,
+        "explicit": true,
+        "overrides": 0,
+        "sha": "60e151bd84e54a96835fe00f594286a2b4aaa62981b010d9e09d9c9eb48e80a6",
+        "version": 30
+      },
+      "port": 8184,
+      "stopped_before_drain": true,
+      "task_unchanged": true,
+      "worker_intact": true
+    }
+  ],
+  "proof": {
+    "finish": 1798696141.1933537,
+    "history": 1,
+    "media": [
+      [
+        ".png",
+        5492533
+      ]
+    ],
+    "receipt": true,
+    "retained_backups": 0,
+    "round": 1,
+    "status": "completed",
+    "verified_backup": true,
+    "worker": 8180
+  },
+  "recovery": {
+    "at": 1798696160.6758387,
+    "backup": "/var/backups/am114-local-8184-1z05od6f",
+    "completed": true,
+    "dispatch": 778237,
+    "history": 1,
+    "home": 8180,
+    "job_hash": "3a940ec182d1c4253f62c5e5961d1541af6f5838736dbab69dec4f710f835c07",
+    "new_pid": 778236,
+    "old_dispatch": 772068,
+    "old_pid": 494449,
+    "original_worker_unchanged": true,
+    "pin": "e5ebbef3252526b477b2da1aa928989c1e446c1bce504793e1b6559ae2e8983e",
+    "png": true,
+    "policy": {
+      "enabled": false,
+      "explicit": true,
+      "overrides": 0,
+      "sha": "60e151bd84e54a96835fe00f594286a2b4aaa62981b010d9e09d9c9eb48e80a6",
+      "version": 30
+    },
+    "port": 8184,
+    "preserved_homes": 0,
+    "receipt": true,
+    "retained": 1,
+    "review": "550cf647b78a5708b31597ce58685141a4d04a0a807335b5ae05914c60a14bd6",
+    "round": 1,
+    "sent": 0,
+    "verified_files": 3,
+    "worker": 8180
+  },
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "review": "550cf647b78a5708b31597ce58685141a4d04a0a807335b5ae05914c60a14bd6"
+}
