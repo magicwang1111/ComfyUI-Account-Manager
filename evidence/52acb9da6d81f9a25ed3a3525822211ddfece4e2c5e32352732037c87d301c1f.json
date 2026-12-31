@@ -1,0 +1,14 @@
+{
+  "check": "history_refill",
+  "paid_calls": 0,
+  "passed": true,
+  "ref": "1f799522177222de90991c28c7170536190fd1be",
+  "results": {
+    "images": 1,
+    "missing": 0,
+    "multi_select": true,
+    "reexecuted": true,
+    "videos": 1
+  },
+  "target": "isolated"
+}

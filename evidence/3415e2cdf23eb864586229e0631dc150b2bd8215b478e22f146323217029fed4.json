@@ -1,0 +1,14 @@
+{
+  "check": "workflow_replay",
+  "paid_calls": 0,
+  "passed": true,
+  "ref": "1f799522177222de90991c28c7170536190fd1be",
+  "results": {
+    "completed": 4,
+    "corpus_sha256": "6720d969befcac9cec364eeec1e77afe6a2b8f1c6a82414d4181336750d2670e",
+    "failed": 0,
+    "samples": 4,
+    "skipped": 0
+  },
+  "target": "isolated"
+}

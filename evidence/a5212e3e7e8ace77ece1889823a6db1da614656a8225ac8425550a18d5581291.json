@@ -1,0 +1,14 @@
+{
+  "check": "ubuntu_acl",
+  "paid_calls": 0,
+  "passed": true,
+  "ref": "1f799522177222de90991c28c7170536190fd1be",
+  "results": {
+    "created": true,
+    "foreign_denied": true,
+    "read_back": true,
+    "rewritten": true,
+    "service_uid": 994
+  },
+  "target": "isolated"
+}

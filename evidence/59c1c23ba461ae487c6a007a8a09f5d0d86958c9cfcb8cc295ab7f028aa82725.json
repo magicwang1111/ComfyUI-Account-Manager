@@ -1,0 +1,14 @@
+{
+  "check": "preview_download_range",
+  "paid_calls": 0,
+  "passed": true,
+  "ref": "1f799522177222de90991c28c7170536190fd1be",
+  "results": {
+    "decoded_frames": 96,
+    "download_sha256": "5574bc25240463fd0cf67363c3fd974d9c1a1c97deedeea09158b2b3b9872cb0",
+    "range_matches": true,
+    "source_sha256": "5574bc25240463fd0cf67363c3fd974d9c1a1c97deedeea09158b2b3b9872cb0",
+    "status": 206
+  },
+  "target": "isolated"
+}
