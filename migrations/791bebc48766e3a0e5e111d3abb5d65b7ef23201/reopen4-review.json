@@ -1,0 +1,46 @@
+{
+  "approved": true,
+  "compatibility": "fd2a33314a0e8d1a05f44fb561ed9549ece6ea63",
+  "conditions": [
+    "Run with assertions enabled in a clean candidate checkout. Verify the exact signed inputs and the same approved release gate. No concurrent deployments or policy edits. Leave the v30 hold in place on any failed precondition.",
+    "Require all eight formal PNG checks, backup plans, final inventory, actual candidate mounts, fresh matching heartbeats, no drain or quarantine, all eight updated face detector files, 21 unchanged provider parents, verified services, canvas extension, upload health and reports. Require original receipts and media for completed recoveries.",
+    "Verify the original policy body, no overrides, v30 pause, no automatic timers, no new admissions during the pause. Require active dispatcher and reachable queue socket at the guarded write. Confirm restored v31 and zero pause admissions after commit. Independently verify actual acceptance before advancing the baseline."
+  ],
+  "expected_policy": {
+    "enabled": true,
+    "explicit": false,
+    "overrides": 0,
+    "sha": "0db3813706a09dde4e262012cec9aa793565b458a3429f6590812aeb7309d0b1",
+    "version": 31
+  },
+  "previous": "13a0720eff24a3d1b964424c6769cb99ad6eda473690ad541d231e9c4ef70507",
+  "previous_reopening": "f87c65731a63ed3d4390581af0179bf49294f4391d051204cff3d6f5251fa3f0",
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "release_check": "4bb5a83994c1d5a387a521abba729127219165bf540e385203b8c6fdad799ba6",
+  "reviewer": "Codex independent reviewer /root/release_review",
+  "rollback": "On interruption inspect the live policy version, audit events and deployment state before any next operation. If the write may already have committed, reconcile the original policy digest and pause interval first. Never blindly repeat the write or restore a database. Preserve service evidence and backups on any mismatch.",
+  "scope": "Script approval for a single controlled resumption through open-after4.py resume after all its live gates pass. The deployment was still incomplete at review. This approval grants no direct hold.py resume, no baseline promotion and no supplier calls.",
+  "scripts_sha256_lf": {
+    "accept.py": "8b455add42e15c7761992a704bba3bc5591ea640b66bfc40a201f50ea2f821f9",
+    "chain4.py": "6a06edfa64dc29318743bdc9fab6ebcbdf06c7d93efd0eeca2142721464def08",
+    "extension.py": "eb066d52f2fc4aa4efd0b35b20b37bb525602798a39487af57e044e1c998b211",
+    "hold-active.json": "90118d86b6818777cfde5c281de131a786a2687272272cf9b4e9a31e75bec47e",
+    "hold-before.json": "5352e6fb2d5bb5389004be176e590bcb7a698b4b4601b448fcb9526ec8d02e4d",
+    "hold.py": "4f238d3bf441703a87db747c854ab132e74c23a9c06e1cea70341c309c03974a",
+    "holdaudit.py": "86b5059b497eac036b95a250444a7474b79889e53571d69d760c704bdff07ca6",
+    "observe.py": "863fcee9e59795931200e70d51eb5453a700e5da108aac7e31c0d6986e1d7af3",
+    "open-after4.py": "127b9b36f6b0a1d40898a1f5bab4fcac74183015b34425d09f761d734030e098",
+    "preopen4.py": "4ae3e8664e6c00121e05e0d96ef4fe0c7e04a2c9829a5518a264abe3d48bbee6",
+    "priority.py": "5fc2daff464db0b4b84993b5365033223c128b84f4ca971a805b9d230834ed85",
+    "proof4.py": "b8fb19b542871da52a35b96903f0ba413eb6154246357d378c250c4cd2d5e13d",
+    "recordm.py": "9976342013eee260ca1f1ca18be921f6ce0e8e4583ba73a9d08a076191544b85",
+    "retained.py": "9f924ba61c82165c93b75edb214ecc12efcadd3a79513aa4d275bb8864454410",
+    "services4.py": "f3d52a5d6facb4701262a375ab5fc4237ead1930a1e5c1b05093d6ea37c88486",
+    "uni-teststate.py": "bbbaedcb737e2c7ed6693b644702cd5fa9045706c2e707a5d57214f10ff7ad0c"
+  },
+  "verification": [
+    "Checked all 16 file digests including both policy records. The revised preopen check uses hold.py. The final heartbeat condition rejected a missing worker and a changed PID against the live inventory in read-only tests.",
+    "Confirmed both previous delivery proofs, the paused policy body and audit with zero new admissions, all service identities, dashboard checks for the two historical failures, the preflight sample and the canvas extension revision. The current mixed worker inventory was rejected by the final deployment check.",
+    "All 16 inputs covered and scripts compiled. Reviewed the five changed driver or helper files. The new chain selects rescue4 only for 8182 and checks the same claim pin and review digest. All other gates remain. Independently verified 8183 video delivery and 8184 image delivery. The live submission hold remains v30 with no admissions since closure. Require all five completed delivery proofs before resumption."
+  ]
+}
