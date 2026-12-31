@@ -1,0 +1,44 @@
+{
+  "acceptance": "Check process-visible files, service endpoints, dispatch socket, fresh eight-worker heartbeats, retained jobs, no drained instances, original staff and policy PIDs, and final runtime fingerprint. Stop on inconsistency.",
+  "approved": true,
+  "baseline": "54bff6adf202669c002bbb7fc91f437229363e9b",
+  "batch_commit": "f050c70b5a31caa787d94d0448290441c4aed398",
+  "changes": [
+    "Switch the dispatcher unit to the staged main release. The scheduler store is unchanged.",
+    "Replace monitor/canvas_tracking.py, monitor/reports.py, monitor/static/app.js and monitor/static/business/migrate.js from the reviewed Git export.",
+    "Restart dispatcher and monitor only. PoolTracker uses handoff status and migrate.js is served by FileResponse. Preserve employee gateway, policy, providers, Worker processes and storage."
+  ],
+  "compatibility": "I independently matched all eight live Worker units, mounts, PIDs, bootstrap and file manifests to the batch and original inventory. Six PNG checks passed and both busy Workers are unchanged. The dispatcher adds bounded optional failure details. Resume protocol, existing scheduler store, receipts and checkpoint formats remain unchanged. The isolated four-direction matrix showed one create and delivery per job. Legacy execution may lack the new input validation and detailed diagnostics until both remaining upgrades pass.",
+  "conditions": [
+    "Require the exact six upgraded instances from batch-01 and retain 8183 and 8184 on their original process, mount, files and unit. Never interrupt a busy Worker. Revalidate all eight identities before and after the shared migration.",
+    "Require synchronized main and review refs, the passing release gate, audited original shared fingerprints, both maintenance locks, a quiet ingress window, paused new submissions, no executing, queued, recovering or undelivered jobs and only confirmed in-flight waits retained at the same homes.",
+    "Use the version-checked temporary web_submit pause. Manual and scheduled resume must each lock /run/am114-pool-update.lock before dropping privileges to am114mon. This closes the early resume race during restart or rollback. Verify the original policy digest after resume."
+  ],
+  "gate": "140f1b947d2e22373386f3a7241076c8491dc5da6232292c98126f87be28d99e",
+  "paid_calls": 0,
+  "pending": [
+    "8183",
+    "8184"
+  ],
+  "ref": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
+  "review": "23d7dda7454ea6e828e296e9aadb1ea75cbc8989",
+  "reviewer": "Codex independent reviewer /root/release_review",
+  "rollback": "Preserve manifest and originals under the recorded root-only backup directory. Restore only the five changed files with original metadata. Reload units and restart affected services under the same safety checks. Recheck original shared fingerprint, processes, heartbeats, retained jobs and submission policy. If rollback is incomplete reconcile runtime state before any further change. Never restore an entire database or resubmit jobs. Keep the verified six-plus-two layout intact during shared rollback. Any later Worker changes must use the formal rolling procedure under an independently reviewed shared fingerprint.",
+  "scope": "Shared migration in a mixed 114 pool after the verified first batch only. This supersedes the all-eight-new prerequisite for this exact batch. The remaining two Workers require a separate release gate and rolling update after the shared migration.",
+  "scripts_sha256_lf": {
+    "accept.py": "8b455add42e15c7761992a704bba3bc5591ea640b66bfc40a201f50ea2f821f9",
+    "apply_phase.py": "6d9d2d9375305f80f2f8e648aacf82356e1468d24297d947f000e62222c7b859",
+    "dispatch-window.py": "94a0a1e1f6abe51c927a898707c3ac9d4a4c3d1c193510ede57cce31a850271a",
+    "go_phase.py": "ea11884dbe78abbdf18d9fbc91b59cddcad09bec03a1bcd09f9e129257d98610",
+    "shared_phase.py": "d3659ae754840e760711aabf9dc7eee3942244b305962466becb8c0c9d5530ed"
+  },
+  "shared_before": "146ada98aca7965f9e8b4a0a9dccd697342918c99316efbde8f3d0760ab3c2c6",
+  "verified": [
+    "8180",
+    "8181",
+    "8182",
+    "8185",
+    "8186",
+    "8187"
+  ]
+}
