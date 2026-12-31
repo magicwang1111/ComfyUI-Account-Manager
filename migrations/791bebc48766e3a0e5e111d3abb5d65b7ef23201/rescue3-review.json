@@ -1,0 +1,52 @@
+{
+  "approved": true,
+  "conditions": [
+    "Run the reviewed driver with assertions enabled. Revalidate all live guards under both locks. Only signal the identified stopped-in-progress old service if still deactivating after the grace period. Confirm old PID gone before moving markers. Stop at any mismatch.",
+    "Use only the reviewed rescue3 driver, with the reviewed exact inputs. Verify v30 and no overrides before and after each operation. Wait until the targeted Home has no other pending order, exchange, request or partial response, all active claims match, the service is quiet and every original guard passes. Never interrupt any other order. Reconcile a stopped attempt before any next operation.",
+    "For 8182 and 8184 require same-round delivery via an existing reply, new claim, receipt, one success history and verified media. Check backups and provider continuity. Do not replay a supplier order.",
+    "For 8183 only, allow one original first Wan submission when the exact round-zero pin still matches and no prior request evidence exists. A sent marker records durable intent before exchange. It is not a provider acknowledgement. Independently reconcile the provider journal and completion before claiming success. Never send again on uncertainty.",
+    "Keep web submissions paused on failure or partial success. No bare hold.py resume. Require separate review and a fresh complete deployment check of all eight actual mounts, heartbeats, services, receipts, prior policy digest and absence of overrides before resumption through the approved entry point. Require independent final acceptance before advancing the baseline."
+  ],
+  "pins": {
+    "8180": "8670692dc3d340de7b454ee538e1a241378d0f0843323d32ac8f3122ad4a079b",
+    "8181": "f07c7b69f7695ef75f26307e39ad69ea688b575823a06919385e9081dd437303",
+    "8182": "69716cbc70b97c025cfd19d2e8eb95b9c5d8932bc2ad53327862ad975eb5d80b",
+    "8183": "ad73911a04691d0dcf6f205e9f13458f5e52f62709293d1fbc1ab07fa7c7de97",
+    "8184": "e5ebbef3252526b477b2da1aa928989c1e446c1bce504793e1b6559ae2e8983e"
+  },
+  "preserved_submitted": {
+    "8181": "f07c7b69f7695ef75f26307e39ad69ea688b575823a06919385e9081dd437303",
+    "8182": "69716cbc70b97c025cfd19d2e8eb95b9c5d8932bc2ad53327862ad975eb5d80b",
+    "8184": "e5ebbef3252526b477b2da1aa928989c1e446c1bce504793e1b6559ae2e8983e"
+  },
+  "previous": "eb2d765ffb31cf344847f7b7ca4b53c8fc36b9a79f83c3ba12eccd0a1ed8bcb8",
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "release_check": "4bb5a83994c1d5a387a521abba729127219165bf540e385203b8c6fdad799ba6",
+  "reviewer": "Codex independent reviewer /root/release_review",
+  "rollback": "If the old worker may be stopped before database commit, retain the drain and paused submissions, keep the dispatcher stopped and reconcile the root-only backup and both marker locations under separate review per resume.txt. Never restart over a lost claim. After commit do not repeat the updates. Reconcile live state, claims, delivery, service and policy before further operations. Never restore a whole database or resend a provider order. For a target retaining another job as Home, compare the entire retained manifest and pending rows to their protected copies before any continuation. Treat unreviewed work as a blocker.",
+  "scope": "Conditional script approval only. Retain the global v30 pause throughout all rescues and the subsequent formal rolling update. Protect all other orders. One eligible pinned rescue at a time, using unchanged original worker mounts. This approval grants no resumption, baseline promotion or exception to a live guard.",
+  "scripts_sha256_lf": {
+    "accept.py": "8b455add42e15c7761992a704bba3bc5591ea640b66bfc40a201f50ea2f821f9",
+    "apply.py": "b0c6315589124f5908bede068196a8ecb5c652b7835f17fe4fcae74ffb559e89",
+    "dispatch-window.py": "62e099371ef218fa29be92618d6795be8a11ba6ef988eeafd91757cffd18f335",
+    "hold-active.json": "90118d86b6818777cfde5c281de131a786a2687272272cf9b4e9a31e75bec47e",
+    "hold-before.json": "5352e6fb2d5bb5389004be176e590bcb7a698b4b4601b448fcb9526ec8d02e4d",
+    "hold.py": "4f238d3bf441703a87db747c854ab132e74c23a9c06e1cea70341c309c03974a",
+    "recordm.py": "9976342013eee260ca1f1ca18be921f6ce0e8e4583ba73a9d08a076191544b85",
+    "rescue2-guards.py": "912a7984d7dadb6252afe0b9a20c8893b7d04cd349d42b1fa9e684b403204372",
+    "rescue2-remote.py": "0119e27c4786b44bb51ef2f875dcc34d3e08bd7d64bc824b2576bb69360de4d9",
+    "rescue3.py": "fafd3a88c89e167d11afe2709fadc3e56aa8392b130a9aaa1ea1d6968f606dbf"
+  },
+  "shared": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2",
+  "targets": [
+    8182,
+    8183,
+    8184
+  ],
+  "verification": [
+    "The six reused script hashes and the entire previous review and gate match. Verified the current worker revision and compatibility branch. Live policy v30 is explicitly false with zero overrides, restores exactly to the prior v29 body by removing this single setting and has no resume timer.",
+    "Read-only validation of both earlier deliveries matched root-only backup manifests, new claims in round 3, success receipts, single history rows and MP4 files of 13907497 and 8341362 bytes.",
+    "Confirmed actual shared fingerprint and mounts, four candidate workers, all eight fresh heartbeats, four control services and unchanged 21 provider parents. Verified the exact three pinned claim hashes, original PIDs, submitted states, MediaPipe finalizer stacks, local reply hashes and no recorded prior Wan submission for 8183.",
+    "The sampled target Homes had one, two and three other exchange threads respectively. The unchanged guard blocked intervention as intended. This approval does not declare any of them idle."
+  ]
+}
