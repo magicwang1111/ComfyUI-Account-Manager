@@ -9,7 +9,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 if [ "$#" -eq 3 ]; then
     stable=$(git rev-parse --verify --end-of-options "$3^{commit}")
-    git archive --format=tar -o "$work/base.tar" "$stable" deploy monitor
+    git archive --format=tar -o "$work/base.tar" "$stable" deploy monitor utils/scheduler_store.py
     tar -C "$work" -xf "$work/base.tar"
     echo "stable=$stable"
     unshare -Urn sh -ec 'ip link set lo up; exec env -i PATH="$PATH" HOME="$2" LANG=C.UTF-8 "$1" -I -B tests/manual/employee_upgrade.py "$2"' am-upgrade "$1" "$work"
@@ -29,4 +29,5 @@ if [ "$#" -eq 3 ]; then
     run_trial "$1" "$2" "$work" 8182
     run_trial "$1" "$2" "$work" 8180
     run_trial "$1" "$2" "$work" 8182 8180
+    unshare -Urn sh -ec 'ip link set lo up; exec env -i PATH="$PATH" HOME="$3" TMPDIR="$3" LANG=C.UTF-8 OMP_NUM_THREADS=1 "$1" -B tests/manual/employee_handover.py "$2" "$3"' am-shared "$1" "$2" "$work"
 fi

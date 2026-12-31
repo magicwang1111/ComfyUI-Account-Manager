@@ -358,13 +358,17 @@ def exercise(tmp,base,pem,auth,otp,pool,index,restart,restart_home):
     print('PASS native CPU, shared dispatcher, raw media, disconnect, pause, download. paid_calls=0',flush=True)
 
 
-def gateway(tmp,port,ready,drop):
+def gateway(tmp,port,ready,drop,stable=None):
+    if stable:
+        sys.path.insert(0,str(stable))
     from types import SimpleNamespace
     import ssl
     import aiohttp
     from aiohttp.test_utils import TestServer
     from cryptography.fernet import Fernet
-    from monitor import canvas_accounts,canvas_114,staff_114,employee_http,pool_gateway
+    from monitor import canvas_accounts,canvas_114,staff_114,pool_gateway
+    for module in (canvas_114,staff_114,pool_gateway):
+        assert Path(module.__file__).resolve().parents[1]==(stable or ROOT)
     from monitor.security import Store
     assert [n for _,n in socket.if_nameindex()]==['lo']
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -378,7 +382,8 @@ def gateway(tmp,port,ready,drop):
                                                       username={'u':'test','v':'other'}[user_id])))
     auth.context=lambda *args:staff_114.Staff.context(auth,*args)
     def web_session(ctx,cookies):
-        assert cookies.get('trial')=='web'
+        if cookies.get('trial')!='web':
+            raise staff_114.Denied('login_required',401)
         with auth.store.db() as db:
             uid=db.execute('SELECT uid FROM enrollments WHERE cert=?',(ctx['certificate'],)).fetchone()[0]
             return ('s' if uid=='u' else 'v'),uid,auth.store.policy(db,uid)
@@ -387,7 +392,10 @@ def gateway(tmp,port,ready,drop):
     session=canvas_114.worker_session
     home=str(tmp/'8181'/'editor.sock')
     canvas_114.worker_session=lambda path,workspace:session(home,workspace)
-    employee_http.SOCKET=str(tmp/'queue.sock')
+    queue=str(tmp/'queue.sock')
+    if not stable:
+        from monitor import employee_http
+        employee_http.SOCKET=queue
     async def read(slot,job):
         assert slot==2
         async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=home),
@@ -397,7 +405,7 @@ def gateway(tmp,port,ready,drop):
                 assert data['id']==job
                 return data
     async def enqueue(*args,**kw):
-        accepted=await pool_gateway.enqueue(*args,path=employee_http.SOCKET,**kw)
+        accepted=await pool_gateway.enqueue(*args,path=queue,**kw)
         if accepted and drop:
             os._exit(72)  # scheduler committed, monitor has not received its acknowledgement
         return accepted
