@@ -134,7 +134,8 @@ def failure_fields(data):
                 and limit == (384 if count > 1 and channels in (3, 4) else 256)*1024
                 and actual == (count*w*h*channels*4+1023)//1024):
             summary = f'{count} 张 {w}×{h} 图片约 {actual/1024:.2f} MiB，超过 {limit//1024} MiB 上限'
-            maximum = limit*1024//(w*h*channels*4)
+            frame_bytes = w*h*channels*4
+            maximum = limit*1024//frame_bytes if frame_bytes <= 256 << 20 else 0
             suggestion = (f'请将此批次减至 {maximum} 张以内，或降低分辨率。' if maximum else '请降低图片分辨率。')
     if type(details) is dict and kind in ('Wan 3.0 API Reference To Video','HappyWan Preview Reference To Video'):
         n, limit, out = (details.get(k) for k in ('actual','limit','output'))

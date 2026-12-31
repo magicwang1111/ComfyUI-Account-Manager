@@ -185,6 +185,8 @@ def test_batch_limits_and_diagnostic(tmp_path):
     evidence = json.loads(pool_dispatch.diagnostics('test', receipt)[8:])
     info = canvas_tracking.failure_fields(evidence)
     assert '450.35' in info['summary'] and '6 张' in info['suggestion']
+    evidence['details'].update(count=2, width=5000, height=5000, actual=(600000000+1023)//1024)
+    assert canvas_tracking.failure_fields(evidence)['suggestion'] == '请降低图片分辨率。'
     evidence['details']['width'] = 'private'
     assert 'private' not in str(canvas_tracking.failure_fields(evidence))
     assert all(x in data['exception_message'] for x in ['8 张', '1920×2562', '450.35', '未提交'])
