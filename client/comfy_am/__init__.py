@@ -11,10 +11,11 @@ import subprocess
 import sys
 import time
 import tempfile
+import threading
 from urllib.parse import quote, urlencode, parse_qsl
 import uuid
 
-__version__ = '0.3.0'
+__version__ = '0.3.1'
 
 
 def _mac_helper():
@@ -195,7 +196,10 @@ class Job:
 
 class ComfyClient:
     def __init__(self, transport, journal):
-        self.call = transport
+        self.transport = transport
+        self.intervals = {}
+        self.next_call = {}
+        self.locks = {name:threading.Lock() for name in ('history','poll','upload','task_interval')}
         self.journal = Path(journal)
         self.journal.parent.mkdir(parents=True,exist_ok=True)
         with closing(sqlite3.connect(self.journal)) as db:
@@ -207,11 +211,43 @@ class ComfyClient:
             return cls(macos,Path.home()/'Library/Application Support/ComfyAM/jobs.sqlite3')
         return cls(windows,Path(os.environ.get('LOCALAPPDATA',Path.home()))/'ComfyAM/jobs.sqlite3')
 
+    def call(self,method,path,**kwargs):
+        route = path.split('?')[0]
+        bucket = ('history' if route in ('/api/jobs','/am/api/uploads') else
+                  'poll' if route.startswith(('/api/jobs/','/history/')) else
+                  'upload' if route.startswith('/upload/') else
+                  'task_interval' if route=='/am/api/prompt' else None)
+        if not bucket:
+            return self._request(method,path,**kwargs)
+        with self.locks[bucket]:
+            delay = self.next_call.get(bucket,0)-time.monotonic()
+            if delay>0:
+                time.sleep(delay)
+            result = self._request(method,path,**kwargs)
+            self.next_call[bucket] = time.monotonic()+self.intervals.get(bucket,0)
+            return result
+
+    def _request(self,method,path,**kwargs):
+        for attempt in range(3):
+            try:
+                return self.transport(method,path,**kwargs)
+            except APIError as exc:
+                delay = exc.data.get('retry_after')
+                # Retry only explicitly throttled reads. Never repeat uploads, submissions or downloads.
+                if (attempt==2 or method!='GET' or kwargs.get('download') or not exc.data.get('retryable')
+                        or exc.data['error'] not in ('api_user_poll_limited','api_global_poll_limited')
+                        or type(delay)!=int or not 0<delay<=600):
+                    raise
+                time.sleep(delay)
+
     def me(self):
         return self.call('GET','/am/api/me')
 
     def capabilities(self):
-        return self.call('GET','/am/api/capabilities')
+        result = self.call('GET','/am/api/capabilities')
+        self.intervals = {key:n for key,n in result.get('intervals',{}).items()
+                          if key in self.locks and type(n)==int and 0<n<=86400}
+        return result
 
     def doctor(self):
         status = dict(version=__version__,endpoint=BASE,local_auth=None,https=None,device_valid=None,
@@ -390,7 +426,7 @@ class ComfyClient:
                 return self.recover(rid)
             exc.data['request_id']=rid
             with closing(sqlite3.connect(self.journal)) as db,db:
-                state='deferred' if exc.data['error'] in PRE_ADMISSION else 'rejected'
+                state='deferred' if exc.data['error'] in PRE_ADMISSION or exc.data.get('pre_admission') is True else 'rejected'
                 exc.data['pre_admission']=state=='deferred'
                 db.execute("UPDATE requests SET state=? WHERE rid=? AND state='sending' AND job IS NULL",(state,rid))
             raise

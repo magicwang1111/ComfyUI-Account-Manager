@@ -94,7 +94,8 @@ def batch(client, template, folder, output, node, *, maximum=1, resume=False):
                 row['error']=exc.data['error']
                 if row['state']=='sending' and exc.data.get('pre_admission'):
                     row.update(state='deferred')
-                if row['state']=='uploading' and row['error'] in PRE_ADMISSION | {'uploads_limit'}:
+                if row['state']=='uploading' and row['error'] in PRE_ADMISSION | {'uploads_limit','api_user_rate_limited',
+                        'api_global_rate_limited','api_user_upload_busy','api_global_upload_busy','api_processing_busy'}:
                     row.update(state='new')
                 if row['state']=='uploading' and row['error']=='upload_unconfirmed':
                     save()

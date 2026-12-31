@@ -204,3 +204,69 @@ async def test_private_admission_and_dedup(guarded,tmp_path):
             await submit('order')
     with pytest.raises(Denied,match='api_resource_monitor_unavailable'):
         await client.admit(req(),'upload')
+
+
+def test_four_distinct_accounts_two_each(guarded):
+    store,ready,g = guarded
+    g.configure('admin','',dict(pool_users=4,user_tasks=2,user_waiting=2,waiting=8,
+                                tasks=8,workers=0,heavy=8,prompt_enabled=1))
+    with pytest.raises(ValueError):
+        g.configure('admin','',dict(heavy=9))
+    with closing(store._connect()) as db,db:
+        # An owner who ran yesterday must be offered a first slot before another's second.
+        db.execute("INSERT INTO scheduler_direct_turn VALUES('d',?)",(time.time()+1,))
+    jobs = {add(store,u):u for u in 'aabbccdd'}
+    assert g.admit('e','prompt')['error']=='api_employee_users_full'
+    order = [jobs[pool.next_job(store,ready,0)[1]] for _ in range(8)]
+    assert sorted(order[:4])==sorted(order[4:])==list('abcd')
+    assert g.queue()['idle']==0
+    assert not pool.next_job(store,ready,0)
+
+
+def test_four_users_include_parked_and_pending(guarded):
+    store,ready,g = guarded
+    g.configure('admin','',dict(pool_users=4,waiting=8,tasks=8,prompt_enabled=1))
+    job=add(store,'a')
+    port,_,claim,_=pool.next_job(store,ready,0)
+    store.suspend(job,port,claim_id=claim,keep_last_port=True)
+    add(store,'b')
+    pending=[('1','c'),('2','d')]
+    assert g.admit('e','prompt',pending=pending)['error']=='api_employee_users_full'
+    assert 'key' in g.admit('a','prompt',pending=pending)
+    store.set_user_limit('a',1)
+    web=add(store,'a',False)
+    assert store.resume(job,expected_round=1)
+    port,selected,claim,_=pool.next_job(store,ready,0)
+    assert selected==job
+    assert store.complete(job,port,True,claim_id=claim)
+    assert pool.next_job(store,ready,0)[1]==web
+
+
+def test_sdk_separate_intervals_and_backoff(monkeypatch,tmp_path):
+    from test_employee_client import ComfyClient,APIError
+    now=[0]
+    calls=[]
+    def wait(delay):
+        now[0]+=delay
+    def transport(method,path,**kw):
+        calls.append((path,now[0]))
+        if path.endswith('/capabilities'):
+            return dict(intervals=dict(upload=60,task_interval=60,poll=5,history=15))
+        if path.endswith('/prompt'):
+            raise APIError('service_unavailable')
+        if path.startswith('/am/api/requests/'):
+            return dict(prompt_id='one')
+        if path.startswith('/history/') and calls.count((path,now[0]))==1 and now[0]==5:
+            raise APIError('api_user_poll_limited',retry_after=2,retryable=True)
+        return {}
+    monkeypatch.setattr('comfy_am.time',SimpleNamespace(monotonic=lambda:now[0],time=lambda:now[0],sleep=wait))
+    c=ComfyClient(transport,tmp_path/'client.db')
+    c.capabilities()
+    c.call('POST','/upload/image')
+    assert c.submit({'1':dict(class_type='PreviewImage',inputs={})},'original').prompt_id=='one'
+    assert now[0]==0 and calls.count(('/am/api/prompt',0))==1
+    c.call('GET','/api/jobs/one')
+    c.call('GET','/history/one')
+    assert now[0]==7
+    c.call('POST','/upload/video')
+    assert now[0]==60
