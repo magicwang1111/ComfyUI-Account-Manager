@@ -1,0 +1,31 @@
+{
+  "audit": {
+    "accepted_during_pause": 0,
+    "prior": 14,
+    "start": 1798695421.2290242,
+    "stop": null
+  },
+  "before": {
+    "enabled": true,
+    "explicit": false,
+    "overrides": 0,
+    "sha": "0db3813706a09dde4e262012cec9aa793565b458a3429f6590812aeb7309d0b1",
+    "version": 29
+  },
+  "hold": {
+    "enabled": false,
+    "explicit": true,
+    "overrides": 0,
+    "sha": "60e151bd84e54a96835fe00f594286a2b4aaa62981b010d9e09d9c9eb48e80a6",
+    "version": 30
+  },
+  "policy": {
+    "enabled": false,
+    "explicit": true,
+    "overrides": 0,
+    "sha": "60e151bd84e54a96835fe00f594286a2b4aaa62981b010d9e09d9c9eb48e80a6",
+    "version": 30
+  },
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "script": "4f238d3bf441703a87db747c854ab132e74c23a9c06e1cea70341c309c03974a"
+}
