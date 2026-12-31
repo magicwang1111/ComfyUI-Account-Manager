@@ -96,6 +96,18 @@ def current(db, uid):
     return db.execute('SELECT * FROM employee_grants WHERE uid=? AND revoked IS NULL', (uid,)).fetchone()
 
 
+def pending(auth, row, now):
+    if not row['pickup'] or row['issued']+PICKUP_SECONDS <= now:
+        return False
+    try:
+        # The pickup key is deliberately process-local. A restart ends collection,
+        # but an already sealed credential can still finish /me until the deadline.
+        auth.pickup.decrypt(row['pickup'], ttl=PICKUP_SECONDS)
+        return True
+    except InvalidToken:
+        return False
+
+
 def portal(auth, ctx, sid, uid, action='status', otp=''):
     store = auth.store
     with store.db(action != 'status') as db:
@@ -115,7 +127,7 @@ def portal(auth, ctx, sid, uid, action='status', otp=''):
             require_proof(db, ctx, uid)
             if bound:
                 check_binding(bound, reg, ctx)
-            if row and (row['last'] or row['issued']+PICKUP_SECONDS > now):
+            if row and (row['last'] or pending(auth, row, now)):
                 return {'state': 'active' if row['last'] else 'pending'}
             if not isinstance(otp, str) or not store.verify(db, uid, otp, ctx, allow_recovery=False):
                 result = store.wrong(db, uid, ctx, p)
@@ -135,7 +147,7 @@ def portal(auth, ctx, sid, uid, action='status', otp=''):
                     device=ctx['certificate'][-12:], device_match=not bound or bound['registration']==reg['id'],
                     issued=row['issued'] if row else None, last=row['last'] if row else None,
                     state='inactive' if not row else 'active' if row['last'] else
-                    'pending' if row['issued']+PICKUP_SECONDS > now else 'expired')
+                    'pending' if pending(auth, row, now) else 'expired')
 
 
 def pickup(auth, ctx):

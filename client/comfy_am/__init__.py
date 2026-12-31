@@ -16,7 +16,12 @@ import uuid
 
 __version__ = '0.1.0'
 BASE = 'https://172.16.4.114'
-PRE_ADMISSION = {'api_inflight_limit','api_prompt_paused','request_rate','PROGRAMMATIC_API_DISABLED'}
+PRE_ADMISSION = {
+    'api_inflight_limit','api_prompt_paused','request_rate','PROGRAMMATIC_API_DISABLED',
+    'local_auth','local_device','multiple_devices','api_ip_denied','api_device_denied',
+    'api_device_unverified','api_ineligible','api_key_revoked','account_restricted',
+    'device_unapproved','invalid_api_key','activation_required','api_scope_denied','source_denied','mfa_required',
+}
 TERMINAL = {'completed','failed','cancelled','canceled','success','error'}
 MESSAGES = dict(reconciliation_required='请核对原任务和供应商交付记录，禁止自动重发。',
                 multiple_devices='发现多个员工证书，请联系管理员确认本机有效证书。',
@@ -104,6 +109,7 @@ class Job:
     client: 'ComfyClient'
     prompt_id: str
     request_id: str = ''
+    state: str = 'accepted'
 
     def status(self):
         return self.client.job(self.prompt_id)
@@ -225,17 +231,20 @@ class ComfyClient:
             if before is None or isinstance(exc,APIError) and exc.data['error']!='network_error':
                 raise
             # A lost upload response can only be recovered from a new, byte-identical input.
-            import filecmp
-            candidates=[n for n in set(self.uploads())-before if Path(n).suffix.lower()==path.suffix.lower()]
-            if len(candidates)!=1:
+            try:
+                import filecmp
+                candidates=[n for n in set(self.uploads())-before if Path(n).suffix.lower()==path.suffix.lower()]
+                if len(candidates)!=1:
+                    raise APIError('upload_unconfirmed',message='上传结果未确认，请核对 uploads 列表。') from None
+                name=candidates[0]
+                with tempfile.TemporaryDirectory() as folder:
+                    tmp=Path(folder)/'check'
+                    self.call('GET','/view?'+urlencode(dict(type='input',filename=name)),download=tmp)
+                    if not filecmp.cmp(path,tmp,shallow=False):
+                        raise APIError('upload_unconfirmed') from None
+                result=Record(name=name,subfolder='',type='input')
+            except (APIError,OSError):
                 raise APIError('upload_unconfirmed',message='上传结果未确认，请核对 uploads 列表。') from None
-            name=candidates[0]
-            with tempfile.TemporaryDirectory() as folder:
-                tmp=Path(folder)/'check'
-                self.call('GET','/view?'+urlencode(dict(type='input',filename=name)),download=tmp)
-                if not filecmp.cmp(path,tmp,shallow=False):
-                    raise APIError('upload_unconfirmed') from None
-            result=Record(name=name,subfolder='',type='input')
         result['reference']='/'.join(filter(None,[result.get('subfolder'),result.name]))
         return result
 
@@ -289,15 +298,27 @@ class ComfyClient:
 
     def _remember(self,rid,data):
         pid=data.get('prompt_id')
-        if not pid:
-            if data.get('state') in ('rejected','queue_full'):
-                with closing(sqlite3.connect(self.journal)) as db,db:
-                    db.execute("UPDATE requests SET state='rejected' WHERE rid=?",(rid,))
-                raise APIError('queue_full' if data['state']=='queue_full' else 'workflow_validation_failed',request_id=rid)
-            raise APIError('pending',request_id=rid,state=data.get('state'))
+        detail=data.get('detail_status') or data.get('state')
+        if needs_review(data) or detail=='reconciliation_required':
+            state='reconciliation_required'
+        elif detail in TERMINAL:
+            state=detail
+        elif detail in ('rejected','queue_full'):
+            state='rejected'
+        else:
+            state='accepted' if pid else 'sending'
+        # A restored journal entry with no known digest can only be queried.
         with closing(sqlite3.connect(self.journal)) as db,db:
-            db.execute("UPDATE requests SET job=?,state='accepted' WHERE rid=?",(pid,rid))
-        return Job(self,pid,rid)
+            db.execute("""INSERT INTO requests VALUES(?,NULL,?,?,?) ON CONFLICT(rid) DO UPDATE SET
+                job=coalesce(excluded.job,requests.job),state=CASE WHEN excluded.state IN ('sending','accepted')
+                AND requests.state NOT IN ('deferred','sending','accepted') THEN requests.state ELSE excluded.state END""",
+                (rid,pid,state,time.time()))
+            state=db.execute('SELECT state FROM requests WHERE rid=?',(rid,)).fetchone()[0]
+        if not pid:
+            if state=='rejected':
+                raise APIError('queue_full' if detail=='queue_full' else 'workflow_validation_failed',request_id=rid)
+            raise APIError(state if state=='reconciliation_required' else 'pending',request_id=rid,state=detail)
+        return Job(self,pid,rid,state)
 
     def recover(self,rid):
         check_id(rid)
@@ -323,7 +344,7 @@ class ComfyClient:
         if old:
             if old[0]!=digest:
                 raise APIError('idempotency_conflict',request_id=rid)
-            return Job(self,old[1],rid) if old[1] else self.recover(rid)
+            return Job(self,old[1],rid,old[2]) if old[1] else self.recover(rid)
         try:
             result=self.call('POST','/am/api/prompt',body=body,rid=rid)
         except (TimeoutError,ConnectionError):
@@ -334,6 +355,7 @@ class ComfyClient:
             exc.data['request_id']=rid
             with closing(sqlite3.connect(self.journal)) as db,db:
                 state='deferred' if exc.data['error'] in PRE_ADMISSION else 'rejected'
-                db.execute("UPDATE requests SET state=? WHERE rid=?",(state,rid))
+                exc.data['pre_admission']=state=='deferred'
+                db.execute("UPDATE requests SET state=? WHERE rid=? AND state='sending' AND job IS NULL",(state,rid))
             raise
         return self._remember(rid,result)

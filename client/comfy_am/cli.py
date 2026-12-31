@@ -84,7 +84,7 @@ def run(a,c):
             return getattr(job,a.action)()
     else:
         job=c.submit(c.load_workflow(a.file),a.request_id)
-    return dict(request_id=job.request_id,prompt_id=job.prompt_id)
+    return dict(request_id=job.request_id,prompt_id=job.prompt_id,state=job.state)
 
 
 def main(argv=None):

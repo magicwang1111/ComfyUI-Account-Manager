@@ -86,7 +86,8 @@ def test_uncertain_upload_and_post(tmp_path):
     assert c.pending()[0]['state']=='sending'
 
 
-def test_paused_batch_resumes_with_original_reference(tmp_path):
+@pytest.mark.parametrize('refusal',['api_prompt_paused','api_ip_denied','api_key_revoked','local_device'])
+def test_paused_batch_resumes_with_original_reference(tmp_path,refusal):
     from comfy_am import outputs
     from monitor.employee_nodes import public
     link='/api/view?type=output&filename=test.mp4&subfolder=folder&token=hidden'
@@ -113,7 +114,7 @@ def test_paused_batch_resumes_with_original_reference(tmp_path):
         if path=='/am/api/prompt':
             sent.append(opts['rid'])
             if len(sent)==1:
-                raise APIError('api_prompt_paused')
+                raise APIError(refusal)
             return dict(prompt_id='job')
         if path=='/api/jobs/job':
             return dict(status='completed')
@@ -164,3 +165,56 @@ def test_reconciliation_and_upload_rejection(tmp_path):
     row=batch(c,graph,src,tmp_path/'output','2')[0]
     assert row['state']=='failed' and row['error']=='too_large'
     assert calls.count('/am/api/prompt')==1
+
+
+def test_recover_without_local_digest(tmp_path):
+    state=dict(prompt_id='j',state='accepted',detail_status='running')
+    def transport(method,path,**kwargs):
+        assert method=='GET'
+        return state
+    c=ComfyClient(transport,tmp_path/'db')
+    assert c.recover('rid').prompt_id=='j'
+    assert c.pending()==[dict(request_id='rid',prompt_id='j',state='accepted')]
+    with pytest.raises(APIError) as err:
+        c.submit({'1':{'class_type':'X'}},'rid')
+    assert err.value.data['error']=='idempotency_conflict'
+    state.update(detail_status='failed',reconciliation_required=True)
+    c.recover('rid')
+    assert c.pending()[0]['state']=='reconciliation_required'
+    state.update(detail_status='completed',reconciliation_required=False)
+    c.recover('rid')
+    assert not c.pending()
+    state.update(prompt_id=None,detail_status='reconciliation_required',state='reconciliation_required')
+    with pytest.raises(APIError) as err:
+        c.recover('other')
+    assert err.value.data['error']=='reconciliation_required'
+    assert c.pending()==[dict(request_id='other',prompt_id=None,state='reconciliation_required')]
+
+
+def test_unknown_post_then_denied_lookup_never_reposts(tmp_path):
+    src=tmp_path/'src'
+    src.mkdir()
+    for name in ('a','b','c'):
+        (src/(name+'.png')).write_bytes(b'png')
+    attempts=[]
+    def transport(method,path,**kwargs):
+        if path=='/am/api/capabilities':
+            return dict(inflight=1)
+        if path=='/am/api/uploads':
+            return []
+        if path=='/upload/image':
+            if kwargs['upload'].stem=='a':
+                raise APIError('upload_unconfirmed')
+            return dict(name='b.png')
+        if path=='/am/api/validate':
+            return dict(valid=True)
+        if path=='/am/api/prompt':
+            attempts.append(kwargs['rid'])
+            raise TimeoutError
+        assert path.startswith('/am/api/requests/')
+        raise APIError('api_ineligible')
+    c=ComfyClient(transport,tmp_path/'db')
+    for resume in (False,True):
+        rows=batch(c,{'2':dict(class_type='LoadImage',inputs={})},src,tmp_path/'out','2',resume=resume)
+        assert [r['state'] for r in rows]==['uploading','sending','new']
+        assert attempts==[rows[1]['request_id']]

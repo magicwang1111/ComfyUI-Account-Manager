@@ -369,3 +369,17 @@ async def test_workspace_definition_cache(monkeypatch):
     assert await cache.get('s','a',True)==['a',3]
     cache.invalidate('s','a')
     assert await cache.get('s','a')==['a',4]
+
+
+def test_gateway_restart_before_activation(staff):
+    auth,ctx,otp=staff
+    assert api.portal(auth,ctx,'s','u','apply',otp.now())['state']=='pending'
+    token=api.pickup(auth,ctx)['credential']
+    auth.pickup=Fernet(Fernet.generate_key())
+    assert api.portal(auth,ctx,'s','u')['state']=='expired'
+    with pytest.raises(Denied,match='activation_expired'):
+        api.pickup(auth,ctx)
+    assert api.portal(auth,ctx,'s','u','apply','')['error']=='invalid_otp'
+    headers=CIMultiDict(Authorization='Bearer '+token)
+    assert api.authorize(auth,ctx,headers,'me')[0]['eligible']
+    assert api.portal(auth,ctx,'s','u')['state']=='active'

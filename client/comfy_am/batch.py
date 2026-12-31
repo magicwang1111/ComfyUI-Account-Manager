@@ -51,7 +51,7 @@ def batch(client, template, folder, output, node, *, maximum=1, resume=False):
     maximum=min(maximum,client.capabilities()['inflight'])
     with ThreadPoolExecutor(maximum) as pool:
         active=[]
-        for row in sorted(rows,key=lambda r:r['state']=='new'):
+        for row in sorted(rows,key=lambda r:r['state'] in ('new','deferred')):
             if row['state'] in ('failed','no_outputs'):
                 continue
             if row['state']=='downloaded' and all(Path(p).is_file() for p in row['files']):
@@ -92,12 +92,13 @@ def batch(client, template, folder, output, node, *, maximum=1, resume=False):
                 active.append((row,pool.submit(finish,dict(row))))
             except APIError as exc:
                 row['error']=exc.data['error']
-                if row['state']=='sending' and row['error'] in PRE_ADMISSION:
+                if row['state']=='sending' and exc.data.get('pre_admission'):
                     row.update(state='deferred')
-                if row['state']=='uploading' and row['error'] in PRE_ADMISSION | {
-                        'uploads_limit','api_ip_denied','api_device_denied','api_scope_denied',
-                        'api_device_unverified','api_ineligible','api_key_revoked','account_restricted'}:
+                if row['state']=='uploading' and row['error'] in PRE_ADMISSION | {'uploads_limit'}:
                     row.update(state='new')
+                if row['state']=='uploading' and row['error']=='upload_unconfirmed':
+                    save()
+                    continue
                 if row['error'] in ('workflow_validation_failed','queue_full','image_dimensions','too_large','invalid_media'):
                     row['state']='failed'
                     save()
