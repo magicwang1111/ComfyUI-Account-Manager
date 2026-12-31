@@ -1,0 +1,79 @@
+{
+  "approved": true,
+  "certs": "1466c505fa4e549ca173004a63125255e03239e41897be1e061b222152362e9f",
+  "conditions": [
+    "仅限用户已授权的同步、部署和 Mac Python 版试用范围。同步审批后以本审批提交重新执行 release-check，确认主干、原正式版本和精确审批、原共享指纹及提案均一致。取得两把维护锁，授权、配置、目录、进程或依赖漂移即停止。",
+    "暂停接收新的网页和程序提交，保留在途任务及其回执，确认上传和待交接为空。只允许在不存在的专用目录首次创建随机独立密钥。核对 root 所有权、目录 0700、文件 0600、员工网关实际加载的凭据与源文件一致。禁止将凭据写入日志、环境变量值、审批材料或通用包。",
+    "恢复前后复核原绑定、资格、配置、匿名拒绝、原全局策略、进程可见文件及包摘要、员工网关进程变化和另外三服务进程不变、八实例心跳。逐笔核对暂停开始和实际切换两个时点的在途单、维护期新增受理及交付回执，期间员工自主激活或重签另行核对。"
+  ],
+  "decision": "conditional shared migration review",
+  "driver": "dd66aca7246097fea702dbca22465778b14bca5abe58bf458a2b9c101a562db9",
+  "dry": {
+    "after": "53e45b1e38f27ba7b46c00e738bedfd42bc3e453bd78b7218e78e37f921f5412",
+    "before": "2459031014ebb83a76b389f7bdae74e4346439c8c2db8c1cf59d27dcd2a390ce",
+    "binding": "63b25698393cbb67fc39088d438dc6892f12469c9c0afdfb1b41df55f746486c",
+    "cert_config": [
+      "83dac3631d6edf9b5ae979294d0612c77207cb3eea206ba5df11be8a0addfdc0",
+      "83dac3631d6edf9b5ae979294d0612c77207cb3eea206ba5df11be8a0addfdc0"
+    ],
+    "conf": "8efd5f2743658080d767ee3bc6c139e3ada24d1314b2b729e1eedb7a5b102ebf",
+    "credential": "systemd/employee-pickup.key",
+    "gateway": "375c45e3d4f3006f687571127bf47b1ffc3086f288fc1132339d3deec04115da",
+    "oldconf": "a0d5ae5eceb6df51779543e5f5a58f1e508cc1f514c499918f4e7847ba629c56",
+    "persistence_probe": "required"
+  },
+  "gate0": "1206f680a77af64f21304de9a48b066a24901b0ddb851db662f865bdc452d140",
+  "paid_calls": 0,
+  "policy": {
+    "employee_inflight": 2,
+    "employee_submit": true,
+    "maintenance_pause": false,
+    "pause_api_submit": false,
+    "programmatic_api_enabled": true,
+    "sha": "4235cee970dfbb664dd98044bbdf7c7ea445035c1bee3624fc3875691171e98b",
+    "version": 44,
+    "web_submit": true
+  },
+  "previous": "1f799522177222de90991c28c7170536190fd1be",
+  "prior": {
+    "client/comfy-am.zip": "f95ac5e93aa50a06f18793f8131e4deed9a8a09d73a56b7f1bf8341d2c4499b7",
+    "monitor/employee_http.py": "05738523343bd1b95e865190f9941911af73fbe3c57b4704259fa29137cad0d4",
+    "monitor/security/employee.py": "4c7184ceecfee1f784ec463a1dc66faf9547a285c2412487da5903522962aaf7",
+    "monitor/staff_114.py": "fc6ae82fb3af7eb979d3f18ae88dbddb5469fb649888f186360bba29a0e9f275",
+    "monitor/static/business/employee.js": "1e021213f068136ea8e34a0c0e24923f96ee00f22d49aba77b0524758b687e57"
+  },
+  "proposal": "5f01b69494ef38e87e6c8f543568a5f361bd864121cf46b965891666233de3db",
+  "real_mac": false,
+  "ref": "14e1fe53e4ccd9b41c54eb9cc8f0676a6d81cd91",
+  "review": "2bbd313188300bc655503a73a6c180016067ac66",
+  "reviewer": "Codex independent reviewer /root/review114",
+  "risk": "Mac Python 版仅限试用，实体 Mac、系统 curl 调用私钥和受影响员工实际登录或激活未验证。网页可能需重新登录。旧进程临时凭据无法转移，未领取者可能需在原设备和原 IP 重新验证。独立凭据只保护启用后的新申请，领取仍限两小时，不改变长期有效期或设备和来源校验。",
+  "rollback": "保留原目录和包摘要配置。恢复新单前发生失败，逆序恢复原目录、原摘要及 systemd 配置，必要时重启员工网关。仅允许撤销本次新建的专用领取凭据。回退会使新凭据保护的未领取票据失效，需重新验证。复核原策略、共享指纹、原授权、心跳、任务和回执后再恢复接单。状态不清时保持暂停，恢复接单后出错须另核新增业务与授权。禁止重发、整库恢复或删除订单。",
+  "scope": "仅限本次 1f79952 至 14e1fe5 提案。更换员工网关四份源码和通用 ZIP、更新双平台包摘要、新建独立领取加密凭据并由 systemd 只加载给员工网关。仅重启员工 443 网关。保持管理监控、策略、调度和八台执行实例进程及挂载。不得改变资格、绑定、证书清单、资源阈值和数据库结构。",
+  "source": "ffbea3a696a849539e30c4374d8f85a284dee4796d41583238168fa6766bf6c0",
+  "sources": {
+    "accept.py": "ec96c5aeb99fdb98d3973a59959d66f91332168ec9f8ed410e1c8b5a07ed3bb5",
+    "checklive.py": "21b8fe50a7ea3e92bf6e1072d8434d22ec38d678528efc10aab9f590b1f2e223",
+    "cohort_remote.py": "cb2cce429b1aa727cc2837c20568d8f26094ea73613bc7377316b5224e34f0ef",
+    "mac_release.py": "dd66aca7246097fea702dbca22465778b14bca5abe58bf458a2b9c101a562db9",
+    "mac_remote.py": "823d8683ec25f74ffe814e5cd6f090083d96fb99df0ec10dcdd11811da78763d",
+    "observe.py": "827bf360818b0972a119ff24815aee427adb0a9881a9f18bd863e659022449d8",
+    "orders.py": "02c06e1ffe8c3c874ee9a7bdedf5b3c3f33111809f639091bb04490fa5741c76",
+    "roster.py": "b4813e9000ffc97cfd7a5a0cb0d24bfce69276a5f295c90e68993aeb20548e2d",
+    "roster_check.py": "a33a58c5967d96a22e533ee3ef02e66bae6ad658cbe3864eaa00ea98e606f4f5"
+  },
+  "stable": "7887d9d940bb58687db89a10871419f863244f7b168fa6bc16adaeb18feceaed",
+  "staff_hash": "88bd645bd07ed4ecce905aa98a36dc48bfd1dc83d3639b4d00ed856b98ab47b8",
+  "target": {
+    "client/comfy-am.zip": "62d1b2602b5e5054c23f64cbd9a28a58669bdb64193296540a9e34336f6d5f57",
+    "monitor/employee_http.py": "45941ec70e6effb9175c4bafffa3cd153516d2c0515a86abe77627481173863d",
+    "monitor/security/employee.py": "825067111b637387d6c73bf72dfa5a42fd162527a8ce2e521a17da8d11787342",
+    "monitor/staff_114.py": "1559083c2ca4d5d6634ee96ee76fc53eb8917e82a52c786afa650430884341b2",
+    "monitor/static/business/employee.js": "04f9e9efcdd64bbe05f5b11af52d2a78ae290c3c57da4f07c761e7f77deab4b7"
+  },
+  "verification": [
+    "复核候选 2bbd313 的十五项证据与首次正式门禁，旧新冻结各 122 项、候选 79 项全过，无跳过和未批准差异。原正式八实例与依赖一致，执行代码 21 项未变。",
+    "从主干和旧正式版本重新导出并比对共享清单。通用包 86906 字节。复算驱动、远端合成脚本、双平台包摘要配置与 LoadCredential 配置，编译检查预演和正式分支。断网预演以正式服务账号导入暂存源码，使用临时独立凭据校验缺失时启动失败和两次初始化解密。未据此认定真实员工已跨重启领取。",
+    "原 14 份证书、4 名合资格员工和一份未撤销登记与绑定。原个人策略、两个服务证书名单和登记摘要均与前次迁移一致。应用入口绑定预演登记摘要，暂停后、恢复前和异常回退后均检查原登记、设备与地址。该摘要不证明实际激活。"
+  ]
+}
