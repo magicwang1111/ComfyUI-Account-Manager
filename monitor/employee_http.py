@@ -1,5 +1,7 @@
 """The 114 TLS endpoint has no forwarding proxies. Only explicit paths reach a workspace."""
 import asyncio
+from collections import OrderedDict
+import time
 import json
 import re
 import sqlite3
@@ -34,6 +36,7 @@ MESSAGES = {
     'service_unavailable':'服务暂不可用，请按原编号核对。','not_found':'未找到该记录。',
     'source_denied':'无法验证请求来源或当前网络未获准。', 'request_rate':'请求过于频繁，请稍后再试。',
     'media_request_failed':'请检查素材格式、大小、工作区和文件引用。', 'image_dimensions':'图片尺寸超出解码限制。',
+    'invalid_media':'素材格式、编码、大小、时长或遮罩参数未通过检查。',
     'too_large':'文件或请求体过大。','workflow_validation_failed':'工作流校验失败，请核对节点参数。',
     'queue_full':'队列已满，本次编号已记录为拒绝。请核对后再发起新请求。','canvas_format':'请在画布中导出 API Format。'}
 
@@ -86,6 +89,35 @@ async def definition(sock, workspace):
             if response.status!=200:
                 raise Denied('service_unavailable',503)
             return await response.json()
+
+
+class Definitions:
+    """One short-lived entry per workspace, bounded across the gateway. Never cache failures."""
+    def __init__(self):
+        self.entries=OrderedDict()
+
+    async def get(self,sock,workspace,refresh=False):
+        key=(sock,workspace)
+        now=time.monotonic()
+        entry=self.entries.get(key)
+        if not entry or entry[0]<=now or refresh:
+            task=asyncio.create_task(definition(sock,workspace))
+            entry=self.entries[key]=(now+5,task)
+            self.entries.move_to_end(key)
+            if len(self.entries)>8:
+                self.entries.popitem(last=False)
+        try:
+            return await entry[1]
+        except (Exception,asyncio.CancelledError):
+            if self.entries.get(key) is entry:
+                self.entries.pop(key)
+            raise
+
+    def invalidate(self,sock,workspace):
+        self.entries.pop((sock,workspace),None)
+
+
+DEFINITIONS=web.AppKey('employee_definitions', Definitions)
 
 
 async def cancel(job, uid):
@@ -156,7 +188,7 @@ async def route(request, auth, tracking, uploads, slots):
     if capability=='nodes':
         single = path[len('/object_info/'):]
         names = [single] if single else request.query.getall('class_type',[])
-        info = await definition(sock,workspace)
+        info = await request.app[DEFINITIONS].get(sock,workspace,request.query.get('refresh')=='1')
         data,version = await asyncio.to_thread(nodes.catalog,info,names,request.query.get('brief')=='1',request.query.get('q',''))
         if single and not data:
             raise Denied('not_found',404)
@@ -228,9 +260,16 @@ async def route(request, auth, tracking, uploads, slots):
         response = await send()
     if response.prepared:
         return response
+    if capability=='upload' and response.status==200:
+        request.app[DEFINITIONS].invalidate(sock,workspace)
     data = json.loads(response.body)
     if response.status>=400:
         code=data.get('error')
+        if capability=='upload':
+            code={413:'too_large',429:'uploads_limit',502:'service_unavailable',503:'service_unavailable',
+                  504:'service_unavailable'}.get(response.status,code)
+            if response.status==400 and code=='media_request_failed':
+                code='invalid_media'
         return error(code if isinstance(code,str) and code in MESSAGES else 'media_request_failed',response.status)
     if path.startswith('/api/jobs/'):
         job = path.split('/')[-1]

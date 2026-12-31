@@ -355,10 +355,10 @@ async def center(request):
             def latest():
                 with closing(state.store.connect()) as db:
                     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='employee_jobs'").fetchone():
-                        return []
-                return employee_jobs.find(state.store.path)
+                        return [],{}
+                return employee_jobs.find(state.store.path),employee_jobs.totals(state.store.path)
             from contextlib import closing
-            result['employee_jobs'] = await state.work(latest)
+            result['employee_jobs'],result['employee_totals'] = await state.work(latest)
         result['issuance_disabled'] = direct or bool(current())
         result['managed_gateway'] = bool(getattr(state, 'vault', None))
     return web.json_response(result, status=result.pop("status", 200), headers={"Cache-Control": "no-store"})

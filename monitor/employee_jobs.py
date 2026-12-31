@@ -86,6 +86,24 @@ def reconciliation(state,code):
         None,'unknown','unconfirmed','received','persist','arkcreate','arkpoll','timeout','response','result')
 
 
+def totals(path):
+    # Count the whole persisted request index. The task table below is intentionally paginated separately.
+    result=dict(queued=0,running=0,waiting=0,failed=0,reconciliation_required=0,hits=0)
+    with closing(connect(path)) as db:
+        for row in db.execute("""SELECT coalesce(j.status,e.state) AS phase,j.error_code,
+                count(*) AS n,sum(e.hits) AS hits,sum(e.created<?) AS overdue"""+JOIN+
+                ' GROUP BY phase,j.error_code',(time.time()-60,)):
+            phase=row['phase']
+            result['hits']+=row['hits']
+            if phase in ('queued','running','waiting','failed'):
+                result[phase]+=row['n']
+            if phase in ('worker_lost','unconfirmed_closed') or reconciliation(phase,row['error_code']):
+                result['reconciliation_required']+=row['n']
+            elif phase in ('processing','handoff','accepted'):
+                result['reconciliation_required']+=row['overdue']
+    return result
+
+
 def find(path, uid=None, *, rid=None, job=None, limit=100):
     args, where = [], []
     for name, value in [('uid',uid),('request_id',rid),('prompt_id',job)]:

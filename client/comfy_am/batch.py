@@ -98,7 +98,7 @@ def batch(client, template, folder, output, node, *, maximum=1, resume=False):
                         'uploads_limit','api_ip_denied','api_device_denied','api_scope_denied',
                         'api_device_unverified','api_ineligible','api_key_revoked','account_restricted'}:
                     row.update(state='new')
-                if row['error'] in ('workflow_validation_failed','queue_full','image_dimensions','too_large'):
+                if row['error'] in ('workflow_validation_failed','queue_full','image_dimensions','too_large','invalid_media'):
                     row['state']='failed'
                     save()
                     continue

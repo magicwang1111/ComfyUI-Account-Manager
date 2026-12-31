@@ -161,6 +161,7 @@ async def test_reservation_and_recovery(tmp_path):
     await tracker().poll()
     assert sends==[job,job] and jobs.lookup(path,'alice','run.1')['prompt_id']==job
     assert jobs.find(path,'alice')[0]['hits']==99
+    assert jobs.totals(path)['hits']==99
     with closing(pool._connect()) as db:
         assert db.execute('SELECT count(*) FROM scheduler_jobs').fetchone()[0]==1
         db.execute('CREATE TABLE employee_cancel(job TEXT PRIMARY KEY,port INTEGER)')
@@ -351,3 +352,20 @@ async def test_rejected_queue_recovery(tmp_path):
     for code in ('arkcreate','arkpoll','persist','unconfirmed','received','timeout','result'):
         assert jobs.reconciliation('failed',code)
     assert not jobs.reconciliation('failed','localparam')
+
+
+@pytest.mark.asyncio
+async def test_workspace_definition_cache(monkeypatch):
+    import asyncio
+    from monitor import employee_http as http
+    reads=[]
+    async def load(sock,workspace):
+        reads.append(workspace)
+        return [workspace,len(reads)]
+    monkeypatch.setattr(http,'definition',load)
+    cache=http.Definitions()
+    assert await asyncio.gather(*(cache.get('s','a') for _ in range(10)))==[['a',1]]*10
+    assert await cache.get('s','b')==['b',2]
+    assert await cache.get('s','a',True)==['a',3]
+    cache.invalidate('s','a')
+    assert await cache.get('s','a')==['a',4]

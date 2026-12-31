@@ -126,6 +126,8 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
         return editor_headers(response, request.path, business)
 
     app = web.Application(middlewares=[guard], client_max_size=limit)
+    if pool:
+        app[employee_http.DEFINITIONS]=employee_http.Definitions()
     pages = {'/login': 'account-manager-web/passkey.html', '/am/security/login.js':'monitor/static/login.js',
              '/account-manager/css/styles.css':'account-manager-web/css/styles.css',
              '/account-manager/assets/1.png':'account-manager-web/assets/1.png'}
@@ -178,7 +180,10 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
                 if uploads and request.method == 'POST':
                     from .canvas_media import UPLOADS
                     if request.path in UPLOADS:
-                        return await uploads.observe(request, uid, request['security']['staff_name'], slot, send)
+                        result=await uploads.observe(request, uid, request['security']['staff_name'], slot, send)
+                        if pool and result.status==200:
+                            app[employee_http.DEFINITIONS].invalidate(f'/run/am114-canvas-{slot}/editor.sock',workspace)
+                        return result
                 if tracking and request.method == 'POST' and request.path == '/api/prompt':
                     return await tracking.submit(request,uid,slot,send)
                 return await send()

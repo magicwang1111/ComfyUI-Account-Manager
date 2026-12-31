@@ -455,11 +455,13 @@ function employeePanel() {
     btn(box,'重置绑定',()=>act('employee_reset',{uid:id},'撤销全部 API 凭据并允许重新登记设备和 IP？'),true);
     btn(box,'事件',()=>showEvents(r.username));
   });
+  const all=data.employee_totals;
+  if(all && all.hits!=null) el(page,'p',`全部记录 · 排队 ${all.queued}　执行 ${all.running}　外部等待 ${all.waiting}　失败 ${all.failed}　待核对 ${all.reconciliation_required}　重复命中 ${all.hits}`);
   const tasks=data.employee_jobs||[];
   el(page,'h3',`最近 ${tasks.length} 条请求 · 重复命中 ${tasks.reduce((n,r)=>n+r.hits,0)}`);
   const totals={}; for(const r of tasks) totals[r.detail_status]=(totals[r.detail_status]||0)+1;
   el(page,'p',Object.entries(totals).map(([k,n])=>`${k} ${n}`).join('　'));
-  table(tasks.map(r=>({...r,username:data.accounts[r.uid]?.username,at:r.created,start:time(r.started_at)})),{username:'员工',source:'来源',request_id:'请求编号',prompt_id:'任务编号',at:'提交',start:'执行',worker_port:'实例',detail_status:'状态',wait_round:'等待轮次',node_id:'节点号',node_type:'节点',summary:'诊断',hits:'防重'});
+  table(tasks.map(r=>({...r,username:data.accounts[r.uid]?.username,at:r.created,start:time(r.started_at),review:r.reconciliation_required?'需核对':'',end:time(r.finished_at)})),{username:'员工',source:'来源',request_id:'请求编号',prompt_id:'任务编号',at:'提交',start:'执行',end:'结束',worker_port:'实例',detail_status:'状态',review:'核对',wait_round:'等待轮次',node_id:'节点号',node_type:'节点',summary:'诊断',hits:'防重'});
   el(page,'h3','近期拒绝 · 详细记录见安全事件');
   table(data.events.filter(e=>e.kind==='employee_denied'),{name:'员工',ip:'来源',detail:'拒绝原因',at:'时间'});
 }
