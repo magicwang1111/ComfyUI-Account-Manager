@@ -1,4 +1,4 @@
-"""普通账号直连示例，详见 docs/ComfyUI-API请求规范.md。"""
+"""普通账号直连示例，详见 docs/ComfyUI-API请求规范-220.md。"""
 import argparse
 from getpass import getpass
 import mimetypes

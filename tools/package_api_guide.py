@@ -35,9 +35,9 @@ th,td{padding:10px 14px;vertical-align:top;text-align:left;border-bottom:1px sol
 
 
 def build(destination):
-    source = (ROOT/'docs'/(GUIDE+'.md')).read_text(encoding='utf-8')
+    source = (ROOT/'docs'/(GUIDE+'-220.md')).read_text(encoding='utf-8')
     # Distribute only client documentation, without the server operations manual.
-    text = source.replace('参见[安全中心配置](security-220.md)。', '')
+    text = source.replace('参见[安全中心配置](security-220.md)。', '').replace('[新版说明](ComfyUI-API请求规范.md)', '新版说明')
     page = render(text).encode('utf-8')
     archive = destination/'ComfyUI-Workflow-API-mTLS.zip'
     html = destination/(GUIDE+'-mTLS.html')
@@ -58,7 +58,30 @@ def build(destination):
     print(html, archive, sep='\n')
 
 
+def employee_guide(destination):
+    source = (ROOT/'docs'/(GUIDE+'.md')).read_text(encoding='utf-8')
+    text, marker, _ = source.partition('\n## 开发者接口参考\n')
+    if not marker or '2 小时' not in text or any(x in text for x in ('172.16.4.220','install.cmd','COMFY_API_KEY')):
+        raise ValueError('请核对 Mac 员工说明和技术章节边界')
+    page = render(text).replace('ACCOUNT MANAGER · HTTPS / mTLS','COMFYUI · MAC').replace(
+        'ComfyUI 工作流 API 请求规范','ComfyUI API 使用说明 · Mac')
+    page = page.replace('</style>', '''
+body{max-width:800px;line-height:1.62;padding:36px 6% 52px;font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+header{font-size:12px;letter-spacing:.18em}h1{margin:.2em 0 .4em;font-size:1.9em}h2{margin:1.3em 0 .5em;padding-top:.7em;font-size:1.22em}
+a{color:#036864}strong{color:#064f51}ol,ul{padding-left:1.5em}li::marker{color:#00756d;font-weight:700}
+blockquote{margin:.55em 0;padding:.5em 1em;background:#eff8f7;border-left:3px solid #08766e}blockquote p{margin:0}
+@page{size:A4;margin:16mm 17mm} @media print{body{font-size:10.5pt;max-width:none;padding:0;print-color-adjust:exact}p,li,blockquote{break-inside:avoid}}
+</style>''')
+    destination.mkdir(parents=True, exist_ok=True)
+    html = destination/'ComfyUI-API使用说明-Mac.html'
+    with html.open('x', encoding='utf8') as out:
+        out.write(page)
+    print(html)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
-    build(parser.parse_args().destination)
+    parser.add_argument('--employee', action='store_true', help='只导出 114 Mac 员工简版')
+    args = parser.parse_args()
+    (employee_guide if args.employee else build)(args.destination)
