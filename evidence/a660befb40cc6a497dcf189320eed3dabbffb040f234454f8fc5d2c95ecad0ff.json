@@ -1,0 +1,15 @@
+{
+  "check": "worker_release",
+  "paid_calls": 0,
+  "passed": true,
+  "ref": "9cadaf8d76bc6412283aa212b7c7f0c00d28d9b0",
+  "results": {
+    "active_jobs": 0,
+    "heartbeat_pid": 980274,
+    "idle": true,
+    "release_confirmed": true,
+    "result_retrieved": true,
+    "worker_pid": 980274
+  },
+  "target": "isolated"
+}

@@ -1,0 +1,14 @@
+{
+  "check": "admin_audit",
+  "paid_calls": 0,
+  "passed": true,
+  "ref": "9cadaf8d76bc6412283aa212b7c7f0c00d28d9b0",
+  "results": {
+    "late_overwrites": 0,
+    "matched": 4,
+    "missing": 0,
+    "receipts": 4,
+    "wrong_owner": 0
+  },
+  "target": "isolated"
+}

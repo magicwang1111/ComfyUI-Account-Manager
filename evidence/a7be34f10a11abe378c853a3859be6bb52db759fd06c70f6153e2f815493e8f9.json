@@ -1,0 +1,21 @@
+{
+  "check": "billing",
+  "paid_calls": 0,
+  "passed": true,
+  "ref": "9cadaf8d76bc6412283aa212b7c7f0c00d28d9b0",
+  "results": {
+    "charge_ids": [
+      "55657cf43a4b003266d28cfc8787766c9f20c0021c2ca0399ad1af347e903400",
+      "56e1a431cf1a1a66bf545464c178bd37abf8699c0af49253c0b888163efb69bb",
+      "01d489aa4851b679c30c24c47161f374a18408dbdf679c1d33f5639ccda7e149"
+    ],
+    "duplicate_charges": 0,
+    "receipt_ids": [
+      "86a3764c6d361053572841d1942ef90566aede6ce52c93b50ffdc3a5b6ad3d54",
+      "095fec3b6a2da71dea7ff93a36b77fd6c85d59341d85ecb9c89a672fae1fd91c",
+      "440f00a0e7deb65efea46ba6ae7ee081fec7c197f02883153c0d639316ef8681"
+    ],
+    "same_node_calls": 3
+  },
+  "target": "isolated"
+}

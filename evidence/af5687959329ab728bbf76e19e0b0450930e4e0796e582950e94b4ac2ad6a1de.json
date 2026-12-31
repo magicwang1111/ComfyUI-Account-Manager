@@ -1,0 +1,14 @@
+{
+  "check": "linux_transfer",
+  "paid_calls": 0,
+  "passed": true,
+  "ref": "9cadaf8d76bc6412283aa212b7c7f0c00d28d9b0",
+  "results": {
+    "download_sha256": "c5eabff4f3749a1070efa4dff4a00e0d86300bed04c97729a29cf3d685a5fb51",
+    "permissions_verified": true,
+    "received_bytes": 4989,
+    "source_bytes": 4989,
+    "source_sha256": "c5eabff4f3749a1070efa4dff4a00e0d86300bed04c97729a29cf3d685a5fb51"
+  },
+  "target": "isolated"
+}
