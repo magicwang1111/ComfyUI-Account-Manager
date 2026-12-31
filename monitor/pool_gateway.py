@@ -7,7 +7,7 @@ import time
 
 import aiohttp
 
-from . import editor_identity
+from . import editor_identity, employee_jobs
 from .canvas_tracking import BATCH, Tracker, observe
 from .security import Denied
 from .store import monitor_connection
@@ -27,11 +27,14 @@ def admin_limit(auth, uid):
     return current == uid and editor_identity.enabled(record['username'])
 
 
-async def enqueue(job, uid, slot, exempt, path=SOCKET):
+async def enqueue(job, uid, slot, exempt, path=SOCKET, *, source="web"):
+    data = dict(job=job, owner=uid, slot=slot, exempt=exempt)
+    if source != "web":
+        data["source"] = source
     async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=path),
             timeout=aiohttp.ClientTimeout(total=4), cookie_jar=aiohttp.DummyCookieJar()) as client:
         async with client.post('http://localhost/enqueue', allow_redirects=False,
-                json=dict(job=job, owner=uid, slot=slot, exempt=exempt)) as response:
+                json=data) as response:
             if response.status != 200 or not 0 < (response.content_length or 0) <= 128:
                 return False
             return await response.json() == {'job': job}
@@ -43,10 +46,13 @@ class PoolTracker(Tracker):
         super().__init__(path, read)
         self.auth = auth
         self.post = post
+        employee_jobs.install(path)
 
     def update(self, prompt_id, data, now):
         with closing(monitor_connection(self.path)) as db, db:
             if data['status'] in ('rejected', 'acknowledged'):
+                state = 'accepted' if data['status']=='acknowledged' else 'rejected'
+                db.execute('UPDATE employee_jobs SET state=? WHERE prompt_id=?', (state,prompt_id))
                 db.execute('DELETE FROM canvas_pending WHERE prompt_id=?', (prompt_id,))
             elif data['status'] == 'missing':
                 db.execute('UPDATE canvas_pending SET missing_since=coalesce(missing_since,?),due=? WHERE prompt_id=?',
@@ -70,7 +76,8 @@ class PoolTracker(Tracker):
                     await asyncio.to_thread(self.update, job, state, time.time())
                     return
             exempt = await asyncio.to_thread(admin_limit, self.auth, uid)
-            if await self.post(job, uid, slot, exempt):
+            api = await asyncio.to_thread(employee_jobs.is_api, self.path, job)
+            if await self.post(job, uid, slot, exempt, **({'source':'api'} if api else {})):
                 await asyncio.to_thread(self.update, job, {'status': 'acknowledged'}, time.time())
                 return
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, sqlite3.Error, ValueError, RecursionError):

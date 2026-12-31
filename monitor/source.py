@@ -133,7 +133,7 @@ class Source:
         for row in rows:
             result = diagnose(row["status"], row.get("diagnostic_error"), row.get("wait_round") or 0, context=row)
             row["diagnostic"] = result
-            if row["status"] == "failed" and row.get("ingress_port") == 443 and row.get("request_source") == "web":
+            if row["status"] == "failed" and row.get("ingress_port") == 443 and row.get("request_source") in ("web", "api"):
                 raw = row.get("diagnostic_error")
                 if type(raw) is str and len(raw) <= 512 and raw.startswith('pool.v1 '):
                     try:

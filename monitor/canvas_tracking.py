@@ -301,8 +301,10 @@ class Tracker:
                 started_at=started,finished_at=finished)],now)
 
     async def submit(self,request,uid,slot,send):
-        prompt_id=str(uuid.uuid4())
-        await asyncio.to_thread(self.reserve,prompt_id,uid,slot)
+        prompt_id = request.get('employee_reservation')
+        if not prompt_id:
+            prompt_id=str(uuid.uuid4())
+            await asyncio.to_thread(self.reserve,prompt_id,uid,slot)
         request['canvas_prompt_id']=prompt_id
         try:
             response=await send()

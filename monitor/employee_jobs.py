@@ -1,0 +1,94 @@
+"""A durable request reservation shares the canvas outbox writer transaction."""
+from contextlib import closing
+import hashlib
+import json
+import re
+import sqlite3
+import time
+import uuid
+
+from .security import Denied
+
+SCHEMA = '''CREATE TABLE IF NOT EXISTS employee_jobs(
+ uid TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL, prompt_id TEXT UNIQUE NOT NULL,
+ key_tag TEXT NOT NULL, device_tag TEXT NOT NULL, created REAL NOT NULL, state TEXT NOT NULL,
+ hits INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(uid,request_id));
+ CREATE INDEX IF NOT EXISTS employee_recent ON employee_jobs(uid,created);
+'''
+ID = r'[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,127}'
+JOIN = ''' FROM employee_jobs e LEFT JOIN jobs j ON j.prompt_id=e.prompt_id AND j.owner_id=e.uid '''
+FIELDS = '''SELECT e.uid,e.request_id,e.prompt_id,e.created,e.key_tag,e.device_tag,e.hits,e.state,
+ j.status,j.worker_port,j.started_at,j.finished_at,j.wait_round,j.disk_wait,j.node_id,j.node_type,
+ j.reason_code,j.summary,j.suggestion,j.error_code,j.last_checked_at'''
+
+
+def connect(path):
+    db = sqlite3.connect(path, timeout=8)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def install(path):
+    with closing(connect(path)) as db:
+        db.executescript(SCHEMA)
+
+
+def reserve(path, identity, slot, rid, body, limit):
+    if not re.fullmatch(ID, rid):
+        raise Denied('invalid_request_id', 400)
+    uid = identity['uid']
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, allow_nan=False, separators=(',', ':')).encode()).hexdigest()
+    with closing(connect(path)) as db, db:
+        db.execute('PRAGMA synchronous=FULL')
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute('SELECT * FROM employee_jobs WHERE uid=? AND request_id=?', (uid,rid)).fetchone()
+        if row:
+            if row['digest'] != digest:
+                raise Denied('idempotency_conflict', 409)
+            db.execute('UPDATE employee_jobs SET hits=hits+1 WHERE prompt_id=?', (row['prompt_id'],))
+            return row['prompt_id'], False
+        # Missing monitor evidence counts against the cap, including externally waiting orders.
+        count = db.execute('SELECT count(*)'+JOIN+""" WHERE e.uid=? AND e.state!='rejected' AND
+                (j.status IS NULL OR j.status NOT IN ('completed','failed','cancelled'))""", (uid,)).fetchone()[0]
+        if count >= limit:
+            raise Denied('api_inflight_limit', 429)
+        job, now = str(uuid.uuid4()), time.time()
+        db.execute("INSERT INTO employee_jobs VALUES(?,?,?,?,?,?,?,'processing',0)",
+                   (uid,rid,digest,job,identity['key'],identity['device'],now))
+        db.execute('INSERT INTO canvas_pending VALUES(?,?,?,?,?,NULL)', (job,uid,slot,now,now+5))
+        return job, True
+
+
+def is_api(path, job):
+    with closing(connect(path)) as db:
+        return bool(db.execute('SELECT 1 FROM employee_jobs WHERE prompt_id=?', (job,)).fetchone())
+
+
+def find(path, uid=None, *, rid=None, job=None, limit=100):
+    args, where = [], []
+    for name, value in [('uid',uid),('request_id',rid),('prompt_id',job)]:
+        if value is not None:
+            args.append(value)
+            where.append('e.'+name+'=?')
+    sql = FIELDS+JOIN+(' WHERE '+' AND '.join(where) if where else '')+' ORDER BY e.created DESC LIMIT ?'
+    with closing(connect(path)) as db:
+        rows = [dict(row) for row in db.execute(sql, (*args,limit))]
+    for row in rows:
+        state = row['status'] or row['state']
+        if state=='processing' and time.time()-row['created']>60 or state=='worker_lost':
+            state='reconciliation_required'
+        row['detail_status'] = ('waiting_external' if state=='waiting' else 'waiting_disk' if row['disk_wait'] and
+                                state=='queued' else 'resuming' if row['wait_round'] and state=='queued' else state)
+        row['cancellable'] = state=='queued' and not row['wait_round'] and not row['started_at']
+        row['source'] = 'api'
+    return rows
+
+
+def lookup(path, uid, rid):
+    rows = find(path,uid,rid=rid)
+    if not rows:
+        raise Denied('request_not_found', 404)
+    row = rows[0]
+    known = row['state']=='accepted' or row['status'] is not None
+    return dict(request_id=rid, prompt_id=row['prompt_id'] if known else None,
+                state='accepted' if known else row['detail_status'], retryable=False)

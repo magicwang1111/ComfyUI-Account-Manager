@@ -110,3 +110,61 @@ def test_registration_revoked(staff):
         assert api.current(db,'u') is None
     with pytest.raises(Denied):
         api.authorize(auth,ctx,headers,'me')
+
+
+@pytest.mark.asyncio
+async def test_reservation_and_recovery(tmp_path):
+    from contextlib import closing
+    from monitor import employee_jobs as jobs, pool_gateway, canvas_tracking
+    from monitor.store import Store as Index
+    from deploy import pool_dispatch
+    from test_pool_dispatch import scheduler
+    path = Index(tmp_path/'monitor.sqlite3').path
+    canvas_tracking.install(path)
+    pool = scheduler.SchedulerStore(tmp_path/'scheduler.sqlite3')
+    ident = dict(uid='alice',key='tag',device='device')
+    sends = []
+    async def post(job, uid, slot, exempt, source):
+        pool_dispatch.admit(pool, job, uid, slot, exempt, source)
+        sends.append(job)
+        if len(sends)==1:
+            raise TimeoutError
+        return True
+    async def read(slot, job):
+        return {'status':'queued'}
+    def tracker():
+        return pool_gateway.PoolTracker(path, None, post=post, read=read)
+    t = tracker()
+    def issue(i):
+        return jobs.reserve(path,ident,2,'run.1',{'prompt':{'1':True}},1)
+    with ThreadPoolExecutor(24) as threads:
+        result = list(threads.map(issue,range(100)))
+    job = result[0][0]
+    assert len({r[0] for r in result})==1 and sum(r[1] for r in result)==1
+    with pytest.raises(Denied,match='conflict'):
+        jobs.reserve(path,ident,2,'run.1',{},1)
+    with pytest.raises(Denied,match='limit'):
+        jobs.reserve(path,ident,2,'run.2',{},1)
+    assert jobs.lookup(path,'alice','run.1')['state']=='processing'
+    with pytest.raises(Denied,match='not_found'):
+        jobs.lookup(path,'bob','run.1')
+    t.update(job, {'status':'missing'}, time.time())
+    assert jobs.lookup(path,'alice','run.1')['state']=='processing'
+    await t.transfer(job,'alice',2,True)
+    with closing(jobs.connect(path)) as db, db:
+        db.execute('UPDATE canvas_pending SET due=0')
+    await tracker().poll()
+    await tracker().poll()
+    assert sends==[job,job] and jobs.lookup(path,'alice','run.1')['prompt_id']==job
+    assert jobs.find(path,'alice')[0]['hits']==99
+    with closing(pool._connect()) as db:
+        assert db.execute('SELECT count(*) FROM scheduler_jobs').fetchone()[0]==1
+        db.execute('CREATE TABLE employee_cancel(job TEXT PRIMARY KEY,port INTEGER)')
+    assert pool.get_job(job)['request_source']=='api'
+    assert pool_dispatch.cancel_fresh(pool,job,'bob') is None
+    assert pool_dispatch.cancel_fresh(pool,job,'alice')==8181
+    assert pool.get_job(job)['status']=='cancelled'
+    with closing(pool._connect()) as db:
+        db.execute("UPDATE scheduler_jobs SET status='queued',wait_round=1")
+    assert not pool_dispatch.cancel_fresh(pool,job,'alice')
+    assert jobs.reserve(path,ident,2,'run.2',{'prompt':{'1':True}},2)[0]!=job
