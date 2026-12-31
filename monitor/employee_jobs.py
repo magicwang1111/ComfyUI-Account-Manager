@@ -51,6 +51,14 @@ def content_digest(body):
     return hashlib.sha256(encoded).hexdigest()
 
 
+def check_limit(db,uid,limit):
+    # Missing monitor evidence counts against the cap, including externally waiting orders.
+    count = db.execute('SELECT count(*)'+JOIN+""" WHERE e.uid=? AND (j.status IS NOT NULL OR e.state NOT IN ('rejected','queue_full','completed','cancelled','failed','unconfirmed_closed')) AND
+            (j.status IS NULL OR j.status NOT IN ('completed','failed','cancelled'))""", (uid,)).fetchone()[0]
+    if count >= limit:
+        raise Denied('api_inflight_limit', 429)
+
+
 def reserve(path, identity, slot, rid, body, limit, *, digest=None):
     check_id(rid)
     uid = identity['uid']
@@ -64,11 +72,7 @@ def reserve(path, identity, slot, rid, body, limit, *, digest=None):
                 raise Denied('idempotency_conflict', 409)
             db.execute('UPDATE employee_jobs SET hits=hits+1 WHERE prompt_id=?', (row['prompt_id'],))
             return row['prompt_id'], False
-        # Missing monitor evidence counts against the cap, including externally waiting orders.
-        count = db.execute('SELECT count(*)'+JOIN+""" WHERE e.uid=? AND (j.status IS NOT NULL OR e.state NOT IN ('rejected','queue_full','completed','cancelled','failed','unconfirmed_closed')) AND
-                (j.status IS NULL OR j.status NOT IN ('completed','failed','cancelled'))""", (uid,)).fetchone()[0]
-        if count >= limit:
-            raise Denied('api_inflight_limit', 429)
+        check_limit(db,uid,limit)
         job, now = str(uuid.uuid4()), time.time()
         db.execute("INSERT INTO employee_jobs VALUES(?,?,?,?,?,?,?,'processing',0)",
                    (uid,rid,digest,job,identity['key'],identity['device'],now))

@@ -454,6 +454,8 @@ class ResourceGate:
         for k, v in changes.items():
             if k not in allowed or type(v) is not int or not allowed[k][1] <= v <= allowed[k][2]:
                 raise ValueError(k)
+        if self.employee_pool and not owner and changes.get('workers',0)>=8:
+            raise ValueError('workers')
         with self.store.connect(True) as db:
             if clear and owner:
                 db.execute('DELETE FROM direct_cooling WHERE owner=?', (owner,))
@@ -463,10 +465,20 @@ class ResourceGate:
                 db.execute('INSERT OR REPLACE INTO direct_settings VALUES(?,?)', (owner, json.dumps(value)))
             self.store.event(db, actor, owner, None, 'direct_clear' if clear else 'direct_config', changes)
 
+    def queue_reader(self):
+        db = sqlite3.connect(self.scheduler.database, timeout=.2)
+        if self.employee_pool:
+            # Read-only projection local to the policy connection. Never add pool jobs to
+            # main.scheduler_direct: pre-upgrade dispatchers cannot claim such markers.
+            db.execute("CREATE TEMP VIEW scheduler_direct AS SELECT prompt_id FROM main.scheduler_jobs "
+                       "WHERE ingress_port=443 AND request_source='api' AND status IN ('running','waiting','queued')")
+        db.execute('BEGIN')
+        return db
+
     def queue(self, *, sample=False):
         if not self.scheduler:
             return dict(queued=0, running=0, idle=None, reserved=0)
-        with closing(sqlite3.connect(self.scheduler.database, timeout=.2)) as db:
+        with closing(self.queue_reader()) as db:
             if sample:
                 self.workers = diag.workers(db,self.clock())
             counts = dict(db.execute("SELECT status,count(*) FROM scheduler_jobs WHERE NOT EXISTS (SELECT 1 FROM scheduler_direct d WHERE d.prompt_id=scheduler_jobs.prompt_id) AND status IN ('running','queued') GROUP BY status"))
@@ -628,7 +640,7 @@ class ResourceGate:
         uploads = sum(r['kind'] == 'upload' for r in active) + int(kind == 'upload')
         if kind in ('upload', 'probe') and live.get('processing', 0) and uploads+live['processing'] > c['heavy']:
             return 'api_processing_busy'
-        reserve = int(self.employee_pool and kind=='prompt')
+        reserve = 9 if self.employee_pool and kind=='prompt' else 0
         # Pool audio can reach 256 MiB. Budget input, probe and final copy.
         if live['free'] - live['reserved'] - uploads*(.75 if self.employee_pool else 48/1024) - reserve <= c['disk']:
             return 'api_disk_reservation_failed'
@@ -724,8 +736,8 @@ class ResourceGate:
                     request.update(interval=c['task_interval'],elapsed=round(now-last,3))
                     return deny('api_task_rate_limited', last+c['task_interval']-now)
                 if kind == 'prompt':
-                    with closing(sqlite3.connect(self.scheduler.database,timeout=.2)) as queue:
-                        if reason := self.queue_limit(queue, owner, c, pending):
+                    with closing(self.queue_reader()) as queue:
+                        if reason := self.queue_limit(queue, owner, c, pending, pool=self.employee_pool):
                             return deny(reason)
             elif kind == 'download':
                 if own >= c['user_downloads']:
@@ -746,11 +758,12 @@ class ResourceGate:
             db.execute('INSERT INTO direct_calls VALUES(?,?,?,?,?,0)', (key, owner, kind, now, now+180))
             grant = dict(key=key, config=c)
             if self.employee_pool:
+                grant['upload_interval'] = max(60,self.store._config(db)['api_upload_interval_seconds'],user.get('interval',0))
                 grant['permissions'] = {k:bool(user.get(k,1)) for k in ('upload','download','prompt','query')}
             return grant
 
     @staticmethod
-    def queue_limit(db, owner, c, pending=()):
+    def queue_limit(db, owner, c, pending=(), *, pool=False):
         total, own = db.execute("SELECT count(*),coalesce(sum(owner_id=?),0) FROM scheduler_jobs "
                                 "JOIN scheduler_direct USING(prompt_id) WHERE status='queued'", (owner,)).fetchone()
         # A gateway handoff may be durable before the dispatcher has acknowledged it.
@@ -758,6 +771,12 @@ class ResourceGate:
             if not db.execute('SELECT 1 FROM scheduler_jobs WHERE prompt_id=?', (job,)).fetchone():
                 total += 1
                 own += int(user == owner)
+        if pool:
+            # External waits release a worker, never the global in-flight budget.
+            active = db.execute("SELECT count(*) FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
+                                "WHERE status IN ('running','waiting')").fetchone()[0]
+            if total + active >= c['waiting'] + c['tasks']:
+                return 'api_global_queue_full'
         if own >= c['user_waiting']:
             return 'api_user_queue_full'
         if total >= c['waiting']:
@@ -877,7 +896,7 @@ class ResourceGate:
                 oldest = min(web, key=lambda r:r['started'])
                 message += f" · 最早上传 {oldest['port'] or '未知端口'} · 已持续 {max(0,int(now-oldest['started']))} 秒"
         if self.scheduler:
-            with closing(sqlite3.connect(self.scheduler.database, timeout=.2)) as db:
+            with closing(self.queue_reader()) as db:
                 active.extend(dict(kind=status, owner=uid) for uid,status in db.execute(
                     "SELECT owner_id,status FROM scheduler_jobs JOIN scheduler_direct USING(prompt_id) "
                     "WHERE status IN ('running','queued')"))
@@ -887,7 +906,13 @@ class ResourceGate:
         else:
             activity=diag.web_activity(health)
         writers = diag.writer_report(self.monitor_dir, now, self.database_paths)
+        fields = FIELDS
+        if self.employee_pool:
+            fields = dict(FIELDS,workers=(3,0,7,'至少为网页保留的实例数'),
+                          heavy=(1,1,4,'API 上传与执行合计上限'),
+                          isolate=(1,0,1,'独立进程检查（1 开 / 0 关）'),
+                          read=(20,1,100,'检查输入读取 MiB/s'),write=(10,1,100,'检查输入及素材写入 MiB/s'))
         return dict(employee_pool=self.employee_pool,prompts=prompts,writers=writers,web_activity=activity,web_usage=web_usage,report=self.report,health=health,server_at=now,
                     hits=diag.conditions(m,config,now), missing=self.missing if not m else '',
-                    sampler_pid=self.sampler_pid, config=config, fields=FIELDS, accounts=accounts, metrics=m, active=active,
+                    sampler_pid=self.sampler_pid, config=config, fields=fields, accounts=accounts, metrics=m, active=active,
                     warning=message or (ERRORS[reason][1] if reason else ''), cooling=cooling, stats=stats, denials=denials)

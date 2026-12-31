@@ -64,8 +64,7 @@ def admit(store, job, owner, slot, exempt, source='web'):
     check(not exempt or owner.startswith('editor:') and valid_job(owner[7:]))
     item = (0, job, {}, {'home': slot}, [], {})
     try:
-        store.enqueue(item, owner, 443, concurrency_exempt=exempt, resource_class='api', request_source=source,
-                      **({'pool_api':True} if source=='api' else {}))
+        store.enqueue(item, owner, 443, concurrency_exempt=exempt, resource_class='api', request_source=source)
     except sqlite3.IntegrityError:
         row = store.get_job(job)
         check(row and row['owner_id'] == owner and home_port(row) == 8179 + slot
@@ -105,7 +104,8 @@ class PolicyConnection(http.client.HTTPConnection):
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.settimeout(.35)
-        self.sock.connect('/run/am114-admission/gate.sock')
+        self.sock.connect('/run/am114-admission-test/gate.sock' if os.getenv('AM114_ACCEPTANCE')=='1'
+                          else '/run/am114-admission/gate.sock')
         check(peer(self.sock)[1] == os.geteuid())
 
 
@@ -135,8 +135,9 @@ class PoolGuard:
                      AND NEW.status IN ('completed','failed','cancelled','worker_lost') BEGIN
                     DELETE FROM scheduler_disk_reservations WHERE prompt_id=NEW.prompt_id;
                 END;
-                INSERT OR IGNORE INTO scheduler_direct SELECT prompt_id FROM scheduler_jobs
-                    WHERE ingress_port=443 AND request_source='api' AND status IN ('queued','running','waiting');
+                INSERT OR IGNORE INTO scheduler_disk_reservations(prompt_id,remaining)
+                    SELECT prompt_id,9663676416 FROM scheduler_jobs WHERE ingress_port=443 AND request_source='api'
+                    AND (status IN ('running','waiting') OR (status='queued' AND wait_round>0));
             """)
         store.pool_guard = self
 
@@ -151,7 +152,8 @@ class PoolGuard:
         try:
             self.rules = self.read()
             self.delivery = self.rules['config']['delivery']
-        except (OSError, http.client.HTTPException, ValueError):
+        except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError):
+            self.rules = None
             self.next_try = time.monotonic()+1
             LOG.warning('Employee admission unavailable, holding new API claims')
 
@@ -171,15 +173,16 @@ class PoolGuard:
                 return False
             if not self.capacity(db, job['owner_id'], c, now, rules['uploads'], rules['web'], pool=True, resume=resume):
                 return False
-            # Hold one GiB per order through external waits. Terminal status releases it atomically.
+            # MAX_TOTAL (8 GiB) plus metadata. Hold through external waits until terminal commit.
             pid = job['prompt_id']
             gib = 1 << 30
             other = db.execute('SELECT coalesce(sum(remaining),0) FROM scheduler_disk_reservations '
                                'WHERE prompt_id<>?', (pid,)).fetchone()[0]
-            if shutil.disk_usage(self.root).free-other-gib <= (10 if resume else c['disk'])*gib:
+            reservation = 9*gib
+            if shutil.disk_usage(self.root).free-other-reservation <= (10 if resume else c['disk'])*gib:
                 db.execute("UPDATE scheduler_jobs SET disk_wait='磁盘空间不足，等待释放空间' WHERE prompt_id=?", (pid,))
                 return False
-            db.execute('INSERT OR IGNORE INTO scheduler_disk_reservations(prompt_id,remaining) VALUES(?,?)', (pid,gib))
+            db.execute('INSERT OR IGNORE INTO scheduler_disk_reservations(prompt_id,remaining) VALUES(?,?)', (pid,reservation))
             db.execute('UPDATE scheduler_jobs SET disk_wait=NULL WHERE prompt_id=?', (pid,))
             return True
         except (KeyError, TypeError, ValueError, OSError):
@@ -287,6 +290,8 @@ class Dispatch:
         if guard and first.startswith('worker/result/'):
             row = await asyncio.to_thread(self.store.get_job,first.split('/')[-1])
             if row['request_source']=='api':
+                with suppress(OSError,http.client.HTTPException,ValueError,KeyError,TypeError):
+                    guard.delivery = (await asyncio.to_thread(guard.read))['config']['delivery']
                 rate = guard.delivery << 20
         timeout = aiohttp.ClientTimeout(total=600+((9<<30)/rate if rate else 0), connect=6, sock_read=90)
         headers = {'X-Claim': claim, 'X-Round': str(generation)}

@@ -16,6 +16,7 @@ from aiohttp import web
 
 from . import canvas_accounts, canvas_business, canvas_114, canvas_media, employee_jobs as jobs, employee_nodes as nodes
 from .pool_gateway import SOCKET
+from . import employee_limits
 from .security import Denied, employee
 
 GET = {'/am/api/me':'me', '/am/api/capabilities':'me', '/am/uploads/limits':'upload',
@@ -28,6 +29,8 @@ WINDOWS_PACKAGE = Path(__file__).resolve().parents[1]/'client/comfy-am.zip'
 WEB_PACKAGES = {'/am/employee/tool':'windows', '/am/employee/mac':'mac'}
 CLIENT_ROUTES = {'/am/api/client/windows':'windows', '/am/api/client/mac':'mac'}
 MESSAGES = {
+    'api_global_queue_full':'全机 API 排队已满，请稍后再试。',
+    'api_resource_monitor_unavailable':'资源保护服务暂时不可用，请稍后核对原请求。',
     'maintenance_paused':'系统正在更新，本次新订单未受理。已提交的任务会继续处理，请在维护结束后再提交。',
     'windows_unavailable':'Windows 免安装版暂不可用，请稍后再试。',
     'mac_unavailable':'Mac 免安装版暂不可用，请稍后再试。',
@@ -114,7 +117,7 @@ async def web_download(request, auth, sid, uid):
                         headers={'Content-Disposition':'attachment; filename='+filename,'Cache-Control':'no-store'})
 
 
-async def portal(request, auth, sid, uid):
+async def portal(request, auth, sid, uid, limits=None):
     if request.query_string:
         raise Denied('invalid_request',400)
     data = {}
@@ -133,6 +136,12 @@ async def portal(request, auth, sid, uid):
         raise Denied('invalid_request',400)
     result = await asyncio.to_thread(employee.portal,auth,request['security'],sid,uid,**data)
     if result.get('state') in ('pending','active') and result.get('device_match'):
+        if limits:
+            try:
+                status = await limits.call('status',uid)
+                result['submit'] = result['submit'] and status['submit']
+            except Denied as exc:
+                result.update(submit=False,resource_error=exc.reason)
         result['client_sha256'] = {os_name:package_digest(os_name) for os_name in CLIENT_ROUTES.values()}
     return web.json_response(result,status=result.pop('status',200))
 
@@ -226,24 +235,37 @@ async def route(request, auth, tracking, uploads, slots):
             raise Denied('api_scope_denied')
         return web.json_response(await asyncio.to_thread(employee.pickup,auth,ctx))
     capability = scope(method,path)
+    limits = getattr(tracking,'limits',None)
     identity,p = await asyncio.to_thread(employee.authorize,auth,ctx,request.headers,capability,
-                                       preview=capability=='submit')
+                                       preview=capability=='submit' or bool(limits and capability=='me'))
     uid = request['user_id'] = identity['uid']
     request['employee_identity'] = identity
     auth.store.traffic.acquire(request,{**p,'mode':'enforce'},False,path.lstrip('/'))
     if any(k.lower() in ('key','api_key','token','authorization') for k in request.query):
         raise Denied('invalid_request',400)
+    lease = None
+    if limits and capability!='submit':
+        lease = await limits.admit(request,employee_limits.channel(path))
+        if capability=='me':
+            identity,p = await asyncio.to_thread(employee.authorize,auth,ctx,request.headers,capability)
+        identity['submit'] = identity['submit'] and lease.grant['submit']
     if path=='/am/api/me':
         return web.json_response(identity)
     if path=='/am/api/capabilities':
+        if lease:
+            p = dict(p,web_upload=p['web_upload'] and lease.grant['permissions']['upload'],
+                     web_view=p['web_view'] and lease.grant['permissions']['download'])
         return web.json_response(dict(submit=identity['submit'],inflight=p['employee_inflight'],
-            validation='static',idempotency=True,media=['image','audio','video'],mask=p['web_upload'] and p['web_view'],
+            validation='static',idempotency=True,intervals=lease.grant['intervals'] if lease else {},media=['image','audio','video'],mask=p['web_upload'] and p['web_view'],
             upload=p['web_upload'],view=p['web_view'],history=p['web_history'],cancel='fresh_queued_only'))
     if path.startswith('/am/api/requests/'):
         return web.json_response(await asyncio.to_thread(jobs.lookup,tracking.path,uid,path.split('/')[-1]))
     if capability=='cancel':
         return await cancel(path.split('/')[-2],uid)
     if path=='/am/uploads/limits':
+        if lease:
+            return web.json_response(dict(lease.grant['limits'],audio=canvas_media.MAX_FILE,
+                                          pixels=min(4096**2,lease.grant['pixels'])))
         return web.json_response(dict(image=canvas_media.MAX_FILE,video=canvas_media.MAX_FILE,
                                       audio=canvas_media.MAX_FILE,pixels=4096**2))
     slot, workspace = await asyncio.to_thread(canvas_accounts.account,uid,slots=slots)
@@ -299,7 +321,14 @@ async def route(request, auth, tracking, uploads, slots):
             if current['uid']!=uid:
                 raise Denied('api_device_denied')
             return jobs.reserve(tracking.path,current,slot,rid,raw,policy['employee_inflight'],digest=digest)
-        job,fresh=await asyncio.to_thread(employee.authorize,auth,ctx,request.headers,'submit',reserve=admit)
+        def commit():
+            return employee.authorize(auth,ctx,request.headers,'submit',reserve=admit)
+        if limits:
+            job,fresh=await limits.reserve(request,tracking,rid,digest,p['employee_inflight'],commit)
+            if fresh:
+                request['resource_lease'].audit.update(prompt_id=job,nodes=len(body['prompt']))
+        else:
+            job,fresh=await asyncio.to_thread(commit)
         if not fresh:
             result = await asyncio.to_thread(jobs.lookup,tracking.path,uid,rid)
             if result['state']=='queue_full':
@@ -353,6 +382,18 @@ async def route(request, auth, tracking, uploads, slots):
 
 
 async def guarded(request, auth, tracking, uploads, slots):
+    status=500
+    try:
+        response=await _guarded(request,auth,tracking,uploads,slots)
+        status=response.status
+        return response
+    finally:
+        lease=request.get('resource_lease')
+        if lease:
+            await lease.close(status)
+
+
+async def _guarded(request, auth, tracking, uploads, slots):
     response=None
     try:
         response=await route(request,auth,tracking,uploads,slots)
@@ -366,6 +407,11 @@ async def guarded(request, auth, tracking, uploads, slots):
         except (ValueError,KeyError,TypeError):
             response=None
             raise Denied('service_unavailable',503) from None
+    except employee_limits.Refusal as exc:
+        reason,status=exc.reason,exc.status
+        response=web.json_response(dict(error=reason,message=exc.message,retryable=exc.delay>0,
+                                        retry_after=exc.delay,pre_admission=request.path=='/am/api/prompt'),status=status,
+            headers={'Cache-Control':'no-store',**({'Retry-After':str(exc.delay)} if exc.delay else {})})
     except Denied as exc:
         reason,status = exc.reason,exc.status
     except web.HTTPException as exc:

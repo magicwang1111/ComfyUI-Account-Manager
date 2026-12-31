@@ -153,6 +153,14 @@ def application(root, config, monitor_uid):
             raise web.HTTPForbidden()
         data = await request.json()
         kind = request.match_info['kind']
+        if kind == 'employee_policy' and pool:
+            def access():
+                with leases.connect() as db:
+                    c = sampler_gate.settings(db)
+                    accounts = {owner:json.loads(raw) for owner,raw in db.execute(
+                        "SELECT owner,value FROM direct_settings WHERE owner<>''")}
+                    return dict(enabled=c['enabled'],prompt=c['prompt_enabled'],accounts=accounts)
+            return web.json_response(await asyncio.to_thread(access))
         if kind == 'upload_config' and pool:
             settings = await asyncio.to_thread(leases.config)
             return web.json_response({k:v for k,v in settings.items() if k.startswith('upload_')})

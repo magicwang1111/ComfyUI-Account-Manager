@@ -12,7 +12,8 @@ import subprocess
 
 from aiohttp import web
 
-SOCKET = '/run/am114-admission/gate.sock'
+SOCKET = ('/run/am114-admission-test/gate.sock' if os.getenv('AM114_ACCEPTANCE')=='1'
+          else '/run/am114-admission/gate.sock')
 KINDS = {'prompt', 'upload', 'download', 'history', 'poll', 'metadata'}
 
 
@@ -67,11 +68,12 @@ def operate(gate, errors, action, data):
             return dict(result,status=status,message=message)
         c = result['config']
         return dict(key=result['key'],limits=c.get('limits') or gate.store.media_limits(),
+                    probe={k:c[k] for k in ('isolate','cores','ram','read','write')},
                     pixels=c['pixels']*1000000,rate=int((1<<20)*min(c['speed']/c['user_downloads'],
                                                                      c['total_speed']/c['downloads'])),
                     submit=bool(c['prompt_enabled'] and result['permissions']['prompt']),
                     permissions=result['permissions'],
-                    intervals={k:c[k] for k in ('task_interval','history','poll','queries')})
+                    intervals=dict(upload=result['upload_interval'],**{k:c[k] for k in ('task_interval','history','poll','queries')}))
     key = data['key']
     check(isinstance(key,str))
     with gate.store.connect() as db:

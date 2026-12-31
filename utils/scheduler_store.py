@@ -147,18 +147,23 @@ class DynamicConcurrency:
 
 def direct_capacity(db, owner, c, now, uploads, web_uploads, *, pool=False, resume=False):
     """One admission calculation under the claim writer, shared by both entry points."""
-    if not resume and db.execute("SELECT 1 FROM scheduler_jobs j LEFT JOIN scheduler_direct d USING(prompt_id) "
-                                 "WHERE status='queued' AND d.prompt_id IS NULL LIMIT 1 OFFSET ?",
-                                 (0 if pool else c['queued']-1,)).fetchone():
+    if db.execute("SELECT 1 FROM scheduler_jobs j LEFT JOIN scheduler_direct d USING(prompt_id) "
+                  "WHERE status='queued' AND d.prompt_id IS NULL AND NOT (? AND j.ingress_port=443 "
+                  "AND coalesce(j.request_source,'')='api') LIMIT 1 OFFSET ?",
+                  (pool,0 if pool else c['queued']-1)).fetchone():
         return False
     idle = db.execute('SELECT count(*) FROM scheduler_workers w WHERE active_prompt_id IS NULL '
                       'AND last_heartbeat>? AND quarantine_reason IS NULL '
                       'AND NOT EXISTS (SELECT 1 FROM scheduler_draining_workers d WHERE d.port=w.port)',
                       (now-(10 if pool else 60),)).fetchone()[0]
-    active = db.execute("SELECT j.owner_id,d.prompt_id FROM scheduler_jobs j LEFT JOIN scheduler_direct d "
-                        "USING(prompt_id) WHERE status='running'").fetchall()
+    active = db.execute("SELECT j.owner_id,d.prompt_id IS NOT NULL OR (? AND j.ingress_port=443 AND j.request_source='api') "
+                        "FROM scheduler_jobs j LEFT JOIN scheduler_direct d USING(prompt_id) WHERE status='running'",(pool,)).fetchall()
     direct = [uid for uid, pid in active if pid]
     web = len(active)-len(direct)
+    # A paid continuation can borrow one idle slot only when the entire pool is quiet.
+    # No web waiter, upload, running job or other continuation may be displaced.
+    if resume and idle and not active and not uploads and not web_uploads:
+        return True
     return (idle > c['workers'] and web < c['running'] and direct.count(owner) < c['user_tasks']
             and len(direct) < (1 if web else c['tasks']) and web_uploads < c['web_uploads']
             and uploads + len(direct) < c['heavy'])
@@ -489,7 +494,6 @@ class SchedulerStore:
         resource_class: str = None,
         request_source: Optional[str] = None,
         direct_owner: Optional[str] = None,
-        pool_api: bool = False,
     ) -> None:
         prompt_id = str(item[1])
         extra_data = item[3] if isinstance(item[3], dict) else {}
@@ -506,12 +510,6 @@ class SchedulerStore:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                if pool_api:
-                    if (not owner_id or ingress_port != 443 or request_source != 'api' or concurrency_exempt
-                            or direct_owner is not None or resource_class != 'api'):
-                        raise ValueError('Invalid employee submission identity')
-                    # A confirmed canvas acceptance can only be handed off, never resubmitted.
-                    connection.execute('INSERT INTO scheduler_direct VALUES(?)', (prompt_id,))
                 if direct_owner is not None:
                     if not owner_id or owner_id != direct_owner or request_source != 'api':
                         raise ValueError('Invalid direct submission identity')
@@ -894,7 +892,7 @@ class SchedulerStore:
                     """
                     WITH candidate AS (
                         SELECT job.prompt_id, job.owner_id, job.priority, job.sequence, job.wait_round, job.ingress_port, job.request_source,
-                               d.prompt_id IS NOT NULL AS direct, COALESCE(turn.last_run, 0) AS last_run,
+                               (d.prompt_id IS NOT NULL OR (? AND job.ingress_port=443 AND job.request_source='api')) AS direct, COALESCE(turn.last_run, 0) AS last_run,
                                CASE WHEN hot.owner_id IS NOT NULL THEN 1 ELSE COALESCE(limits.max_jobs, CASE WHEN ? AND job.api_burst_eligible = 1
                                    AND job.resource_class = 'api' THEN ? ELSE job.concurrency_limit END) END AS effective_limit,
                                (
@@ -909,7 +907,8 @@ class SchedulerStore:
                                ) AS owner_active
                         FROM scheduler_jobs AS job
                         LEFT JOIN scheduler_direct d ON d.prompt_id=job.prompt_id
-                        LEFT JOIN scheduler_direct_turn turn ON d.prompt_id IS NOT NULL AND turn.owner=job.owner_id
+                        LEFT JOIN scheduler_direct_turn turn ON (d.prompt_id IS NOT NULL OR
+                            (? AND job.ingress_port=443 AND job.request_source='api')) AND turn.owner=job.owner_id
                         LEFT JOIN scheduler_user_limits AS limits ON limits.owner_id = job.owner_id
                         LEFT JOIN scheduler_cpu_limits AS hot ON hot.owner_id=job.owner_id AND hot.expires>?
                         WHERE job.status = ?
@@ -929,7 +928,8 @@ class SchedulerStore:
                              candidate.sequence ASC
                     LIMIT 100
                     """,
-                    (dynamic, api_limit, RUNNING, bool(count_inflight), now, QUEUED, bool(emergency), resource_class, resource_class),
+                    (with_claim,dynamic,api_limit,RUNNING,bool(count_inflight),with_claim,now,QUEUED,
+                     bool(emergency),resource_class,resource_class),
                 ).fetchall()
                 row = None
                 for candidate in candidates:

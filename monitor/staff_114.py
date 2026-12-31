@@ -153,7 +153,7 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
             return await employee_http.web_download(request,auth,sid,uid)
         if pool and request.path == '/am/employee':
             try:
-                return await employee_http.portal(request,auth,sid,uid)
+                return await employee_http.portal(request,auth,sid,uid,getattr(tracking,'limits',None))
             except (TypeError,ValueError,RecursionError):
                 return employee_http.error('invalid_request',400)
         if pool and request.method=='GET' and request.path=='/api/extensions':
@@ -181,7 +181,10 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
                 if uploads and request.method == 'POST':
                     from .canvas_media import UPLOADS
                     if request.path in UPLOADS:
-                        result=await uploads.observe(request, uid, request['security']['staff_name'], slot, send)
+                        async def watched():
+                            return await uploads.observe(request, uid, request['security']['staff_name'], slot, send)
+                        limits = getattr(tracking,'limits',None)
+                        result = await limits.web_upload(uid,watched) if limits else await watched()
                         if pool and result.status==200:
                             app[employee_http.DEFINITIONS].invalidate(f'/run/am114-canvas-{slot}/editor.sock',workspace)
                         return result
@@ -240,7 +243,9 @@ if __name__ == '__main__':
         from .gateway_uploads import GatewayUploads
         uploads = GatewayUploads(Path('/var/lib/am114-monitor/gateway-uploads'))
         from .pool_gateway import PoolTracker
+        from .employee_limits import Limits
         tracking = PoolTracker(Path('/var/lib/am114-monitor/monitor.sqlite3'), auth)
+        tracking.limits = Limits()
     elif mode in ('pilot','business','shared'):
         from .canvas_tracking import Tracker
         tracking = Tracker(Path('/var/lib/am114-monitor/monitor.sqlite3'))
