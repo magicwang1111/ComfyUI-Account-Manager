@@ -1,6 +1,6 @@
-# 公司 ComfyUI 客户端 0.3.2
+# 公司 ComfyUI 客户端 0.3.3
 
-**114 候选版，尚未正式开放。** Mac 的原生构建与实机验收待完成。
+请按 114 员工网页选择工具。Mac Python 版待实体设备验证，原生版须另行签名、公证。
 
 ## 员工只需开通一次
 
@@ -10,7 +10,9 @@
 
 ## 管理员准备
 
-Windows 使用已有 Python 3.10+ 和 Windows PowerShell 5.1，解压目录下以 `python -E -s -B -m comfy_am.cli` 代替 `comfy-am`。Mac 按页面选择版本。Python 版用本机 Python 3.10+ 直接运行已校验的 `python3 -I -S -B "ZIP绝对路径" status --json`，不解压。SDK 导入该 ZIP 内模块后使用 `ComfyClient.from_mac_keychain()`。只使用系统 curl 和登录钥匙串，系统可能会请求权限。通用解释器的钥匙串访问隔离弱于签名应用。签名版使用[免安装版](macos/README.md)，统一签名和发布，内置命令行、运行环境和共用 Skill。请保留解压后的应用，无需在员工电脑安装 Python 或设置 PATH。网页和模型不接收密钥。网关重启时尚未领取的授权会提前失效。已保存的凭据可在原窗口内用 `comfy-am status` 确认。
+Windows 使用已有 Python 3.10+ 和 Windows PowerShell 5.1，解压目录下以 `python -E -s -B -m comfy_am.cli` 代替 `comfy-am`。Mac 按页面选择版本。Python 版用本机 Python 3.10+ 直接运行已校验的 `python3 -I -S -B "ZIP绝对路径" status --json`，不解压。SDK 导入该 ZIP 内模块后使用 `ComfyClient.from_mac_keychain()`。只使用系统 curl 和登录钥匙串，系统可能会请求权限。通用解释器的钥匙串访问隔离弱于签名应用。签名版使用[免安装版](macos/README.md)，统一签名和发布，内置命令行、运行环境和共用 Skill。请保留解压后的应用，无需在员工电脑安装 Python 或设置 PATH。网页和模型不接收密钥。网关设置 `AM114_PERSIST_PICKUP=1` 并由 systemd 单独注入 `employee-pickup.key`（独立 Fernet 密钥）时，新申请可以跨重启领取。缺失或损坏时阻止该配置启动。不要复用登录、TOTP 或代理密钥。未启用时仍使用进程临时密钥。回退先暂停新单，恢复对应网关版本、客户端包和 systemd 配置，保留业务库，旧进程票据需重新验证。已保存的凭据可在原窗口内用 `comfy-am status` 确认。
+
+Mac 遇到身份枚举为零时，在验证码页面复制设备自检说明。按登记编号用系统 curl 向 114 做真实 mTLS 自检。工具内的 `device-check --asset <编号> --sha256 <完整指纹> --json` 不领取凭据。
 
 ## 命令行
 

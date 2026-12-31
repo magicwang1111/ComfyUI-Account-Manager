@@ -1,6 +1,6 @@
 # ComfyUI API 请求规范
 
-**Windows 与 macOS · 114 员工共享池 · 客户端 0.3.2**
+**Windows 与 macOS · 114 员工共享池 · 客户端 0.3.3**
 
 本文供公司员工和客户端开发者使用。通过统一 HTTPS 入口发现节点、上传素材、校验并提交工作流、查询本人任务和下载结果。**执行工作流可能产生费用。**
 
@@ -41,14 +41,14 @@
 
 ## Mac 员工使用说明
 
-**收到开放通知后使用。** 管理员开通资格后，请用已登记的 Mac 操作。无需手动下载工具。若页面标明「Mac Python 版」，本机需已有 Python 3.10+ 和可调用钥匙串证书的系统 curl，无需安装 App。遇到钥匙串提示，请核实请求来源。若刚更新过网页，按 ⌘ + Shift + R 刷新一次。
+**Mac Python 版**　使用已登记的 Mac，需已有 Python 3.10+ 和能调用钥匙串的系统 curl。无需安装 App。更新后按 ⌘ + Shift + R 刷新。
 
 ### 第一次开通
 
 1. **申请 API**　登录 [公司 ComfyUI](https://172.16.4.114/)，点画布右下角缩放工具左侧的「申请 API」。
-2. **验证并开通**　输入 Google 身份验证器里的 6 位动态码，点「验证并开通」。刚用过的码请等下一组。
+2. **验证并开通**　输入 Google 身份验证器里的 6 位动态码，点「验证并开通」。曾遇到证书报错，可先点「复制设备自检说明」交给本机 AI，无需动态码。
 3. **交给本机 AI**　点「复制给 AI 的说明」，粘贴到本机 Codex 或 Claude Code 并发送。请在 **2 小时内** 完成。
-4. **确认已开通**　AI 会按说明获取工具、核验并激活。看到「API 已开通」即可使用。重启后无需再申请。
+4. **确认已开通**　AI 先向网关验证设备，再核验工具并激活。看到「API 已开通」和最近连接时间即可使用。
 
 ### 以后怎么用
 
@@ -60,8 +60,8 @@
 
 ### 遇到问题
 
-- **未开放或已过期**　没有申请按钮时，点「API 访问」查看原因。领取超时请重新验证。
-- **设备或网络变化**　请回到原设备和网络，长期变更请联系管理员重置。
+- **未开放或已过期**　重启后用原账号继续，超过 2 小时请重新验证。
+- **设备或网络变化**　请回到原设备和网络。若报 curl 58，先解锁登录钥匙串并核对私钥访问权限，勿反复申请。
 - **保护账号**　只粘贴网页生成的说明。不要把动态码、密码或 API Key 发给 AI，不要关闭系统安全检查。
 
 ## 开发者接口参考
@@ -70,7 +70,7 @@
 
 ### 身份和传输
 
-员工先在已授权设备的登录态页面 `/am/employee` 用新的六位 Google Authenticator 动态码申请。Windows 使用 `apply_windows`，Mac 按页面使用 `apply_mac_python` 或签名版 `apply_mac`，在消费动态码前核对各自发布包。网页不自动下载文件。「复制给 AI 的说明」包含对应平台的入口、公开的 SHA-256 和操作步骤，不包含个人凭据。首次由具备本机文件与命令执行权限的 Codex 或 Claude Code 按说明获取工具。系统或 AI 可能提示确认本机操作。下载不包含凭据，不消耗授权，不延长窗口。本机辅助程序用同一员工证书在同一来源 IP 领取凭据，在 Mac 使用当前用户的本机专用钥匙串项保存，Windows 沿用 DPAPI，随后调用 `/am/api/me` 确认激活。初始化最多 2 小时（7200 秒）。期间可领取同一凭据，首次认证成功即清除领取密文。网关重启会丢失未领取凭据的解密能力，尚未领取时请重新验证。已在本地密封的凭据可在剩余窗口内用 `comfy-am status` 确认。已激活的凭据无需按窗口续签。
+员工先在已授权设备的登录态页面 `/am/employee` 用新的六位 Google Authenticator 动态码申请。Windows 使用 `apply_windows`，Mac 按页面使用 `apply_mac_python` 或签名版 `apply_mac`，在消费动态码前核对各自发布包。网页不自动下载文件。「复制给 AI 的说明」包含对应平台的入口、公开的 SHA-256 和操作步骤，不包含个人凭据。首次由具备本机文件与命令执行权限的 Codex 或 Claude Code 按说明获取工具。系统或 AI 可能提示确认本机操作。下载不包含凭据，不消耗授权，不延长窗口。本机辅助程序用同一员工证书在同一来源 IP 领取凭据，在 Mac 使用当前用户的本机专用钥匙串项保存，Windows 沿用 DPAPI，随后调用 `/am/api/me` 确认激活。初始化最多 2 小时（7200 秒）。期间可领取同一凭据，首次认证成功即清除领取密文。114 启用独立的领取密钥后，新签发的授权在网关重启后仍可在原窗口内领取。重新登录页面不会延长窗口。旧的进程临时票据、超时或密钥轮换后不可恢复的票据需要新的动态码。已在本地密封的凭据可在剩余窗口内用 `comfy-am status` 确认。已激活的凭据无需按窗口续签。
 
 业务请求由客户端在 TLS 中携带员工证书及唯一的 `Authorization` Bearer 头。禁止凭据参数、浏览器 Cookie、Origin、自动跳转、代理转发、Web Grant、内部端口和自报来源。绑定的是直连 TLS 对端的单个规范化地址。未登记、证书或账号失效、未在受管设备清单中或资格关闭均拒绝访问。现有员工工作区、节点、上传、历史和查看权限仍生效。`POST /prompt` 和 `POST /api/prompt` 不接受程序身份。网页保留已有提交路径。
 
@@ -82,6 +82,10 @@
 |Windows 解压版|在已核对来源和 SHA-256 的 `comfy-am.zip` 解压根目录执行 `python -E -s -B -m comfy_am.cli`。保留 `comfy_am` 目录和其中的 `windows.ps1`。解压版不注册浏览器协议。|
 |Mac Python 版|直接用 `python3 -I -S -B "已核验的ZIP绝对路径"` 代替 `comfy-am`，不解压。|
 |Mac 签名免安装版|使用已核验开发团队签名的应用内置命令。例如 `"$HOME/Downloads/Comfy AM.app/Contents/MacOS/comfy-am"`。请替换为 AI 实际使用的应用路径。|
+
+Mac 自检使用 `GET /am/api/device-check`，直接以系统 curl 携带登记证书和 `X-AM-Install: 1`，禁止请求体、查询参数、重定向、代理、Cookie、Origin 及 Bearer。只在返回 200 并且 `asset` 和 `certificate` 分别与网页提供的编号和完整 SHA-256 相符时继续。`account` 仅用于兼容旧版钥匙串索引。自检只读取当前设备并记录审计，不签发、不领取、不提交。未绑定时不登记 IP，已有绑定时必须匹配。可在输入动态码前点「复制设备自检说明」。验证后的完整说明已经包含自检，无需额外操作。
+
+Mac Python 版按网页指引运行 `device-check --asset <登记编号> --sha256 <登记证书完整摘要> --json`，只保存公开的证书选择信息。随后 `status --json` 核对，待领取且无有效凭据才按说明激活。不能用旧版说明或旧包替代。
 
 首次获取工具用 `GET /am/api/client/windows` 、`GET /am/api/client/mac_python` 或 `GET /am/api/client/mac`。只接受已通过验证、待领取或已开通的本机 mTLS 请求，直连原 IP，携带 `X-AM-Install: 1`，禁止 Cookie、Origin、Bearer、参数及重定向。此入口仅返回通用 ZIP，不能用于业务调用。先比对网页说明中的 SHA-256，存入当前用户专属目录。Python ZIP 直接运行，其余版本解压。Mac 原生应用还需通过签名及 Gatekeeper 校验。系统无法调用员工证书时停止。手动方式保留已安装客户端的唤起和 Mac 申请页的折叠选项。
 
@@ -118,7 +122,7 @@ comfy-am workflow validate "workflow_api.json" --json
 |轮询|SDK 的 `job.wait()` 默认每 5 秒查询，尊重较长的 `retry_after`。默认等候 7200 秒后停止本地等待，任务不会因此取消。|
 |限流|HTTP 429 时按 `Retry-After` 退避。提交结果不确定时先核对原编号。不得通过多进程绕过限制。|
 
-遇到 `api_employee_users_full` 表示在途员工人数已满，`api_inflight_limit` 表示本人在途数已满，`api_global_queue_full` 表示排队或总量已满。`api_web_queue_active` 和 `api_web_capacity_reserved` 表示正在为网页让行。`api_resource_monitor_unavailable` 表示未能确认资源状态。已受理请继续按原编号核对。仅在明确收到 `pre_admission=true` 时按退避提示再次尝试原业务，未知结果禁止重发。SDK 0.3.2 读取 `capabilities()` 后在同一客户端内分项限速，只对明确可重试的查询限流最多额外尝试两次。
+遇到 `api_employee_users_full` 表示在途员工人数已满，`api_inflight_limit` 表示本人在途数已满，`api_global_queue_full` 表示排队或总量已满。`api_web_queue_active` 和 `api_web_capacity_reserved` 表示正在为网页让行。`api_resource_monitor_unavailable` 表示未能确认资源状态。已受理请继续按原编号核对。仅在明确收到 `pre_admission=true` 时按退避提示再次尝试原业务，未知结果禁止重发。SDK 0.3.3 读取 `capabilities()` 后在同一客户端内分项限速，只对明确可重试的查询限流最多额外尝试两次。
 
 ### 业务接口
 
@@ -169,7 +173,7 @@ from pathlib import Path
 from uuid import uuid4
 
 if sys.platform == "darwin":
-    resources = Path.home() / "Library/Application Support/ComfyAM/client/0.3.2/comfy-am.zip"
+    resources = Path.home() / "Library/Application Support/ComfyAM/client/0.3.3/comfy-am.zip"
     if not resources.is_file():
         raise SystemExit("请检查已核验的 Mac Python 版 ZIP 路径")
     sys.path.insert(0, str(resources))
@@ -280,7 +284,10 @@ SDK 在联网前持久保存独立编号和内容摘要。`Idempotency-Key` 为 
 |`windows_unavailable`、`mac_unavailable`、`mac_python_unavailable`、`mac_missing`|对应系统发布包未就绪或找不到本机应用。核对下载来源，禁止绕过系统检查。|
 |`activation_required`、`activation_expired`、`local_auth`|先核实网页状态和本机已有授权。首次领取过期时在原设备重新验证。|
 |`mac_keychain`|检查本机登录钥匙串权限，再用 status 核对。不要反复申请。|
-|Mac 显示 0 个有效身份|用登录网页的同一 macOS 用户检查。`/usr/bin/security find-identity -p ssl-client "$HOME/Library/Keychains/login.keychain-db"` 可同时列出匹配和有效身份。不要只看 `-v` 的数量。用 `security find-certificate -a -Z -c 设备编号 "$HOME/Library/Keychains/login.keychain-db"` 在本机核对证书 SHA-256 尾号。证书存在但没有对应身份时，先检查当前用户、钥匙串锁定情况与应用访问权限。只报告匹配数量和错误码。不得导出私钥、修改信任或关闭 HTTPS 验证。|
+|Mac 显示 0 个有效身份|`security find-identity -p ssl-client` 的输出仅用于诊断。系统 curl 与网关的真实双向认证及完整指纹决定结果。使用与网页登录相同的 macOS 用户和登录钥匙串 `login.keychain-db`。|
+|`mac_identity_unavailable` / curl 58|检查系统 curl 是否支持钥匙串、当前用户是否允许访问对应私钥。不能用公证书代替。不要导出私钥。|
+|`mac_identity_rejected` / `api_device_denied`|证书失效、系统拒绝或与登记不符，请停止操作并联系管理员。|
+|`tls_verification_failed` / curl 60|核对系统时钟与公司证书，禁止关闭 HTTPS 验证。|
 |`local_device`、`multiple_devices`|没有匹配的有效设备证书或存在多个可选身份。请联系管理员核实。|
 |`api_scope_denied`、`cancel_unsafe`|无此操作权限或任务已不适合取消。保留原任务和结果。|
 |`invalid_request_id`、`idempotency_conflict`|检查请求号格式和原始提交。409 时核对原任务，禁止用新编号掩盖冲突。|

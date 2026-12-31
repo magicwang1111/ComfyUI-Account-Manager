@@ -3,7 +3,7 @@ requires = ["setuptools>=65"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "comfy-am"
-version = "0.3.2"
+version = "0.3.3"
 requires-python = ">=3.10"
 [project.scripts]
 comfy-am = "comfy_am.cli:main"

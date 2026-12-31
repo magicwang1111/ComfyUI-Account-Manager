@@ -15,7 +15,7 @@ import threading
 from urllib.parse import quote, urlencode, parse_qsl
 import uuid
 
-__version__ = '0.3.2'
+__version__ = '0.3.3'
 
 
 def _mac_helper():
@@ -32,6 +32,7 @@ def _mac_helper():
 MAC_HELPER = _mac_helper()
 BASE = 'https://172.16.4.114'
 PRE_ADMISSION = {
+    'mac_identity_rejected','mac_identity_unavailable','tls_verification_failed',
     'maintenance_paused','api_inflight_limit','api_prompt_paused','request_rate','PROGRAMMATIC_API_DISABLED',
     'local_auth','local_device','multiple_devices','mac_missing','mac_keychain','api_ip_denied','api_device_denied',
     'api_device_unverified','api_ineligible','api_key_revoked','account_restricted',
@@ -267,8 +268,11 @@ class ComfyClient:
             return status
         except APIError as exc:
             code=exc.data['error']
-            if code in ('local_auth','local_device','multiple_devices','unsupported_platform','mac_missing','mac_keychain'):
-                status.update(local_auth=False)
+            if code in ('local_auth','local_device','multiple_devices','unsupported_platform','mac_missing','mac_keychain',
+                        'mac_identity_rejected','mac_identity_unavailable'):
+                status.update(local_auth=False,https=None)
+            elif code=='tls_verification_failed':
+                status.update(https=False,local_auth=None)
             elif code!='network_error':
                 status.update(https=True,local_auth=True,query=False,submit=False)
             if code=='api_ip_denied':

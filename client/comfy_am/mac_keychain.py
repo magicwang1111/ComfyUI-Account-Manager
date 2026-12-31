@@ -60,7 +60,79 @@ def _run(args, stdin=b''):
                           check=True, timeout=440).stdout
 
 
+def _selector():
+    return Path.home()/'Library/Application Support/ComfyAM/mac-device.json'
+
+
+def _reject_denied(label):
+    # Enumeration is diagnostic only. A zero count cannot veto a real mTLS proof.
+    command = ['/usr/bin/security', 'find-identity', '-p', 'ssl-client']
+    chain = Path.home()/'Library/Keychains/login.keychain-db'
+    seen = set()
+    for args in [command] + ([command+[str(chain)]] if chain.is_file() else []):
+        try:
+            listing = _run(args)
+        except subprocess.CalledProcessError:
+            raise APIError('mac_keychain', message='无法读取登录钥匙串。请解锁后在登录网页的用户下重试。') from None
+        for line in listing.splitlines():
+            if label.encode() not in line:
+                continue
+            match = re.fullmatch(rb'\s*\d+\)\s+([A-Fa-f0-9]{40})\s+"'+label.encode()+
+                                 rb'"\s*(?:\(CSSMERR_TP_NOT_TRUSTED\))?\s*', line)
+            if not match:
+                raise APIError('mac_identity_rejected', message='证书过期、撤销或状态异常。请联系管理员核对设备登记。')
+            seen.add(match[1].decode().upper())
+    if len(seen) > 1:
+        raise APIError('multiple_devices', message='同名证书冲突，请联系管理员核对设备登记。')
+    return next(iter(seen), None)
+
+
+def _validate(asset, fingerprint):
+    if not (isinstance(asset,str) and re.fullmatch('MAC-[A-F0-9]{10}',asset)
+            and isinstance(fingerprint,str) and re.fullmatch('[0-9a-f]{64}',fingerprint)):
+        raise APIError('local_device', message='设备标识无效，请从员工页面重新复制说明。')
+
+
+def _probe(asset, fingerprint):
+    if sys.platform != 'darwin':
+        raise APIError('unsupported_platform')
+    _validate(asset, fingerprint)
+    try:
+        local = _reject_denied(asset)
+        info = _http(asset, 'GET', '/am/api/device-check')
+        if (not isinstance(info,dict) or info.get('asset') != asset or info.get('certificate') != fingerprint
+                or not isinstance(info.get('account'),str) or not re.fullmatch('[A-F0-9]{40}',info['account'])
+                or local not in (None, info['account'])):
+            raise APIError('api_device_denied', message='网关实际收到的证书与网页登记不一致。请核对当前用户和证书。')
+        return info['account']
+    except (OSError,ValueError,subprocess.SubprocessError):
+        raise APIError('network_error') from None
+
+
+def device_check(asset, fingerprint):
+    account = _probe(asset, fingerprint)
+    try:
+        # Only a public selector. No bearer or private key. The gateway checks every request.
+        path = _selector()
+        path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+            tmp = Path(folder)/'selector'
+            tmp.write_text(json.dumps([asset,fingerprint,account]),encoding='ascii')
+            os.replace(tmp,path)
+        return dict(device_valid=True,asset=asset,device=fingerprint[-12:])
+    except (OSError,ValueError,subprocess.SubprocessError):
+        raise APIError('network_error', message='无法完成设备自检，请检查内网和本机用户目录。') from None
+
+
 def _identity():
+    if sys.platform == 'darwin' and _selector().is_file():
+        asset, fingerprint, account = json.loads(_selector().read_text(encoding='ascii'))
+        _validate(asset, fingerprint)
+        if not isinstance(account,str) or not re.fullmatch('[0-9A-F]{40}',account):
+            raise APIError('local_device')
+        if _reject_denied(asset) not in (None, account):
+            raise APIError('mac_identity_rejected', message='本机证书已变更，请重新自检。')
+        return account,asset
     listing = _run(['/usr/bin/security', 'find-identity', '-v', '-p', 'ssl-client'])
     matches = re.findall(rb'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(MAC-[0-9A-F]{10})"\s*$', listing, re.M)
     if not matches:
@@ -99,7 +171,7 @@ def _response(raw, status, mime, secret=None):
 
 def _http(label, method, path, secret=None, *, body=None, rid=None, upload=None, download=None, original_ref=None):
     if (method not in ('GET','POST') or not re.fullmatch(r'/[a-zA-Z0-9][^\s\\#]*',path) or
-            (secret is None and (method,path) != ('POST','/am/api/activate')) or
+            (secret is None and (method,path) not in (('POST','/am/api/activate'),('GET','/am/api/device-check'))) or
             (secret is not None and not _KEY.fullmatch(secret)) or
             (download is not None and (method!='GET' or not path.startswith('/view?')))):
         raise APIError('invalid_request')
@@ -129,7 +201,14 @@ def _http(label, method, path, secret=None, *, body=None, rid=None, upload=None,
             args += ['--data-binary','@'+str(tmp)]
         elif download is not None:
             args += ['--output',str(tmp)]
-        raw = _run(args+['--url',BASE+path], ('\n'.join(headers)+'\n').encode())
+        try:
+            raw = _run(args+['--url',BASE+path], ('\n'.join(headers)+'\n').encode())
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == 58:
+                raise APIError('mac_identity_unavailable', message='系统 curl 无法调用员工证书。请核对登录钥匙串、私钥访问权限和 curl 支持。') from None
+            if exc.returncode in (60,77):
+                raise APIError('tls_verification_failed', message='HTTPS 证书校验失败，请核对系统时间和公司证书，禁止关闭验证。') from None
+            raise APIError('network_error', message='网关连接失败，请检查内网并核对已有操作。') from None
         data, meta = raw.rsplit(b'\n',1)
         number, mime = meta.split(b'\t',1)
         status = int(number)
@@ -152,6 +231,10 @@ def transport(method, path, **kwargs):
         if method=='ACTIVATE':
             if path!='/am/api/me' or kwargs:
                 raise APIError('invalid_request')
+            if _selector().is_file():
+                # Never rely on local selector data to decide which account to overwrite.
+                asset, fingerprint, _ = json.loads(_selector().read_text(encoding='ascii'))
+                account, label = _probe(asset, fingerprint), asset
             reply = _http(label,'POST','/am/api/activate')
             credential = reply.get('credential') if isinstance(reply,dict) else None
             if not isinstance(credential,str) or not _KEY.fullmatch(credential):

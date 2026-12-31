@@ -18,6 +18,9 @@ def parse(args):
     p.add_argument('--json',action='store_true')
     p.add_argument('--version',action='version',version=__version__)
     commands=p.add_subparsers(dest='command',required=True)
+    check=commands.add_parser('device-check',help='Mac Python 版验证登记证书，不领取密钥')
+    check.add_argument('--asset',required=True)
+    check.add_argument('--sha256',required=True)
     for name in ['status','whoami','activate','capabilities','doctor','uploads']:
         commands.add_parser(name)
     for name in ['upload','submit','download','batch']:
@@ -48,6 +51,9 @@ def run(a,c):
     name=a.command
     if name=='workflow' and a.action=='inspect':
         return inspect_workflow(a.value)
+    if name=='device-check':
+        from .mac_keychain import device_check
+        return device_check(a.asset,a.sha256)
     if name=='activate':
         return c.call('ACTIVATE','/am/api/me')
     if name in ('status','whoami'):
