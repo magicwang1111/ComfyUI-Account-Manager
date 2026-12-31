@@ -1,0 +1,249 @@
+{
+  "approved_changes": {
+    "node VHS_LoadImagePath required/image": "仅允许 vhs_path_extensions 九个图片后缀的顺序差异。复验上次归档的 7f83b2c 同槽观测与本次 9cadaf8，列表排序后完整定义相等。类型、默认值、取值集合、输出和连接均未变。"
+  },
+  "at": "2026-12-31T18:38:38+08:00",
+  "audit": {
+    "gate.json": "c942d255b393cc332de98056a042078e61851517f52a3eaa6adaea92b0c44f54",
+    "gate0.json": "1263e30100bb1d3e3f58b3d1f0ff0e9d3df8efadf856bb5d0657e3f4cba79d01",
+    "mac-applied.json": "5f2a6217c6c89954638a08c7b6941af794f1d41de2c61714b13d51be2be8a8f3",
+    "mac-before.json": "ed65577b76181ebd3236cc156264f2cfe2a42c79036ceadba82173d6f0e71d63",
+    "mac-final.json": "d13b478993fbb9edfe529b9a4e0d52df51f83002959e4aea0b47323ae404fb08",
+    "mac-jobs.json": "6afc06a8757069b101963da28f7f95d528abdd1686805690c58e7aec3b65875f",
+    "mac-plan2.json": "606d3cdebbe7c879f54817248353d25e7b2b353f0648b24c201cecc0d2dcee28",
+    "mac-window.json": "d68567d14183e86028a2f688368e7cc4a443408d4c53c5599b004e856c9c9ff0"
+  },
+  "baseline": "f316bce98bce39c7420d93bcfcded80e8270eb636821b39ad2b981654ab58335",
+  "candidate": "503e79e503f3f1566737afcba54befe33de6c73d246012d4603db395bdf53335",
+  "checks": {
+    "admin_audit": "b139b3239b2f035a5f4121e7b4e3705637a4978848f2b6e6cb119c40735e083a",
+    "billing": "a7be34f10a11abe378c853a3859be6bb52db759fd06c70f6153e2f815493e8f9",
+    "browser_canvas": "f6ca85a90aaa4e1f11831cdb687e9001cd5fa8646feeb6877d0128b6cf96ce34",
+    "comfy_helpers": "76816fe613e0d2386d7713311da6caec369e44b9dcbf193085fece7d90067316",
+    "cross_worker_resume": "5b2f0badc900a9957abd57f833e2b1030f079a4adac69708fa34c8e78010388d",
+    "durable_receipts": "41b82d6e7ed5d6178ea7df5c9b5246c59b9836f63ddc1991079ec216099f120a",
+    "history_refill": "fe350e2336bdd26e62b6dc034b6b5851731f302e82b22fc9a74771034e5a86de",
+    "linux_transfer": "af5687959329ab728bbf76e19e0b0450930e4e0796e582950e94b4ac2ad6a1de",
+    "mixed_version_resume": "4fb59d106092aa17617e1903bf2a2b3267ff06de3ffb6ad03f7d7523a65a3d53",
+    "preview_download_range": "f6004ce1585050a7bbf1b3d60aad994d5b85f9ba494aba6715ce8e3c850ea950",
+    "provider_replay": "dcb8f81f9b0d815202fd2f9e30f855358f4b24db32aa5a287fb21b915713fc25",
+    "ubuntu_acl": "0476570a83c07701967704dd8d3fd86b0a819880c4c016650d7bf280d4910984",
+    "worker_release": "a660befb40cc6a497dcf189320eed3dabbffb040f234454f8fc5d2c95ecad0ff",
+    "workflow_replay": "7202ab8bf567f3188abcdc52874b0bbea346aac6d40c2070115e8ef58e91c58f",
+    "workspace_isolation": "84af17ac74b0e9e84e22609b347e3c421e34b1d0b6be76aed36c1b6e7141e1a5"
+  },
+  "health": {
+    "anonymous/": 403,
+    "anonymous/am/api/me": 403,
+    "denial": "api_device_denied",
+    "dispatch": 969159,
+    "monitor": 987705,
+    "policy": 969164,
+    "staff": 987943
+  },
+  "heartbeats": 8,
+  "initial_release_check": "f89a81841312a5a17149b6525fc49550753d9a46fd6c5c0f172b351ada4140af",
+  "limitations": [
+    "无实体 Mac 验证，未代替员工申请或调用。切换时一条等待外部结果的网页任务保留原状态，尚无最终交付回执。"
+  ],
+  "manifest": {
+    "client/comfy-am.zip": "9c55375441a35db7e1306facafc8f1438ae4a67627d3db78243a199c6ba61811",
+    "monitor/employee_http.py": "05738523343bd1b95e865190f9941911af73fbe3c57b4704259fa29137cad0d4",
+    "monitor/security/employee.py": "4c7184ceecfee1f784ec463a1dc66faf9547a285c2412487da5903522962aaf7",
+    "monitor/static/business/employee.js": "4e3dbc267c114c8ca9abba43f6512843dad69b049c751117bbdbe3cfb6850009",
+    "monitor/static/security.js": "47bb04e2dbdc87a7851756f2f3c558c0dbc8223ba3b1211a18cc0fea9a41a160"
+  },
+  "order_window": {
+    "accepted_during_pause": 0,
+    "activity": {
+      "3": 1,
+      "waiting": 1
+    },
+    "blocked": false,
+    "health": {
+      "anonymous/": 403,
+      "anonymous/am/api/me": 403,
+      "denial": "api_device_denied",
+      "dispatch": 969159,
+      "monitor": 987705,
+      "policy": 969164,
+      "staff": 987943
+    },
+    "prior": {
+      "waiting": 1
+    },
+    "start": 1798713422.1526043,
+    "stop": 1798713476.5170972
+  },
+  "paid_calls": 0,
+  "prior_jobs_digest": "86097969460b6d1489a1425791c63fd88fe6cb723b56aa0e1ce8f7e61b9a6311",
+  "production": {
+    "acceptance": "verified",
+    "components": {
+      "core": "7a0281752c65c31e04b99184b4478c1936510cda9f451af963fc6859329c8e05",
+      "dependencies": "e97a6327af1f0d9684f4e6eecbf86eb54b2550f1291c1b6eda029e586a45062f",
+      "dispatcher": "c0150e9f682bc91e9ad6a36e41321d9f53a970ae46152a423d6be4f4127bb0a4",
+      "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
+      "frontend": "4a19a542f296e08145ab3637e84e39ffd633dc54d691c64c973b2eb5a5456f84",
+      "gateway": "f19285c388d7839b5cab0cde23138a19fc0adafa303117828829e42737826de2",
+      "plugins": "74528f85350410eb5c8895553a06730e34b442016585ddf162d46827bebcfaab",
+      "providers": "d633d806c76148e42527ca15770a2264aac8c1885180b9f94d68fbfa91ee4640",
+      "python": "06bed46ef147056d344fd1f4df40043270874eb562950ca178ef902b75e9d02d",
+      "schema": "1156a0c3c4b5682ba905b5e8ef344999a9688e0a8512bbdf523832b6653f4783",
+      "services": "d838aa5d2dcd572e1970d81c027cb876e4732c4780082c221da5b837efd7d23a"
+    },
+    "crlf_lines": {},
+    "frozen": {
+      "cases": 122,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": true,
+      "ref": "9cadaf8d76bc6412283aa212b7c7f0c00d28d9b0"
+    },
+    "known_issues": [
+      "Employee gateway restarts invalidate existing staff login cookies."
+    ],
+    "migration": "e82d98ce9610c0943091d97a4437124c3ba458912261854ec836831a1991e617",
+    "normalized": {
+      "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
+      "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
+      "business_nodes.py": "416ff14e61e942a17233219289625b821d9c2cc3e8f16f68b3f9ebb16dc09d5f",
+      "canvas_114.py": "2c50e9d731d57f455594dffd96abf7c094a4068adcd02c660f552d7f9f2dc79b",
+      "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
+      "canvas_media.py": "b55f52dc5abb5e486e83370fd32b80d83e04491bd0af231919c46c46493df83d",
+      "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
+      "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
+      "pool_calls.py": "8d83a8a95f326d50937ef8625000bfdb2a6009ad05162e2bc7a09b37d40fbb79",
+      "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
+      "pool_home.py": "4036087fb211ae21f80b5acc9ff73acb7015176ac8dfd755f5965c563a011225",
+      "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
+      "pool_worker.py": "24a50504703b43be5c17050c3a2fb18d849f5bc819fb7edf10fe494c586d0314",
+      "provider_client.py": "1596e768d565940f68ecd6cf579792994384e44220433076ec5c3c5ad6d2ddb4",
+      "provider_faults.py": "c8a459c81ba8d390895586992dd775ddf6b3348de47b71c759b7f85012b21658",
+      "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
+      "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+      "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
+      "provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+      "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
+    },
+    "notes": [
+      "6bfc469 dispatcher claim validation installed",
+      "Kling V3 provider_native.py equals 1a7de03 and was not overwritten. Empty read.py retained.",
+      "Policy upload_storage.py matches ae4cf9e^ (read_uploads unchanged; merge_archive is monitor-only).",
+      "3f2210b updated the eight workers and staff gateway, including browser modules. Dispatcher, monitor, policy and providers unchanged from 1a7de03.",
+      "54bff6a migrated only the dispatcher, policy and their scheduler stores. All eight Worker processes retain their 3f2210b mounts and identical source. The gateway, monitor and providers are unchanged. The policy service files are tracked separately in the release manifest.",
+      "69b4b0d updated all eight Workers, dispatcher, monitor and diagnostic browser modules. Employee gateway and policy PIDs retained. No provider update or historical rewrites.",
+      "791bebc updated all eight Workers, 21 provider child codecs, dispatcher and monitor. Kept supplier parent processes, employee gateway, policy and existing historical records.",
+      "114 员工 API 入口与八台实例已核对，维护结束。程序访问和专用提交已开启，单人上限 1。未授予任何员工或设备资格，未部署 Mac 包，未验证设备拒绝。",
+      "7f83b2c 员工 API 接入原直连保护。8 个 Worker 更新后独立迁移网关、监控、策略和调度服务。4 人各 2 单，全局 8，网页固定预留 0、网页优先，每人提交和上传各间隔 60 秒。保留设备证明和原权限。",
+      "9cadaf8 仅更新员工网关和监控四文件、通用客户端和包摘要。Worker 与调度器保留 7f83b2c 挂载，21 份文件与新主干一致。Mac Python 版已开放试用，未完成真机验证。"
+    ],
+    "ports": [
+      8180,
+      8181,
+      8182,
+      8183,
+      8184,
+      8185,
+      8186,
+      8187
+    ],
+    "recorded_date": "2026-12-31",
+    "ref": "9cadaf8d76bc6412283aa212b7c7f0c00d28d9b0",
+    "scope": "114-workers",
+    "source_base": "9cadaf8d76bc6412283aa212b7c7f0c00d28d9b0",
+    "source_overrides": {},
+    "status": "production-recorded",
+    "units": {
+      "8180": "e38337e999523341c5004313845e8eeed6c33f1d2831f481bde6c38cedce5dc8",
+      "8181": "2945d62c93165505111d05169ee2bca5c2274960a3a6383b7efe5619c68e25c5",
+      "8182": "4c6fc803908e634b2fea3e8ef3070f83af62f5aaad460baa8de26f844bedff8f",
+      "8183": "fbf57fedd1a9ace9e9a4d5a3a01513841a7c6b716fc51afd581f952a6b474505",
+      "8184": "dfa016dd856590a8ef5051677a7c8491db6728da986498bd3376699aab58d845",
+      "8185": "fd13eda7b7a1a77ba809a67426f8defb6c390996fe1d651651b7478b5d05c9d2",
+      "8186": "388f5132ae7b2885f6eaa146f6ed6c7ddf3d09a93fa891ecf21e78763a79448d",
+      "8187": "6278a73fffcf7871624f25997c80548106e89ec7f541ca03505219695b902e58"
+    },
+    "versions": {
+      "bootstrap": "ac2c6bc16238c3d11a59352747072d2c609700fd544a6a7ca1083663382dd714",
+      "folder_paths_sha256": "e48ed55f125cd75b5c22d61a6d86917eb2e9154fc7eb57d1f993b4e8e18e3be2",
+      "shared": "d654cc47c9683bc20344642793b02f3823b01a5a9768792a1ab12d87258757f8",
+      "worker": {
+        "am_pool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "am_pool/checkpoint.py": "58787c04a6c51922da20b2325998f48cb4be78bf32f5d154db7700f99f079240",
+        "am_pool/executor_compat.py": "022b4b830512cb188568d94de0511d2eb348323fc7d9b7ed62fd11f12819c6fc",
+        "business_nodes.py": "416ff14e61e942a17233219289625b821d9c2cc3e8f16f68b3f9ebb16dc09d5f",
+        "canvas_114.py": "2c50e9d731d57f455594dffd96abf7c094a4068adcd02c660f552d7f9f2dc79b",
+        "canvas_events.py": "09ee7d15bce97bbc46da35c3550414063727d8b2912d1c7d485cc7f19e510c62",
+        "canvas_media.py": "b55f52dc5abb5e486e83370fd32b80d83e04491bd0af231919c46c46493df83d",
+        "canvas_workspace.py": "9d50eea676f67b8d2591a91ca16a5834a00abcbb1fe11150262d6c41f8d03226",
+        "native_media.py": "692e3cc114d1ca5fa5077c6958e7c42d853e5d84e117951ffcd8914e49cbdd7a",
+        "pool_calls.py": "8d83a8a95f326d50937ef8625000bfdb2a6009ad05162e2bc7a09b37d40fbb79",
+        "pool_checkpoint.py": "ee3b49d9138a0bd490d95763232835f542a1b7bbd384aa55ba015909f7c0a91f",
+        "pool_home.py": "4036087fb211ae21f80b5acc9ff73acb7015176ac8dfd755f5965c563a011225",
+        "pool_media.py": "afcb3b358e6997b2638325f05c5d47a0992344896c8d778f2d66f753fa846bf1",
+        "pool_worker.py": "24a50504703b43be5c17050c3a2fb18d849f5bc819fb7edf10fe494c586d0314",
+        "provider_client.py": "1596e768d565940f68ecd6cf579792994384e44220433076ec5c3c5ad6d2ddb4",
+        "provider_faults.py": "c8a459c81ba8d390895586992dd775ddf6b3348de47b71c759b7f85012b21658",
+        "provider_fields.py": "cea2670b24de404287ef90d21869aa416ef23400c7a564aeded1d06c65b2fdf9",
+        "provider_methods.py": "eb8b9dec9b71e5aec9e26e7f15b6e766157bd4978f8ca02e25b7a920dc8b7b0c",
+        "provider_video.py": "7e29d8035e941789f13fd01b008dfc1f28a2b83a31782d2ad77e2d306ac0edab",
+        "provider_wire.py": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3",
+        "provider_worker.py": "5ef868d6996ea98043362458ac336388562083598f92d17e07daf20c00bc82ae"
+      }
+    }
+  },
+  "ref": "9cadaf8d76bc6412283aa212b7c7f0c00d28d9b0",
+  "release_check": "c9362bb5d8df3ee023feb330063cc864c388464dcc00b2084f73d06a4fba43bf",
+  "review": "63edd24ca948a01abb688d481733a20f996dd8d3",
+  "reviewer": "Codex independent reviewer /root/review114",
+  "rollback": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+  "services_backup": "/opt/am114-mac-9cadaf8-gsj3_m02",
+  "shared_services": "e82d98ce9610c0943091d97a4437124c3ba458912261854ec836831a1991e617",
+  "suites": {
+    "candidate": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": 122,
+      "skipped": 0,
+      "suite": "full"
+    },
+    "current": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "7f83b2c932b0f6541a8d9339f9768e91561ff945",
+      "passed": 79,
+      "skipped": 0,
+      "suite": "candidate"
+    },
+    "stable": {
+      "failed": 0,
+      "isolation": "netns",
+      "oracle": "c045462d9276d6495e419927d49bd2101afac4ee",
+      "passed": 122,
+      "skipped": 0,
+      "suite": "full"
+    }
+  },
+  "switches": {
+    "employee_inflight": 2,
+    "employee_submit": true,
+    "maintenance_pause": false,
+    "pause_api_submit": false,
+    "programmatic_api_enabled": true,
+    "version": 42,
+    "web_submit": true
+  },
+  "unchanged": [
+    "workers",
+    "dispatcher",
+    "policy",
+    "certificates",
+    "providers",
+    "plugins",
+    "core",
+    "dependencies"
+  ]
+}
