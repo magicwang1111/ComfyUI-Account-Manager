@@ -1,0 +1,112 @@
+{
+  "at": "2026-12-31T10:07:10+08:00",
+  "independent_review": "df8260c85d35569345284e7ded3c72a12a37218cd0c064eb688fcfae2d355f94",
+  "pending": [
+    "8183",
+    "8184"
+  ],
+  "policy_restored": true,
+  "prior_shared": "146ada98aca7965f9e8b4a0a9dccd697342918c99316efbde8f3d0760ab3c2c6",
+  "reason": "优先更新画布、监控和调度器。两台待切换实例继续接收供应商结果，保留原归属、进程和挂载。",
+  "release_check": "140f1b947d2e22373386f3a7241076c8491dc5da6232292c98126f87be28d99e",
+  "review": "23d7dda7454ea6e828e296e9aadb1ea75cbc8989",
+  "services": {
+    "at": 1798682830.17338,
+    "backup": "/var/backups/am114-diagnostics-69b4b0d-fk4zl0k1",
+    "files": {
+      "/etc/systemd/system/am114-dispatch.service": "a58a304dc2df448b7f890dc3304bd80ae066a56cc304995b17f678aab187eef3",
+      "/opt/am114-monitor/monitor/canvas_extensions.py": "ade9b83f0ae44c24873cba82de00e63c6ecff181bcf9d5f8b0493be7cf2b96e2",
+      "/opt/am114-monitor/monitor/canvas_tracking.py": "6a6bf4b25face36a9c262dc037b4e77546539dc8be33f748410c67ee2fb89de8",
+      "/opt/am114-monitor/monitor/pool_gateway.py": "d9725f4045c0c980e6114ce2d252dad692ce7d5f0fb53c8aeaf83e59167709f4",
+      "/opt/am114-monitor/monitor/reports.py": "78f2f57e7bc495e79b725cb0eceada3f0a22e6699c9b2d2b084b626df991cae6",
+      "/opt/am114-monitor/monitor/source.py": "4f9fc8e6d72f193b34bd9d10112f95c82484af4a5bd2f727526020cfa21421d1",
+      "/opt/am114-monitor/monitor/staff_114.py": "e32f4539c78d985249d53ba5a1480a194739430b04310b6fc74918e4e1d72489",
+      "/opt/am114-monitor/monitor/static/app.js": "0baac59f862c9b7b70876e3c4e5d466d4061bb4d6b5c4da26295e17dbd19f835",
+      "/opt/am114-monitor/monitor/static/business/migrate.js": "4731a8a7b2c3c701842489d5648b069da0184cdc50d08c3a0065ffd6db13f015",
+      "/opt/am114-pool/releases/54bff6adf202669c002bbb7fc91f437229363e9b/dispatcher/pool_dispatch.py": "54496f8d65e2d70f8cee4efb2597b06c5874e5b46c9bbf7ceb45574d868a9e6f",
+      "/opt/am114-pool/releases/54bff6adf202669c002bbb7fc91f437229363e9b/dispatcher/scheduler_store.py": "3e5828fc3a998b7e5504ccfbb51c9674e66549165ed839dee7fc93b147b31c28",
+      "/opt/am114-pool/releases/69b4b0db108d502e5234c84f594d8de06e79bd1c/dispatcher/pool_dispatch.py": "16cf567481f7dab7c7e33bf3eb7e7f7bf699d56bae7a28fc8863f89f59f00dfe",
+      "/opt/am114-pool/releases/69b4b0db108d502e5234c84f594d8de06e79bd1c/dispatcher/scheduler_store.py": "3e5828fc3a998b7e5504ccfbb51c9674e66549165ed839dee7fc93b147b31c28"
+    },
+    "heartbeats": {
+      "8180": 482262,
+      "8181": 482773,
+      "8182": 483115,
+      "8183": 416798,
+      "8184": 426203,
+      "8185": 483397,
+      "8186": 483719,
+      "8187": 483957
+    },
+    "pids": {
+      "dispatch": 487490,
+      "monitor": 487501,
+      "policy": 467005,
+      "staff": 467031
+    },
+    "retained": 10,
+    "shared": "76a3e40181c19beb1eba2891d061e553b609f3c6d6cb4d71e992729f2250f95b"
+  },
+  "shared": "76a3e40181c19beb1eba2891d061e553b609f3c6d6cb4d71e992729f2250f95b",
+  "shared_ref": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
+  "status": "shared-migrated-workers-in-progress",
+  "verified_png": [
+    "8180",
+    "8181",
+    "8182",
+    "8185",
+    "8186",
+    "8187"
+  ],
+  "worker_baseline": "54bff6adf202669c002bbb7fc91f437229363e9b",
+  "workers": {
+    "8180": {
+      "manifest": "bc6863a775a817fe221b617a18e0d105ebfc6e16a50820968e448f12653dbeb0",
+      "pid": 482262,
+      "source": "/opt/am114-pool/releases/69b4b0db108d502e5234c84f594d8de06e79bd1c/worker",
+      "unit": "1b226501cba3a0c4415970d3cf8bd6b3f1c51c3d407e3530810654c6068223ee"
+    },
+    "8181": {
+      "manifest": "bc6863a775a817fe221b617a18e0d105ebfc6e16a50820968e448f12653dbeb0",
+      "pid": 482773,
+      "source": "/opt/am114-pool/releases/69b4b0db108d502e5234c84f594d8de06e79bd1c/worker",
+      "unit": "6456076c89965c6bd8e6ad987ddc96fdeda912a3a96e67e1dccc02626dcd1e6d"
+    },
+    "8182": {
+      "manifest": "bc6863a775a817fe221b617a18e0d105ebfc6e16a50820968e448f12653dbeb0",
+      "pid": 483115,
+      "source": "/opt/am114-pool/releases/69b4b0db108d502e5234c84f594d8de06e79bd1c/worker",
+      "unit": "b509db78af4261bf7d6bf1a656be431be732fbd69a77e0b9f02dd2dd01e5928f"
+    },
+    "8183": {
+      "manifest": "e9d42486726510bb10c84d04fe035833befe334cf7f007f2ea5c6b318f5df063",
+      "pid": 416798,
+      "source": "/opt/am114-pool/releases/3f2210bbc0c8ebfceb92ed47d55e2683785cf2af/worker",
+      "unit": "22b93866b1dea5b70c9064a32e5e228b53641addd1c5878b84f480cca46ea22d"
+    },
+    "8184": {
+      "manifest": "e9d42486726510bb10c84d04fe035833befe334cf7f007f2ea5c6b318f5df063",
+      "pid": 426203,
+      "source": "/opt/am114-pool/releases/3f2210bbc0c8ebfceb92ed47d55e2683785cf2af/worker",
+      "unit": "b75b9c761acf4901795c246bdc95a3e890f3c24c36d2e6189acf13ce44fea80f"
+    },
+    "8185": {
+      "manifest": "bc6863a775a817fe221b617a18e0d105ebfc6e16a50820968e448f12653dbeb0",
+      "pid": 483397,
+      "source": "/opt/am114-pool/releases/69b4b0db108d502e5234c84f594d8de06e79bd1c/worker",
+      "unit": "da8ca8516fd801bbc94a098068a79d873bd74d3469a7c2825cfb7cf6952f78eb"
+    },
+    "8186": {
+      "manifest": "bc6863a775a817fe221b617a18e0d105ebfc6e16a50820968e448f12653dbeb0",
+      "pid": 483719,
+      "source": "/opt/am114-pool/releases/69b4b0db108d502e5234c84f594d8de06e79bd1c/worker",
+      "unit": "36b5cb3d1145649704ba1edbe7825c147265833772c480351459c22c8004da1d"
+    },
+    "8187": {
+      "manifest": "bc6863a775a817fe221b617a18e0d105ebfc6e16a50820968e448f12653dbeb0",
+      "pid": 483957,
+      "source": "/opt/am114-pool/releases/69b4b0db108d502e5234c84f594d8de06e79bd1c/worker",
+      "unit": "71d128af3371b0bd02fc0c54592aa431419d126e377e0ec17136c363813776c3"
+    }
+  }
+}
