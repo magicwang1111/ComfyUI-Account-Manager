@@ -1,0 +1,44 @@
+{
+  "approved": true,
+  "compatibility": "fd2a33314a0e8d1a05f44fb561ed9549ece6ea63",
+  "conditions": [
+    "Run with assertions enabled in a clean candidate checkout. Verify the exact signed inputs and the same approved release gate. No concurrent deployments or policy edits. Leave the v30 hold in place on any failed precondition.",
+    "Require all eight formal PNG checks, backup plans, final inventory, actual candidate mounts, fresh matching heartbeats, no drain or quarantine, all eight updated face detector files, 21 unchanged provider parents, verified services, canvas extension, upload health and reports. Require original receipts and media for completed recoveries. The sole exception is the original round-zero Wan order tracked under its original ID if still pending. Do not infer provider acceptance or success from a sent marker.",
+    "Verify the original policy body, no overrides, v30 pause, no automatic timers, no new admissions during the pause. Require active dispatcher and reachable queue socket at the guarded write. Confirm restored v31 and zero pause admissions after commit. Independently verify actual acceptance before advancing the baseline."
+  ],
+  "expected_policy": {
+    "enabled": true,
+    "explicit": false,
+    "overrides": 0,
+    "sha": "0db3813706a09dde4e262012cec9aa793565b458a3429f6590812aeb7309d0b1",
+    "version": 31
+  },
+  "previous": "550cf647b78a5708b31597ce58685141a4d04a0a807335b5ae05914c60a14bd6",
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "release_check": "4bb5a83994c1d5a387a521abba729127219165bf540e385203b8c6fdad799ba6",
+  "reviewer": "Codex independent reviewer /root/release_review",
+  "rollback": "On interruption inspect the live policy version, audit events and deployment state before any next operation. If the write may already have committed, reconcile the original policy digest and pause interval first. Never blindly repeat the write or restore a database. Preserve service evidence and backups on any mismatch.",
+  "scope": "Script approval for a single controlled resumption through open-after.py resume after all its live gates pass. The deployment was still incomplete at review. This approval grants no direct hold.py resume, no baseline promotion and no supplier calls.",
+  "scripts_sha256_lf": {
+    "accept.py": "8b455add42e15c7761992a704bba3bc5591ea640b66bfc40a201f50ea2f821f9",
+    "chain.py": "f5eb018f8bed4628c77cc0208131e401acec89617e1e847daf6e739ac791b19d",
+    "extension.py": "eb066d52f2fc4aa4efd0b35b20b37bb525602798a39487af57e044e1c998b211",
+    "hold-active.json": "90118d86b6818777cfde5c281de131a786a2687272272cf9b4e9a31e75bec47e",
+    "hold-before.json": "5352e6fb2d5bb5389004be176e590bcb7a698b4b4601b448fcb9526ec8d02e4d",
+    "hold.py": "4f238d3bf441703a87db747c854ab132e74c23a9c06e1cea70341c309c03974a",
+    "holdaudit.py": "86b5059b497eac036b95a250444a7474b79889e53571d69d760c704bdff07ca6",
+    "observe.py": "863fcee9e59795931200e70d51eb5453a700e5da108aac7e31c0d6986e1d7af3",
+    "open-after.py": "a2248fc80f83db9bed244a3539dc900d94860a5f8aa3d788e4c1f1f9871ebfe1",
+    "preopen.py": "48fa657eedbcc358ff1eeee2a8f27996e4f6610e969b9b490630dcb3537f4461",
+    "priority.py": "5fc2daff464db0b4b84993b5365033223c128b84f4ca971a805b9d230834ed85",
+    "proof3.py": "f7a4b36aa0c7e4252378a5665d4b08dc7cf15a0caef672bb08686c8387942622",
+    "recordm.py": "9976342013eee260ca1f1ca18be921f6ce0e8e4583ba73a9d08a076191544b85",
+    "retained.py": "9f924ba61c82165c93b75edb214ecc12efcadd3a79513aa4d275bb8864454410",
+    "services5.py": "c96705c4f62f4c9c26f923b6237887018c5a0028632c5211a9613a9f099c7ca3",
+    "uni-teststate.py": "bbbaedcb737e2c7ed6693b644702cd5fa9045706c2e707a5d57214f10ff7ad0c"
+  },
+  "verification": [
+    "Checked all 16 file digests including both policy records. The revised preopen check uses hold.py. The final heartbeat condition rejected a missing worker and a changed PID against the live inventory in read-only tests.",
+    "Confirmed both previous delivery proofs, the paused policy body and audit with zero new admissions, all service identities, dashboard checks for the two historical failures, the preflight sample and the canvas extension revision. The current mixed worker inventory was rejected by the final deployment check."
+  ]
+}
