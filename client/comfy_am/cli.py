@@ -87,14 +87,14 @@ def run(a,c):
     return dict(request_id=job.request_id,prompt_id=job.prompt_id,state=job.state)
 
 
-def main(argv=None):
+def main(argv=None, *, factory=None):
     argv=sys.argv[1:] if argv is None else argv
     machine='--json' in argv
     if hasattr(sys.stdout,'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
     try:
         args=parse([s for s in argv if s!='--json'])
-        data=run(args,ComfyClient.from_local_auth())
+        data=run(args,(factory or ComfyClient.from_local_auth)())
         ok=not (isinstance(data,dict) and data.get('valid') is False)
         if args.command=='batch':
             ok=all(row['state']=='downloaded' for row in data)

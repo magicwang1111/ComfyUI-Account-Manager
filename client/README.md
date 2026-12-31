@@ -1,4 +1,4 @@
-# 公司 ComfyUI 客户端 0.3.1
+# 公司 ComfyUI 客户端 0.3.2
 
 **114 候选版，尚未正式开放。** Mac 的原生构建与实机验收待完成。
 
@@ -10,7 +10,7 @@
 
 ## 管理员准备
 
-Windows 使用已有 Python 3.10+ 和 Windows PowerShell 5.1，解压目录下以 `python -E -s -B -m comfy_am.cli` 代替 `comfy-am`。Mac 使用[免安装版](macos/README.md)，统一签名和发布，内置命令行、运行环境和共用 Skill。请保留解压后的应用，无需在员工电脑安装 Python 或设置 PATH。网页和模型不接收密钥。网关重启时尚未领取的授权会提前失效。已保存的凭据可在原窗口内用 `comfy-am status` 确认。
+Windows 使用已有 Python 3.10+ 和 Windows PowerShell 5.1，解压目录下以 `python -E -s -B -m comfy_am.cli` 代替 `comfy-am`。Mac 按页面选择版本。Python 版用本机 Python 3.10+ 直接运行已校验的 `python3 -I -S -B "ZIP绝对路径" status --json`，不解压。SDK 导入该 ZIP 内模块后使用 `ComfyClient.from_mac_keychain()`。只使用系统 curl 和登录钥匙串，系统可能会请求权限。通用解释器的钥匙串访问隔离弱于签名应用。签名版使用[免安装版](macos/README.md)，统一签名和发布，内置命令行、运行环境和共用 Skill。请保留解压后的应用，无需在员工电脑安装 Python 或设置 PATH。网页和模型不接收密钥。网关重启时尚未领取的授权会提前失效。已保存的凭据可在原窗口内用 `comfy-am status` 确认。
 
 ## 命令行
 

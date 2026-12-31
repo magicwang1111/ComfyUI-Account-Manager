@@ -8,7 +8,7 @@ import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-CLIENT = ('macos/ComfyAM.swift','macos/build.sh','macos/Info.plist','macos/README.md',
+CLIENT = ('__main__.py','comfy_am/mac_keychain.py','macos/ComfyAM.swift','macos/build.sh','macos/Info.plist','macos/README.md',
           'install.cmd','register.py','pyproject.toml','README.md','skills/comfy-am/SKILL.md',
           'comfy_am/__init__.py','comfy_am/cli.py','comfy_am/windows.ps1','comfy_am/batch.py')
 SHARED = ('monitor/pool_admission.py','monitor/employee_limits.py','monitor/policy_service.py',

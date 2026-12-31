@@ -258,3 +258,84 @@ def test_mac_selected_without_exposing_credential(tmp_path,monkeypatch):
         client.call('ACTIVATE','/am/api/me')
     assert err.value.data['error']=='local_auth' and 'test-marker' not in str(err.value.data)
     assert b'test-marker' not in client.journal.read_bytes()
+
+
+
+def test_mac_python_transport(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    from comfy_am import mac_keychain as mac
+    monkeypatch.setattr(mac,'sys',SimpleNamespace(platform='darwin'))
+    account='D'*40
+    label='MAC-ABCD123456'
+    key='am_live_'+'c'*24+'.'+'w'*43
+    identities=f'  1) {account} "{label}"\n'.encode()
+    storage={}
+    requests=[]
+    def keychain(identity,update=None):
+        assert identity==account
+        if update:
+            storage[identity]=update
+        if identity not in storage:
+            raise APIError('local_auth')
+        return storage[identity]
+    def run(args,stdin=b''):
+        if args[0]=='/usr/bin/security':
+            return identities
+        assert args[:2]==['/usr/bin/curl','-q'] and '--noproxy' in args
+        assert key not in repr(args) and not set(args)&{'--location','-L','-k','--insecure'}
+        assert args[args.index('--cert')+1]==label
+        requests.append(args[-1])
+        if args[-1].endswith('/activate'):
+            assert stdin==b'X-AM-Install: 1\n'
+            result=dict(credential=key)
+        else:
+            assert stdin.startswith(('Authorization: Bearer '+key+'\n').encode())
+            if '--output' in args:
+                Path(args[args.index('--output')+1]).write_bytes(b'media')
+                return b'\n200\timage/png'
+            if '--form' in args:
+                media=args[args.index('--form')+1].split('@')[1]
+                assert Path(media).read_bytes()==b'original' and media.endswith('.png')
+            if '--data-binary' in args:
+                assert b'Idempotency-Key: once' in stdin
+                assert json.loads(Path(args[args.index('--data-binary')+1][1:]).read_bytes())=={'prompt':{}}
+            result=dict(eligible=True)
+        return json.dumps(result).encode()+b'\n200\tapplication/json; charset=utf-8'
+    monkeypatch.setattr(mac,'_keychain',keychain)
+    monkeypatch.setattr(mac,'_run',run)
+    with pytest.raises(APIError,match='尚未激活'):
+        mac.transport('GET','/am/api/me')
+    assert not requests
+    assert mac.transport('ACTIVATE','/am/api/me')=={'eligible':True}
+    assert requests==[mac.BASE+'/am/api/activate',mac.BASE+'/am/api/me']
+    assert mac.transport('GET','/am/api/me')['eligible']
+    assert requests.count(mac.BASE+'/am/api/activate')==1
+    image=tmp_path/'中文 ,分号;.png'
+    image.write_bytes(b'original')
+    mac.transport('POST','/upload/image',upload=image)
+    mac.transport('POST','/am/api/prompt',rid='once',body={'prompt':{}})
+    target=tmp_path/'结果.png'
+    mac.transport('GET','/view?filename=image',download=target)
+    assert target.read_bytes()==b'media'
+    with pytest.raises(APIError):
+        mac.transport('GET','https://example.invalid/')
+    with pytest.raises(APIError):
+        mac.transport('POST','/am/api/prompt',rid='bad\nheader')
+    for code,raw in [(200,key.encode()),(302,b'{}'),(403,json.dumps(dict(error='api_ip_denied')).encode())]:
+        with pytest.raises(APIError) as err:
+            mac._response(raw,code,b'application/json',key)
+        assert key not in str(err.value.data)
+        if code==403:
+            assert err.value.data['error']=='api_ip_denied'
+    monkeypatch.setattr(mac,'_run',lambda args: b'' if '-v' in args else identities.rstrip()+b' (CSSMERR_TP_NOT_TRUSTED)')
+    assert mac._identity()==(account,label)
+    def denied(*args,**kwargs):
+        raise APIError('mac_keychain')
+    with pytest.raises(APIError) as error:
+        ComfyClient(denied,tmp_path/'api.sqlite').doctor()
+    checks=error.value.data['checks']
+    assert not checks['local_auth'] and checks['https'] is None
+    monkeypatch.setattr(mac,'_run',lambda *_: identities*2)
+    with pytest.raises(APIError) as err:
+        mac.transport('ACTIVATE','/am/api/me')
+    assert err.value.data['error']=='multiple_devices'

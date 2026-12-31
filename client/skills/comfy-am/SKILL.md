@@ -7,7 +7,7 @@ description: 使用公司 114 共享 ComfyUI 的本机 comfy-am 客户端。员�
 
 首次接入时，仅依员工从公司画布「复制给 AI 的说明」提供的本机授权指引获取工具。核实 114 HTTPS 入口、设备证书和发布包 SHA-256，不跟随跳转，不绕过系统检查。已有可信客户端优先复用。仅在网页已验证、等待领取且本机无有效授权时由客户端执行一次 `activate --json`。切勿自行请求含凭据的领取响应。首次接入只做连接检查。未收到开放通知时不发起连接。
 
-Mac 核实签名、公证和系统安全检查后，用包内 `Contents/MacOS/comfy-am` 的完整路径代替下文的 `comfy-am`。Windows 在已校验的包根目录用 `python -E -s -B -m comfy_am.cli` 代替。无需修改 PATH 或运行安装脚本。
+Mac 按网页指定版本使用。Python 版以 `python3 -I -S -B "已核验的ZIP绝对路径"` 代替 `comfy-am`，不解压，不运行安装脚本。仅在本机有 Python 3.10+ 且系统 curl 能调用已登记身份时使用。钥匙串拒绝访问时停止，禁止导出或粘贴凭据。Mac 签名版核实签名、公证和系统安全检查后，用包内 `Contents/MacOS/comfy-am` 的完整路径代替下文的 `comfy-am`。Windows 在已校验的包根目录用 `python -E -s -B -m comfy_am.cli` 代替。无需修改 PATH 或运行安装脚本。
 
 先运行 `comfy-am doctor --json` 或 `comfy-am status --json`。找不到应用或命令、授权无效或设备/IP 不匹配时说明中文错误码，停止联网操作。只分析本地文件的任务仍可完成离线部分。不要读取、打印或传递密钥、浏览器 Cookie、私钥、验证码或凭据文件。只用本机 CLI、SDK 与统一入口，不连接内部 Worker，不更换代理或尝试绕过绑定。
 

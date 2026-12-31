@@ -15,7 +15,7 @@ import threading
 from urllib.parse import quote, urlencode, parse_qsl
 import uuid
 
-__version__ = '0.3.1'
+__version__ = '0.3.2'
 
 
 def _mac_helper():
@@ -33,7 +33,7 @@ MAC_HELPER = _mac_helper()
 BASE = 'https://172.16.4.114'
 PRE_ADMISSION = {
     'maintenance_paused','api_inflight_limit','api_prompt_paused','request_rate','PROGRAMMATIC_API_DISABLED',
-    'local_auth','local_device','multiple_devices','mac_missing','api_ip_denied','api_device_denied',
+    'local_auth','local_device','multiple_devices','mac_missing','mac_keychain','api_ip_denied','api_device_denied',
     'api_device_unverified','api_ineligible','api_key_revoked','account_restricted',
     'device_unapproved','invalid_api_key','activation_required','api_scope_denied','source_denied','mfa_required',
 }
@@ -211,6 +211,13 @@ class ComfyClient:
             return cls(macos,Path.home()/'Library/Application Support/ComfyAM/jobs.sqlite3')
         return cls(windows,Path(os.environ.get('LOCALAPPDATA',Path.home()))/'ComfyAM/jobs.sqlite3')
 
+    @classmethod
+    def from_mac_keychain(cls):
+        if sys.platform!='darwin':
+            raise APIError('unsupported_platform')
+        from .mac_keychain import transport
+        return cls(transport,Path.home()/'Library/Application Support/ComfyAM/jobs.sqlite3')
+
     def call(self,method,path,**kwargs):
         route = path.split('?')[0]
         bucket = ('history' if route in ('/api/jobs','/am/api/uploads') else
@@ -260,7 +267,7 @@ class ComfyClient:
             return status
         except APIError as exc:
             code=exc.data['error']
-            if code in ('local_auth','local_device','multiple_devices','unsupported_platform','mac_missing'):
+            if code in ('local_auth','local_device','multiple_devices','unsupported_platform','mac_missing','mac_keychain'):
                 status.update(local_auth=False)
             elif code!='network_error':
                 status.update(https=True,local_auth=True,query=False,submit=False)
