@@ -1,0 +1,345 @@
+{
+  "bench": {
+    "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+    "results": {
+      "copied": {
+        "anon_delta_kib": 289128,
+        "elapsed": 0.2650344510038849,
+        "file_delta_kib": 640,
+        "hwm_kib": 514620,
+        "offset": 0,
+        "private": false
+      },
+      "mapped": {
+        "anon_delta_kib": 900,
+        "elapsed": 0.06125217699445784,
+        "file_delta_kib": 288868,
+        "hwm_kib": 514792,
+        "offset": 1,
+        "private": true
+      }
+    }
+  },
+  "dream1": {
+    "children": 1,
+    "events_unchanged": true,
+    "mapped": 1,
+    "peak": 604098560,
+    "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+    "states": [
+      [
+        0.195,
+        "state",
+        "dream0",
+        "queued",
+        null,
+        null,
+        null
+      ],
+      [
+        0.7,
+        "state",
+        "dream0",
+        "running",
+        null,
+        null,
+        null
+      ],
+      [
+        7.188,
+        "state",
+        "dream0",
+        "waiting",
+        1,
+        null,
+        null
+      ],
+      [
+        13.542,
+        "state",
+        "dream0",
+        "running",
+        null,
+        null,
+        null
+      ],
+      [
+        14.046,
+        "state",
+        "dream0",
+        "completed",
+        null,
+        null,
+        null
+      ],
+      [
+        14.051,
+        "png",
+        "dream0",
+        153
+      ]
+    ],
+    "status": 0,
+    "tasks": [
+      {
+        "delivered": 1,
+        "invokes": 1,
+        "job_sha256": "be48721007d885cf25ec33e6178e3fe74f8844ae3cfa6fbeb8b7667d91e9d967",
+        "round": 1,
+        "status": "completed",
+        "worker": 8181
+      }
+    ]
+  },
+  "dream3": {
+    "children": 3,
+    "events_unchanged": true,
+    "mapped": 3,
+    "peak": 1905070080,
+    "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+    "states": [
+      [
+        0.159,
+        "state",
+        "dream0",
+        "queued",
+        null,
+        null,
+        null
+      ],
+      [
+        0.159,
+        "state",
+        "dream1",
+        "queued",
+        null,
+        null,
+        null
+      ],
+      [
+        0.159,
+        "state",
+        "dream2",
+        "queued",
+        null,
+        null,
+        null
+      ],
+      [
+        0.413,
+        "state",
+        "dream0",
+        "running",
+        null,
+        null,
+        null
+      ],
+      [
+        0.413,
+        "state",
+        "dream1",
+        "running",
+        null,
+        null,
+        null
+      ],
+      [
+        0.413,
+        "state",
+        "dream2",
+        "running",
+        null,
+        null,
+        null
+      ],
+      [
+        14.109,
+        "state",
+        "dream0",
+        "waiting",
+        1,
+        null,
+        null
+      ],
+      [
+        14.109,
+        "state",
+        "dream1",
+        "waiting",
+        1,
+        null,
+        null
+      ],
+      [
+        14.109,
+        "state",
+        "dream2",
+        "waiting",
+        1,
+        null,
+        null
+      ],
+      [
+        23.742,
+        "state",
+        "dream0",
+        "running",
+        null,
+        null,
+        null
+      ],
+      [
+        23.742,
+        "state",
+        "dream1",
+        "running",
+        null,
+        null,
+        null
+      ],
+      [
+        23.742,
+        "state",
+        "dream2",
+        "running",
+        null,
+        null,
+        null
+      ],
+      [
+        24.757,
+        "state",
+        "dream0",
+        "completed",
+        null,
+        null,
+        null
+      ],
+      [
+        24.758,
+        "state",
+        "dream1",
+        "completed",
+        null,
+        null,
+        null
+      ],
+      [
+        24.759,
+        "state",
+        "dream2",
+        "completed",
+        null,
+        null,
+        null
+      ],
+      [
+        24.768,
+        "png",
+        "dream0",
+        153
+      ],
+      [
+        24.768,
+        "png",
+        "dream1",
+        153
+      ],
+      [
+        24.77,
+        "png",
+        "dream2",
+        153
+      ]
+    ],
+    "status": 0,
+    "tasks": [
+      {
+        "delivered": 1,
+        "invokes": 1,
+        "job_sha256": "1846b4654b8b246d2de69e41efd5f07c76936087aa8f60c2a9d4e6d2e33f51ac",
+        "round": 1,
+        "status": "completed",
+        "worker": 8185
+      },
+      {
+        "delivered": 1,
+        "invokes": 1,
+        "job_sha256": "a03fe71f9ec72e0e31a41fb4b6f3dc4a75d4ed187f9cb168f47810883baa5e7b",
+        "round": 1,
+        "status": "completed",
+        "worker": 8186
+      },
+      {
+        "delivered": 1,
+        "invokes": 1,
+        "job_sha256": "fd533c4ae3c819a0ef2703f57e7fdfcdf9e3fc90750017df550d612b59e0e728",
+        "round": 1,
+        "status": "completed",
+        "worker": 8187
+      }
+    ]
+  },
+  "merge": {
+    "approved_for_merge_and_isolated_testing": true,
+    "baseline": "69b4b0db108d502e5234c84f594d8de06e79bd1c",
+    "notes": [
+      "No static differences. Linux frozen tests matched 122 cases on both revisions. All 79 candidate cases passed. The supplemental Windows log records 151 passes with one deprecation warning and no skips or deselections.",
+      "Independent WSL Linux NumPy check used a 295142400-byte anonymous memfd with an unaligned AMW1 offset. It verified private copy-on-write, survival after close, end position, finite values, bounds rejection and the 384 MiB limit. This test did not use Linux Torch.",
+      "Only rank-four multi-image RGB and RGBA requests can use 384 MiB. Single images, scalar masks, audio, replies and ordinary reads retain 256 MiB. The overall 512 MiB budget includes headers. The checkpoint cache remains 96 MiB.",
+      "The oversized single-frame recommendation is corrected. Independent tests of the committed failure_fields function produced resolution-only advice for 5000x5000 RGB and 4097x4096 RGBA, one image at exactly 256 MiB and six at 1920x2562 RGB."
+    ],
+    "paid_calls": 0,
+    "prior_candidate": "2c8a37e78c46e247ac7a30e1a1b96bf56faf8a33",
+    "production_approved": false,
+    "production_conditions": [
+      "Complete all independent acceptance evidence and the formal release gate on the merged revision. Test actual Linux Torch and anonymous child stdin with the five-image Seedream request, private writes, invalid data, fallback, concurrency, memory pressure and an over-limit rejection before any order.",
+      "Independently review and install the child codec on all 21 provider roots before enabling the larger Worker sender. Verify each actual new child import, preserve existing parent processes, receipts, assets, sockets, configuration and credentials. Separately review dispatcher and monitor changes and bind observed shared fingerprints before rolling Workers.",
+      "Use only the gated rolling-update entrypoint for Workers. Skip busy owners and executing instances. Verify each mount, manifest, PID, PNG, release and heartbeat."
+    ],
+    "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+    "results": {
+      "candidate": "bd3250fc3beafe72a47b59c347d9fc158196e8612b1324048f37d3b7da342d2a",
+      "compare": "8837a33615d9600d90d03a65fa275191744d19e430ccd74f86a6b397aec10711",
+      "frozen": "81d402a98b10c8265313bdd8e4e3329d54595be7e697e7a19d0204ef5686d127",
+      "old": "b2d41d35d7d4780263819ffd965303f249699bc2d0e3feeae318f096952263e7"
+    },
+    "review": "11e88896ba8321bd5f06079c171223f0a4436a4f",
+    "reviewer": "Codex independent reviewer /root/release_review",
+    "rollback": "Stop new large requests first. Roll Workers back safely under review while retaining the expanded provider decoder. Verify all queued, staged and in-flight oversized requests and active child processes have cleared before restoring previous provider files. Keep the parent state and all receipts. Do not resend orders or restore an entire database.",
+    "scope": "Candidate code review before merge. No production installation or promotion is authorized by this record.",
+    "wire_sha256_lf": "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3"
+  },
+  "paid_calls": 0,
+  "ref": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "trial": {
+    "banana": [
+      185620,
+      "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3"
+    ],
+    "dream": [
+      104960,
+      "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3"
+    ],
+    "gpt": [
+      104943,
+      "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3"
+    ],
+    "kling": [
+      155022,
+      "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3"
+    ],
+    "llm": [
+      192850,
+      "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3"
+    ],
+    "seedance": [
+      479873,
+      "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3"
+    ],
+    "wan": [
+      114917,
+      "74aa56fdb795662f30ecac4f2d56a1bb1d0f1928a86f3e723f724751d49b9cc3"
+    ]
+  }
+}
