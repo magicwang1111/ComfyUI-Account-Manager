@@ -67,7 +67,7 @@ function showSecret(value) {
 }
 async function act(action, params = {}, message = "确认执行此操作？") {
   if (!confirm(message)) return;
-  const sensitive = action.startsWith("api_") || action.startsWith("passkey_") ||
+  const sensitive = action.startsWith("employee_") || action.startsWith("api_") || action.startsWith("passkey_") ||
     ["approve", "invite", "reset", "cancel_invite", "regenerate"].includes(action) ||
     Object.keys(params.changes || {}).some((k) =>
       [
@@ -75,7 +75,7 @@ async function act(action, params = {}, message = "确认执行此操作？") {
         "mtls_proxies", "pause_api_submit", "strict_access", "pause_logins", "allow", "deny", "max_devices",
         "require_mfa",
         "self_enroll",
-        "program",
+        "employee_api", "employee_submit", "employee_pause", "employee_inflight", "program",
         "programmatic_api_enabled",
         "proxies",
         "trust_days",
@@ -430,6 +430,38 @@ function keyOverview() {
   query.oninput=draw;draw();
 }
 
+function employeePanel() {
+  const global={...data.defaults,...policy('').body};
+  const toggle=(key,on,off)=>btn(page,global[key]?off:on,()=>save('',{[key]:!global[key]}));
+  el(page,'h3',`员工 API · 程序访问${global.programmatic_api_enabled?'开启':'关闭'} · 专用提交${global.employee_submit?'开启':'关闭'} · ${global.pause_api_submit?'暂停新增':'未暂停'}`);
+  toggle('programmatic_api_enabled','开启程序访问','关闭程序访问');
+  toggle('employee_submit','开启专用提交','关闭专用提交');
+  toggle('pause_api_submit','暂停新增提交','恢复新增提交');
+  btn(page,'刷新',load);
+  const people=Object.entries(data.accounts).filter(([,u])=>!u.admin).map(([id,u])=>{
+    const p={...global,...policy(id).body}, g=data.employee_grants.find(r=>r.uid===id);
+    const factor=data.factors.some(r=>r.uid===id && r.bound);
+    const reasons=[(u.disabled||p.disabled||p.mode==='emergency')&&'账号受限',!p.employee_api&&'无资格',!p.program&&'账号程序权限关闭',!factor&&'未绑定动态码',!g?.active&&'未激活',!g?.device_valid&&'无有效设备',!p.programmatic_api_enabled&&'全局关闭',!p.employee_submit&&'专用提交关闭',!p.web_submit&&'工作流提交受限',(p.employee_pause||p.pause_api_submit)&&'暂停新增'].filter(Boolean);
+    return {id,username:u.username,p,ip:g?.ip,device:g?.device,key:g?.key_id,issued:time(g?.issued),last:g?.last,
+      otp:factor?'已绑定':'未绑定',status:reasons.join('、')||'可用，逐请求核对 IP',eligible:p.employee_api?'允许':'未开放'};
+  });
+  table(people,{username:'员工',eligible:'申请',otp:'动态码',ip:'绑定 IP',device:'设备摘要',key:'密钥摘要',issued:'签发',last:'最近连接',status:'生效情况'},(box,r)=>{
+    const id=r.id,p=r.p;
+    btn(box,p.employee_api?'关闭资格':'允许申请 API',()=>save(id,p.employee_api?{employee_api:false}:{employee_api:true,program:true},p.employee_api?'撤销全部 API 授权并关闭资格？':'同时开启该员工程序权限及申请资格？'));
+    btn(box,p.employee_pause?'恢复提交':'暂停提交',()=>save(id,{employee_pause:!p.employee_pause}));
+    btn(box,'撤销授权',()=>act('employee_revoke',{uid:id},'撤销全部 API 凭据，保留绑定限制？'),true);
+    btn(box,'重置绑定',()=>act('employee_reset',{uid:id},'撤销全部 API 凭据并允许重新登记设备和 IP？'),true);
+    btn(box,'事件',()=>showEvents(r.username));
+  });
+  const tasks=data.employee_jobs||[];
+  el(page,'h3',`最近 ${tasks.length} 条请求 · 重复命中 ${tasks.reduce((n,r)=>n+r.hits,0)}`);
+  const totals={}; for(const r of tasks) totals[r.detail_status]=(totals[r.detail_status]||0)+1;
+  el(page,'p',Object.entries(totals).map(([k,n])=>`${k} ${n}`).join('　'));
+  table(tasks.map(r=>({...r,username:data.accounts[r.uid]?.username,at:time(r.created),start:time(r.started_at)})),{username:'员工',source:'来源',request_id:'请求编号',prompt_id:'任务编号',at:'提交',start:'执行',worker_port:'实例',detail_status:'状态',node_type:'节点',summary:'诊断',hits:'防重'});
+  el(page,'h3','近期拒绝 · 详细记录见安全事件');
+  table(data.events.filter(e=>e.kind==='employee_denied'),{name:'员工',ip:'来源',detail:'拒绝原因',at:'时间'});
+}
+
 function apiPanel() {
   if(data.managed_gateway){
     page.replaceChildren();btn(page,'返回全部密钥',render);
@@ -536,6 +568,7 @@ function render() {
       });
   }
   if (tab === "安全策略") return settings();
+  if (data.employee_pool && ["API 申请","API 密钥"].includes(tab)) return employeePanel();
   if (tab === "API 申请") return applicationPanel();
   if (tab === "API 密钥") return data.managed_gateway?keyOverview():apiPanel();
   if (tab === "安全事件") {

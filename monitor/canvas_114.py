@@ -196,6 +196,8 @@ async def dispatch(request, sock, policy, validate, *, business=False, workspace
         try:
             body = await request.json()
             options['json'] = canvas_business.clean_prompt(body)
+            if 'employee_identity' in request and path=='/api/media-input/preflight':
+                options['headers'] = {'X-AM-Static-Check':'1'}
             if workspace and options['json'].get('client_id'):
                 options['json']['client_id'] = workspace + '_' + options['json']['client_id']
         except canvas_business.ProtectedInput as exc:
@@ -236,11 +238,19 @@ async def dispatch(request, sock, policy, validate, *, business=False, workspace
                     detail=await worker_media_problem(result,options['json']['prompt'])
                     if detail is not None:
                         return detail
+                    if ('employee_identity' in request and result.status==400 and result.content_type=='application/json'
+                            and 0 < (result.content_length or 0) <= 1<<20):
+                        from .employee_http import native_errors
+                        details = native_errors(await result.json(),options['json']['prompt'])
+                        return web.json_response(dict(error={'type':'workflow_validation_failed','message':'工作流校验失败'},
+                                                      node_errors=details),status=400)
                     if result.status == 429:
                         return problem('任务队列已满，请稍后再提交。', 429)
                     if result.status >= 500:
                         return problem('当前服务未就绪，请检查任务状态后再试。', 503)
                     return problem('校验失败。请重新选择素材，确认节点输入和参数完整。')
+                if result.status == 404 and 'employee_identity' in request:
+                    raise web.HTTPNotFound()
                 if result.status != 200:
                     raise web.HTTPBadRequest() if result.status < 500 else web.HTTPBadGateway()
                 if path == '/api/view':

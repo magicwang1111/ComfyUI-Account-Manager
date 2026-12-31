@@ -168,3 +168,78 @@ async def test_reservation_and_recovery(tmp_path):
         db.execute("UPDATE scheduler_jobs SET status='queued',wait_round=1")
     assert not pool_dispatch.cancel_fresh(pool,job,'alice')
     assert jobs.reserve(path,ident,2,'run.2',{'prompt':{'1':True}},2)[0]!=job
+
+
+def test_definitions_and_static_validation():
+    from monitor.employee_nodes import catalog,validate
+    info={'Custom Movie':dict(input={'required':{'mode':[['a','b']], 'width':['INT',{'min':1,'max':64}]},
+          'optional':{'api_key':['STRING',{'default':'sensitive-marker'}]}},output=['IMAGE'],description='/private/path'),
+          'PreviewImage':dict(input={'required':{'images':['IMAGE']}},output_node=True)}
+    data,v=catalog(info)
+    assert 'sensitive-marker' not in str(data) and '/private' not in str(data)
+    assert list(catalog(info,query='movie',brief=True)[0])==['Custom Movie']
+    graph={'1':dict(class_type='Custom Movie',inputs={'mode':'a','width':32}),
+           '2':dict(class_type='PreviewImage',inputs={'images':['1',0]})}
+    assert validate(dict(prompt=graph),data)['valid']
+    info['Custom Movie']['input']['required']['mode'][0].remove('a')
+    assert v!=catalog(info)[1]
+    for value,code in [({'mode':'z','width':4},'invalid_enum'),({'mode':'b'},'missing_input'),
+                       ({'width':'x','mode':'b'},'invalid_type'),({'mode':'a','width':123},'out_of_range')]:
+        graph['1']['inputs']=value
+        assert code in [e['code'] for e in validate(dict(prompt=graph),data)['errors']]
+    graph['1']['class_type']='missing'
+    assert 'unknown_node' in str(validate(dict(prompt=graph),data))
+
+
+@pytest.mark.asyncio
+async def test_https_identity(staff,tmp_path,monkeypatch):
+    import hashlib
+    import ssl
+    import aiohttp
+    from aiohttp.test_utils import TestServer,unused_port
+    from monitor.staff_114 import application,Staff
+    from monitor.pool_gateway import PoolTracker
+    from monitor.store import Store as Index
+    from monitor.canvas_tracking import install
+    from test_api_keys import tls_pair
+    auth,ctx,otp=staff
+    tls,client,pem,fp=tls_pair(tmp_path)
+    (tmp_path/'other').mkdir()
+    _,other,pem2,fp2=tls_pair(tmp_path/'other','alternative')
+    tls.load_verify_locations(cadata=pem2.decode())
+    other.load_verify_locations(cadata=pem.decode())
+    with auth.store.db(True) as db:
+        db.execute('UPDATE enrollments SET cert=? WHERE id="a"',(fp,))
+        db.execute('UPDATE enrollments SET cert=? WHERE id="b"',(fp2,))
+    ctx['certificate']=fp
+    auth.context=lambda *args:Staff.context(auth,*args)
+    path=Index(tmp_path/'monitor.sqlite3').path
+    install(path)
+    port=unused_port()
+    host=f'127.0.0.1:{port}'
+    site=TestServer(application(auth,host,['127.0.0.0/8'],'shared',tracking=PoolTracker(path,auth)),port=port)
+    await site.start_server(ssl=tls)
+    base='https://'+host
+    try:
+        api.portal(auth,ctx,'s','u','apply',otp.now())
+        async with aiohttp.ClientSession() as session:
+            r=await session.post(base+'/am/api/activate',ssl=client,headers={'X-AM-Install':'1'})
+            assert r.status==200
+            token=(await r.json())['credential']
+            headers={'Authorization':'Bearer '+token,'X-Forwarded-For':'127.0.0.2'}
+            r=await session.get(base+'/am/api/me',ssl=client,headers=headers)
+            assert r.status==200 and (await r.json())['ip']=='127.0.0.1'
+            for cert in (other,ssl.create_default_context(cadata=pem.decode())):
+                assert (await session.get(base+'/am/api/me',ssl=cert,headers=headers)).status==403
+            for route in ('/prompt','/api/prompt','/interrupt','/queue','/api/security'):
+                assert (await session.post(base+route,ssl=client,headers=headers)).status==403
+            assert (await session.get(base+'/am/api/me',ssl=client,headers=dict(headers,Cookie='test=1'))).status==403
+        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(local_addr=('127.0.0.2',0))) as moved:
+            headers['X-Forwarded-For']='127.0.0.1'
+            for method,route in [('GET','/am/api/me'),('GET','/view'),('GET','/api/jobs'),('GET','/object_info'),
+                                 ('POST','/upload/image'),('POST','/am/api/prompt')]:
+                r=await moved.request(method,base+route,ssl=client,headers=headers)
+                assert r.status==403 and (await r.json())['error']=='api_ip_denied'
+        assert token not in str(report(auth.store,{}))
+    finally:
+        await site.close()

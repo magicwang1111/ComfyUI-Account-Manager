@@ -147,6 +147,24 @@ def normalize(src, root, parts, extension, route):
         return store(root,parts,dst,'png')
 
 
+def original(src, root, parts, extension, route):
+    if extension in VIDEO or extension in AUDIO:
+        video = 'fps' in probe(src)
+        if video != (extension in VIDEO) or route=='video' and not video or route=='audio' and video:
+            raise ValueError
+    elif route=='image' and extension in IMAGE:
+        src.seek(0)
+        with Image.open(src,formats=['PNG','JPEG','WEBP','BMP','GIF']) as image:
+            if image.get_format_mimetype()!=IMAGE[extension] or getattr(image,'n_frames',1)!=1:
+                raise ValueError
+            if max(image.size)>5760 or image.width*image.height>MAX_PIXELS:
+                raise web.HTTPBadRequest(headers={'X-AM-Image-Error':'dimensions'})
+            image.load()
+    else:
+        raise ValueError
+    return store(root,parts,src,extension)
+
+
 async def upload(request, directory):
     route = request.path.rsplit('/',1)[-1]
     if (route not in ('image','video','audio') or request.method != 'POST'
@@ -184,7 +202,8 @@ async def upload(request, directory):
                 parts = folders(fields.get('subfolder',''))
                 # Original file length before normalization. Consumed only on the private socket.
                 size = src.tell()
-                result = await asyncio.to_thread(normalize,src,directory,parts,extension,route)
+                save = original if request.headers.get('X-AM-Original')=='1' else normalize
+                result = await asyncio.to_thread(save,src,directory,parts,extension,route)
                 return web.json_response(result, headers={'X-AM-File-Bytes': str(size)})
         except subprocess.TimeoutExpired:
             raise web.HTTPGatewayTimeout() from None

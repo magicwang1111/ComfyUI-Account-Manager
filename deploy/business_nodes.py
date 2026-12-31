@@ -523,5 +523,7 @@ async def business(request, handler):
             raise web.HTTPBadRequest()
         await asyncio.to_thread(check_prompt, body.get('prompt'), Path(folder_paths.get_input_directory()),
                                 body.get('partial_execution_targets'))
+        if path=='/api/media-input/preflight' and request.headers.get('X-AM-Static-Check')=='1':
+            return web.json_response({'checked':True})
         request._read_bytes=json.dumps(body,ensure_ascii=False).encode()
     return await handler(request)

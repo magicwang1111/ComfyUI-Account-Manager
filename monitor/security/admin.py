@@ -335,6 +335,15 @@ async def center(request):
             result['single_admin'] = enrollment.sole_admin(accounts, request[ADMIN]['id'])
             result['enrollments'] = await state.work(enrollment.listing, state.security)
         result['employee_pool'] = direct
+        if direct and hasattr(state, 'store'):
+            from .. import employee_jobs
+            def latest():
+                with closing(state.store.connect()) as db:
+                    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='employee_jobs'").fetchone():
+                        return []
+                return employee_jobs.find(state.store.path)
+            from contextlib import closing
+            result['employee_jobs'] = await state.work(latest)
         result['issuance_disabled'] = direct or bool(current())
         result['managed_gateway'] = bool(getattr(state, 'vault', None))
     return web.json_response(result, status=result.pop("status", 200), headers={"Cache-Control": "no-store"})

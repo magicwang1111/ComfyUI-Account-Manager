@@ -83,26 +83,42 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
         limit = MAX_REQUEST
     networks = tuple(map(ipaddress.ip_network, sources))
     origin = 'https://' + host
+    from . import employee_http
+    from .security.source import address
+    from .pool_gateway import PoolTracker
+    pool = canvas == 'shared' and isinstance(tracking, PoolTracker)
 
     @web.middleware
     async def guard(request, handler):
+        program = employee_http.exclusive(request)
+        try:
+            ip = address(request.transport.get_extra_info('peername')[0])
+        except (ValueError, TypeError, IndexError):
+            return employee_http.error('source_denied',403)
+        if program and (not pool or not any(ip in n for n in networks)):
+            return employee_http.error('source_denied',403)
         if (not request.secure or request.host != host or (request.query_string and not canvas)
-                or not any(ipaddress.ip_address(request.remote) in n for n in networks)):
+                or not any(ip in n for n in networks)):
             raise web.HTTPForbidden()
         if request.method not in ('GET', 'HEAD', 'POST') or 'Content-Encoding' in request.headers:
             raise web.HTTPForbidden()
-        if request.method == 'POST' and request.headers.getall('Origin', []) != [origin]:
+        if not program and request.method == 'POST' and request.headers.getall('Origin', []) != [origin]:
             raise web.HTTPForbidden()
         cert = request.transport.get_extra_info('ssl_object').getpeercert(binary_form=True)
+        if not cert and program:
+            return employee_http.error("api_device_denied",403)
         if not cert:
             return web.Response(status=403, text='请先运行公司设备注册工具。获批安装后，请重启浏览器并选择本机的设备证书。')
         try:
-            request['security'] = await asyncio.to_thread(auth.context, request.remote,
+            request['security'] = await asyncio.to_thread(auth.context, str(ip),
                                                           hashlib.sha256(cert).hexdigest(), origin)
             request['am_cookie'] = COOKIE
-            response = await handler(request)
+            if program:
+                response = await employee_http.guarded(request,auth,tracking,uploads,slots)
+            else:
+                response = await handler(request)
         except Denied as exc:
-            response = failure(exc)
+            response = employee_http.error(exc.reason,exc.status) if program or request.path=='/am/employee' else failure(exc)
         except (OSError, sqlite3.Error):
             response = failure(Denied('storage_unavailable', 503))
         if response.prepared:
@@ -127,6 +143,18 @@ def application(auth, host=HOST, sources=SOURCES, canvas=False, slots=(1,), trac
             if exc.status == 401:
                 raise web.HTTPFound('/login')
             raise
+        if pool and request.path == '/am/employee':
+            try:
+                return await employee_http.portal(request,auth,sid,uid)
+            except (TypeError,ValueError,RecursionError):
+                return employee_http.error('invalid_request',400)
+        if pool and request.method=='GET' and request.path=='/api/extensions':
+            from .canvas_extensions import extension_paths
+            return web.json_response([*extension_paths(), '/extensions/am114/employee.js'])
+        if pool and request.method=='GET' and request.path=='/extensions/am114/employee.js':
+            return web.FileResponse(ROOT/'monitor/static/business/employee.js')
+        if pool and request.method=='GET' and request.path=='/am/employee/tool':
+            return web.FileResponse(ROOT/'client/comfy-am.zip',headers={'Content-Disposition':'attachment; filename=comfy-am.zip'})
         if request.path == '/logout' and request.method == 'POST':
             await asyncio.to_thread(auth.store.revoke, sid)
             response = web.HTTPFound('/login')

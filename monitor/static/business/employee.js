@@ -1,0 +1,89 @@
+// Loaded by the shared staff canvas. The browser never handles the program credential.
+const panel = document.createElement('dialog');
+panel.style.cssText = 'width:min(430px,90vw);padding:24px;background:#202933;color:#eef5fc;border:1px solid #506077;border-radius:14px;font:14px/1.65 system-ui';
+document.body.append(panel);
+const add = (tag, text, host=panel) => {
+    const item = document.createElement(tag);
+    item.textContent = text;
+    host.append(item);
+    return item;
+};
+function button(label, action, host=panel) {
+    const b = add('button',label,host);
+    b.style.cssText = 'background:#365477;color:white;border:none;border-radius:7px;cursor:pointer;padding:7px 12px;margin:5px 6px 4px 0;font:inherit';
+    b.onclick = async () => {
+        b.disabled = true;
+        try { await action(); }
+        catch (e) { add('p',e.message); }
+        finally { b.disabled = false; }
+    };
+    return b;
+}
+async function call(body) {
+    const r = await fetch('/am/employee',body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
+    const data = await r.json();
+    if (!r.ok) throw Error(data.message || data.error);
+    return data;
+}
+const date = n => n ? new Date(n*1000).toLocaleString('zh-CN') : '尚无记录';
+const launch = () => { location.href = 'comfy-am://activate'; };
+let timer;
+function form() {
+    panel.replaceChildren();
+    add('h2','谷歌身份验证');
+    add('p','请输入 Google Authenticator 中新的六位动态验证码。');
+    const code = add('input','');
+    code.type='password'; code.maxLength=6; code.inputMode='numeric'; code.autocomplete='one-time-code';
+    code.setAttribute('aria-label','谷歌动态验证码');
+    code.style.cssText='width:100%;box-sizing:border-box;padding:10px;font-size:20px;letter-spacing:6px;margin-bottom:14px';
+    const verify = button('验证并开通',async()=>{
+        const otp=code.value; code.value='';
+        if (!/^\d{6}$/.test(otp)) throw Error('请输入六位数字。');
+        const result = await call({action:'apply',otp});
+        if (result.state==='pending') launch();
+        await show();
+    });
+    code.onkeydown=e=>{if(e.key==='Enter') verify.click();};
+    button('返回',show); code.focus();
+}
+async function show() {
+    clearTimeout(timer);
+    if (!panel.open) panel.showModal();
+    panel.replaceChildren();
+    button('关闭',()=>panel.close()).style.float='right';
+    const s=await call();
+    if (!s.eligible) {
+        add('h2','API 未开放'); add('p','请联系管理员开通使用资格'); return;
+    }
+    add('h2',s.state==='active'?'API 已开通':'API 访问');
+    add('p','用于 Codex、Claude 和本地自动化工具调用 ComfyUI。');
+    add('div',`当前来源 IP　${s.ip}　·　设备 ${s.device}`);
+    if (s.bound_ip) add('div',`绑定 IP　${s.bound_ip}`);
+    const mismatch=!s.device_match || (s.bound_ip && s.bound_ip!==s.ip);
+    if (mismatch) add('p','当前 IP 或设备不匹配，已拒绝访问。请联系管理员重置授权。');
+    if (!s.enabled) add('p','全局程序访问暂时关闭。');
+    else if (!s.submit) add('p','暂停新增提交，仍可查询已有任务。');
+    if (s.state==='pending') {
+        add('p','等待本机工具激活。请允许打开 comfy-am，或在 5 分钟内运行 comfy-am activate。');
+        button('打开本机工具',launch);
+        timer=setTimeout(()=>show().catch(e=>add('p',e.message)),3000);
+    } else if (s.state==='active') {
+        add('div',`授权时间　${date(s.issued)}`); add('div',`最近连接　${date(s.last)}`);
+        add('p',mismatch?'连接受限':'已登记当前设备。运行本机诊断后刷新可核对连接时间。');
+        button('验证连接',()=>{location.href='comfy-am://doctor';});
+        button('复制 API 入口地址',()=>navigator.clipboard.writeText(location.origin));
+    } else {
+        add('p',s.state==='expired'?'初始化已过期，请重新验证。':'当前状态　未开通');
+        add('p','首次使用请先安装 Windows 调用工具。解压后运行 install.cmd，沿用本机员工证书。');
+        if (!mismatch && s.enabled) button('申请 API',form);
+    }
+    button('下载调用工具',()=>{location.href='/am/employee/tool';});
+    button('AI 调用说明',()=>add('p','让 Codex 或 Claude 运行 comfy-am doctor --json，再用 nodes search 和 workflow validate 检查。只在已授权时提交，断线后按 request_id 恢复。'));
+    button('刷新',show);
+    if (['pending','active'].includes(s.state)) button('撤销当前授权',async()=>{
+        if (confirm('立即撤销程序授权？重新申请需要新的动态码。')) {await call({action:'revoke'});await show();}
+    });
+}
+panel.onclose=()=>clearTimeout(timer);
+const entry=button('API 访问',show,document.body);
+entry.style.cssText+=';position:fixed;bottom:14px;right:16px;z-index:1000;font-size:13px;box-shadow:0 2px 8px #0005';

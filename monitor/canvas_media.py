@@ -34,6 +34,8 @@ async def forward(request, session, policy):
         if request.content_length > MAX_REQUEST:
             raise web.HTTPRequestEntityTooLarge(max_size=MAX_REQUEST, actual_size=request.content_length)
         headers.update({'Content-Length':str(request.content_length), 'Content-Type':request.headers['Content-Type']})
+        if 'employee_identity' in request:
+            headers['X-AM-Original']='1'
         stream = request.content.iter_chunked(128 << 10)
         observation = request.get('gateway_upload')
         opts['data'] = observation.stream(stream) if observation else stream
