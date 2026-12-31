@@ -6,6 +6,7 @@ Network destinations and method/argument authorization belong to the dispatcher.
 """
 import io
 import math
+import mmap
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,10 @@ import tempfile
 
 MAX_BYTES = 512 << 20
 MAX_TENSOR = 256 << 20
+# Three concurrent calls per isolated provider. Keep the existing 512 MiB
+# aggregate budget, including all images, audio, video and AMW1 headers.
+MAX_IMAGE_BATCH = 384 << 20
+MMAP_MIN = 16 << 20
 MAX_TEXT = 1 << 20
 MAX_ITEMS = 8192
 MAGIC = b'AMW1'
@@ -56,12 +61,65 @@ def text(value, key=False, *, field=None):
     return value
 
 
-def tensor_size(shape):
+class TensorLimit(ValueError):
+    def __init__(self, shape, size, limit):
+        super().__init__('Provider tensor exceeds size limit')
+        self.details = dict(actual=(size+1023)//1024, limit=limit//1024)
+        if len(shape) == 4:
+            count, height, width, channels = shape
+            self.details.update(count=count, height=height, width=width, channels=channels)
+
+
+def tensor_size(shape, *, request=True):
     require(2 <= len(shape) <= 4 and all(0 < n <= 64_000_000 for n in shape))
     require(len(shape) != 4 or (shape[-1] in (1, 3, 4) and max(shape[1:3]) <= 16384))
     size = math.prod(shape)*4
-    require(size <= MAX_TENSOR)
+    batch = request and len(shape) == 4 and shape[0] > 1 and shape[-1] in (3, 4)
+    limit = MAX_IMAGE_BATCH if batch else MAX_TENSOR
+    if size > limit:
+        raise TensorLimit(shape, size, limit)
     return size
+
+
+def check_finite(array):
+    # Both callers supply contiguous arrays. Bound temporary boolean storage to 1 MiB.
+    import numpy as np
+    flat = array.reshape(-1)
+    for start in range(0, flat.size, 1 << 20):
+        require(np.isfinite(flat[start:start+(1 << 20)]).all())
+
+
+def private_file(file):
+    # Only the completed, unlinked TemporaryFile passed as child stdin is
+    # eligible. Never map a named continuation or open a path from the wire.
+    if sys.platform == 'linux':
+        try:
+            fd = file.fileno()
+            info = os.fstat(fd)
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 0 and file.seekable():
+                require(info.st_size <= MAX_BYTES)
+                return fd, info.st_size
+        except (AttributeError, OSError):
+            pass
+    return None
+
+
+def mapped_array(file, source, shape, size):
+    if source is None or size < MMAP_MIN:
+        return None
+    import numpy as np
+    fd, total = source
+    pos = file.tell()
+    require(0 <= pos <= total-size)
+    delta = pos % mmap.ALLOCATIONGRANULARITY
+    try:
+        # An in-place plugin edit gets private pages. torch.from_numpy keeps
+        # the array and its mmap alive even after the stream has been closed.
+        region = mmap.mmap(fd, delta+size, access=mmap.ACCESS_COPY, offset=pos-delta)
+    except (OSError, OverflowError, MemoryError):
+        return None
+    file.seek(pos+size)
+    return np.ndarray(shape, dtype='<f4', buffer=region, offset=delta)
 
 
 def check_audio(value):
@@ -138,7 +196,7 @@ class Budget:
         self.items -= 1
 
 
-def dump(value, file, *, roots=(), durations=None):
+def dump(value, file, *, roots=(), durations=None, request=False):
     budget = Budget()
     roots = tuple(Path(root).resolve(strict=True) for root in roots)
     require(all(root.is_dir() and root.parent != root for root in roots))
@@ -217,11 +275,10 @@ def dump(value, file, *, roots=(), durations=None):
             require(type(x).__name__ == 'Tensor')
             import torch
             require(type(x) is torch.Tensor and x.layout == torch.strided and x.dtype == torch.float32)
-            size = tensor_size(x.shape)
+            size = tensor_size(x.shape, request=request)
             require(size <= budget.remaining)
             array = x.detach().cpu().contiguous().numpy()
-            import numpy as np
-            require(np.isfinite(array).all())
+            check_finite(array)
             write(b'A'+bytes([x.ndim])+struct.pack('>'+x.ndim*'I', *x.shape))
             write(memoryview(array.astype('<f4', copy=False)).cast('B'))
 
@@ -229,7 +286,11 @@ def dump(value, file, *, roots=(), durations=None):
     send(value)
 
 
-def load(file, *, media_dir=None):
+def load(file, *, media_dir=None, request=None):
+    source = private_file(file)
+    # Legacy provider launchers pass the completed temporary file as stdin.
+    if request is None:
+        request = source is not None or file is getattr(sys.stdin, 'buffer', None)
     budget = Budget()
     created = []
 
@@ -272,15 +333,19 @@ def load(file, *, media_dir=None):
             rank = read(1)[0]
             require(2 <= rank <= 4 and sys.byteorder == 'little')
             shape = tuple(length() for _ in range(rank))
-            size = tensor_size(shape)
+            size = tensor_size(shape, request=request)
             require(size <= budget.remaining)
             import numpy as np
             import torch
-            array = np.empty(shape, dtype='<f4')
-            raw = memoryview(array).cast('B')
-            for i in range(0, size, 1 << 20):
-                raw[i:i+(1 << 20)] = read(min(size-i, 1 << 20))
-            require(np.isfinite(array).all())
+            array = mapped_array(file, source, shape, size)
+            if array is None:
+                array = np.empty(shape, dtype='<f4')
+                raw = memoryview(array).cast('B')
+                for i in range(0, size, 1 << 20):
+                    raw[i:i+(1 << 20)] = read(min(size-i, 1 << 20))
+            else:
+                budget.spend(size)
+            check_finite(array)
             return torch.from_numpy(array)
         require(tag in (b'P', b'V') and media_dir is not None)
         size = length()

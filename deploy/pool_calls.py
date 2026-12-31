@@ -139,7 +139,7 @@ class Plan:
         durations = {}
         try:
             with request.open('xb') as dst:
-                rpc.wire.dump(params, dst, roots=roots, durations=durations)
+                rpc.wire.dump(params, dst, roots=roots, durations=durations, request=True)
         except Exception:
             self.remember(node, name, 'localmedia')
             raise RuntimeError(rpc.faults.public_message('media')) from None

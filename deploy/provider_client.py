@@ -237,10 +237,10 @@ def invoke(prompt_id, node_id, name, params, *, roots, media_dir):
     try:
         wire.require(name in REMOTE)
         with tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as target:
-            faults.call('media', 'Cannot encode input', wire.dump, params, source, roots=roots)
+            faults.call('media', 'Cannot encode input', wire.dump, params, source, roots=roots, request=True)
             exchange(prompt_id, node_id, name, source, target)
             target.seek(0)
-            result = wire.load(target, media_dir=media_dir)
+            result = wire.load(target, media_dir=media_dir, request=False)
             wire.require(type(result) is tuple and len(result)==(EXTRA[name][1] if name in EXTRA else 3 if name==AGENT else len(methods.METHODS[name][2])))
             return result
     except Exception as exc:

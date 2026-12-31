@@ -156,7 +156,7 @@ def test_five_image_request(tmp_path):
         shutil.copyfileobj(src, dst, 1 << 20)
         assert 295142400 < dst.tell() < 295143000
         dst.seek(0)
-        result = wire.load(dst)
+        result = wire.load(dst, request=True)
     assert result['prompt'] == 'synthetic' and torch.equal(result['image'], image)
     with pytest.raises(ValueError):  # Old Workers must still be able to read every return value.
         encode((image,))
