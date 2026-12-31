@@ -197,23 +197,39 @@ private func run(_ call: Call) async -> Data {
     private var busy = false
     func application(_ application: NSApplication, open urls: [URL]) {
         guard !busy, urls.count == 1 else { return }
-        let action = urls[0].absoluteString
-        guard action == "comfy-am://activate" || action == "comfy-am-check://status" else { application.terminate(nil); return }
-        busy = true
-        Task {
-            let bytes = await run(Call(method: action == "comfy-am://activate" ? "ACTIVATE" : "GET", path: me))
-            if let item = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any], let code = item["error"] as? String {
-                let alert = NSAlert()
-                alert.messageText = "未完成本机授权"
-                alert.informativeText = "请检查网络及本机员工证书，或联系管理员。错误码 " + code
-                alert.runModal()
-            }
-            application.terminate(nil)
+        switch urls[0].absoluteString {
+        case "comfy-am://activate": start(activate: true)
+        case "comfy-am-check://status": start(activate: false)
+        default: busy = true; application.terminate(nil)
         }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            if !self.busy { NSApp.terminate(nil) }
+        // Finder first launch needs no previously registered protocol or installed path.
+        if !busy { start(activate: true) }
+    }
+    private func start(activate: Bool) {
+        busy = true
+        Task {
+            var bytes = await run(Call(method: activate ? "ACTIVATE" : "GET", path: me))
+            // Reopening the portable app with an existing grant only checks the saved identity.
+            if activate, let reply = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+               reply["error"] as? String == "activation_required" {
+                bytes = await run(Call(method: "GET", path: me))
+            }
+            let reply = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+            if reply?["query"] as? Bool != true || reply?["device_valid"] as? Bool != true {
+                let code = reply?["error"] as? String ?? "network_error"
+                let alert = NSAlert()
+                alert.messageText = "未完成本机授权"
+                alert.informativeText = "请检查网络和本机员工证书，在画布查看授权状态。错误码 " + code
+                alert.runModal()
+            } else if activate {
+                let alert = NSAlert()
+                alert.messageText = "API 已开通"
+                alert.informativeText = "请保留 Comfy AM。回到画布点击「复制给 AI 的说明」，即可交给 Codex 或 Claude Code。"
+                alert.runModal()
+            }
+            NSApp.terminate(nil)
         }
     }
 }

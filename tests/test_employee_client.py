@@ -220,6 +220,18 @@ def test_unknown_post_then_denied_lookup_never_reposts(tmp_path):
         assert attempts==[rows[1]['request_id']]
 
 
+def test_mac_portable_paths(tmp_path,monkeypatch):
+    import comfy_am as sdk
+    from types import SimpleNamespace
+    contents=tmp_path/'用户 下载'/'Comfy AM.app'/'Contents'
+    helper=contents/'MacOS/ComfyAM'
+    monkeypatch.setattr(sdk,'sys',SimpleNamespace(platform='darwin',frozen=True,executable=str(contents/'MacOS/comfy-am')))
+    assert sdk._mac_helper()==helper
+    monkeypatch.setattr(sdk,'sys',SimpleNamespace(platform='darwin'))
+    monkeypatch.setattr(sdk,'__file__',str(contents/'Resources/comfy_am/__init__.py'))
+    assert sdk._mac_helper()==helper
+
+
 def test_mac_selected_without_exposing_credential(tmp_path,monkeypatch):
     import comfy_am as sdk
     from types import SimpleNamespace

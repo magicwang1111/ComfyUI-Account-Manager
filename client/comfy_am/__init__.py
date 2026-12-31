@@ -14,8 +14,21 @@ import tempfile
 from urllib.parse import quote, urlencode, parse_qsl
 import uuid
 
-__version__ = '0.2.0'
-MAC_HELPER = Path('/Applications/Comfy AM.app/Contents/MacOS/ComfyAM')
+__version__ = '0.3.0'
+
+
+def _mac_helper():
+    # The signed portable CLI lives alongside the Keychain agent, even under App Translocation.
+    if getattr(sys,'frozen',False) and sys.platform=='darwin':
+        return Path(sys.executable).resolve().with_name('ComfyAM')
+    module=Path(__file__).resolve()
+    if module.parents[1].name=='Resources' and module.parents[2].name=='Contents':
+        return module.parents[2]/'MacOS'/'ComfyAM'
+    # Preserve previously installed clients. Never execute a guessed file from Downloads.
+    return Path('/Applications/Comfy AM.app/Contents/MacOS/ComfyAM')
+
+
+MAC_HELPER = _mac_helper()
 BASE = 'https://172.16.4.114'
 PRE_ADMISSION = {
     'api_inflight_limit','api_prompt_paused','request_rate','PROGRAMMATIC_API_DISABLED',
@@ -28,7 +41,7 @@ MESSAGES = dict(reconciliation_required='请核对原任务和供应商交付记
                 multiple_devices='发现多个员工证书，请联系管理员确认本机有效证书。',
                 queue_full='队列已满，此编号已被拒绝。',local_device='请检查本机不可导出的员工证书。',local_auth='本机尚未激活，请在员工页面申请。',
                 network_error='服务连接中断，请核对原请求。',unsupported_platform='请使用公司已配置的 Mac 或 Windows 设备。',
-                mac_missing='这台 Mac 尚未配置 Comfy AM，请联系管理员。',
+                mac_missing='请从画布下载并打开 Comfy AM，使用应用内的客户端。',
                 activation_expired='领取已过期，请在画布重新验证动态码。',
                 activation_required='请在画布点击申请 API。',api_ip_denied='当前 IP 与申请时不一致，请恢复原网络或联系管理员。',
                 api_device_denied='当前设备与登记不符，请联系管理员。',api_device_unverified='请联系管理员核实受管设备证明。',
