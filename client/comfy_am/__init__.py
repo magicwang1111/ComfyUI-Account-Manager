@@ -10,11 +10,13 @@ import sqlite3
 import subprocess
 import sys
 import time
-from urllib.parse import quote, urlencode
+import tempfile
+from urllib.parse import quote, urlencode, parse_qsl
 import uuid
 
 __version__ = '0.1.0'
 BASE = 'https://172.16.4.114'
+PRE_ADMISSION = {'api_inflight_limit','api_prompt_paused','request_rate','PROGRAMMATIC_API_DISABLED'}
 TERMINAL = {'completed','failed','cancelled','canceled','success','error'}
 MESSAGES = dict(local_device='请检查本机不可导出的员工证书。',local_auth='本机尚未激活，请在员工页面申请。',
                 network_error='服务连接中断，请核对原请求。',unsupported_platform='当前安装包仅支持 Windows 设备。',
@@ -66,7 +68,11 @@ def inspect_workflow(path):
 
 
 def outputs(value):
-    if isinstance(value,list):
+    if isinstance(value,str) and value.startswith(('/api/view?','/view?')):
+        fields=dict(parse_qsl(value.partition('?')[2],max_num_fields=12))
+        if fields.get('type') in ('output','temp') and 'filename' in fields:
+            yield from outputs(fields)
+    elif isinstance(value,list):
         for item in value:
             yield from outputs(item)
     elif isinstance(value,dict):
@@ -107,7 +113,7 @@ class Job:
         rows = outputs(self.client.history(self.prompt_id).get(self.prompt_id,{}).get('outputs',{}))
         return list({tuple(x.values()):x for x in rows}.values())
 
-    def download_all(self,folder):
+    def download_all(self,folder,*,stem=None):
         folder = Path(folder).resolve()
         folder.mkdir(parents=True,exist_ok=True)
         result = []
@@ -116,6 +122,10 @@ class Job:
             if not name or name in ('.','..') or ':' in name or '\\' in name:
                 raise APIError('invalid_output')
             target = folder/f'{i+1:02d}-{name}'
+            if stem:
+                if Path(stem).name!=stem or ':' in stem or '\\' in stem:
+                    raise APIError('invalid_output')
+                target=folder/(stem+(f'-{i+1}' if i else '')+Path(name).suffix)
             tmp = folder/(uuid.uuid4().hex+'.part')
             try:
                 self.client.call('GET','/view?'+urlencode(item),download=tmp)
@@ -150,7 +160,8 @@ class ComfyClient:
         return self.call('GET','/am/api/capabilities')
 
     def doctor(self):
-        status = dict(version=__version__,endpoint=BASE)
+        status = dict(version=__version__,endpoint=BASE,local_auth=None,https=None,device_valid=None,
+                      ip_match=None,eligible=None,query=None,submit=None,nodes=None)
         try:
             status.update(self.me(),https=True,local_auth=True)
             status['nodes'] = bool(self.list_nodes())
@@ -158,6 +169,17 @@ class ComfyClient:
                 raise APIError('nodes_unavailable')
             return status
         except APIError as exc:
+            code=exc.data['error']
+            if code in ('local_auth','local_device','unsupported_platform'):
+                status.update(local_auth=False)
+            elif code!='network_error':
+                status.update(https=True,local_auth=True,query=False,submit=False)
+            if code=='api_ip_denied':
+                status.update(ip_match=False)
+            if code in ('local_device','api_device_denied','api_device_unverified','device_unapproved'):
+                status.update(device_valid=False)
+            if code=='api_ineligible':
+                status.update(eligible=False)
             exc.data['checks']=status
             raise
 
@@ -179,7 +201,29 @@ class ComfyClient:
 
     def upload(self,path):
         path=Path(path).resolve(strict=True)
-        result=Record(self.call('POST','/upload/image',upload=path))
+        try:
+            before=set(self.uploads())
+        except APIError as exc:
+            if exc.data['error']!='api_scope_denied':
+                raise
+            before=None
+        try:
+            result=Record(self.call('POST','/upload/image',upload=path))
+        except (APIError,TimeoutError,ConnectionError) as exc:
+            if before is None or isinstance(exc,APIError) and exc.data['error']!='network_error':
+                raise
+            # A lost upload response can only be recovered from a new, byte-identical input.
+            import filecmp
+            candidates=[n for n in set(self.uploads())-before if Path(n).suffix.lower()==path.suffix.lower()]
+            if len(candidates)!=1:
+                raise APIError('upload_unconfirmed',message='上传结果未确认，请核对 uploads 列表。') from None
+            name=candidates[0]
+            with tempfile.TemporaryDirectory() as folder:
+                tmp=Path(folder)/'check'
+                self.call('GET','/view?'+urlencode(dict(type='input',filename=name)),download=tmp)
+                if not filecmp.cmp(path,tmp,shallow=False):
+                    raise APIError('upload_unconfirmed') from None
+            result=Record(name=name,subfolder='',type='input')
         result['reference']='/'.join(filter(None,[result.get('subfolder'),result.name]))
         return result
 
@@ -223,6 +267,10 @@ class ComfyClient:
     def _remember(self,rid,data):
         pid=data.get('prompt_id')
         if not pid:
+            if data.get('state')=='rejected':
+                with closing(sqlite3.connect(self.journal)) as db,db:
+                    db.execute("UPDATE requests SET state='rejected' WHERE rid=?",(rid,))
+                raise APIError('workflow_validation_failed',request_id=rid)
             raise APIError('pending',request_id=rid,state=data.get('state'))
         with closing(sqlite3.connect(self.journal)) as db,db:
             db.execute("UPDATE requests SET job=?,state='accepted' WHERE rid=?",(pid,rid))
@@ -243,8 +291,11 @@ class ComfyClient:
         digest=hashlib.sha256(json.dumps(body,sort_keys=True,allow_nan=False).encode()).hexdigest()
         with closing(sqlite3.connect(self.journal)) as db,db:
             db.execute('BEGIN IMMEDIATE')
-            old=db.execute('SELECT digest,job FROM requests WHERE rid=?',(rid,)).fetchone()
-            if not old:
+            old=db.execute('SELECT digest,job,state FROM requests WHERE rid=?',(rid,)).fetchone()
+            if old and old[0]==digest and old[2]=='deferred':
+                db.execute("UPDATE requests SET state='sending' WHERE rid=?",(rid,))
+                old=None
+            elif not old:
                 db.execute("INSERT INTO requests VALUES(?,?,NULL,'sending',?)",(rid,digest,time.time()))
         if old:
             if old[0]!=digest:
@@ -259,6 +310,7 @@ class ComfyClient:
                 return self.recover(rid)
             exc.data['request_id']=rid
             with closing(sqlite3.connect(self.journal)) as db,db:
-                db.execute("UPDATE requests SET state='rejected' WHERE rid=?",(rid,))
+                state='deferred' if exc.data['error'] in PRE_ADMISSION else 'rejected'
+                db.execute("UPDATE requests SET state=? WHERE rid=?",(state,rid))
             raise
         return self._remember(rid,result)

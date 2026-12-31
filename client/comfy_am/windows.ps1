@@ -39,6 +39,7 @@ try {
         $client.DefaultRequestHeaders.Add('X-AM-Install','1')
         $response = $client.PostAsync($base+'/am/api/activate',$null).GetAwaiter().GetResult()
         if (!$response.IsSuccessStatusCode) {
+            if ($response.Content.Headers.ContentType.MediaType -ne 'application/json') {throw 'activation'}
             [Console]::Write($response.Content.ReadAsStringAsync().GetAwaiter().GetResult());exit 0
         }
         $auth = @{thumb=$cert.Thumbprint;token=($response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json).credential}
@@ -48,7 +49,13 @@ try {
         $sealed = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes(($auth | ConvertTo-Json -Compress)),$null,'CurrentUser')
         $tmp = Join-Path $root ([Guid]::NewGuid().ToString())
         [IO.File]::WriteAllBytes($tmp,$sealed)
-        if ([IO.File]::Exists($file)) {[IO.File]::Replace($tmp,$file,$null)} else {[IO.File]::Move($tmp,$file)}
+        try {
+            if ([IO.File]::Exists($file)) {
+                $backup = $tmp + '.old'
+                [IO.File]::Replace($tmp,$file,$backup)
+                [IO.File]::Delete($backup)
+            } else {[IO.File]::Move($tmp,$file)}
+        } finally {[IO.File]::Delete($tmp)}
         $call.method='GET'; $call.path='/am/api/me'
         $client.DefaultRequestHeaders.Clear()
     }
@@ -59,7 +66,7 @@ try {
     $req=[Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::new($call.method),$base+$call.path)
     if ($call.upload) {
         $form=[Net.Http.MultipartFormDataContent]::new()
-        $form.Add([Net.Http.StreamContent]::new([IO.File]::OpenRead($call.upload)),'image',[IO.Path]::GetFileName($call.upload))
+        $form.Add([Net.Http.StreamContent]::new([IO.File]::OpenRead($call.upload)),'image',('media'+[IO.Path]::GetExtension($call.upload)))
         $req.Content=$form
     } elseif ($call.body) {
         $req.Content=[Net.Http.StringContent]::new($call.body,[Text.Encoding]::UTF8,'application/json')

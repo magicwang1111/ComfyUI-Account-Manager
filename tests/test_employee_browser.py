@@ -13,7 +13,8 @@ import pyotp
 import pytest
 
 from monitor import canvas_accounts,canvas_114
-from monitor.auth import read_accounts
+from monitor.security.identity import digest
+from monitor import api as monitor_api
 from monitor.canvas_tracking import install
 from monitor.pool_gateway import PoolTracker
 from monitor.security import enrollment, mfa, admin
@@ -39,7 +40,7 @@ async def test_employee_browser(tmp_path,monkeypatch):
     with store.db(True) as db:
         admin.write_policy(db,'',dict(strict_access=True,programmatic_api_enabled=True,employee_submit=True))
         enrollment.decide(store,db,ctx,'admin',req['id'],'passkey_approve')
-        db.execute("INSERT INTO sessions VALUES('adm','admin','admin',1,'','127.0.0.1','8191',0,0,?,0)",(time.time()+600,))
+        db.execute("INSERT INTO sessions VALUES(?,'admin','admin',1,'','127.0.0.1','8191',0,0,?,0)",(digest('adm'),time.time()+600))
         db.execute("INSERT INTO factors VALUES('admin',?,1,1,0)",(store.seal('admin',manager.secret),))
     pem=collect(store,ctx,body,ca,signer)['certificate']
     import hashlib
@@ -60,14 +61,20 @@ async def test_employee_browser(tmp_path,monkeypatch):
         '<body><script type="module" src="/extensions/am114/employee.js"></script></body>') if path=='/' else old(path))
     offset=0
     monkeypatch.setattr(mfa,'time',SimpleNamespace(time=lambda:time.time()+offset))
+    monkeypatch.setenv('AM_DEVICE_REVIEW','114')
+    async def work(fn,*args):
+        return fn(*args)
     async def security(request):
-        people=read_accounts(users)
-        if request.method=='POST':
-            return web.json_response(admin.action(store,people,ctx,'admin','adm',await request.json()))
-        return web.json_response(dict(admin.report(store,people),employee_pool=True,employee_jobs=[]))
+        # Supply the isolated upstream admin identity and origin. Run the actual center handler.
+        scoped=request.clone(scheme='https',host='172.16.4.114:8191',
+                             headers={**request.headers,'Cookie':monitor_api.COOKIE+'=adm'})
+        scoped['security']=ctx
+        scoped[monitor_api.ADMIN]={'id':'admin'}
+        return await admin.center(scoped)
     async def page(request):
         return web.FileResponse(ROOT/'monitor/static'/Path(request.path).name)
     app=web.Application()
+    app[monitor_api.STATE]=SimpleNamespace(work=work,security=store,store=index,config=SimpleNamespace(users=users))
     for path in ('/security.html','/static/security.css','/static/security.js'):
         app.router.add_get(path,page)
     app.router.add_route('*','/api/security',security)

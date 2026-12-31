@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from urllib.parse import parse_qsl, urlencode
 
 from .canvas_business import LOAD, PRIVATE
 
@@ -15,6 +16,14 @@ def public(value):
                               'extra_data','client_id','workspace','auth','python_module','base_url')}
     if isinstance(value,list):
         return [public(v) for v in value]
+    if isinstance(value,str) and value.startswith(('/view?','/api/view?')):
+        try:
+            pairs=parse_qsl(value.partition('?')[2],max_num_fields=12)
+        except ValueError:
+            return ''
+        fields={k:v for k,v in pairs if k in ('filename','subfolder','type') and not SECRET.search(v)}
+        if fields.get('type') in ('output','temp') and fields.get('filename'):
+            return '/api/view?'+urlencode(fields)
     if isinstance(value,str) and SECRET.search(value):
         return ''
     return value

@@ -28,6 +28,8 @@ def test_sdk_journal_and_batch(tmp_path,monkeypatch,capsys):
             return {'inflight':2}
         if path=='/am/api/validate':
             return {'valid':True}
+        if path=='/am/api/uploads':
+            return []
         if path=='/upload/image':
             return dict(name=kw['upload'].name,subfolder='')
         if path.startswith('/api/jobs/'):
@@ -82,3 +84,49 @@ def test_uncertain_upload_and_post(tmp_path):
         assert caught.value.data['request_id']=='stable'
     assert sent==['POST','GET','GET']
     assert c.pending()[0]['state']=='sending'
+
+
+def test_paused_batch_resumes_with_original_reference(tmp_path):
+    from comfy_am import outputs
+    from monitor.employee_nodes import public
+    link='/api/view?type=output&filename=test.mp4&subfolder=folder&token=hidden'
+    safe=public([link,'https://external.invalid/media'])
+    assert 'hidden' not in str(safe) and 'external' not in str(safe)
+    assert list(outputs(safe))==[dict(type='output',filename='test.mp4',subfolder='folder')]
+    folder=tmp_path/'input'
+    folder.mkdir()
+    (folder/'商品 1.png').write_bytes(b'test')
+    target=tmp_path/'batch'
+    graph={'2':dict(class_type='LoadImage',inputs={})}
+    sent=[]
+    files=[]
+    def call(method,path,**opts):
+        if path=='/am/api/uploads':
+            return []
+        if path=='/upload/image':
+            files.append(opts['upload'])
+            return dict(name='server.png')
+        if path=='/am/api/validate':
+            return dict(valid=True)
+        if path=='/am/api/capabilities':
+            return dict(inflight=1)
+        if path=='/am/api/prompt':
+            sent.append(opts['rid'])
+            if len(sent)==1:
+                raise APIError('api_prompt_paused')
+            return dict(prompt_id='job')
+        if path=='/api/jobs/job':
+            return dict(status='completed')
+        if path=='/history/job':
+            return {'job':{'outputs':{'video_url':safe}}}
+        if path.startswith('/view?'):
+            opts['download'].write_bytes(b'video')
+            return {}
+        raise AssertionError(path)
+    c=ComfyClient(call,tmp_path/'db')
+    assert batch(c,graph,folder,target,'2')[0]['state']=='deferred'
+    done=batch(c,graph,folder,target,'2',resume=True)[0]
+    assert len(files)==1 and sent==[done['request_id']]*2
+    assert Path(done['files'][0]).name=='商品 1.mp4'
+    with pytest.raises(APIError):
+        batch(c,graph,folder,target,'3',resume=True)
