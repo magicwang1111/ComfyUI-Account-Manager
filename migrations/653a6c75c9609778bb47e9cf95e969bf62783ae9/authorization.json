@@ -1,0 +1,56 @@
+{
+  "after": "c678762d1ec5b7bfe0ad6306271eac204a1e4ed22f59c3e3561dcbf9cdf7f456",
+  "before": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2",
+  "conditions": [
+    "仅在确认用户授权后按批准版本及摘要执行。旧版先暂停 Web 新单，程序关闭。实时核查双锁、八台进程与心跳、工作区、上传、队列、执行、等待、交付、取消、交接、恢复及异常均无在途。任一不满足则等待或停止，禁止强停正常业务。",
+    "仅原子交换非挂载 monitor 子目录，增加校验过的 Windows 归档及摘要，切换调度单元到指定主干导出并保留增量结构。不得覆盖共享挂载、修改身份和策略服务、发放个人资格或证书清单。新网关正常后启用维护提示，旧页需刷新。",
+    "共享迁移后重新检查进程、挂载、依赖、数据库结构、受管清单、拒绝响应、备份与实际指纹，独立复审并重跑 release-check，通过后方可由指定 rolling-update 入口逐台更新。恢复 Web 必须核对原策略和服务健康。回退场景允许只恢复原 Web。",
+    "程序查询及专用提交必须分步执行。仅限门禁复审引用一致、目标共享摘要一致、八台目标主干文件和即时心跳匹配、旧授权及个人政策为空、受管清单为空、无 Mac 包、无证请求被拒绝。单员工上限为 1。禁止凭此记录放行用户。设备实证和个人授权需另行审查。"
+  ],
+  "decision": "conditional technical review",
+  "gate_review": "4caa8b8be9fa4369b8fb4f124741de127ef169c1",
+  "hashes": {
+    "accept.py": "6318dc854ad546f8ce9829f2acc15993da03570cc9ec9f0b9b3a5ae101027f25",
+    "checklive.py": "4b24a4b9f20289b34955b02dd95b35a202c2f6a893c7c1d3b0706eb99b11096c",
+    "crosshost.log": "9fc0280ee6b5fc752f8256e7cba51198ed82a26d94c9b8b249ba0c55e5750847",
+    "crosshost.py": "ea5d4f95b8c37a5b224b7573cb036d20f3f92c2b16724834dc781a3d7273246e",
+    "failcheck.log": "95232b1824c53ed695f213a49ebb57f6e0c5588dc3f233d450b1ab478d6e6845",
+    "failcheck.py": "abba77aaac8aa2de040379d85420793672a32c1600d9475316111b26b74d3064",
+    "fresh-runtime.json": "7d0a1ce2977a2440e7e674679216a0c87014ca87b37b4436166472c4b7ce9770",
+    "gate.json": "4ce24601d2122f029c44e8eea9b1de6d8e8326b87ae298ac1753e2362e66f57a",
+    "manifest.json": "039f70338985de1a165b8e44fc9114d674d842dc303cde7f203dd4a768756f7c",
+    "observe.py": "827bf360818b0972a119ff24815aee427adb0a9881a9f18bd863e659022449d8",
+    "operate.py": "178da10a832efba052a48ce0ee445a3c36c3e45b11f036068b8f0d67432f83cc",
+    "orders.py": "257184dd01d4703ece36b5eacc85ad0d3ae450537b5edbee848f8ac8601a2d93",
+    "shared-before.json": "f53b9a63c669b54164e3e3dfb61af92a48bcfef479ecb0f811bfd52a539af72e",
+    "shared-trial.json": "f70deb8ff95bce026538958b36534bad6fc74d5cc119762a3296b3f1ccad868a",
+    "shared_apply.py": "906fa74186211d4e83dacc41f1ae6477b8e9fa1387bd18c94104b0adf01cc41f",
+    "stage_lib.py": "445e3a8a8ebcc1892afeea6a143a0cf8968acebb91f68bb001cd9e6cb350186f",
+    "stage_trial.py": "33370173b5058e7ffa8708770fc12b9b24366dd4008172f2bd3f9d84cf2527c9",
+    "staged.py": "da580c58df26d8f8c341a03cf6d2fd0efe7177289b4eeb20ceab22fd161c93dc"
+  },
+  "inputs_digest": "d53adc6352ac9c075a37fcddf97724256cac67ed8a14972f5b1a1ba602fbaa38",
+  "manifest": "fd95cf230e2fa24957d86d8e478c13039333ceaca3b9e01fe8f3002ec4a4006d",
+  "operations": [
+    "pause",
+    "migrate",
+    "banner",
+    "resume",
+    "query",
+    "submit",
+    "disable"
+  ],
+  "paid_calls": 0,
+  "ref": "653a6c75c9609778bb47e9cf95e969bf62783ae9",
+  "reviewer": "Codex independent reviewer /root/review114",
+  "rollback": "791bebc48766e3a0e5e111d3abb5d65b7ef23201",
+  "rollback_plan": "异常时停止推进，先收紧程序开关。状态未知先核对，禁止盲重试。只在确认策略未漂移、无活动与待恢复时还原保存的代码与单元并复核八台、实时心跳和原指纹，保留增量结构和全部业务记录。已受理任务必须先由新版完成交接、核实来源、取消和供应商交付，再回退。旧网关直接接管待交接实测会把 API 误标为 Web。不能核实则停止，禁止重发、整库覆盖、整池停机。",
+  "scope": "仅为本次指定版本及所列摘要的本地独立技术审查结论。生产操作、远程同步和正式开关均须事先另有明确用户授权。此记录不授予执行权限，不代表已上线，不授权任何个人、设备、Mac 包或新增访问入口。",
+  "staff_conf": "8d73adce2f252aeae4ba404f1281c3a60408247bd5be17433fbe1e4d45bdeccd",
+  "verification": [
+    "核对 18 份原始材料摘要、上轮 24 份验收材料、门禁引用、旧共享和八实例快照。以 Git 对象重建 Windows 包和共享清单，校验调度依赖与 staff 配置摘要。旧服务快照仍有运行和外部等待，不能据此判断当前空闲。",
+    "核读临时目录与断网环境试验、Windows TPM 不可导出密钥、mTLS、DPAPI、退出登录后重启、暂停和重置记录。同本机回环来源下，另一 KVM 进程使用另一登记账号的证书与复制的合成令牌，收到 403 api_device_denied。没有第二台实体机或 Mac 实机证据。受管清单和 Mac 包必须保持空缺即拒绝。",
+    "核读停服、调度重启超时 130 秒、服务启动失败及验证超时四类离线故障演练。核对有个人策略和历史授权、调度不可用时的收紧开关。独立执行内存 SQLite 校验，确认停服前快照仍排除有任务、占用和隔离的设备，启动后只接受实时心跳。替换进程、文件、挂载、入口、共享指纹或残留停派均被拒绝。演练使用模拟服务，未在生产注入故障。"
+  ],
+  "windows": "3634cbc87f9ce692fb9465b237030e2431a580be22df79c8868ab232d054a809"
+}

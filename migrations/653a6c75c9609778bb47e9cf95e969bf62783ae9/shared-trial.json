@@ -1,0 +1,13 @@
+{
+  "result": "TLS Device IP TOTP API ZIP pause OK",
+  "before": "bcc7c5d350c016f97a0da13cb5c66e767e90a24acb782c3da97c09bd5254c4e2",
+  "after": "c678762d1ec5b7bfe0ad6306271eac204a1e4ed22f59c3e3561dcbf9cdf7f456",
+  "changed": [
+    "schema",
+    "dispatcher",
+    "gateway",
+    "services"
+  ],
+  "staff_conf": "8d73adce2f252aeae4ba404f1281c3a60408247bd5be17433fbe1e4d45bdeccd",
+  "manifest": "fd95cf230e2fa24957d86d8e478c13039333ceaca3b9e01fe8f3002ec4a4006d"
+}
